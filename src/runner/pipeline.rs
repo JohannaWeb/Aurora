@@ -150,7 +150,7 @@ fn viewport_size() -> ViewportSize {
 const MAX_SCRIPT_BYTES: usize = 16 * 1024 * 1024; // 16 MB per script
 const MAX_TOTAL_SCRIPT_BYTES: usize = 32 * 1024 * 1024; // 32 MB across all scripts
 
-fn run_scripts(
+pub(crate) fn run_scripts(
     dom: &crate::dom::NodePtr,
     base_url: Option<&str>,
     identity: &Identity,

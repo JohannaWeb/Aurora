@@ -4093,3 +4093,46 @@ fn v8_inline_handlers_handle_event_phases_textarea_and_web_animations() {
     );
     let _ = host;
 }
+
+#[test]
+fn v8_history_state_window_open_and_relative_anchor_clicks() {
+    let dom = Parser::new(
+        "<html><body>\
+         <a id='rel' href='next'><span id='rel-child'>Next</span></a>\
+         </body></html>",
+    )
+    .parse_document();
+    let rel_child = super::selectors::query::find_by_id(&dom, "rel-child").unwrap();
+    let mut runtime = V8Runtime::new(dom);
+
+    assert_eq!(
+        runtime
+            .eval_to_string(
+                r#"(() => {
+                __aurora_set_location__('https://example.com/start');
+                history.pushState({ page: 1 }, '', '/docs/guide');
+                const afterPush = [location.href, location.pathname, document.URL, history.state.page].join('|');
+                history.replaceState({ page: 2 }, '', '/docs/intro?v=2#sec');
+                const afterReplace = [location.href, location.pathname, location.search, location.hash, history.state.page].join('|');
+                return afterPush + ' :: ' + afterReplace;
+            })()"#,
+            )
+            .unwrap(),
+        "https://example.com/docs/guide|/docs/guide|https://example.com/docs/guide|1 :: https://example.com/docs/intro?v=2#sec|/docs/intro|?v=2|#sec|2"
+    );
+
+    runtime.dispatch_mouse_down(&rel_child, 4.0, 4.0, 0);
+    runtime.dispatch_mouse_up_and_click(&rel_child, Some(&rel_child), 4.0, 4.0, 0);
+    assert_eq!(
+        runtime.take_pending_navigation().as_deref(),
+        Some("https://example.com/docs/next")
+    );
+
+    runtime
+        .eval_to_string("(() => { window.open('/popup?id=7'); return 'ok'; })()")
+        .unwrap();
+    assert_eq!(
+        runtime.take_pending_navigation().as_deref(),
+        Some("https://example.com/popup?id=7")
+    );
+}

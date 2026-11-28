@@ -49,8 +49,8 @@ pub(super) struct AuroraApp {
     /// rather than per-tab: switching tabs drops an in-progress edit, like
     /// mainstream browsers.
     pub(super) url_edit: Option<String>,
-    /// Active tab index and DOM node where a primary mouse press landed in page content.
-    pub(super) pressed_page_target: Option<(usize, crate::dom::NodePtr)>,
+    /// Active tab index, DOM node, and client coordinates where a primary press landed.
+    pub(super) pressed_page_target: Option<(usize, crate::dom::NodePtr, f32, f32)>,
 }
 
 impl AuroraApp {
