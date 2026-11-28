@@ -944,7 +944,19 @@
     globalThis.frames = globalThis;
     globalThis.parent = globalThis;
     globalThis.top = globalThis;
-    globalThis.open = function() { return null; };
+    globalThis.open = function(url) {
+        if (url === undefined || url === null) return null;
+        var raw = String(url).trim();
+        if (!raw || raw === 'about:blank') return null;
+        var base = (globalThis.location && globalThis.location.href) ? globalThis.location.href : undefined;
+        try {
+            var next = base ? new URL(raw, base) : new URL(raw);
+            if (typeof globalThis.__aurora_navigate__ === 'function') {
+                globalThis.__aurora_navigate__(next.href);
+            }
+        } catch (e) {}
+        return null;
+    };
     globalThis.close = function() {};
     globalThis.focus = function() {};
     globalThis.blur = function() {};
@@ -1042,6 +1054,26 @@
         document.domain = u.hostname;
         try { globalThis.origin = u.origin; } catch (e) {}
     };
+
+    if (globalThis.history) {
+        var applyHistoryUrl = function(url) {
+            if (url === undefined || url === null || url === '') return;
+            var base = (globalThis.location && globalThis.location.href) ? globalThis.location.href : undefined;
+            try {
+                var next = base ? new URL(String(url), base) : new URL(String(url));
+                globalThis.__aurora_set_location__(next.href);
+            } catch (e) {}
+        };
+        globalThis.history.pushState = function(state, _title, url) {
+            this.state = state;
+            this.length = (this.length || 1) + 1;
+            applyHistoryUrl(url);
+        };
+        globalThis.history.replaceState = function(state, _title, url) {
+            this.state = state;
+            applyHistoryUrl(url);
+        };
+    }
 
     // Wire the customElements registry (custom_elements.js) to the document:
     // patch createElement for upgrades and prime elements already in the tree.

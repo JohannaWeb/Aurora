@@ -443,7 +443,9 @@ impl AuroraApp {
         }
 
         let press_node = self.hit_test_content(content_x, content_y);
-        self.pressed_page_target = press_node.as_ref().map(|n| (self.active, n.clone()));
+        self.pressed_page_target = press_node
+            .as_ref()
+            .map(|n| (self.active, n.clone(), client_x, client_y));
         if let Some(node) = press_node {
             let modifiers = self.current_modifiers();
             if let Some(runtime) = self.input_mut().runtime.as_mut() {
@@ -465,7 +467,7 @@ impl AuroraApp {
             self.request_redraw();
         }
 
-        let Some((tab_idx, press_node)) = pressed else {
+        let Some((tab_idx, press_node, press_x, press_y)) = pressed else {
             return;
         };
         if tab_idx != self.active || self.mouse_y < super::BROWSER_CHROME_HEIGHT as f64 {
@@ -474,9 +476,11 @@ impl AuroraApp {
 
         let (client_x, client_y, content_x, content_y) = self.content_coords();
         let release_node = self.hit_test_content(content_x, content_y);
-        let click_target = release_node
-            .as_ref()
-            .and_then(|release| common_dom_ancestor(&press_node, release));
+        let click_target = release_node.as_ref().and_then(|release| {
+            common_dom_ancestor(&press_node, release).or_else(|| {
+                ((client_x - press_x).hypot(client_y - press_y) <= 8.0).then(|| release.clone())
+            })
+        });
 
         if self.input().runtime.is_none() {
             if click_target.is_some()

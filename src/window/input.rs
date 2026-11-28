@@ -372,50 +372,12 @@ impl WindowInput {
         // one live at a time.
         self.runtime = None;
 
-        let scripts = crate::runner::scripts::extract_scripts(&new_dom);
-        let new_runtime = if !scripts.is_empty() {
-            println!("JS: Processing {} scripts...", scripts.len());
-            let fetched: Vec<Option<String>> = {
-                let handles: Vec<_> = scripts
-                    .iter()
-                    .map(|script| {
-                        let url_str = url.to_string();
-                        let identity = self.identity.clone();
-                        let source = script.source.clone();
-                        let is_url = script.is_url;
-                        std::thread::spawn(move || {
-                            crate::runner::pipeline::fetch_script(
-                                source,
-                                is_url,
-                                Some(&url_str),
-                                &identity,
-                            )
-                        })
-                    })
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|h| h.join().unwrap_or(None))
-                    .collect()
-            };
-            let mut rt: Box<dyn JsRuntime> = crate::js_engine::create_runtime(
-                crate::js_engine::EngineKind::from_env(),
-                &new_dom,
-                new_blitz_doc.clone(),
-            )
-            .expect("V8 backend is required for JavaScript execution");
-            for (script, content) in scripts.iter().zip(fetched) {
-                let Some(content) = content else { continue };
-                rt.set_current_script(Some(&script.node));
-                if let Err(e) = rt.execute(&content) {
-                    eprintln!("JS Error: {}", e);
-                }
-                rt.set_current_script(None);
-            }
-            Some(rt)
-        } else {
-            None
-        };
+        let new_runtime = crate::runner::pipeline::run_scripts(
+            &new_dom,
+            Some(url),
+            &self.identity,
+            new_blitz_doc.clone(),
+        );
 
         // 5. Update self fields
         self.dom = new_dom;
