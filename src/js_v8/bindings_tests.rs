@@ -257,11 +257,8 @@ fn node_mutations_are_generated_prototype_operations() {
             r#"(() => {
         const names = ['appendChild', 'insertBefore', 'removeChild', 'replaceChild'];
         const div = document.createElement('div');
-        // Element wrappers alias the three redirect-wrapped methods as own
-        // properties until the ShadyDOM redirect goes (v8_post.js).
-        const aliased = ['appendChild', 'insertBefore', 'removeChild'];
         const misplaced = names.filter(n => typeof Node.prototype[n] !== 'function'
-            || Object.prototype.hasOwnProperty.call(div, n) !== aliased.includes(n));
+            || Object.prototype.hasOwnProperty.call(div, n));
         const a = div.appendChild(document.createElement('a'));
         const b = div.insertBefore(document.createTextNode('b'), a);
         const c = document.createElement('c');

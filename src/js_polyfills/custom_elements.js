@@ -8,7 +8,6 @@
             var suppressTrackedConnect = 0;
             var deferredStampedUpgrades = [];
             var trackedCustomElements = [];
-            var logicalHostCache = typeof WeakMap === 'function' ? new WeakMap() : null;
             var stampTraceIds = typeof WeakMap === 'function' ? new WeakMap() : null;
             var nextStampTraceId = 1;
             var stampTemplateSnapshots = typeof WeakMap === 'function' ? new WeakMap() : null;
@@ -26,7 +25,6 @@
                 if (!id) { id = nextStampTraceId++; stampTraceIds.set(value, id); }
                 return String(id);
             }
-            var tracedUnresolvedRoots = typeof WeakSet === 'function' ? new WeakSet() : null;
             var activeLifecycleHost = null;
             var fragmentTraceCounter = 0;
             // Genuine Object.prototype methods that prop bags may legitimately
@@ -301,133 +299,12 @@
                 trackedCustomElements.push(el);
             }
 
-            function logicalRootForHost(host) {
-                var candidates = [];
-                // Prefer the actual registered render root. Polymer's `root`
-                // may be a separate ShadyDOM logical facade; adopting that over
-                // an existing native root strands the old mirror mapping.
-                try { candidates.push(host.shadowRoot); } catch (e) {}
-                try { candidates.push(host.__shady_shadowRoot); } catch (e) {}
-                try { candidates.push(host.root); } catch (e) {}
-                try { candidates.push(host.__shady && host.__shady.root); } catch (e) {}
-                try {
-                    if (globalThis.ShadyDOM && typeof ShadyDOM.wrap === 'function') {
-                        var wrapped = ShadyDOM.wrap(host);
-                        if (wrapped && wrapped !== host) candidates.push(wrapped.shadowRoot);
-                    }
-                } catch (e) {}
-                for (var i = 0; i < candidates.length; i++) {
-                    if (candidates[i] && candidates[i] !== host) return candidates[i];
-                }
-                return null;
-            }
-
-            // ShadyDOM's logical roots are ordinary detached DocumentFragments.
-            // Recover their host from the component property that exposes the
-            // root, then ask the native bridge to adopt that exact fragment.
-            // Link a logical fragment to a specific host: adopt it through the
-            // native bridge and mirror the host<->root references both ways.
-            function adoptRootToHost(root, host, via) {
-                if (!host || typeof host.__aurora_adoptShadowRoot !== 'function') return false;
-                try {
-                    if (!host.__aurora_adoptShadowRoot(root, 'open')) return false;
-                } catch (e) { return false; }
-                try { Object.defineProperty(host, 'shadowRoot', { value: root, configurable: true, writable: false }); } catch (e) {}
-                try { Object.defineProperty(host, '__shady_shadowRoot', { value: root, configurable: true, writable: false }); } catch (e) {}
-                try { Object.defineProperty(root, 'host', { value: host, configurable: true, writable: false }); } catch (e) {}
-                try { Object.defineProperty(root, '__aurora_registered_shadow_root__', { value: true, configurable: true }); } catch (e) {}
-                // ShadyDOM's `get assignedSlot` reads `host.__shady_shadowRoot.Y()` when walking composed paths.
-                if (typeof root.Y !== 'function') {
-                    try { Object.defineProperty(root, 'Y', { value: function() {}, configurable: true, writable: true }); } catch (e) {}
-                }
-                if (logicalHostCache) logicalHostCache.set(root, host);
-                ceLog('logical-root-adopted', host,
-                    (via ? 'via=' + via + ' ' : '') + 'rootKids=' + (root.childNodes ? root.childNodes.length : '?'));
-                return true;
-            }
-
-            function adoptLogicalShadowRoot(root) {
-                if (!root) return null;
-                try { if (root.nodeType !== 11) return null; } catch (e) { return null; }
-                try { if (root.__aurora_template_content__) return null; } catch (e) {}
-                if (logicalHostCache) {
-                    try {
-                        var cached = logicalHostCache.get(root);
-                        if (cached) return cached;
-                    } catch (e) {}
-                }
-                // Fast path: the fragment records the host that stamped it
-                // (__aurora_fragment_owner__, set at stamp time). On real YouTube
-                // the reverse lookup below matches nothing (0/78 adopted) because
-                // ShadyDOM never exposes the logical root on the host the way
-                // logicalRootForHost expects — but the owner backref is reliable
-                // (the detached-stamp path already trusts it). Only adopt when the
-                // owner has not already claimed a different root.
-                try {
-                    var owner = root.__aurora_fragment_owner__;
-                    if (owner) {
-                        var ownerRoot = logicalRootForHost(owner);
-                        if ((!ownerRoot || ownerRoot === root) && adoptRootToHost(root, owner, 'owner')) {
-                            return owner;
-                        }
-                    }
-                } catch (e) {}
-                for (var i = trackedCustomElements.length - 1; i >= 0; i--) {
-                    var host = trackedCustomElements[i];
-                    if (!host) continue;
-                    var candidate = logicalRootForHost(host);
-                    if (candidate !== root) continue;
-                    if (adoptRootToHost(root, host)) {
-                        return host;
-                    }
-                }
-                if (ceOn()) {
-                    var alreadyTraced = false;
-                    try {
-                        alreadyTraced = tracedUnresolvedRoots && tracedUnresolvedRoots.has(root);
-                        if (tracedUnresolvedRoots) tracedUnresolvedRoots.add(root);
-                    } catch (e) {}
-                    if (!alreadyTraced) {
-                        try {
-                            var own = Object.getOwnPropertyNames(root).slice(0, 80);
-                            var proto = Object.getPrototypeOf(root);
-                            var protoOwn = proto ? Object.getOwnPropertyNames(proto).slice(0, 80) : [];
-                            var shady = root.__shady;
-                            var shadyOwn = shady && typeof shady === 'object'
-                                ? Object.getOwnPropertyNames(shady).slice(0, 80)
-                                : [];
-                            console.log('[ce] logical-root-unresolved own=' + own.join(',') +
-                                ' proto=' + protoOwn.join(',') +
-                                ' shady=' + shadyOwn.join(','));
-                        } catch (e) {}
-                    }
-                }
-                return null;
-            }
-
             function parentOrShadowHost(node) {
                 var next = null;
                 try { next = node.parentNode || null; } catch (e) {}
                 if (next) return next;
                 try { next = node.host || null; } catch (e) {}
-                if (next) {
-                    try {
-                        if (node.nodeType === 11 && !node.__aurora_registered_shadow_root__ &&
-                            typeof next.__aurora_adoptShadowRoot === 'function') {
-                            if (next.__aurora_adoptShadowRoot(node, 'open')) {
-                                Object.defineProperty(node, '__aurora_registered_shadow_root__', {
-                                    value: true,
-                                    configurable: true
-                                });
-                                if (logicalHostCache) logicalHostCache.set(node, next);
-                                ceLog('logical-root-adopted', next,
-                                    'rootKids=' + (node.childNodes ? node.childNodes.length : '?'));
-                            }
-                        }
-                    } catch (e) {}
-                    return next;
-                }
-                return adoptLogicalShadowRoot(node);
+                return next || null;
             }
 
             // Trace helper: walk parentNode (falling back to .host across shadow
@@ -497,125 +374,6 @@
                         if (node.nodeType === 9) return true;
                     } catch (e2) {}
                     node = parentOrShadowHost(node);
-                }
-                return false;
-            }
-
-            function detachedFragmentFor(el) {
-                var node = el, last = el, guard = 0;
-                while (node && guard++ < 1000) {
-                    last = node;
-                    var parent = null;
-                    try { parent = node.parentNode || null; } catch (e) {}
-                    if (!parent) break;
-                    node = parent;
-                }
-                try { return last && last.nodeType === 11 ? last : null; }
-                catch (e) { return null; }
-            }
-
-            // Polymer annotates nodes cloned from a template with their data
-            // host. When a ShadyDOM append is missed, the whole stamped subtree
-            // remains inside the temporary clone fragment. Recover the intended
-            // composition by moving that fragment into the owner's render root;
-            // native DocumentFragment insertion consumes its children.
-            var reclaimingComposedFragment = false;
-            function composeDetachedStamp(el) {
-                // Refilling a fragment for the caller's real insertion re-runs
-                // upgrade/connect for its elements; don't compose them straight
-                // back out again.
-                if (reclaimingComposedFragment) return false;
-                var fragment = detachedFragmentFor(el);
-                if (!fragment) return false;
-                var ownerKeys = ['__dataHost', 'dataHost', '_methodHost', '__templatizeOwner', '__host'];
-                var node = el, owners = [], guard = 0;
-                try {
-                    if (fragment.__aurora_fragment_owner__) {
-                        owners.push(fragment.__aurora_fragment_owner__);
-                    }
-                } catch (e) {}
-                while (node && guard++ < 80) {
-                    for (var i = 0; i < ownerKeys.length; i++) {
-                        try {
-                            var owner = node[ownerKeys[i]];
-                            if (owner && owner !== node && owners.indexOf(owner) < 0) owners.push(owner);
-                        } catch (e) {}
-                    }
-                    var parent = null;
-                    try { parent = node.parentNode || null; } catch (e) {}
-                    if (!parent) break;
-                    node = parent;
-                }
-
-                for (var oi = 0; oi < owners.length; oi++) {
-                    var host = owners[oi];
-                    try {
-                        if (fragment.contains && fragment.contains(host)) continue;
-                    } catch (e) {}
-                    var target = logicalRootForHost(host);
-                    try {
-                        if (target === fragment) {
-                            if (typeof host.__aurora_adoptShadowRoot === 'function' &&
-                                host.__aurora_adoptShadowRoot(fragment, 'open')) {
-                                Object.defineProperty(fragment, 'host', {
-                                    value: host, configurable: true, writable: false
-                                });
-                                Object.defineProperty(fragment, '__aurora_registered_shadow_root__', {
-                                    value: true, configurable: true
-                                });
-                                ceLog('logical-root-adopted', host,
-                                    'via=data-host rootKids=' + (fragment.childNodes ? fragment.childNodes.length : '?') +
-                                    ' el=' + (el.localName || '?') + ' frag#' + (fragment.__aurora_fragment_trace_id__ || '?') +
-                                    ' stack=' + String(fragment.__aurora_fragment_creation_stack__ || '').split('\n').slice(1, 7).join('>').replace(/\s+/g, ' '));
-                                return true;
-                            }
-                            continue;
-                        }
-                        if (target && target.nodeType === 11) {
-                            if (!target.__aurora_registered_shadow_root__ &&
-                                typeof host.__aurora_adoptShadowRoot === 'function') {
-                                host.__aurora_adoptShadowRoot(target, 'open');
-                            }
-                            var preKids = target.childNodes ? target.childNodes.length : -1;
-                            var fragKids = fragment.childNodes ? fragment.childNodes.length : -1;
-                            var fragFirst = fragment.firstChild ? (fragment.firstChild.localName || fragment.firstChild.nodeName) : '-';
-                            var composedNodes = Array.prototype.slice.call(fragment.childNodes || []);
-                            target.appendChild(fragment);
-                            // Remember what was moved: the fragment's creator
-                            // may still insert it itself (YouTube's renderer
-                            // stamper fills a fragment, which upgrades and
-                            // composes its elements here, and only then calls
-                            // `#primary.appendChild(fragment)`). The native
-                            // insert hands the emptied fragment to
-                            // __aurora_reclaim_composed_fragment__ so the
-                            // content follows the caller's real insertion.
-                            // The stamper may reuse one fragment for several
-                            // items, each composed out as it upgrades, so add
-                            // to the record instead of replacing it.
-                            try {
-                                var record = fragment.__aurora_composed_nodes__;
-                                if (!record) {
-                                    record = { nodes: [], targets: [] };
-                                    Object.defineProperty(fragment, '__aurora_composed_nodes__', {
-                                        value: record, configurable: true, writable: true
-                                    });
-                                }
-                                for (var ci = 0; ci < composedNodes.length; ci++) {
-                                    record.nodes.push(composedNodes[ci]);
-                                    record.targets.push(target);
-                                }
-                            } catch (e) {}
-                            ceLog('detached-stamp-composed', host,
-                                'target=shadow-root el=' + (el.localName || '?') +
-                                ' owner#=' + oi + '/' + owners.length +
-                                ' frag#' + (fragment.__aurora_fragment_trace_id__ || '?') +
-                                ' fragKids=' + fragKids + ' first=' + fragFirst +
-                                ' targetKids=' + preKids + '->' + (target.childNodes ? target.childNodes.length : -1));
-                            return true;
-                        }
-                    } catch (e) {
-                        ceLog('detached-stamp-compose-failed', host, String(e));
-                    }
                 }
                 return false;
             }
@@ -2239,12 +1997,6 @@
                 try {
                     if (el.__ce_connect_failed__) return;
                     var connectedNow = isActuallyConnected(el);
-                    // Not on the first attempt: the fragment may be a template
-                    // clone its creator is still filling, and emptying it then
-                    // breaks the creator and misplaces the nodes.
-                    if (!connectedNow && retrying && composeDetachedStamp(el)) {
-                        connectedNow = isActuallyConnected(el);
-                    }
                     if (!connectedNow) {
                         ceLog('connect-bail-disconnected', el, 'retry=' + (el.__ce_connect_retry__ || 0) +
                             ' ancestry=' + ceAncestry(el) + ' owners=' + ceOwnerHints(el));
@@ -2564,12 +2316,12 @@
             // prototype method directly, so an element that becomes connected
             // via the native insertion path still gets the same orchestration
             // (readyUpgraded/ready(), rebuildPolymerIdMap, the ytd-app
-            // enable/stamp special case, activeLifecycleHost tracking that
-            // composeDetachedStamp depends on) as one connected via the JS
-            // upgrade path. By the time this runs, the native reaction queue
-            // entry that triggered it has already been consumed, so
-            // connectUpgraded's own pending-reaction check correctly sees
-            // nothing queued for `this` and calls the real connectedCallback.
+            // enable/stamp special case, activeLifecycleHost tracking) as one
+            // connected via the JS upgrade path. By the time this runs, the
+            // native reaction queue entry that triggered it has already been
+            // consumed, so connectUpgraded's own pending-reaction check
+            // correctly sees nothing queued for `this` and calls the real
+            // connectedCallback.
             globalThis.__aurora_ce_native_connect_trampoline__ = function() {
                 var name = this.localName || (this.tagName ? this.tagName.toLowerCase() : '');
                 connectUpgraded(this, name, true);
@@ -2616,38 +2368,6 @@
                     } catch (e) { fragment.__aurora_fragment_owner__ = owner; }
                 }
                 return fragment;
-            };
-            // Called by native appendChild/insertBefore when handed an empty
-            // DocumentFragment. If composeDetachedStamp emptied it into an
-            // owner's shadow root, put the composed nodes back so this (the
-            // caller's intended) insertion places them. Nodes the page has
-            // moved elsewhere since composition are left alone.
-            globalThis.__aurora_reclaim_composed_fragment__ = function(fragment) {
-                var record = null;
-                try { record = fragment.__aurora_composed_nodes__; } catch (e) { return; }
-                if (!record) return;
-                try { fragment.__aurora_composed_nodes__ = null; } catch (e) {}
-                try { if (fragment.firstChild) return; } catch (e) { return; }
-                var reclaimed = 0;
-                var wasReclaiming = reclaimingComposedFragment;
-                reclaimingComposedFragment = true;
-                try {
-                    for (var i = 0; i < record.nodes.length; i++) {
-                        var node = record.nodes[i];
-                        try {
-                            if (node && node.parentNode === record.targets[i]) {
-                                fragment.appendChild(node);
-                                reclaimed++;
-                            }
-                        } catch (e) {}
-                    }
-                } finally {
-                    reclaimingComposedFragment = wasReclaiming;
-                }
-                if (reclaimed) {
-                    ceLog('detached-stamp-reclaimed', record.targets[0].host || null,
-                        'nodes=' + reclaimed + '/' + record.nodes.length);
-                }
             };
             globalThis.__aurora_apply_stamped_bindings__ = applyStampedBindings;
 

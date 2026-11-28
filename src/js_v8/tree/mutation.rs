@@ -87,18 +87,6 @@ pub(crate) fn hierarchy_error(parent: &NodePtr, node: &NodePtr) -> Option<&'stat
     if matches!(&*node.borrow(), Node::Document { .. }) {
         return Some("Nodes of type '#document' may not be inserted inside nodes.");
     }
-    // Compatibility exemption: Aurora's shadow-root adoption heuristic
-    // (adoptLogicalShadowRoot in custom_elements.js) can make a stamped
-    // template fragment *be* the host's shadow root, so Polymer's
-    // `this.shadowRoot.appendChild(dom)` appends the fragment to itself. That
-    // only re-inserts its own children (no cycle), and hydration currently
-    // relies on the connected reactions it fires. Drop this with the
-    // heuristics (prs.md P2.4); per spec it is a HierarchyRequestError.
-    if Rc::ptr_eq(parent, node)
-        && matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "#document-fragment")
-    {
-        return None;
-    }
     // Shadow trees hang off their host's children, so this also covers the
     // spec's host-including ancestors.
     if contains_ptr(node, parent) {

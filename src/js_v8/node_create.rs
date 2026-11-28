@@ -224,22 +224,6 @@ pub(super) fn create_js_node<'s>(
     obj
 }
 
-/// Inserting an *empty* DocumentFragment: give the JS custom-element shim a
-/// chance to refill it with nodes its detached-stamp composition moved out
-/// earlier, so they land where the fragment's creator actually inserts it.
-pub(super) fn reclaim_composed_fragment(
-    scope: &mut v8::PinScope<'_, '_>,
-    arg: v8::Local<v8::Value>,
-    node: &NodePtr,
-) {
-    if !is_document_fragment(node) || !child_nodes_of(node).is_empty() {
-        return;
-    }
-    if let Ok(obj) = v8::Local::<v8::Object>::try_from(arg) {
-        call_global_hook(scope, "__aurora_reclaim_composed_fragment__", obj);
-    }
-}
-
 pub(super) fn call_global_hook(scope: &mut v8::PinScope<'_, '_>, name: &str, arg: v8::Local<v8::Object>) {
     let context = scope.get_current_context();
     let global = context.global(scope);
@@ -452,22 +436,10 @@ fn build_wrapper_template<'s>(
     install_method(
         scope,
         template,
-        "__shady_attachShadow",
-        attach_shadow,
-    );
-    install_method(
-        scope,
-        template,
         "attachInternals",
         attach_internals,
     );
     install_method(scope, template, "reset", form_reset);
-    install_method(
-        scope,
-        template,
-        "__aurora_adoptShadowRoot",
-        adopt_shadow_root,
-    );
 
     if kind == TemplateKind::Slot {
         install_method(
@@ -1824,43 +1796,4 @@ fn attach_shadow(
     host.create_data_property(scope, shady_shadow_root_key.into(), sr.into());
 
     retval.set(sr.into());
-}
-
-/// Link a ShadyDOM-created logical `DocumentFragment` to its component host.
-/// Unlike `attachShadow`, this adopts the exact fragment supplied by the
-/// polyfill so the JS logical tree, connectivity walk, and Blitz mirror share
-/// one root.
-fn adopt_shadow_root(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let Some(node_data) = this_node(scope, &args) else {
-        return;
-    };
-    let Some(shadow_root) = node_from_js(scope, args.get(0), &node_data.registry) else {
-        retval.set(v8::Boolean::new(scope, false).into());
-        return;
-    };
-
-    let adopted =
-        crate::dom::SyntheticShadowTreeBackend.adopt_shadow_root(&node_data.node, &shadow_root);
-    if adopted {
-        let mode = args
-            .get(1)
-            .to_string(scope)
-            .map(|value| value.to_rust_string_lossy(scope))
-            .unwrap_or_else(|| "open".to_string());
-        let result = mutation::apply_dom_mutation(
-            &node_data.registry,
-            mutation::DomMutation::AttachShadow {
-                host: &node_data.node,
-                shadow_root: &shadow_root,
-                mode: &mode,
-            },
-        );
-        retval.set(v8::Boolean::new(scope, result.render_synced).into());
-    } else {
-        retval.set(v8::Boolean::new(scope, false).into());
-    }
 }
