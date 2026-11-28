@@ -2909,275 +2909,6 @@ fn v8_query_selector_respects_shadow_boundary() {
 }
 
 #[test]
-fn v8_adopts_shadydom_logical_root_and_connects_lite_children() {
-    let dom = blank_dom();
-    let identity = test_identity();
-    let render_doc = Rc::new(RefCell::new(
-        BlitzDocument::try_from_dom(&dom, None, &identity, 800, 600)
-            .expect("render document should build"),
-    ));
-    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc.clone()));
-    // Pin the JS-shim-driven path (the AURORA_NATIVE_CE_REACTIONS=0 opt-out);
-    // the `_with_native_reactions` variant below covers the default.
-    runtime.set_native_ce_reactions(false);
-
-    assert_eq!(
-        runtime.eval_to_string(
-            r#"(() => {
-                let connected = 0;
-                class XLite extends HTMLElement {
-                    connectedCallback() {
-                        connected++;
-                        this.textContent = 'connected';
-                    }
-                }
-                customElements.define('x-lite', XLite);
-
-                // This is the shape produced by ShadyDOM useNativeShadow=false:
-                // an ordinary detached fragment exposed as the component root.
-                const host = document.createElement('x-host');
-                const logicalRoot = document.createDocumentFragment();
-                const child = document.createElement('x-lite');
-                logicalRoot.appendChild(child);
-                host.root = logicalRoot;
-                document.body.appendChild(host);
-
-                // Stamping discovers the already-upgraded child after the host
-                // exposes its logical root. The connect gate must adopt the root
-                // and cross to the connected host.
-                customElements.__aurora_track_custom_element__(child);
-                return [
-                    connected,
-                    child.isConnected,
-                    logicalRoot.host === host,
-                    host.shadowRoot === logicalRoot,
-                    child.textContent,
-                ].join('|');
-            })()"#,
-        ),
-        Ok("1|true|true|true|connected".to_string())
-    );
-
-    render_doc.borrow().validate_mirror_integrity().unwrap();
-}
-
-/// Same scenario as above, with native CE reactions on: `child` becomes
-/// connected purely via `__aurora_track_custom_element__` (detached-fragment
-/// adoption), which never touches a native mutation entry point, so nothing is
-/// ever queued for it natively. The JS fallback in `connectUpgraded` must
-/// still fire `connectedCallback` directly in this case.
-#[test]
-fn v8_adopts_shadydom_logical_root_and_connects_lite_children_with_native_reactions() {
-    let dom = blank_dom();
-    let identity = test_identity();
-    let render_doc = Rc::new(RefCell::new(
-        BlitzDocument::try_from_dom(&dom, None, &identity, 800, 600)
-            .expect("render document should build"),
-    ));
-    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc.clone()));
-    runtime.set_native_ce_reactions(true);
-
-    assert_eq!(
-        runtime.eval_to_string(
-            r#"(() => {
-                let connected = 0;
-                class XLite2 extends HTMLElement {
-                    connectedCallback() {
-                        connected++;
-                        this.textContent = 'connected';
-                    }
-                }
-                customElements.define('x-lite2', XLite2);
-
-                const host = document.createElement('x-host2');
-                const logicalRoot = document.createDocumentFragment();
-                const child = document.createElement('x-lite2');
-                logicalRoot.appendChild(child);
-                host.root = logicalRoot;
-                document.body.appendChild(host);
-
-                customElements.__aurora_track_custom_element__(child);
-                return [
-                    connected,
-                    child.isConnected,
-                    logicalRoot.host === host,
-                    host.shadowRoot === logicalRoot,
-                    child.textContent,
-                ].join('|');
-            })()"#,
-        ),
-        Ok("1|true|true|true|connected".to_string())
-    );
-
-    render_doc.borrow().validate_mirror_integrity().unwrap();
-}
-
-#[test]
-fn v8_composes_polymer_owned_detached_stamp_into_host_root() {
-    let dom = blank_dom();
-    let identity = test_identity();
-    let render_doc = Rc::new(RefCell::new(
-        BlitzDocument::try_from_dom(&dom, None, &identity, 800, 600)
-            .expect("render document should build"),
-    ));
-    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc.clone()));
-
-    assert_eq!(
-        runtime.eval_to_string(
-            r#"(() => {
-                let connected = 0;
-                class XOwnedLite extends HTMLElement {
-                    connectedCallback() {
-                        connected++;
-                        this.textContent = 'composed';
-                    }
-                }
-                customElements.define('x-owned-lite', XOwnedLite);
-
-                const host = document.createElement('x-owner');
-                document.body.appendChild(host);
-                const root = host.attachShadow({ mode: 'open' });
-                const stamp = document.createDocumentFragment();
-                const child = document.createElement('x-owned-lite');
-                child.__dataHost = host;
-                stamp.appendChild(child);
-
-                customElements.__aurora_track_custom_element__(child);
-                globalThis.state = () => [
-                    connected,
-                    child.isConnected,
-                    child.parentNode === root,
-                    root.childNodes.length,
-                    stamp.childNodes.length,
-                    child.textContent,
-                ].join('|');
-                return state();
-            })()"#,
-        ),
-        Ok("0|false|false|0|1|".to_string()),
-        "the stamp's creator may still be filling it"
-    );
-    runtime.tick(crate::clock::now());
-    assert_eq!(runtime.eval_to_string("state()"), Ok("1|true|true|1|0|composed".to_string()));
-    render_doc.borrow().validate_mirror_integrity().unwrap();
-}
-
-#[test]
-fn v8_tracks_fragment_owner_during_custom_element_lifecycle() {
-    let dom = blank_dom();
-    let identity = test_identity();
-    let render_doc = Rc::new(RefCell::new(
-        BlitzDocument::try_from_dom(&dom, None, &identity, 800, 600)
-            .expect("render document should build"),
-    ));
-    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc.clone()));
-    // Pin the JS-shim-driven path (the AURORA_NATIVE_CE_REACTIONS=0 opt-out);
-    // the `_with_native_reactions` variant below covers the default.
-    runtime.set_native_ce_reactions(false);
-
-    assert_eq!(
-        runtime.eval_to_string(
-            r#"(() => {
-                let childConnected = 0;
-                const source = document.createDocumentFragment();
-                source.appendChild(document.createElement('x-tracked-child'));
-                class XTrackedChild extends HTMLElement {
-                    connectedCallback() { childConnected++; }
-                }
-                class XTrackedOwner extends HTMLElement {
-                    connectedCallback() {
-                        const root = this.attachShadow({ mode: 'open' });
-                        const stamp = source.cloneNode(true);
-                        const child = stamp.firstChild;
-                        customElements.__aurora_track_custom_element__(child);
-                        this.result = () => [
-                            stamp.__aurora_fragment_owner__ === this,
-                            child.parentNode === root,
-                            stamp.childNodes.length,
-                        ].join('|');
-                    }
-                }
-                customElements.define('x-tracked-child', XTrackedChild);
-                customElements.define('x-tracked-owner', XTrackedOwner);
-                const owner = document.createElement('x-tracked-owner');
-                document.body.appendChild(owner);
-                customElements.__aurora_track_custom_element__(owner);
-                globalThis.state = () => owner.result() + '|' + childConnected;
-                return state();
-            })()"#,
-        ),
-        Ok("true|false|1|0".to_string())
-    );
-    runtime.tick(crate::clock::now());
-    assert_eq!(runtime.eval_to_string("state()"), Ok("true|true|0|1".to_string()));
-    render_doc.borrow().validate_mirror_integrity().unwrap();
-}
-
-/// Regression test for the native-reactions gap this fix closes: the owner is
-/// inserted via a real `appendChild` (native queues its connectedCallback and
-/// fires it during the drop of `append_child`'s `CeReactionsGuard`), but the
-/// child only becomes connected via Aurora's detached-ShadyDOM-fragment
-/// composition inside that callback — a path that never calls a native
-/// mutation entry point, so nothing is ever queued for it. Before the fix,
-/// `connectUpgraded` unconditionally trusted `__aurora_native_ce_reactions__`
-/// and skipped calling `child.connectedCallback()` itself, so it silently
-/// never fired. `ce_has_pending_connected_reaction_native` lets JS tell the
-/// two cases apart per element instead of gating on the global flag.
-#[test]
-fn v8_tracks_fragment_owner_during_custom_element_lifecycle_with_native_reactions() {
-    let dom = blank_dom();
-    let identity = test_identity();
-    let render_doc = Rc::new(RefCell::new(
-        BlitzDocument::try_from_dom(&dom, None, &identity, 800, 600)
-            .expect("render document should build"),
-    ));
-    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc.clone()));
-    runtime.set_native_ce_reactions(true);
-
-    assert_eq!(
-        runtime.eval_to_string(
-            r#"(() => {
-                let childConnected = 0;
-                let ownerConnected = 0;
-                const source = document.createDocumentFragment();
-                source.appendChild(document.createElement('x-tracked-child2'));
-                class XTrackedChild2 extends HTMLElement {
-                    connectedCallback() { childConnected++; }
-                }
-                class XTrackedOwner2 extends HTMLElement {
-                    connectedCallback() {
-                        ownerConnected++;
-                        const root = this.attachShadow({ mode: 'open' });
-                        const stamp = source.cloneNode(true);
-                        const child = stamp.firstChild;
-                        customElements.__aurora_track_custom_element__(child);
-                        this.result = () => [
-                            stamp.__aurora_fragment_owner__ === this,
-                            child.parentNode === root,
-                            stamp.childNodes.length,
-                        ].join('|');
-                    }
-                }
-                customElements.define('x-tracked-child2', XTrackedChild2);
-                customElements.define('x-tracked-owner2', XTrackedOwner2);
-                const owner = document.createElement('x-tracked-owner2');
-                document.body.appendChild(owner);
-                globalThis.state = () => owner.result() + '|' + childConnected + '|' + ownerConnected;
-                return state();
-            })()"#,
-        ),
-        Ok("true|false|1|0|1".to_string())
-    );
-    runtime.tick(crate::clock::now());
-    assert_eq!(
-        runtime.eval_to_string("state()"),
-        Ok("true|true|0|1|1".to_string()),
-        "owner's connectedCallback (native-queued) and child's (JS fallback) must each fire exactly once"
-    );
-    render_doc.borrow().validate_mirror_integrity().unwrap();
-}
-
-#[test]
 fn v8_preserves_registered_lifecycle_after_constructor_replaces_prototype() {
     let mut runtime = V8Runtime::new(blank_dom());
     assert_eq!(
@@ -3511,118 +3242,61 @@ fn v8_element_style_is_a_prototype_accessor_not_an_own_property() {
 }
 
 #[test]
-fn v8_inserting_an_emptied_composed_fragment_reclaims_its_nodes() {
-    // composeDetachedStamp may move a fragment's content into an owner's
-    // shadow root before the fragment's creator inserts it (YouTube's renderer
-    // stamper). The creator's own insertion must still place the content.
-    let mut runtime = V8Runtime::new(blank_dom());
-    assert_eq!(
-        runtime.eval_to_string(
-            r#"
-            (() => {
-            const host = document.createElement('div');
-            document.body.appendChild(host);
-            const root = host.attachShadow({ mode: 'open' });
-            const container = document.createElement('div');
-            const moved = document.createElement('span');
-            const stolen = document.createElement('b');
-            const elsewhere = document.createElement('i');
-            root.appendChild(container);
-            const fragment = document.createDocumentFragment();
-            root.appendChild(moved);
-            root.appendChild(stolen);
-            elsewhere.appendChild(stolen); // page moved it after composition
-            Object.defineProperty(fragment, '__aurora_composed_nodes__', {
-                value: { nodes: [moved, stolen], targets: [root, root] },
-                configurable: true, writable: true
-            });
-            container.appendChild(fragment);
-            return [moved.parentNode === container, stolen.parentNode === elsewhere,
-                    fragment.childNodes.length].join(',');
-            })()
-            "#
-        ),
-        Ok("true,true,0".to_string())
-    );
-}
+fn v8_shadydom_logical_roots_and_stamps_are_not_adopted_or_redirected() {
+    let dom = blank_dom();
+    let identity = test_identity();
+    let render_doc = Rc::new(RefCell::new(
+        BlitzDocument::try_from_dom(&dom, None, &identity, 800, 600)
+            .expect("render document should build"),
+    ));
+    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc.clone()));
 
-#[test]
-fn v8_reused_composed_fragment_reclaims_every_composed_node() {
-    // Items appended to one fragment in turn each upgrade, find themselves
-    // detached and, if still detached at the retry, are composed out into the
-    // owner's shadow root. Inserting the fragment must bring back all of them, not
-    // only the last one composed.
-    let mut runtime = V8Runtime::new(blank_dom());
     assert_eq!(
         runtime.eval_to_string(
-            r#"
-            (() => {
-            customElements.define('x-reused-item', class extends HTMLElement {
-                connectedCallback() {}
-            });
-            const host = document.createElement('div');
-            document.body.appendChild(host);
-            const root = host.attachShadow({ mode: 'open' });
-            const contents = document.createElement('div');
-            root.appendChild(contents);
-            const fragment = document.createDocumentFragment();
-            const items = [];
-            for (let i = 0; i < 3; i++) {
-                const item = document.createElement('x-reused-item');
-                item.__dataHost = host;
-                fragment.appendChild(item);
-                items.push(item);
-            }
-            globalThis.composed = () => items.filter(item => item.parentNode === root).length;
-            globalThis.insert = () => {
-                contents.appendChild(fragment);
-                return [items.filter(item => item.parentNode === contents).length,
-                        fragment.childNodes.length].join(',');
-            };
-            return composed();
-            })()
-            "#
+            r#"(() => {
+                let connected = 0;
+                class XShadyChild extends HTMLElement {
+                    connectedCallback() { connected++; }
+                }
+                customElements.define('x-shady-child', XShadyChild);
+
+                const host = document.createElement('x-shady-host');
+                document.body.appendChild(host);
+
+                const logicalRoot = document.createDocumentFragment();
+                const child = document.createElement('x-shady-child');
+                child.__dataHost = host;
+                logicalRoot.appendChild(child);
+                host.root = logicalRoot;
+                customElements.__aurora_track_custom_element__(child);
+
+                const shadyAttachType = typeof host.__shady_attachShadow;
+
+                const shadowHost = document.createElement('div');
+                document.body.appendChild(shadowHost);
+                const nativeRoot = shadowHost.attachShadow({ mode: 'open' });
+                const lightText = document.createTextNode('light');
+                Node.prototype.appendChild.call(shadowHost, lightText);
+
+                return [
+                    shadyAttachType,
+                    host.shadowRoot === null,
+                    logicalRoot.host === undefined,
+                    child.parentNode === logicalRoot,
+                    connected,
+                    lightText.parentNode === shadowHost,
+                    nativeRoot.childNodes.length,
+                ].join('|');
+            })()"#
         ),
-        Ok("0".to_string())
+        Ok("undefined|true|true|true|0|true|0".to_string())
     );
     runtime.tick(crate::clock::now());
-    assert_eq!(runtime.eval_to_string("composed()"), Ok("3".to_string()));
-    assert_eq!(runtime.eval_to_string("insert()"), Ok("3,0".to_string()));
-}
-
-#[test]
-fn v8_shady_physical_insert_into_adopted_host_lands_in_shadow_root() {
-    // ShadyDOM renders a ShadyRoot's content as the host's physical children
-    // via captured natives (`Node.prototype.appendChild.call(host, …)`).
-    // Aurora renders the adopted root instead, so that content must go there;
-    // the host's own light children stay put for slot distribution.
-    let mut runtime = V8Runtime::new(blank_dom());
     assert_eq!(
-        runtime.eval_to_string(
-            r#"
-            (() => {
-            const host = document.createElement('div');
-            const light = document.createElement('p');
-            host.appendChild(light);
-            document.body.appendChild(host);
-            const root = document.createDocumentFragment();
-            host.__aurora_adoptShadowRoot(root, 'open');
-            Object.defineProperty(host, 'shadowRoot', { value: root, configurable: true });
-            Object.defineProperty(root, 'host', { value: host, configurable: true });
-            Object.defineProperty(root, '__aurora_registered_shadow_root__', { value: true, configurable: true });
-            const text = document.createTextNode('hello');
-            Node.prototype.appendChild.call(host, text);
-            Node.prototype.insertBefore.call(host, light, null);
-            const plainHost = document.createElement('div');
-            const plainText = document.createTextNode('x');
-            Node.prototype.appendChild.call(plainHost, plainText);
-            return [text.parentNode === root, light.parentNode === host,
-                    plainText.parentNode === plainHost].join(',');
-            })()
-            "#
-        ),
-        Ok("true,true,true".to_string())
+        runtime.eval_to_string("document.querySelector('x-shady-host').root.firstChild.isConnected"),
+        Ok("false".to_string())
     );
+    render_doc.borrow().validate_mirror_integrity().unwrap();
 }
 
 #[test]
@@ -3700,21 +3374,24 @@ fn v8_insertions_that_would_corrupt_the_tree_throw() {
     );
 }
 
-/// Compatibility exemption in `mutation::hierarchy_error`: see the comment
-/// there. Remove this test together with the exemption.
 #[test]
-fn v8_fragment_self_append_is_tolerated_for_shadow_adoption() {
+fn v8_fragment_self_append_throws_hierarchy_request_error() {
     let mut runtime = V8Runtime::new(blank_dom());
     assert_eq!(
         runtime.eval_to_string(
             r#"(() => {
-            const f = document.createDocumentFragment();
+            const f = document.createElement('div').ownerDocument.createDocumentFragment();
             const child = f.appendChild(document.createElement('p'));
-            f.appendChild(f);
-            return [f.childNodes.length, child.parentNode === f].join('|');
+            let errName = 'none';
+            try {
+                f.appendChild(f);
+            } catch (e) {
+                errName = e instanceof DOMException ? e.name : String(e);
+            }
+            return [errName, f.childNodes.length, child.parentNode === f].join('|');
             })()"#
         ),
-        Ok("1|true".into())
+        Ok("HierarchyRequestError|1|true".into())
     );
 }
 
@@ -4393,7 +4070,7 @@ fn v8_inline_handlers_handle_event_phases_textarea_and_web_animations() {
                 const host = document.createElement('div');
                 const frag = document.createDocumentFragment();
                 frag.innerHTML = '<span>in</span>';
-                const adopted = host.__aurora_adoptShadowRoot(frag, 'open');
+                const adoptedGone = typeof host.__aurora_adoptShadowRoot === 'undefined';
                 frag.Y();
                 const nativeRoot = document.createElement('div').attachShadow({ mode: 'open' });
                 nativeRoot.Y();
@@ -4407,7 +4084,7 @@ fn v8_inline_handlers_handle_event_phases_textarea_and_web_animations() {
                     mouse.getModifierState('Shift'),
                     mouse.getModifierState('Control'),
                     typeof anim.finished.then,
-                    adopted
+                    adoptedGone
                 ].join('|');
             })()"#
             )

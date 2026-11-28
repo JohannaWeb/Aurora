@@ -14,8 +14,8 @@ use super::bindings::{
 };
 use super::node_create::{
     call_global_hook, child_nodes_of, create_js_node, inner_html_target, interface_for,
-    is_document_fragment, node_name, node_type, parent_of, parsed_html_nodes,
-    reclaim_composed_fragment, sibling_of, track_fragment_children, v8_str,
+    is_document_fragment, node_name, node_type, parent_of, parsed_html_nodes, sibling_of,
+    track_fragment_children, v8_str,
 };
 use super::registry::NodeRegistry;
 use super::selectors::query;
@@ -311,7 +311,6 @@ fn insert<'n>(
     }
     let document = document(registry, parent);
     let wrapper = create_js_node(scope, node.clone(), registry, &document);
-    reclaim_composed_fragment(scope, wrapper.into(), node);
     let fragment_children = if is_document_fragment(node) { child_nodes_of(node) } else { Vec::new() };
     mutation::apply_dom_mutation(registry, mutation(parent, node));
     if fragment_children.is_empty() {
