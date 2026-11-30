@@ -736,3 +736,67 @@ fn document_all_collection_exposes_same_object_and_live_lookups() {
     );
 }
 
+#[test]
+fn template_contents_remain_inert_until_cloned() {
+    let mut runtime = runtime();
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+        const log = [];
+        class InertChild extends HTMLElement {
+            static get observedAttributes() { return ['data-prop']; }
+            constructor() {
+                super();
+                log.push('ctor');
+                this.setAttribute('data-upgraded', 'yes');
+            }
+            connectedCallback() { log.push('connected'); }
+            attributeChangedCallback(name, oldV, newV) {
+                log.push('attr:' + name + ':' + oldV + '->' + newV);
+            }
+        }
+        customElements.define('inert-child', InertChild);
+
+        const tpl = document.createElement('template');
+        tpl.innerHTML = '<inert-child data-prop="[[bound]]"></inert-child>';
+        document.body.appendChild(tpl);
+
+        const inside = tpl.content.querySelector('inert-child');
+        const beforeClone = [
+            log.length,
+            tpl.content.parentNode === null,
+            inside.isConnected,
+            inside.getRootNode() === tpl.content,
+            inside.hasAttribute('data-upgraded'),
+            inside.getAttribute('data-prop'),
+        ].join(',');
+
+        inside.removeAttribute('data-prop');
+        const afterAttrRemove = [log.length, inside.hasAttribute('data-prop')].join(',');
+
+        const extracted = document.createDocumentFragment();
+        extracted.appendChild(tpl.content);
+        const insideExtracted = extracted.querySelector('inert-child');
+        insideExtracted.setAttribute('data-prop', 'rebound');
+        const afterExtract = [
+            log.length,
+            insideExtracted.isConnected,
+            insideExtracted.hasAttribute('data-upgraded'),
+        ].join(',');
+
+        const stamped = document.importNode(extracted, true);
+        document.body.appendChild(stamped);
+        const live = document.body.querySelector('inert-child');
+        const afterStamp = [
+            log.join(';'),
+            live.isConnected,
+            live.getAttribute('data-upgraded'),
+            live.getAttribute('data-prop'),
+        ].join(',');
+
+        return [beforeClone, afterAttrRemove, afterExtract, afterStamp].join(' | ');
+    })()"#
+        ),
+        Ok("0,true,false,true,false,[[bound]] | 0,false | 0,false,false | ctor;attr:data-prop:null->rebound;connected,true,yes,rebound".into())
+    );
+}
