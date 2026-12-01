@@ -220,7 +220,6 @@ pub(crate) fn run_scripts(
     let native_ce_reactions = runtime.native_custom_element_reactions_enabled();
     apply_polymer_bindings(runtime.as_mut(), native_ce_reactions);
     pump_ready_work(runtime.as_mut());
-    feed_masthead_initial_data(runtime.as_mut());
     drive_content_bearing_initial_navigation(runtime.as_mut());
     pump_ready_work(runtime.as_mut());
     apply_polymer_bindings(runtime.as_mut(), native_ce_reactions);
@@ -365,37 +364,6 @@ fn apply_polymer_bindings(
         "#
     );
     let _ = runtime.execute(&script);
-}
-
-/// Kevlar hands `ytd-masthead` its data through the app's page-data flow,
-/// which never runs in Aurora (see `drive_content_bearing_initial_navigation`).
-/// Without data, `ytd-topbar-logo-renderer.computeShowYoodle` is `!data` and
-/// hides the real logo. The topbar payload is present on every page type, so
-/// feed it directly, independent of whether the page has feed content.
-fn feed_masthead_initial_data(runtime: &mut dyn crate::js_engine::JsRuntime) {
-    let _ = runtime.execute(
-        r#"
-        (function() {
-            try {
-                var masthead = document.querySelector && document.querySelector('ytd-masthead');
-                if (!masthead) return;
-                var controller = masthead.polymerController || masthead.inst || masthead;
-                if (controller.data) return;
-                // `getInitialData()` wraps the payload ({page, response, ...});
-                // `ytInitialData` is the raw response. Accept either shape.
-                var wrapped = typeof window.getInitialData === 'function' ? window.getInitialData() : null;
-                var data = window.ytInitialData || (wrapped && (wrapped.response || wrapped));
-                var topbar = data && data.topbar && data.topbar.desktopTopbarRenderer;
-                if (globalThis.__aurora_debug_youtube__) {
-                    console.log('[yt-nav] masthead data feed: topbar=' + !!topbar);
-                }
-                if (topbar) controller.data = topbar;
-            } catch (e) {
-                if (globalThis.__aurora_debug_youtube__) console.log('[yt-nav] masthead data feed threw: ' + e);
-            }
-        })();
-        "#,
-    );
 }
 
 /// Recover YouTube's first page transition when its private navigation state
