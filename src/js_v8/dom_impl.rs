@@ -824,6 +824,37 @@ impl DocumentMembers for Dom {
         Ok(elements_by_tag_name(this, "body").into_iter().next().or_else(|| element_children(this).next()))
     }
 
+    /// <https://dom.spec.whatwg.org/#dom-document-url>
+    fn url(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+        Ok(super::location::url(registry).into())
+    }
+
+    /// <https://dom.spec.whatwg.org/#dom-document-documenturi>
+    fn document_uri(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+        Ok(super::location::url(registry).into())
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/browsers.html#dom-document-domain>:
+    /// the host, or "" for URLs without one.
+    fn domain(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+        Ok(super::location::url(registry).host_str().unwrap_or_default().to_string())
+    }
+
+    /// The `document.domain` setter only accepts the host or a suffix of it,
+    /// and as origins are never relaxed here, has no effect.
+    fn set_domain(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr, value: String) -> Fallible<()> {
+        let url = super::location::url(registry);
+        let host = url.host_str().unwrap_or_default();
+        let value = value.to_ascii_lowercase();
+        let allowed = !value.is_empty()
+            && (host == value || (host.ends_with(&value) && host[..host.len() - value.len()].ends_with('.')));
+        if allowed {
+            Ok(())
+        } else {
+            Err(Error::Dom { name: "SecurityError", message: format!("'{value}' is not a suffix of '{host}'.") })
+        }
+    }
+
     /// <https://dom.spec.whatwg.org/#dom-document-getelementsbytagname>,
     /// as a fresh array until HTMLCollection exists.
     fn get_elements_by_tag_name(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr, name: String) -> Fallible<Vec<NodePtr>> {
@@ -991,15 +1022,10 @@ impl InnerHTMLMembers for Dom {
 // <https://html.spec.whatwg.org/multipage/links.html#htmlhyperlinkelementutils>,
 // with the URL Standard's component getters and setters from `url::quirks`.
 
-/// The document's URL, as JS sees it through `location.href`. `<base href>`
-/// is not applied yet.
+/// The document's URL. `<base href>` is not applied yet.
 pub(super) fn document_base_url(scope: Scope) -> Option<url::Url> {
-    let global = scope.get_current_context().global(scope);
-    let key = v8_str(scope, "location");
-    let location = v8::Local::<v8::Object>::try_from(global.get(scope, key.into())?).ok()?;
-    let key = v8_str(scope, "href");
-    let href = location.get(scope, key.into())?.to_rust_string_lossy(scope);
-    url::Url::parse(&href).ok()
+    let registry = scope.get_current_context().get_slot::<NodeRegistry>()?;
+    Some(super::location::url(&registry))
 }
 
 /// The element's url: its `href` attribute parsed against the document's
@@ -1935,6 +1961,12 @@ fn find_labeled_control(doc: &NodePtr, label: &NodePtr) -> Option<NodePtr> {
     })
 }
 
+/// Scroll to the element `fragment` indicates, or the top.
+pub(super) fn scroll_to_document_fragment(registry: &NodeRegistry, fragment: &str) {
+    let Some(doc) = registry.document.borrow().clone() else { return };
+    scroll_to_fragment(registry, &doc, fragment);
+}
+
 fn scroll_to_fragment(registry: &NodeRegistry, doc: &NodePtr, fragment: &str) {
     if fragment.is_empty() || fragment.eq_ignore_ascii_case("top") {
         registry.scroll_viewport_to(0.0, 0.0);
@@ -1967,25 +1999,25 @@ fn activate_anchor(scope: Scope, registry: &NodeRegistry, doc: &NodePtr, raw_hre
         return;
     }
     let base = document_base_url(scope);
-    if let Some(fragment) = href.strip_prefix('#') {
-        scroll_to_fragment(registry, doc, fragment);
-        return;
-    }
     let resolved = match &base {
         Some(base) => base.join(href).ok(),
         None => url::Url::parse(href).ok(),
     };
-    if let Some(resolved) = resolved {
-        if base
-            .as_ref()
-            .is_some_and(|b| same_document_except_fragment(b, &resolved))
-            && let Some(fragment) = resolved.fragment()
-        {
+    let Some(resolved) = resolved else {
+        if let Some(fragment) = href.strip_prefix('#') {
             scroll_to_fragment(registry, doc, fragment);
-            return;
         }
-        *registry.pending_navigation.borrow_mut() = Some(resolved.into());
+        return;
+    };
+    if base
+        .as_ref()
+        .is_some_and(|b| same_document_except_fragment(b, &resolved))
+        && resolved.fragment().is_some()
+    {
+        super::location::navigate_to_fragment(scope, registry, resolved, false);
+        return;
     }
+    *registry.pending_navigation.borrow_mut() = Some(resolved.into());
 }
 
 fn activate_inner(scope: Scope, registry: &Rc<NodeRegistry>, target: &NodePtr, allow_label: bool) {

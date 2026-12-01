@@ -56,7 +56,7 @@ pub(super) fn render_to_file(mut input: WindowInput, path: &str) {
     chrome::render_browser_chrome(
         &mut img,
         width,
-        input.base_url.as_deref().unwrap_or("aurora://local"),
+        &input.display_url(),
         &input.dom,
         &input.identity,
     );

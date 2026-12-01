@@ -737,7 +737,6 @@
     document.compatMode = 'CSS1Compat';
     document.characterSet = 'UTF-8';
     document.referrer = '';
-    document.domain = '';
     document.contentType = 'text/html';
     document.implementation = {
         hasFeature: function() { return true; },
@@ -762,7 +761,6 @@
         if (el) installMetrics(el);
     });
     document.scrollingElement = document.documentElement || null;
-    document.location = globalThis.location;
 
     // StyleSheetList and CSSStyleSheet wiring.
     (function() {
@@ -962,64 +960,6 @@
         controller: null,
         ready: new Promise(function() {})
     };
-
-    // Called by the runner once the page URL is known.
-    globalThis.__aurora_set_location__ = function(href) {
-        var u = new URL(href);
-        var loc = globalThis.location;
-        var current = u.href;
-        // Assigning `href` navigates, except when only the fragment changes.
-        Object.defineProperty(loc, 'href', {
-            get: function() { return current; },
-            set: function(value) {
-                var next;
-                try { next = new URL(String(value), current); } catch (e) { return; }
-                var stripHash = function(s) { var i = s.indexOf('#'); return i < 0 ? s : s.slice(0, i); };
-                if (stripHash(next.href) === stripHash(current) && next.hash) {
-                    current = next.href; loc.hash = next.hash; return;
-                }
-                globalThis.__aurora_navigate__(next.href);
-            },
-            configurable: true, enumerable: true
-        });
-        loc.protocol = u.protocol;
-        loc.host = u.host;
-        loc.hostname = u.hostname;
-        loc.port = u.port;
-        loc.pathname = u.pathname;
-        loc.search = u.search;
-        loc.hash = u.hash;
-        loc.origin = u.origin;
-        loc.ancestorOrigins = [];
-        loc.assign = function(url) { loc.href = url; };
-        loc.replace = function(url) { loc.href = url; };
-        loc.reload = function() { globalThis.__aurora_navigate__(current); };
-        loc.toString = function() { return loc.href; };
-        document.URL = u.href;
-        document.documentURI = u.href;
-        document.domain = u.hostname;
-        try { globalThis.origin = u.origin; } catch (e) {}
-    };
-
-    if (globalThis.history) {
-        var applyHistoryUrl = function(url) {
-            if (url === undefined || url === null || url === '') return;
-            var base = (globalThis.location && globalThis.location.href) ? globalThis.location.href : undefined;
-            try {
-                var next = base ? new URL(String(url), base) : new URL(String(url));
-                globalThis.__aurora_set_location__(next.href);
-            } catch (e) {}
-        };
-        globalThis.history.pushState = function(state, _title, url) {
-            this.state = state;
-            this.length = (this.length || 1) + 1;
-            applyHistoryUrl(url);
-        };
-        globalThis.history.replaceState = function(state, _title, url) {
-            this.state = state;
-            applyHistoryUrl(url);
-        };
-    }
 
     // Wire the customElements registry (custom_elements.js) to the document:
     // patch createElement for upgrades and prime elements already in the tree.

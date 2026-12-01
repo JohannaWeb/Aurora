@@ -1,3 +1,4 @@
+use crate::js_engine::JsRuntime;
 use super::V8Runtime;
 use crate::html::Parser;
 
@@ -446,10 +447,10 @@ fn element_attributes_are_generated_and_toggle_attribute_works() {
 #[test]
 fn anchors_expose_url_members_resolved_against_the_document() {
     let mut runtime = runtime();
+    runtime.set_document_url("https://www.youtube.com/watch?v=abc");
     assert_eq!(
         runtime.eval_to_string(
             r#"(() => {
-        __aurora_set_location__('https://www.youtube.com/watch?v=abc');
         const a = document.createElement('a');
         const none = [a.href, a.protocol, a.pathname, a.host, a.origin];
         a.setAttribute('href', '/results?search_query=x#top');
@@ -504,7 +505,7 @@ fn element_identity_is_on_the_prototype() {
 #[test]
 fn script_elements_reflect_their_attributes() {
     let mut runtime = runtime();
-    runtime.eval_to_string("location.href = 'https://example.com/dir/page'").unwrap();
+    runtime.set_document_url("https://example.com/dir/page");
     assert_eq!(
         runtime.eval_to_string(
             r#"(() => {

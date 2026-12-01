@@ -144,6 +144,8 @@ const URLBAR_HEIGHT: f64 = 24.0;
 /// Space reserved right of the URL bar for the diagnostics readout.
 const URLBAR_RIGHT_INSET: f64 = 180.0;
 
+const BACK_LEFT: f64 = 10.0;
+const FORWARD_LEFT: f64 = 34.0;
 const RELOAD_LEFT: f64 = 58.0;
 const RELOAD_RIGHT: f64 = 84.0;
 
@@ -153,6 +155,8 @@ pub(in crate::window) enum ChromeHit {
     ActivateTab(usize),
     CloseTab(usize),
     NewTab,
+    Back,
+    Forward,
     Reload,
     UrlBar,
 }
@@ -166,6 +170,12 @@ pub(in crate::window) fn chrome_hit_test(
     width: f64,
 ) -> Option<ChromeHit> {
     if (URLBAR_TOP..URLBAR_TOP + URLBAR_HEIGHT).contains(&y) {
+        if (BACK_LEFT..FORWARD_LEFT).contains(&x) {
+            return Some(ChromeHit::Back);
+        }
+        if (FORWARD_LEFT..RELOAD_LEFT).contains(&x) {
+            return Some(ChromeHit::Forward);
+        }
         if (RELOAD_LEFT..RELOAD_RIGHT).contains(&x) {
             return Some(ChromeHit::Reload);
         }
@@ -454,6 +464,8 @@ mod tests {
             chrome_hit_test(URLBAR_LEFT + 40.0, y, 1, WIN_W),
             Some(ChromeHit::UrlBar)
         );
+        assert_eq!(chrome_hit_test(20.0, y, 1, WIN_W), Some(ChromeHit::Back));
+        assert_eq!(chrome_hit_test(44.0, y, 1, WIN_W), Some(ChromeHit::Forward));
         assert_eq!(
             chrome_hit_test(68.0, y, 1, WIN_W),
             Some(ChromeHit::Reload)

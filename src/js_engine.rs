@@ -206,6 +206,38 @@ pub(crate) trait JsRuntime {
     fn take_pending_navigation(&mut self) -> Option<String> {
         None
     }
+
+    /// Set the URL of the document being loaded (`location`, `document.URL`).
+    fn set_document_url(&mut self, _url: &str) {}
+
+    /// The document's current URL, as the address bar shows it.
+    fn document_url(&self) -> Option<String> {
+        None
+    }
+
+    /// A traversal past the document's own session history entries, by that
+    /// many documents, that page script requested since the last call.
+    fn take_pending_traversal(&mut self) -> Option<i32> {
+        None
+    }
+
+    /// The document's current URL, which `pushState` and fragment
+    /// navigations change, and how many of the tab's entries after the
+    /// document's it still has (a new entry drops them).
+    fn session_history_position(&mut self) -> Option<(String, usize)> {
+        None
+    }
+
+    /// Tell the document how many of the tab's session history entries are
+    /// before and after its own (for `history.length`).
+    fn set_session_history_around(&mut self, _before: usize, _after: usize) {}
+
+    /// Traverse the session history by `delta` as `history.go(delta)` does:
+    /// through the document's own entries first. Returns false when the
+    /// document cannot, and the window should traverse by documents itself.
+    fn history_go(&mut self, _delta: i32) -> bool {
+        false
+    }
     fn fire_dom_content_loaded(&mut self);
     fn fire_load(&mut self);
 

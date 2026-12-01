@@ -17,12 +17,14 @@ use crate::blitz_document::PaintResult;
 pub(super) struct Tab {
     pub(super) input: WindowInput,
     pub(super) scroll_y: f64,
+    pub(super) history: super::session_history::SessionHistory,
     frame_cache: LastGoodSceneState,
 }
 
 impl Tab {
     pub(super) fn new(input: WindowInput) -> Self {
         Self {
+            history: super::session_history::SessionHistory::new(input.base_url.as_deref()),
             input,
             scroll_y: 0.0,
             frame_cache: LastGoodSceneState::default(),
@@ -309,12 +311,7 @@ impl AuroraApp {
     /// Chrome props for the live window: every tab's label plus the active
     /// tab's URL, telemetry, and identity.
     fn chrome_props(&self) -> ChromeProps {
-        let url = |input: &WindowInput| {
-            input
-                .base_url
-                .clone()
-                .unwrap_or_else(|| "aurora://local".to_string())
-        };
+        let url = |input: &WindowInput| input.display_url();
         let labels = self
             .tabs
             .iter()

@@ -211,6 +211,11 @@ impl AuroraApp {
                 self.cycle_tab(self.modifiers.shift_key());
                 self.request_redraw();
             }
+            // Session history, following the usual browser bindings.
+            Key::Named(NamedKey::ArrowLeft) if self.modifiers.alt_key() => self.history_go(-1),
+            Key::Named(NamedKey::ArrowRight) if self.modifiers.alt_key() => self.history_go(1),
+            Key::Named(NamedKey::BrowserBack) => self.history_go(-1),
+            Key::Named(NamedKey::BrowserForward) => self.history_go(1),
             _ => return false,
         }
         true
@@ -277,8 +282,7 @@ impl AuroraApp {
             Key::Named(NamedKey::Enter) => {
                 let typed = self.url_edit.take().unwrap_or_default();
                 if let Some(url) = normalize_typed_url(&typed) {
-                    self.input_mut().navigate_to(&url);
-                    self.tab_mut().scroll_y = 0.0;
+                    self.navigate_new(&url);
                 }
                 true
             }
@@ -414,11 +418,18 @@ impl AuroraApp {
                     self.open_new_tab();
                     self.request_redraw();
                 }
+                Some(super::chrome::ChromeHit::Back) => self.history_go(-1),
+                Some(super::chrome::ChromeHit::Forward) => self.history_go(1),
                 Some(super::chrome::ChromeHit::Reload) => {
-                    if let Some(url) = self.input().base_url.clone() {
-                        self.input_mut().navigate_to(&url);
-                        self.tab_mut().scroll_y = 0.0;
-                        self.request_redraw();
+                    let url = self
+                        .input_mut()
+                        .runtime
+                        .as_mut()
+                        .and_then(|runtime| runtime.session_history_position())
+                        .map(|(url, _)| url)
+                        .or_else(|| self.input().base_url.clone());
+                    if let Some(url) = url {
+                        self.load(&url, 0.0);
                     }
                 }
                 None => {}
@@ -494,9 +505,7 @@ impl AuroraApp {
                     Some(base) => crate::fetch::resolve_relative_url(base, &href).unwrap_or(href),
                     None => href,
                 };
-                self.input_mut().navigate_to(&full_url);
-                self.tab_mut().scroll_y = 0.0;
-                self.request_redraw();
+                self.navigate_new(&full_url);
             }
             return;
         }
@@ -517,16 +526,75 @@ impl AuroraApp {
         }
     }
 
-    /// Performs a navigation the page requested (location, form submission),
-    /// if there is one. Returns whether it navigated.
+    /// Performs a navigation or history traversal the page requested
+    /// (location, form submission, `history.go`), if there is one. Returns
+    /// whether it navigated.
     fn follow_pending_navigation(&mut self) -> bool {
-        let url = self.input_mut().runtime.as_mut().and_then(|runtime| runtime.take_pending_navigation());
-        let Some(url) = url else { return false };
+        let Some(runtime) = self.input_mut().runtime.as_mut() else { return false };
+        let traversal = runtime.take_pending_traversal();
+        let url = runtime.take_pending_navigation();
         self.pressed_page_target = None;
-        self.input_mut().navigate_to(&url);
-        self.tab_mut().scroll_y = 0.0;
+        if let Some(url) = url {
+            self.navigate_new(&url);
+            return true;
+        }
+        traversal.is_some_and(|delta| self.traverse_documents(delta))
+    }
+
+    /// Navigate to `url` as a new session history entry.
+    fn navigate_new(&mut self, url: &str) {
+        self.leave_document();
+        self.tab_mut().history.push(url);
+        self.load(url, 0.0);
+    }
+
+    /// `history.go(delta)` from the browser (Back/Forward): the page's own
+    /// entries first, through its runtime, then whole documents.
+    fn history_go(&mut self, delta: i32) {
+        let handled = self.input_mut().runtime.as_mut().is_some_and(|runtime| runtime.history_go(delta));
+        if !handled {
+            self.traverse_documents(delta);
+        }
         self.request_redraw();
+    }
+
+    /// Load the document `delta` entries away in the tab's session history.
+    fn traverse_documents(&mut self, delta: i32) -> bool {
+        self.leave_document();
+        let Some(entry) = self.tab_mut().history.traverse(delta).cloned() else { return false };
+        self.load(&entry.url, entry.scroll_y);
         true
+    }
+
+    /// Record the current document's URL, scroll offset and pruned forward
+    /// entries in the tab's session history before it unloads.
+    fn leave_document(&mut self) {
+        let scroll_y = self.tab().scroll_y;
+        let position = self.input_mut().runtime.as_mut().and_then(|runtime| runtime.session_history_position());
+        let history = &mut self.tabs[self.active].history;
+        let (_, after) = history.around();
+        match position {
+            Some((url, keep)) => {
+                if keep < after {
+                    history.keep_forward(keep);
+                }
+                history.save_current(Some(url), scroll_y);
+            }
+            None => history.save_current(None, scroll_y),
+        }
+    }
+
+    /// Replace the tab's document with `url`, scrolled to `scroll_y`.
+    fn load(&mut self, url: &str, scroll_y: f64) {
+        self.pressed_page_target = None;
+        self.input_mut().navigate_to(url);
+        let (before, after) = self.tab().history.around();
+        if let Some(runtime) = self.input_mut().runtime.as_mut() {
+            runtime.set_session_history_around(before, after);
+        }
+        self.tab_mut().scroll_y = scroll_y;
+        self.sync_blitz_scroll();
+        self.request_redraw();
     }
 
     fn request_redraw(&self) {

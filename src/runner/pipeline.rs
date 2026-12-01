@@ -189,10 +189,7 @@ pub(crate) fn run_scripts(
     )
     .expect("V8 backend is required for JavaScript execution");
     if let Some(url) = base_url {
-        // `{url:?}` produces a quoted, escaped string literal valid in JS.
-        let _ = runtime.execute(&format!(
-            "if (typeof __aurora_set_location__ === 'function') __aurora_set_location__({url:?});"
-        ));
+        runtime.set_document_url(url);
     }
     let mut total_script_bytes = 0usize;
     for (script, content) in scripts.iter().zip(fetched) {

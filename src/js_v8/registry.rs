@@ -77,6 +77,9 @@ pub(super) struct NodeRegistry {
     /// A navigation requested by script (location, form submission), for the
     /// window to perform.
     pub(super) pending_navigation: RefCell<Option<String>>,
+    /// The document's URL (`location`, `document.URL`).
+    pub(super) url: RefCell<url::Url>,
+    pub(super) history: RefCell<super::history::HistoryState>,
     /// Cached `[SameObject]` `document.all` collection wrapper.
     pub(super) all_collection: RefCell<Option<v8::Global<v8::Object>>>,
     /// Per-instance streaming state for `TextDecoder`.
@@ -128,6 +131,8 @@ impl NodeRegistry {
             images: RefCell::new(BTreeMap::new()),
             scripts: RefCell::new(super::script_load::Scripts::default()),
             pending_navigation: RefCell::new(None),
+            url: RefCell::new(url::Url::parse("about:blank").expect("about:blank parses")),
+            history: RefCell::new(super::history::HistoryState::default()),
             all_collection: RefCell::new(None),
             text_decoders: RefCell::new(Vec::new()),
             native_ce_reactions: std::cell::Cell::new(native_ce_reactions_default(

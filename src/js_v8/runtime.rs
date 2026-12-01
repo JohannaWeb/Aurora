@@ -409,17 +409,8 @@ impl V8Runtime {
                 navigator_obj.into(),
             );
 
-            // Location stub.
-            let location_template = v8::ObjectTemplate::new(scope);
-            let location_obj = location_template
-                .new_instance(scope)
-                .expect("object template instantiation failed");
-            location_obj.set(
-                scope,
-                v8_str(scope, "href").into(),
-                v8_str(scope, "about:blank").into(),
-            );
-            global.set(scope, v8_str(scope, "location").into(), location_obj.into());
+            super::location::install(scope, global, &registry);
+            super::history::install(scope, global);
 
             // Timer and rAF support.
             let window_data =
@@ -1347,6 +1338,18 @@ impl V8Runtime {
         true
     }
 
+    /// Session history traversals and `hashchange` events (history.rs).
+    fn run_history_tasks(&mut self) -> bool {
+        if !self.registry.history.borrow().has_tasks() {
+            return false;
+        }
+        let _entered = self.entered();
+        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+        let ran = super::history::run_tasks(scope, &self.registry);
+        scope.perform_microtask_checkpoint();
+        ran
+    }
+
     fn fire_lifecycle_event(&mut self, event_type: &str) {
         // Lifecycle listeners live on the JS `document`/`window` EventTargets, so
         // fire through the JS event model rather than the legacy id-0 registry.
@@ -2232,21 +2235,69 @@ fn btoa(
     retval.set(v8_str(scope, &encoded).into());
 }
 
+// write_header, read_header.
+use v8::{ValueDeserializerHelper as _, ValueSerializerHelper as _};
+
 fn structured_clone(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let val = args.get(0);
-    // Minimal JSON round-trip for parity.
-    if let Some(json_str) = v8::json::stringify(scope, val) {
-        let json_str = json_str.to_rust_string_lossy(scope);
-        let code = v8_str(scope, &json_str);
-        if let Some(parsed) = v8::json::parse(scope, code) {
-            retval.set(parsed);
-        }
+    // <https://html.spec.whatwg.org/multipage/structured-data.html#dom-structuredclone>:
+    // StructuredSerialize then StructuredDeserialize, which V8's
+    // ValueSerializer implements. Functions, symbols and platform objects
+    // (wrappers have internal fields, so they are host objects) throw
+    // DataCloneError. The `transfer` option is not supported.
+    let Some(data) = structured_serialize(scope, args.get(0)) else { return };
+    if let Some(clone) = structured_deserialize(scope, &data) {
+        retval.set(clone);
     }
 }
+
+/// <https://html.spec.whatwg.org/multipage/structured-data.html#structuredserialize>;
+/// `None` with a `DataCloneError` pending.
+pub(super) fn structured_serialize(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<v8::Value>) -> Option<Vec<u8>> {
+    let context = scope.get_current_context();
+    let serializer = v8::ValueSerializer::new(scope, Box::new(StructuredClone));
+    serializer.write_header();
+    (serializer.write_value(context, value) == Some(true)).then(|| serializer.release())
+}
+
+/// <https://html.spec.whatwg.org/multipage/structured-data.html#structureddeserialize>
+/// of what [`structured_serialize`] produced.
+pub(super) fn structured_deserialize<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    data: &[u8],
+) -> Option<v8::Local<'s, v8::Value>> {
+    let context = scope.get_current_context();
+    let deserializer = v8::ValueDeserializer::new(scope, Box::new(StructuredClone), data);
+    if deserializer.read_header(context) != Some(true) {
+        return None;
+    }
+    deserializer.read_value(context)
+}
+
+struct StructuredClone;
+
+impl v8::ValueSerializerImpl for StructuredClone {
+    fn throw_data_clone_error<'s>(&self, scope: &mut v8::PinScope<'s, '_>, message: v8::Local<'s, v8::String>) {
+        let message = message.to_rust_string_lossy(scope);
+        super::dom_exception::throw_dom_exception(scope, "DataCloneError", &message);
+    }
+
+    /// Platform objects without serialization steps (nodes, events, ...).
+    fn write_host_object<'s>(
+        &self,
+        scope: &mut v8::PinScope<'s, '_>,
+        _object: v8::Local<'s, v8::Object>,
+        _serializer: &dyn v8::ValueSerializerHelper,
+    ) -> Option<bool> {
+        super::dom_exception::throw_dom_exception(scope, "DataCloneError", "This object could not be cloned.");
+        None
+    }
+}
+
+impl v8::ValueDeserializerImpl for StructuredClone {}
 
 fn noop_callback(
     _scope: &mut v8::PinScope<'_, '_>,
@@ -2685,7 +2736,8 @@ impl crate::js_engine::JsRuntime for V8Runtime {
     }
 
     fn tick(&mut self, now: Instant) -> bool {
-        let delivered = self.run_inserted_scripts()
+        let delivered = self.run_history_tasks()
+            | self.run_inserted_scripts()
             | self.deliver_image_events()
             | self.fire_resize_event()
             | self.fire_scroll_event()
@@ -2852,6 +2904,35 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         self.registry.pending_navigation.borrow_mut().take()
     }
 
+    fn document_url(&self) -> Option<String> {
+        let url = super::location::url(&self.registry);
+        (url.as_str() != "about:blank").then(|| url.into())
+    }
+
+    fn take_pending_traversal(&mut self) -> Option<i32> {
+        self.registry.history.borrow_mut().take_pending_traversal()
+    }
+
+    fn session_history_position(&mut self) -> Option<(String, usize)> {
+        let url = super::location::url(&self.registry).to_string();
+        Some((url, self.registry.history.borrow().after()))
+    }
+
+    fn set_session_history_around(&mut self, before: usize, after: usize) {
+        self.registry.history.borrow_mut().set_around(before, after);
+    }
+
+    fn history_go(&mut self, delta: i32) -> bool {
+        super::history::traverse_by(&self.registry, delta);
+        true
+    }
+
+    fn set_document_url(&mut self, url: &str) {
+        if let Ok(url) = url::Url::parse(url) {
+            super::history::set_current_url(&self.registry, url);
+        }
+    }
+
     fn dispatch_key(&mut self, key: &crate::js_engine::KeyInput) -> crate::js_engine::KeyOutcome {
         let _entered = self.entered();
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
@@ -2909,6 +2990,7 @@ impl crate::js_engine::JsRuntime for V8Runtime {
             || super::mutation_observer::has_pending(&self.registry)
             || super::image_load::has_finished(&self.registry)
             || super::script_load::has_ready(&self.registry)
+            || self.registry.history.borrow().has_tasks()
             || self.next_deadline().map(|d| d <= now).unwrap_or(false)
     }
 }
