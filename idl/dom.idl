@@ -56,6 +56,9 @@ interface Node : EventTarget {
   [CEReactions] Node removeChild(Node child);
 };
 interface Document : Node {
+  readonly attribute USVString URL;
+  readonly attribute USVString documentURI;
+
   // DocumentOrShadowRoot's, on Document only for now.
   readonly attribute Element? activeElement;
 
@@ -69,6 +72,7 @@ interface Document : Node {
   readonly attribute HTMLCollection links;
   readonly attribute HTMLCollection forms;
   readonly attribute HTMLCollection scripts;
+  attribute DOMString domain;
 };
 interface DocumentType : Node {};
 interface DocumentFragment : Node {};

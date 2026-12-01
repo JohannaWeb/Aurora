@@ -3690,10 +3690,10 @@ fn v8_enter_and_submit_buttons_submit_forms_and_location_navigates() {
     let find = |id: &str| super::selectors::query::find_by_id(&dom, id).unwrap();
     let (query, spa_query, go) = (find("query"), find("spa-query"), find("go"));
     let mut runtime = V8Runtime::new(dom.clone());
+    runtime.set_document_url("https://www.youtube.com/");
     runtime
         .eval_to_string(
             r#"(() => {
-            __aurora_set_location__('https://www.youtube.com/');
             globalThis.seen = [];
             document.addEventListener('submit', (e) => seen.push(e.target.id + ':' + e.isTrusted
                 + ':' + (e.submitter ? e.submitter.id : '-')));
@@ -3743,10 +3743,10 @@ fn v8_enter_and_submit_buttons_submit_forms_and_location_navigates() {
 #[test]
 fn v8_image_attributes_reflect() {
     let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_document_url("https://www.youtube.com/results");
     assert_eq!(
         runtime.eval_to_string(
             r#"(() => {
-            __aurora_set_location__('https://www.youtube.com/results');
             const img = document.createElement('img');
             const out = [img.src, img.alt, 'src' in HTMLImageElement.prototype, Object.hasOwn(img, 'src')];
             img.src = '//i.ytimg.com/vi/x/hq720.jpg';
@@ -3913,10 +3913,10 @@ fn v8_click_activation_handles_anchors_prevent_default_nested_submits_and_elemen
         find("dis-span"),
     );
     let mut runtime = V8Runtime::new(dom.clone());
+    runtime.set_document_url("https://www.youtube.com/");
     runtime
         .eval_to_string(
             r#"(() => {
-            __aurora_set_location__('https://www.youtube.com/');
             globalThis.blockNav = true;
             globalThis.clicks = [];
             document.getElementById('spa').addEventListener('click', (e) => {
@@ -3980,10 +3980,10 @@ fn v8_checkbox_radio_and_label_activation_sync_checkedness_and_forms() {
     let find = |id: &str| super::selectors::query::find_by_id(&dom, id).unwrap();
     let (cb, cb_lbl, r2, go) = (find("cb"), find("cb-lbl"), find("r2"), find("go"));
     let mut runtime = V8Runtime::new(dom.clone());
+    runtime.set_document_url("https://example.com/");
     runtime
         .eval_to_string(
             r#"(() => {
-            __aurora_set_location__('https://example.com/');
             globalThis.events = [];
             for (const id of ['cb', 'r1', 'r2']) {
                 const el = document.getElementById(id);
@@ -4052,10 +4052,10 @@ fn v8_inline_handlers_handle_event_phases_textarea_and_web_animations() {
         find("host"),
     );
     let mut runtime = V8Runtime::new(dom.clone());
+    runtime.set_document_url("https://example.com/");
     runtime
         .eval_to_string(
             r#"(() => {
-            __aurora_set_location__('https://example.com/');
             globalThis.log = [];
             const wrap = document.getElementById('wrap');
             const objListener = { tag: 'obj', handleEvent(e) { globalThis.log.push(this.tag + ':' + e.eventPhase); } };
@@ -4124,6 +4124,67 @@ fn v8_inline_handlers_handle_event_phases_textarea_and_web_animations() {
 }
 
 #[test]
+fn v8_location_and_history_are_native_interfaces() {
+    let dom = Parser::new("<html><body><a id='frag' href='#sec'>s</a><p id='sec'>x</p></body></html>").parse_document();
+    let frag = super::selectors::query::find_by_id(&dom, "frag").unwrap();
+    let mut runtime = V8Runtime::new(dom);
+    runtime.set_document_url("https://example.com/a/b?q=1#h");
+    assert_eq!(
+        runtime
+            .eval_to_string(
+                r#"(() => {
+                const own = Object.getOwnPropertyDescriptor(location, 'href');
+                const shape = [
+                    Object.prototype.toString.call(location), Object.prototype.toString.call(history),
+                    location instanceof Location, history instanceof History,
+                    document.location === location, window.location === location,
+                    typeof own.get, own.configurable, String(location),
+                    [location.protocol, location.host, location.pathname, location.search, location.hash, location.origin].join(' '),
+                    document.URL, document.documentURI, document.domain, self.origin,
+                ].join('|');
+                const errors = [];
+                try { new Location(); } catch (e) { errors.push(e.constructor.name); }
+                try { Object.getOwnPropertyDescriptor(location, 'href').get.call({}); } catch (e) { errors.push(e.constructor.name); }
+                try { location.assign('http://[x'); } catch (e) { errors.push(e.name); }
+                try { history.pushState(null, '', 'https://other.example/'); } catch (e) { errors.push(e.name); }
+                try { history.pushState(() => {}, ''); } catch (e) { errors.push(e.name); }
+                try { history.pushState(null); } catch (e) { errors.push(e.constructor.name); }
+                try { document.domain = 'other.example'; } catch (e) { errors.push(e.name); }
+                document.domain = 'example.com';
+                const state = { d: new Date(3) };
+                history.pushState(state, '', '/c');
+                const pushed = [history.length, history.state !== state, history.state.d.getTime(),
+                    history.state === history.state, location.pathname, document.URL].join(' ');
+                history.replaceState(null, '', '?r');
+                history.scrollRestoration = 'manual';
+                history.scrollRestoration = 'bogus';
+                location.hash = 'x';
+                const after = [history.length, history.state, location.href, history.scrollRestoration].join(' ');
+                return [shape, errors.join(','), pushed, after].join(' :: ');
+            })()"#,
+            )
+            .unwrap(),
+        [
+            "[object Location]|[object History]|true|true|true|true|function|false|https://example.com/a/b?q=1#h|https: example.com /a/b ?q=1 #h https://example.com|https://example.com/a/b?q=1#h|https://example.com/a/b?q=1#h|example.com|https://example.com",
+            "TypeError,TypeError,SyntaxError,SecurityError,DataCloneError,TypeError,SecurityError",
+            "2 true 3 true /c https://example.com/c",
+            "2  https://example.com/c?r#x manual",
+        ]
+        .join(" :: ")
+    );
+    assert_eq!(runtime.take_pending_navigation(), None);
+
+    runtime.dispatch_mouse_down(&frag, 4.0, 4.0, 0);
+    runtime.dispatch_mouse_up_and_click(&frag, Some(&frag), 4.0, 4.0, 0);
+    assert_eq!(runtime.take_pending_navigation(), None);
+    assert_eq!(runtime.eval_to_string("location.href").unwrap(), "https://example.com/c?r#sec");
+    runtime.eval_to_string("location.pathname = '/d'; ''").unwrap();
+    assert_eq!(runtime.take_pending_navigation().as_deref(), Some("https://example.com/d?r#sec"));
+    runtime.eval_to_string("location = '/e'; ''").unwrap();
+    assert_eq!(runtime.take_pending_navigation().as_deref(), Some("https://example.com/e"));
+}
+
+#[test]
 fn v8_history_state_window_open_and_relative_anchor_clicks() {
     let dom = Parser::new(
         "<html><body>\
@@ -4133,12 +4194,12 @@ fn v8_history_state_window_open_and_relative_anchor_clicks() {
     .parse_document();
     let rel_child = super::selectors::query::find_by_id(&dom, "rel-child").unwrap();
     let mut runtime = V8Runtime::new(dom);
+    runtime.set_document_url("https://example.com/start");
 
     assert_eq!(
         runtime
             .eval_to_string(
                 r#"(() => {
-                __aurora_set_location__('https://example.com/start');
                 history.pushState({ page: 1 }, '', '/docs/guide');
                 const afterPush = [location.href, location.pathname, document.URL, history.state.page].join('|');
                 history.replaceState({ page: 2 }, '', '/docs/intro?v=2#sec');

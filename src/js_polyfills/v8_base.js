@@ -684,13 +684,6 @@
         return vv;
     })();
 
-    globalThis.history = {
-        length: 1, state: null, scrollRestoration: 'auto',
-        pushState: function(state) { this.state = state; },
-        replaceState: function(state) { this.state = state; },
-        back: function() {}, forward: function() {}, go: function() {}
-    };
-
     globalThis.Screen = function Screen() {
         this.colorDepth = 24; this.pixelDepth = 24;
         this.orientation = { angle: 0, type: 'landscape-primary', onchange: null };

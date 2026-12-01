@@ -409,17 +409,8 @@ impl V8Runtime {
                 navigator_obj.into(),
             );
 
-            // Location stub.
-            let location_template = v8::ObjectTemplate::new(scope);
-            let location_obj = location_template
-                .new_instance(scope)
-                .expect("object template instantiation failed");
-            location_obj.set(
-                scope,
-                v8_str(scope, "href").into(),
-                v8_str(scope, "about:blank").into(),
-            );
-            global.set(scope, v8_str(scope, "location").into(), location_obj.into());
+            super::location::install(scope, global, &registry);
+            super::history::install(scope, global);
 
             // Timer and rAF support.
             let window_data =
@@ -2245,21 +2236,33 @@ fn structured_clone(
     // ValueSerializer implements. Functions, symbols and platform objects
     // (wrappers have internal fields, so they are host objects) throw
     // DataCloneError. The `transfer` option is not supported.
-    let value = args.get(0);
+    let Some(data) = structured_serialize(scope, args.get(0)) else { return };
+    if let Some(clone) = structured_deserialize(scope, &data) {
+        retval.set(clone);
+    }
+}
+
+/// <https://html.spec.whatwg.org/multipage/structured-data.html#structuredserialize>;
+/// `None` with a `DataCloneError` pending.
+pub(super) fn structured_serialize(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<v8::Value>) -> Option<Vec<u8>> {
     let context = scope.get_current_context();
     let serializer = v8::ValueSerializer::new(scope, Box::new(StructuredClone));
     serializer.write_header();
-    if serializer.write_value(context, value) != Some(true) {
-        return;
-    }
-    let data = serializer.release();
-    let deserializer = v8::ValueDeserializer::new(scope, Box::new(StructuredClone), &data);
+    (serializer.write_value(context, value) == Some(true)).then(|| serializer.release())
+}
+
+/// <https://html.spec.whatwg.org/multipage/structured-data.html#structureddeserialize>
+/// of what [`structured_serialize`] produced.
+pub(super) fn structured_deserialize<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    data: &[u8],
+) -> Option<v8::Local<'s, v8::Value>> {
+    let context = scope.get_current_context();
+    let deserializer = v8::ValueDeserializer::new(scope, Box::new(StructuredClone), data);
     if deserializer.read_header(context) != Some(true) {
-        return;
+        return None;
     }
-    if let Some(clone) = deserializer.read_value(context) {
-        retval.set(clone);
-    }
+    deserializer.read_value(context)
 }
 
 struct StructuredClone;
@@ -2886,6 +2889,12 @@ impl crate::js_engine::JsRuntime for V8Runtime {
 
     fn take_pending_navigation(&mut self) -> Option<String> {
         self.registry.pending_navigation.borrow_mut().take()
+    }
+
+    fn set_document_url(&mut self, url: &str) {
+        if let Ok(url) = url::Url::parse(url) {
+            super::location::set_url(&self.registry, url);
+        }
     }
 
     fn dispatch_key(&mut self, key: &crate::js_engine::KeyInput) -> crate::js_engine::KeyOutcome {

@@ -206,6 +206,9 @@ pub(crate) trait JsRuntime {
     fn take_pending_navigation(&mut self) -> Option<String> {
         None
     }
+
+    /// Set the URL of the document being loaded (`location`, `document.URL`).
+    fn set_document_url(&mut self, _url: &str) {}
     fn fire_dom_content_loaded(&mut self);
     fn fire_load(&mut self);
 
