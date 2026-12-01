@@ -4270,6 +4270,38 @@ fn v8_session_history_traverses_same_document_entries() {
 }
 
 #[test]
+fn v8_session_history_hands_traversal_past_the_document_to_the_window() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    let now = std::cell::Cell::new(std::time::Instant::now());
+    let tick = |runtime: &mut V8Runtime| {
+        now.set(now.get() + std::time::Duration::from_millis(5));
+        runtime.tick(now.get());
+    };
+    let go = |runtime: &mut V8Runtime, delta: i32| {
+        assert!(runtime.history_go(delta));
+        tick(runtime);
+        runtime.take_pending_traversal()
+    };
+    runtime.set_document_url("https://example.com/a");
+    runtime.set_session_history_around(2, 1);
+    assert_eq!(runtime.eval_to_string("history.length").unwrap(), "4");
+    runtime.execute("history.pushState(null, '', '/a2'); history.back();").unwrap();
+    // pushState dropped the entry after this document's.
+    assert_eq!(
+        runtime.session_history_position(),
+        Some(("https://example.com/a2".to_string(), 0))
+    );
+
+    tick(&mut runtime);
+    assert_eq!(runtime.eval_to_string("location.pathname + ' ' + history.length").unwrap(), "/a 4");
+    assert_eq!(go(&mut runtime, -2), Some(-2));
+    assert_eq!(go(&mut runtime, -3), None);
+    assert_eq!(go(&mut runtime, 1), None);
+    assert_eq!(runtime.eval_to_string("location.pathname").unwrap(), "/a2");
+    assert_eq!(go(&mut runtime, 1), None);
+}
+
+#[test]
 fn v8_history_state_window_open_and_relative_anchor_clicks() {
     let dom = Parser::new(
         "<html><body>\

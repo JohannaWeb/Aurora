@@ -26,6 +26,12 @@ pub(super) struct HistoryState {
     /// The current entry's state, deserialized once.
     state: Option<v8::Global<v8::Value>>,
     tasks: VecDeque<Task>,
+    /// The tab's entries for other documents, before and after this one's.
+    before: usize,
+    after: usize,
+    /// A traversal past this document's entries, by that many documents, for
+    /// the window to perform.
+    pending_traversal: Option<i32>,
 }
 
 /// <https://html.spec.whatwg.org/multipage/browsing-the-web.html#session-history-entry>
@@ -52,7 +58,15 @@ enum Task {
 impl Default for HistoryState {
     fn default() -> Self {
         let blank = url::Url::parse("about:blank").expect("about:blank parses");
-        Self { entries: vec![Entry::new(blank, None)], index: 0, state: None, tasks: VecDeque::new() }
+        Self {
+            entries: vec![Entry::new(blank, None)],
+            index: 0,
+            state: None,
+            tasks: VecDeque::new(),
+            before: 0,
+            after: 0,
+            pending_traversal: None,
+        }
     }
 }
 
@@ -61,15 +75,32 @@ impl HistoryState {
         &mut self.entries[self.index]
     }
 
-    /// Drop the entries after the current one and add `entry` after it.
+    /// Drop the entries after the current one, the tab's too, and add
+    /// `entry` after it.
     fn push(&mut self, entry: Entry) {
         self.entries.truncate(self.index + 1);
+        self.after = 0;
         self.entries.push(entry);
         self.index += 1;
     }
 
     pub(super) fn has_tasks(&self) -> bool {
         !self.tasks.is_empty()
+    }
+
+    /// How many of the tab's entries are before and after this document's.
+    pub(super) fn set_around(&mut self, before: usize, after: usize) {
+        self.before = before;
+        self.after = after;
+    }
+
+    /// The tab's entries after this document's it still has.
+    pub(super) fn after(&self) -> usize {
+        self.after
+    }
+
+    pub(super) fn take_pending_traversal(&mut self) -> Option<i32> {
+        self.pending_traversal.take()
     }
 }
 
@@ -158,7 +189,10 @@ fn history_get(scope: &mut v8::PinScope<'_, '_>, _: v8::FunctionCallbackArgument
 
 fn length_get(scope: &mut v8::PinScope<'_, '_>, args: v8::FunctionCallbackArguments, mut rv: v8::ReturnValue) {
     let Some(registry) = this_history(scope, &args) else { return };
-    let length = registry.history.borrow().entries.len();
+    let length = {
+        let history = registry.history.borrow();
+        history.before + history.entries.len() + history.after
+    };
     rv.set(v8::Number::new(scope, length as f64).into());
 }
 
@@ -236,11 +270,20 @@ pub(super) fn run_tasks(scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegistr
 /// for a traversal within the document.
 fn traverse(scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegistry, delta: i32) {
     let target = {
-        let history = registry.history.borrow();
-        match history.index.checked_add_signed(delta as isize) {
-            Some(target) if target < history.entries.len() => target,
-            _ => return,
+        let mut history = registry.history.borrow_mut();
+        let target = history.index as i64 + i64::from(delta);
+        let last = history.entries.len() as i64 - 1;
+        if !(0..=last).contains(&target) {
+            // Past this document's entries: the window traverses by
+            // documents, each of which has one entry here.
+            let outside = if target < 0 { target } else { target - last };
+            let reachable = if outside < 0 { -outside <= history.before as i64 } else { outside <= history.after as i64 };
+            if reachable {
+                history.pending_traversal = Some(outside as i32);
+            }
+            return;
         }
+        target as usize
     };
     let old = super::location::url(registry);
     save_scroll(registry);

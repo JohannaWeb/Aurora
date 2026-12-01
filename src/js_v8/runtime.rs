@@ -2904,6 +2904,24 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         self.registry.pending_navigation.borrow_mut().take()
     }
 
+    fn take_pending_traversal(&mut self) -> Option<i32> {
+        self.registry.history.borrow_mut().take_pending_traversal()
+    }
+
+    fn session_history_position(&mut self) -> Option<(String, usize)> {
+        let url = super::location::url(&self.registry).to_string();
+        Some((url, self.registry.history.borrow().after()))
+    }
+
+    fn set_session_history_around(&mut self, before: usize, after: usize) {
+        self.registry.history.borrow_mut().set_around(before, after);
+    }
+
+    fn history_go(&mut self, delta: i32) -> bool {
+        super::history::traverse_by(&self.registry, delta);
+        true
+    }
+
     fn set_document_url(&mut self, url: &str) {
         if let Ok(url) = url::Url::parse(url) {
             super::history::set_current_url(&self.registry, url);

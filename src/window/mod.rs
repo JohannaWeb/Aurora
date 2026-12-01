@@ -8,6 +8,7 @@ mod input;
 mod open;
 mod screenshot;
 mod scroll_metrics;
+mod session_history;
 
 pub(crate) use input::SnapshotRebuildReason;
 pub use input::WindowInput;

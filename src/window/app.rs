@@ -17,12 +17,14 @@ use crate::blitz_document::PaintResult;
 pub(super) struct Tab {
     pub(super) input: WindowInput,
     pub(super) scroll_y: f64,
+    pub(super) history: super::session_history::SessionHistory,
     frame_cache: LastGoodSceneState,
 }
 
 impl Tab {
     pub(super) fn new(input: WindowInput) -> Self {
         Self {
+            history: super::session_history::SessionHistory::new(input.base_url.as_deref()),
             input,
             scroll_y: 0.0,
             frame_cache: LastGoodSceneState::default(),
