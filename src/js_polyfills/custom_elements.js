@@ -6,6 +6,8 @@
             var originalCreateElement = null;
             var hasOwn = Object.prototype.hasOwnProperty;
             var suppressTrackedConnect = 0;
+            // Nonzero while flushDeferredStampedUpgrades runs; see afterConstruct.
+            var flushingStampedUpgrades = 0;
             var deferredStampedUpgrades = [];
             var trackedCustomElements = [];
             var stampTraceIds = typeof WeakMap === 'function' ? new WeakMap() : null;
@@ -492,7 +494,16 @@
             function installInstanceTemplateIdAccessors(el, ctor) {
                 if (!el || !ctor) return;
                 var template = null;
+                // Polymer's `static get template` caches its answer as an own
+                // `_template` on the class. Read before the class finalizes,
+                // that answer is `undefined` and sticks, so the element never
+                // stamps. Undo a cache this read created, as the define-time
+                // trace does.
+                var hadOwnTemplate = Object.prototype.hasOwnProperty.call(ctor, '_template');
                 try { template = ctor.template || null; } catch (e) {}
+                if (!hadOwnTemplate && !template && Object.prototype.hasOwnProperty.call(ctor, '_template')) {
+                    try { delete ctor._template; } catch (e) {}
+                }
                 if (!template) {
                     try { template = el._template || null; } catch (e2) {}
                 }
@@ -1637,7 +1648,30 @@
                     ' own=' + ceOwnStamp(el) +
                     ' connectedType=' + typeof el.connectedCallback + ' ' + ceContent(el));
                 maybeCallCreated(el, name);
-                readyUpgraded(el, name);
+                // Polymer stamps in ready(), which in a browser waits for
+                // connection. Readying an element inside a detached fragment
+                // stamps its template into a clone that a template engine is
+                // still walking by child index (YouTube's PolySi `importNode`
+                // + `cNo`), so leave those to the connect path, which readies
+                // them first. Other disconnected elements, and children of a
+                // Polymer stamp that has finished indexing, keep the eager
+                // ready they rely on.
+                if (flushingStampedUpgrades || isActuallyConnected(el) || !inDetachedFragment(el)) {
+                    readyUpgraded(el, name);
+                }
+            }
+
+            function inDetachedFragment(el) {
+                var node = el, top = el;
+                try {
+                    for (var i = 0; node && i < 10000; i++) {
+                        top = node;
+                        node = node.parentNode;
+                    }
+                    return !!top && top !== el && top.nodeType === 11 && !top.host;
+                } catch (e) {
+                    return false;
+                }
             }
 
             // ── installRichGridFallback removed ──
@@ -2132,10 +2166,17 @@
                 if (suppressTrackedConnect || !deferredStampedUpgrades.length) return;
                 var list = deferredStampedUpgrades;
                 deferredStampedUpgrades = [];
-                for (var i = 0; i < list.length; i++) {
-                    var el = list[i];
-                    try { el.__aurora_stamp_upgrade_deferred__ = false; } catch (e) {}
-                    try { tryUpgrade(el, false); } catch (e) {}
+                // Polymer has finished indexing this stamp, so its children
+                // may ready (and stamp) now; see afterConstruct.
+                flushingStampedUpgrades++;
+                try {
+                    for (var i = 0; i < list.length; i++) {
+                        var el = list[i];
+                        try { el.__aurora_stamp_upgrade_deferred__ = false; } catch (e) {}
+                        try { tryUpgrade(el, false); } catch (e) {}
+                    }
+                } finally {
+                    flushingStampedUpgrades--;
                 }
                 var connect = function() {
                     for (var j = 0; j < list.length; j++) {

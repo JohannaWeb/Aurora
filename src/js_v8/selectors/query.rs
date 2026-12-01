@@ -165,6 +165,8 @@ pub(crate) fn find_parent(root: &NodePtr, target: &NodePtr) -> Option<NodePtr> {
 /// retained via a dedicated field rather than the light `children` list, but a
 /// legitimate (non-stale) parent relationship.
 fn is_retained_subtree_root(parent: &NodePtr, target: &NodePtr) -> bool {
+    let target_is_fragment =
+        matches!(&*target.borrow(), Node::Element(el) if el.tag_name == "#document-fragment");
     match &*parent.borrow() {
         Node::Element(el) => {
             el.shadow_root
@@ -174,6 +176,7 @@ fn is_retained_subtree_root(parent: &NodePtr, target: &NodePtr) -> bool {
                     .template_contents
                     .as_ref()
                     .is_some_and(|content| Rc::ptr_eq(content, target))
+                || (target_is_fragment && el.tag_name.eq_ignore_ascii_case("template"))
         }
         _ => false,
     }

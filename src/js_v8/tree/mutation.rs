@@ -510,14 +510,13 @@ fn enqueue_lifecycle_reactions(
     // parent's reaction enqueues before its descendants'.
     let mut stack: Vec<NodePtr> = roots.iter().rev().cloned().collect();
     while let Some(node) = stack.pop() {
-        let (tag, children, shadow, template) = match &*node.borrow() {
+        let (tag, children, shadow) = match &*node.borrow() {
             Node::Element(el) => (
                 Some(el.tag_name.clone()),
                 el.children.clone(),
                 el.shadow_root.clone(),
-                el.template_contents.clone(),
             ),
-            _ => (None, Vec::new(), None, None),
+            _ => (None, Vec::new(), None),
         };
         if let Some(tag) = tag {
             if is_connected_to(&document, &node) {
@@ -593,15 +592,9 @@ fn enqueue_lifecycle_reactions(
                     if let Some(shadow) = shadow {
                         stack.push(shadow);
                     }
-                    if let Some(template) = template {
-                        stack.push(template);
-                    }
                     continue;
                 }
             }
-        }
-        if let Some(template) = template {
-            stack.push(template);
         }
         if let Some(shadow) = shadow {
             stack.push(shadow);
@@ -663,8 +656,14 @@ fn enqueue_attribute_changed_reaction(
     if !definition.observed_attributes.contains(name) {
         return;
     }
+    let id = registry.register(node.clone());
+    if !matches!(
+        registry.ce_registry.element_state(id),
+        super::super::custom_elements::CeState::Custom
+    ) {
+        return;
+    }
     if let Some(callback) = &definition.attribute_changed {
-        let id = registry.register(node.clone());
         registry.ce_registry.enqueue_attribute_changed(
             id,
             callback.clone(),
@@ -1357,12 +1356,44 @@ mod tests {
     }
 }
 
+/// True when `child` is the `<template>` content fragment (or an extracted
+/// template-info content fragment) retained by `parent`.
+pub(crate) fn is_template_content_link(parent: &NodePtr, child: &NodePtr) -> bool {
+    let child_is_fragment =
+        matches!(&*child.borrow(), Node::Element(el) if el.tag_name == "#document-fragment");
+    match &*parent.borrow() {
+        Node::Element(el) => {
+            el.template_contents
+                .as_ref()
+                .is_some_and(|tc| Rc::ptr_eq(tc, child))
+                || (child_is_fragment && el.tag_name.eq_ignore_ascii_case("template"))
+        }
+        _ => false,
+    }
+}
+
+/// Whether `node` sits inside an inert `<template>` content fragment.
+pub(crate) fn is_in_template_contents(node: &NodePtr) -> bool {
+    let mut current = node.clone();
+    for _ in 0..100_000 {
+        let Some(parent) = crate::dom::parent_ptr(&current) else {
+            return false;
+        };
+        if is_template_content_link(&parent, &current) {
+            return true;
+        }
+        current = parent;
+    }
+    false
+}
+
 /// Whether `node` is reachable from `document` by walking parent pointers.
 ///
 /// Walks the authoritative parent back-pointers directly. A registered shadow
 /// root deliberately is not in its host's light `children` list, so the normal
 /// `find_parent` relation (which implements `parentNode`) must not be used for
-/// connectivity across that boundary.
+/// connectivity across that boundary. Stops at `<template>` content boundaries,
+/// since template contents belong to an inert fragment and are never connected.
 pub(crate) fn is_connected_to(document: &NodePtr, node: &NodePtr) -> bool {
     let mut current = node.clone();
     // Bounded to guard against a cycle introduced by a stale parent pointer.
@@ -1371,7 +1402,12 @@ pub(crate) fn is_connected_to(document: &NodePtr, node: &NodePtr) -> bool {
             return true;
         }
         match crate::dom::parent_ptr(&current) {
-            Some(parent) => current = parent,
+            Some(parent) => {
+                if is_template_content_link(&parent, &current) {
+                    return false;
+                }
+                current = parent;
+            }
             None => return false,
         }
     }

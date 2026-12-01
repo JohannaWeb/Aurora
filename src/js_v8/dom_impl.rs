@@ -312,11 +312,24 @@ fn insert<'n>(
     let document = document(registry, parent);
     let wrapper = create_js_node(scope, node.clone(), registry, &document);
     let fragment_children = if is_document_fragment(node) { child_nodes_of(node) } else { Vec::new() };
-    mutation::apply_dom_mutation(registry, mutation(parent, node));
-    if fragment_children.is_empty() {
-        call_global_hook(scope, "__aurora_track_custom_element__", wrapper);
+    let inherited_template_owner = if is_document_fragment(parent)
+        && is_document_fragment(node)
+        && crate::dom::parent_ptr(parent).is_none()
+    {
+        crate::dom::parent_ptr(node).filter(|owner| mutation::is_template_content_link(owner, node))
     } else {
-        track_fragment_children(scope, registry, &document, &fragment_children);
+        None
+    };
+    if let Some(owner) = &inherited_template_owner {
+        crate::dom::set_parent(parent, owner);
+    }
+    mutation::apply_dom_mutation(registry, mutation(parent, node));
+    if !mutation::is_in_template_contents(parent) {
+        if fragment_children.is_empty() {
+            call_global_hook(scope, "__aurora_track_custom_element__", wrapper);
+        } else {
+            track_fragment_children(scope, registry, &document, &fragment_children);
+        }
     }
     registry.mark_layout_dirty(parent);
     Ok(())

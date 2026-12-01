@@ -694,11 +694,22 @@ impl CeRegistry {
                 Some(reactions) => reactions,
                 None => continue,
             };
-            // `this` is the element's existing JS wrapper. It was created when
-            // JS inserted the element, so it should already exist.
+            // `this` is the element's JS wrapper, creating one on demand if
+            // a reaction was enqueued for a cloned or parser-created descendant
+            // before script first accessed it directly.
             let recv = match registry.lookup_js_wrapper(scope, node_id) {
                 Some(wrapper) => wrapper,
-                None => continue,
+                None => {
+                    let Some(node) = registry.lookup(node_id) else {
+                        continue;
+                    };
+                    let document = registry
+                        .document
+                        .borrow()
+                        .clone()
+                        .unwrap_or_else(|| node.clone());
+                    super::node_create::create_js_node(scope, node, registry, &document)
+                }
             };
             for reaction in reactions {
                 invoke_reaction(scope, registry, recv, node_id, reaction);
@@ -1035,9 +1046,15 @@ fn run_upgrade_constructor(
     let Some(node) = registry.lookup(node_id) else {
         return;
     };
-    registry
-        .ce_registry
-        .set_element_state_on(&node, node_id, CeState::Precustomized);
+    let already_upgraded = matches!(
+        registry.ce_registry.element_state(node_id),
+        CeState::Custom
+    ) || wrapper_is_already_upgraded(scope, registry, node_id);
+    if !already_upgraded {
+        registry
+            .ce_registry
+            .set_element_state_on(&node, node_id, CeState::Precustomized);
+    }
     registry
         .ce_registry
         .set_definition_for_element(node_id, definition.clone());
@@ -1053,13 +1070,13 @@ fn run_upgrade_constructor(
         .unwrap_or_else(|| node.clone());
     let wrapper = super::node_create::create_js_node(scope, node.clone(), registry, &document);
 
-    // The JS shim still owns construction for elements it upgraded itself —
-    // running the constructor again here would double-fire it, so skip
-    // straight to the follow-up attribute-changed/connected reactions below,
-    // which still need to be delivered exactly once regardless of which side
-    // constructed the element. This check goes away with the shim's upgrade
-    // path.
-    let succeeded = if wrapper_is_already_upgraded(scope, registry, node_id) {
+    // When `upgrade_element_now` already constructed this element synchronously
+    // (before the queued `Reaction::Upgrade` drained), construction,
+    // `after_construct_hook`, and initial `attributeChangedCallback` delivery
+    // have already run; only the `connectedCallback` delivery (which
+    // `connectUpgraded` deferred while the reaction remained in the queue)
+    // still needs to run below.
+    let succeeded = if already_upgraded {
         true
     } else {
         registry.ce_registry.push_construction(node_id);
@@ -1113,40 +1130,38 @@ fn run_upgrade_constructor(
         .ce_registry
         .set_element_state_on(&node, node_id, CeState::Custom);
 
-    // Idempotent on the JS side either way: when the shim already
-    // constructed this element it already ran this compensation itself (from
-    // `tryUpgrade`) and every step here no-ops the second time; when native
-    // just ran the constructor for real, this is the only place it happens.
-    if let Some(hook) = after_construct_hook(scope) {
-        let ctor = v8::Local::new(scope, &definition.constructor);
-        let _ = hook.call(scope, wrapper.into(), &[ctor.into()]);
-    }
-
-    let attributes: Vec<(String, String)> = match &*node.borrow() {
-        Node::Element(el) => el
-            .attributes
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect(),
-        _ => Vec::new(),
-    };
-    for (name, value) in attributes {
-        if !definition.observed_attributes.contains(&name) {
-            continue;
+    if !already_upgraded {
+        if let Some(hook) = after_construct_hook(scope) {
+            let ctor = v8::Local::new(scope, &definition.constructor);
+            let _ = hook.call(scope, wrapper.into(), &[ctor.into()]);
         }
-        if let Some(callback) = &definition.attribute_changed {
-            invoke_reaction(
-                scope,
-                registry,
-                wrapper,
-                node_id,
-                Reaction::AttributeChanged {
-                    callback: callback.clone(),
-                    name,
-                    old_value: None,
-                    new_value: Some(value),
-                },
-            );
+
+        let attributes: Vec<(String, String)> = match &*node.borrow() {
+            Node::Element(el) => el
+                .attributes
+                .iter()
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
+            _ => Vec::new(),
+        };
+        for (name, value) in attributes {
+            if !definition.observed_attributes.contains(&name) {
+                continue;
+            }
+            if let Some(callback) = &definition.attribute_changed {
+                invoke_reaction(
+                    scope,
+                    registry,
+                    wrapper,
+                    node_id,
+                    Reaction::AttributeChanged {
+                        callback: callback.clone(),
+                        name,
+                        old_value: None,
+                        new_value: Some(value),
+                    },
+                );
+            }
         }
     }
     if is_connected {
@@ -1183,6 +1198,9 @@ pub(super) fn try_upgrade_element(
     node: &NodePtr,
     is_connected: bool,
 ) -> bool {
+    if super::tree::mutation::is_in_template_contents(node) {
+        return false;
+    }
     let tag = match &*node.borrow() {
         Node::Element(el) => el.tag_name.clone(),
         _ => return false,
@@ -1228,6 +1246,9 @@ pub(super) fn upgrade_element_now(
     registry: &Rc<NodeRegistry>,
     node: &NodePtr,
 ) -> bool {
+    if super::tree::mutation::is_in_template_contents(node) {
+        return false;
+    }
     let tag = match &*node.borrow() {
         Node::Element(el) => el.tag_name.clone(),
         _ => return false,

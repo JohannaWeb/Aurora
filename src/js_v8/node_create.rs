@@ -188,6 +188,7 @@ pub(super) fn create_js_node<'s>(
                 el.template_contents = Some(content.clone());
             }
         }
+        crate::dom::set_parent(&content, &node);
         let content_obj = create_js_node(scope, content, registry, document);
         // Script-created/template-parsed content fragments bypass
         // document.createDocumentFragment and cloneNode, so explicitly pass
@@ -217,7 +218,8 @@ pub(super) fn create_js_node<'s>(
         call_global_hook(scope, "__aurora_install_media_element__", obj);
     }
     // Let the custom-elements registry track/upgrade dash-named elements.
-    if is_custom_element {
+    // Inert `<template>` contents must never be upgraded before cloning.
+    if is_custom_element && !mutation::is_in_template_contents(&node) {
         call_global_hook(scope, "__aurora_track_custom_element__", obj);
     }
 
@@ -645,7 +647,7 @@ pub(super) fn track_fragment_children(
     children: &[NodePtr],
 ) {
     for child in children {
-        if node_type(child) != 1 {
+        if node_type(child) != 1 || mutation::is_in_template_contents(child) {
             continue;
         }
         let js_node = create_js_node(scope, child.clone(), registry, document);
@@ -659,12 +661,13 @@ fn find_parent_for(node_data: &NodeData, node: &NodePtr) -> Option<NodePtr> {
 
 /// The node's parent, or `None` for roots and shadow roots.
 pub(super) fn parent_of(registry: &NodeRegistry, document: &NodePtr, node: &NodePtr) -> Option<NodePtr> {
-    // Per DOM semantics ShadowRoot.parentNode is null. More importantly, do not
-    // feed the host back-pointer through `query::find_parent`: a shadow root is
+    // Per DOM semantics DocumentFragment.parentNode and ShadowRoot.parentNode
+    // are null. More importantly, do not feed the host back-pointer through
+    // `query::find_parent`: a shadow root or template content fragment is
     // intentionally absent from the host's light child list, so that helper
     // would treat the valid pointer as stale and clear it. Connectivity and the
     // `host` accessor use the retained back-pointer directly.
-    if crate::dom::SyntheticShadowTreeBackend.is_shadow_root(node) {
+    if is_document_fragment(node) || crate::dom::SyntheticShadowTreeBackend.is_shadow_root(node) {
         return None;
     }
     if let Some(parent) = crate::dom::parent_ptr(node) {
@@ -1070,6 +1073,9 @@ pub(super) fn inner_html_target(node: &NodePtr) -> NodePtr {
         ),
         _ => None,
     };
+    if let Some(content) = &template_content {
+        crate::dom::set_parent(content, node);
+    }
     template_content.unwrap_or_else(|| node.clone())
 }
 
