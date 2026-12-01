@@ -4362,3 +4362,94 @@ fn v8_audio_factory_creates_audio_elements() {
         Ok("true,audio,clip.ogg,auto,false,true,false,false,Audio,0,TypeError".into())
     );
 }
+
+#[test]
+fn v8_ytd_app_with_disable_upgrade_stamps_when_attribute_is_removed() {
+    let dom = Parser::new("<html><body><ytd-app disable-upgrade='true'></ytd-app></body></html>")
+        .parse_document();
+    let mut runtime = V8Runtime::new(dom);
+
+    assert_eq!(
+        runtime
+            .eval_to_string(
+                r#"(() => {
+                class PolymerBase extends HTMLElement {
+                    constructor() {
+                        super();
+                        this.__dataEnabled = false;
+                        this.__dataReady = false;
+                        this.readyCount = 0;
+                        this.connectedBodyCount = 0;
+                        this.$ = {};
+                        this._initializeProperties();
+                    }
+                    _initializeProperties() {}
+                    _enableProperties() {
+                        if (this.__dataEnabled) return;
+                        this.__dataEnabled = true;
+                        this.ready();
+                    }
+                    _attachDom() {
+                        const pm = document.createElement('div');
+                        pm.id = 'page-manager';
+                        this.appendChild(pm);
+                        this.$['page-manager'] = pm;
+                    }
+                    ready() {
+                        this.readyCount++;
+                        this.__dataReady = true;
+                        this._attachDom();
+                    }
+                    connectedCallback() {
+                        this._enableProperties();
+                        if (this.$['page-manager']) this.connectedBodyCount++;
+                    }
+                }
+                class YtdApp extends PolymerBase {
+                    static get observedAttributes() { return ['disable-upgrade']; }
+                    _initializeProperties() {
+                        if (this.hasAttribute('disable-upgrade')) {
+                            this.__isUpgradeDisabled = true;
+                        } else {
+                            super._initializeProperties();
+                        }
+                    }
+                    _enableProperties() {
+                        if (!this.__isUpgradeDisabled) super._enableProperties();
+                    }
+                    attributeChangedCallback(name, _oldValue, newValue) {
+                        if (name === 'disable-upgrade' && this.__isUpgradeDisabled && newValue === null) {
+                            super._initializeProperties();
+                            this.__isUpgradeDisabled = false;
+                            if (this.isConnected) super.connectedCallback();
+                        }
+                    }
+                    connectedCallback() {
+                        if (!this.__isUpgradeDisabled) super.connectedCallback();
+                    }
+                }
+                customElements.define('ytd-app', YtdApp);
+                const app = document.querySelector('ytd-app');
+                const before = [
+                    !!app.__isUpgradeDisabled,
+                    app.__dataEnabled,
+                    app.readyCount,
+                    app.connectedBodyCount,
+                    !!app.$['page-manager'],
+                ].join(',');
+                app.removeAttribute('disable-upgrade');
+                const after = [
+                    !!app.__isUpgradeDisabled,
+                    app.__dataEnabled,
+                    app.__dataReady,
+                    app.readyCount,
+                    app.connectedBodyCount,
+                    app.$['page-manager'] ? app.$['page-manager'].id : 'missing',
+                ].join(',');
+                return before + ' -> ' + after;
+            })()"#,
+            )
+            .unwrap(),
+        "true,false,0,0,false -> false,true,true,1,1,page-manager"
+    );
+}
