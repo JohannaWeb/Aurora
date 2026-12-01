@@ -299,10 +299,8 @@ fn same_except_fragment(a: &url::Url, b: &url::Url) -> bool {
     a[..url::Position::AfterQuery] == b[..url::Position::AfterQuery]
 }
 
-/// <https://html.spec.whatwg.org/multipage/browsing-the-web.html#scroll-to-fragid>
-/// after a navigation to `target` within the document.
-pub(super) fn navigate_to_fragment(_scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegistry, target: url::Url, _replace: bool) {
-    let fragment = target.fragment().unwrap_or_default().to_string();
-    set_url(registry, target);
-    super::dom_impl::scroll_to_document_fragment(registry, &fragment);
+/// A navigation to `target` within the document, which adds a session
+/// history entry (or replaces the current one).
+pub(super) fn navigate_to_fragment(_scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegistry, target: url::Url, replace: bool) {
+    super::history::navigate_to_fragment(registry, target, replace);
 }

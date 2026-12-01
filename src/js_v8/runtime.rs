@@ -1338,6 +1338,18 @@ impl V8Runtime {
         true
     }
 
+    /// Session history traversals and `hashchange` events (history.rs).
+    fn run_history_tasks(&mut self) -> bool {
+        if !self.registry.history.borrow().has_tasks() {
+            return false;
+        }
+        let _entered = self.entered();
+        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+        let ran = super::history::run_tasks(scope, &self.registry);
+        scope.perform_microtask_checkpoint();
+        ran
+    }
+
     fn fire_lifecycle_event(&mut self, event_type: &str) {
         // Lifecycle listeners live on the JS `document`/`window` EventTargets, so
         // fire through the JS event model rather than the legacy id-0 registry.
@@ -2724,7 +2736,8 @@ impl crate::js_engine::JsRuntime for V8Runtime {
     }
 
     fn tick(&mut self, now: Instant) -> bool {
-        let delivered = self.run_inserted_scripts()
+        let delivered = self.run_history_tasks()
+            | self.run_inserted_scripts()
             | self.deliver_image_events()
             | self.fire_resize_event()
             | self.fire_scroll_event()
@@ -2893,7 +2906,7 @@ impl crate::js_engine::JsRuntime for V8Runtime {
 
     fn set_document_url(&mut self, url: &str) {
         if let Ok(url) = url::Url::parse(url) {
-            super::location::set_url(&self.registry, url);
+            super::history::set_current_url(&self.registry, url);
         }
     }
 
@@ -2954,6 +2967,7 @@ impl crate::js_engine::JsRuntime for V8Runtime {
             || super::mutation_observer::has_pending(&self.registry)
             || super::image_load::has_finished(&self.registry)
             || super::script_load::has_ready(&self.registry)
+            || self.registry.history.borrow().has_tasks()
             || self.next_deadline().map(|d| d <= now).unwrap_or(false)
     }
 }

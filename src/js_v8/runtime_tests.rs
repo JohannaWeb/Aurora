@@ -4168,7 +4168,8 @@ fn v8_location_and_history_are_native_interfaces() {
             "[object Location]|[object History]|true|true|true|true|function|false|https://example.com/a/b?q=1#h|https: example.com /a/b ?q=1 #h https://example.com|https://example.com/a/b?q=1#h|https://example.com/a/b?q=1#h|example.com|https://example.com",
             "TypeError,TypeError,SyntaxError,SecurityError,DataCloneError,TypeError,SecurityError",
             "2 true 3 true /c https://example.com/c",
-            "2  https://example.com/c?r#x manual",
+            // The fragment navigation added an entry, which restores scroll.
+            "3  https://example.com/c?r#x auto",
         ]
         .join(" :: ")
     );
@@ -4182,6 +4183,90 @@ fn v8_location_and_history_are_native_interfaces() {
     assert_eq!(runtime.take_pending_navigation().as_deref(), Some("https://example.com/d?r#sec"));
     runtime.eval_to_string("location = '/e'; ''").unwrap();
     assert_eq!(runtime.take_pending_navigation().as_deref(), Some("https://example.com/e"));
+}
+
+#[test]
+fn v8_session_history_traverses_same_document_entries() {
+    let dom = Parser::new(
+        "<html><body><a id='frag' href='#sec'>Section</a><div id='sec'>x</div></body></html>",
+    )
+    .parse_document();
+    let frag = super::selectors::query::find_by_id(&dom, "frag").unwrap();
+    let mut runtime = V8Runtime::new(dom);
+    runtime.set_document_url("https://example.com/a");
+    let mut now = std::time::Instant::now();
+    let mut run = |runtime: &mut V8Runtime, script: &str| {
+        runtime.execute(script).unwrap();
+        now += std::time::Duration::from_millis(5);
+        runtime.tick(now);
+    };
+
+    run(
+        &mut runtime,
+        r#"
+        globalThis.log = [];
+        const where = () => location.pathname + location.hash;
+        addEventListener('popstate', e => log.push('pop ' + JSON.stringify(e.state) + ' ' + where()));
+        onhashchange = e => log.push('hash ' + new URL(e.oldURL).hash + '>' + new URL(e.newURL).hash);
+        const state = { n: 1 };
+        history.pushState(state, '', '/b');
+        state.n = 99;
+        history.pushState({ n: 2 }, '', 'c');
+        log.push('len ' + history.length + ' ' + history.state.n);
+        history.back();
+        log.push('queued ' + where());
+        "#,
+    );
+    run(&mut runtime, "history.go(-1);");
+    run(&mut runtime, "history.forward(); history.go(5);");
+    run(
+        &mut runtime,
+        r#"
+        history.pushState(null, '', '/d');
+        log.push('truncated ' + history.length);
+        location.hash = 'x';
+        log.push('fragment ' + where() + ' ' + history.length);
+        "#,
+    );
+    runtime.dispatch_mouse_down(&frag, 4.0, 4.0, 0);
+    runtime.dispatch_mouse_up_and_click(&frag, Some(&frag), 4.0, 4.0, 0);
+    assert_eq!(runtime.take_pending_navigation(), None);
+    run(&mut runtime, "log.push('anchor ' + where() + ' ' + history.length); history.back();");
+    run(
+        &mut runtime,
+        r#"
+        location.replace('#y');
+        log.push('replaced ' + where() + ' ' + history.length);
+        const errors = [];
+        try { history.pushState(() => {}, ''); } catch (e) { errors.push(e.name); }
+        try { history.pushState(null, '', 'https://other.example/'); } catch (e) { errors.push(e.name); }
+        log.push('errors ' + errors.join(','));
+        log.push('brand ' + (history instanceof History) + ' ' + Object.prototype.toString.call(history));
+        "#,
+    );
+
+    assert_eq!(
+        runtime.eval_to_string("log.join('\\n')").unwrap(),
+        [
+            "len 3 2",
+            "queued /c",
+            "pop {\"n\":1} /b",
+            "pop null /a",
+            "pop {\"n\":1} /b",
+            "truncated 3",
+            "fragment /d#x 4",
+            "hash >#x",
+            "anchor /d#sec 5",
+            "hash #x>#sec",
+            "pop null /d#x",
+            "replaced /d#y 5",
+            "errors DataCloneError,SecurityError",
+            "brand true [object History]",
+            "hash #sec>#x",
+            "hash #x>#y",
+        ]
+        .join("\n")
+    );
 }
 
 #[test]
