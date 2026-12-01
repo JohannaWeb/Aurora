@@ -2904,6 +2904,11 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         self.registry.pending_navigation.borrow_mut().take()
     }
 
+    fn document_url(&self) -> Option<String> {
+        let url = super::location::url(&self.registry);
+        (url.as_str() != "about:blank").then(|| url.into())
+    }
+
     fn take_pending_traversal(&mut self) -> Option<i32> {
         self.registry.history.borrow_mut().take_pending_traversal()
     }

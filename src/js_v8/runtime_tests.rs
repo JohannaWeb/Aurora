@@ -4286,6 +4286,7 @@ fn v8_session_history_hands_traversal_past_the_document_to_the_window() {
     runtime.set_session_history_around(2, 1);
     assert_eq!(runtime.eval_to_string("history.length").unwrap(), "4");
     runtime.execute("history.pushState(null, '', '/a2'); history.back();").unwrap();
+    assert_eq!(runtime.document_url().as_deref(), Some("https://example.com/a2"));
     // pushState dropped the entry after this document's.
     assert_eq!(
         runtime.session_history_position(),

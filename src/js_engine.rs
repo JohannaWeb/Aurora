@@ -210,6 +210,11 @@ pub(crate) trait JsRuntime {
     /// Set the URL of the document being loaded (`location`, `document.URL`).
     fn set_document_url(&mut self, _url: &str) {}
 
+    /// The document's current URL, as the address bar shows it.
+    fn document_url(&self) -> Option<String> {
+        None
+    }
+
     /// A traversal past the document's own session history entries, by that
     /// many documents, that page script requested since the last call.
     fn take_pending_traversal(&mut self) -> Option<i32> {

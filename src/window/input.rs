@@ -333,6 +333,16 @@ impl WindowInput {
     ) {
     }
 
+    /// The URL the address bar shows: the document's, which `pushState` and
+    /// fragment navigations change, else the URL it was loaded from.
+    pub(super) fn display_url(&self) -> String {
+        self.runtime
+            .as_ref()
+            .and_then(|runtime| runtime.document_url())
+            .or_else(|| self.base_url.clone())
+            .unwrap_or_else(|| "aurora://local".to_string())
+    }
+
     /// Navigates to a new URL by fetching HTML, parsing the DOM, extracting styles,
     /// executing script tags, resetting caches, and performing a full viewport reflow.
     pub fn navigate_to(&mut self, url: &str) {

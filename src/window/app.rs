@@ -311,12 +311,7 @@ impl AuroraApp {
     /// Chrome props for the live window: every tab's label plus the active
     /// tab's URL, telemetry, and identity.
     fn chrome_props(&self) -> ChromeProps {
-        let url = |input: &WindowInput| {
-            input
-                .base_url
-                .clone()
-                .unwrap_or_else(|| "aurora://local".to_string())
-        };
+        let url = |input: &WindowInput| input.display_url();
         let labels = self
             .tabs
             .iter()
