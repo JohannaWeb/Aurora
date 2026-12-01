@@ -2232,21 +2232,57 @@ fn btoa(
     retval.set(v8_str(scope, &encoded).into());
 }
 
+// write_header, read_header.
+use v8::{ValueDeserializerHelper as _, ValueSerializerHelper as _};
+
 fn structured_clone(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let val = args.get(0);
-    // Minimal JSON round-trip for parity.
-    if let Some(json_str) = v8::json::stringify(scope, val) {
-        let json_str = json_str.to_rust_string_lossy(scope);
-        let code = v8_str(scope, &json_str);
-        if let Some(parsed) = v8::json::parse(scope, code) {
-            retval.set(parsed);
-        }
+    // <https://html.spec.whatwg.org/multipage/structured-data.html#dom-structuredclone>:
+    // StructuredSerialize then StructuredDeserialize, which V8's
+    // ValueSerializer implements. Functions, symbols and platform objects
+    // (wrappers have internal fields, so they are host objects) throw
+    // DataCloneError. The `transfer` option is not supported.
+    let value = args.get(0);
+    let context = scope.get_current_context();
+    let serializer = v8::ValueSerializer::new(scope, Box::new(StructuredClone));
+    serializer.write_header();
+    if serializer.write_value(context, value) != Some(true) {
+        return;
+    }
+    let data = serializer.release();
+    let deserializer = v8::ValueDeserializer::new(scope, Box::new(StructuredClone), &data);
+    if deserializer.read_header(context) != Some(true) {
+        return;
+    }
+    if let Some(clone) = deserializer.read_value(context) {
+        retval.set(clone);
     }
 }
+
+struct StructuredClone;
+
+impl v8::ValueSerializerImpl for StructuredClone {
+    fn throw_data_clone_error<'s>(&self, scope: &mut v8::PinScope<'s, '_>, message: v8::Local<'s, v8::String>) {
+        let message = message.to_rust_string_lossy(scope);
+        super::dom_exception::throw_dom_exception(scope, "DataCloneError", &message);
+    }
+
+    /// Platform objects without serialization steps (nodes, events, ...).
+    fn write_host_object<'s>(
+        &self,
+        scope: &mut v8::PinScope<'s, '_>,
+        _object: v8::Local<'s, v8::Object>,
+        _serializer: &dyn v8::ValueSerializerHelper,
+    ) -> Option<bool> {
+        super::dom_exception::throw_dom_exception(scope, "DataCloneError", "This object could not be cloned.");
+        None
+    }
+}
+
+impl v8::ValueDeserializerImpl for StructuredClone {}
 
 fn noop_callback(
     _scope: &mut v8::PinScope<'_, '_>,

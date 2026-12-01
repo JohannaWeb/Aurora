@@ -70,6 +70,35 @@ fn v8_supports_basic_globals_and_console() {
 }
 
 #[test]
+fn v8_structured_clone_follows_html_structured_serialize() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime
+            .eval_to_string(
+                r#"(() => {
+                const source = { date: new Date(5), map: new Map([[1, 'a']]), set: new Set([2]),
+                    re: /x/g, bytes: new Uint8Array([7, 8]), big: 3n, undef: undefined, nested: {} };
+                source.self = source;
+                source.list = [source.nested, source.nested];
+                const c = structuredClone(source);
+                const shape = [
+                    c !== source, c.self === c, c.date instanceof Date && c.date.getTime(),
+                    c.map.get(1), c.set.has(2), String(c.re), c.bytes[1], typeof c.big,
+                    'undef' in c, c.list[0] === c.list[1], c.nested !== source.nested,
+                ].join('|');
+                const errors = [() => {}, Symbol('s'), document.body, { f() {} }].map(value => {
+                    try { structuredClone(value); return 'cloned'; }
+                    catch (e) { return e instanceof DOMException && e.name; }
+                });
+                return shape + ' :: ' + errors.join(',') + ' :: ' + structuredClone(4) + structuredClone('s');
+            })()"#,
+            )
+            .unwrap(),
+        "true|true|5|a|true|/x/g|8|bigint|true|true|true :: DataCloneError,DataCloneError,DataCloneError,DataCloneError :: 4s"
+    );
+}
+
+#[test]
 fn v8_supports_timers_and_raf() {
     let mut runtime = V8Runtime::new(blank_dom());
     let now = std::time::Instant::now();
