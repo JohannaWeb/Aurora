@@ -2022,6 +2022,46 @@ fn v8_supports_prepend_before_after_mutation_helpers() {
 }
 
 #[test]
+fn v8_insert_adjacent_methods_follow_the_dom_spec() {
+    let dom = Parser::new("<html><body><div id='root'><p id='a'></p></div></body></html>")
+        .parse_document();
+    let mut runtime = V8Runtime::new(dom);
+
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"
+            (() => {
+            const root = document.getElementById('root');
+            const a = document.getElementById('a');
+            const out = [];
+            for (const name of ['insertAdjacentElement', 'insertAdjacentText', 'insertAdjacentHTML']) {
+                out.push(Object.hasOwn(Element.prototype, name) && !Object.hasOwn(a, name));
+            }
+            a.insertAdjacentHTML('AfterBegin', '<i>1</i><i>2</i>');
+            a.insertAdjacentText('beforeEnd', '3');
+            out.push(a.innerHTML);
+            const detached = document.createElement('div');
+            out.push(String(detached.insertAdjacentElement('beforebegin', document.createElement('b'))));
+            detached.insertAdjacentText('afterend', 'x');
+            for (const f of [
+                () => a.insertAdjacentText('middle', 'x'),
+                () => detached.insertAdjacentHTML('afterend', '<b></b>'),
+                () => document.documentElement.insertAdjacentHTML('beforebegin', '<b></b>'),
+                () => a.insertAdjacentElement('afterend', 'not a node'),
+            ]) {
+                try { f(); out.push('no throw'); } catch (e) { out.push(e.name); }
+            }
+            out.push(root.childNodes.length);
+            return out.join('|');
+            })()
+            "#
+        ),
+        Ok("true|true|true|<i>1</i><i>2</i>3|null|SyntaxError|NoModificationAllowedError|NoModificationAllowedError|TypeError|1"
+            .to_string())
+    );
+}
+
+#[test]
 fn v8_supports_insert_adjacent_and_replace_helpers() {
     let dom =
         Parser::new("<html><body><div id='root'><span id='middle'></span></div></body></html>")

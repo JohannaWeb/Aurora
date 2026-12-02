@@ -103,6 +103,10 @@ interface Element : Node {
 
   HTMLCollection getElementsByTagName(DOMString qualifiedName);
   HTMLCollection getElementsByClassName(DOMString classNames);
+
+  [CEReactions] Element? insertAdjacentElement(DOMString position, Element element);
+  undefined insertAdjacentText(DOMString position, DOMString data);
+  [CEReactions] undefined insertAdjacentHTML(DOMString position, DOMString string);
 };
 interface Attr : Node {};
 interface CharacterData : Node {

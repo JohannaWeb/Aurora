@@ -160,42 +160,6 @@
         return { root: root, nextNode: function() { return walker.nextNode(); }, previousNode: function() { return null; }, detach: function() {} };
     };
 
-    function installPrototypeForward(proto, name) {
-        if (!proto || !name) return;
-        // Members already on generated bindings live on the prototype itself;
-        // the forwarder wraps them instead of looking for an own method.
-        var existing = Object.getOwnPropertyDescriptor(proto, name);
-        var native = existing && typeof existing.value === 'function' ? existing.value : null;
-        var forward = function() {
-            if (native) return native.apply(this, arguments);
-            var own = Object.prototype.hasOwnProperty.call(this, name) ? this[name] : null;
-            if (typeof own === 'function' && own !== forward) {
-                return own.apply(this, arguments);
-            }
-            return undefined;
-        };
-        if (native) {
-            try { Object.defineProperty(forward, 'length', { value: native.length }); } catch (e) {}
-        }
-        try {
-            Object.defineProperty(proto, name, {
-                value: forward,
-                configurable: true,
-                writable: true
-            });
-        } catch (e) {
-            proto[name] = forward;
-        }
-    }
-
-    [
-        'insertAdjacentHTML', 'insertAdjacentElement', 'insertAdjacentText'
-    ].forEach(function(name) {
-        installPrototypeForward(globalThis.Element && Element.prototype, name);
-        installPrototypeForward(globalThis.HTMLElement && HTMLElement.prototype, name);
-        installPrototypeForward(globalThis.DocumentFragment && DocumentFragment.prototype, name);
-        installPrototypeForward(globalThis.Document && Document.prototype, name);
-    });
     [
         ['__shady_setAttribute', 'setAttribute'],
         ['__shady_removeAttribute', 'removeAttribute'],

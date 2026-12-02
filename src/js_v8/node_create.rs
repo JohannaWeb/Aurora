@@ -407,24 +407,6 @@ fn build_wrapper_template<'s>(
         get_layout_metric,
     );
     install_method(scope, template, "__aurora_box_sizes__", get_box_sizes);
-    install_method(
-        scope,
-        template,
-        "insertAdjacentHTML",
-        insert_adjacent_html,
-    );
-    install_method(
-        scope,
-        template,
-        "insertAdjacentElement",
-        insert_adjacent_element,
-    );
-    install_method(
-        scope,
-        template,
-        "insertAdjacentText",
-        insert_adjacent_text,
-    );
 
     // Shadow DOM — attachShadow creates a distinct ShadowRoot fragment. Blitz
     // currently paints it through a native shadow container while JS keeps the
@@ -655,10 +637,6 @@ pub(super) fn track_fragment_children(
     }
 }
 
-fn find_parent_for(node_data: &NodeData, node: &NodePtr) -> Option<NodePtr> {
-    parent_of(&node_data.registry, &node_data.document, node)
-}
-
 /// The node's parent, or `None` for roots and shadow roots.
 pub(super) fn parent_of(registry: &NodeRegistry, document: &NodePtr, node: &NodePtr) -> Option<NodePtr> {
     // Per DOM semantics DocumentFragment.parentNode and ShadowRoot.parentNode
@@ -688,14 +666,6 @@ pub(super) fn parent_of(registry: &NodeRegistry, document: &NodePtr, node: &Node
         }
     }
     None
-}
-
-fn find_parent_for_node(node_data: &NodeData) -> Option<NodePtr> {
-    find_parent_for(node_data, &node_data.node)
-}
-
-fn sibling_for_node(node_data: &NodeData, delta: i32, elements_only: bool) -> Option<NodePtr> {
-    sibling_of(&node_data.registry, &node_data.document, &node_data.node, delta, elements_only)
 }
 
 /// The sibling `delta` positions away (negative: before), optionally
@@ -1320,134 +1290,6 @@ pub(super) fn parsed_html_nodes(html: &str) -> Vec<NodePtr> {
         _ => Vec::new(),
     }
 }
-
-fn insert_nodes_at_position(
-    scope: &mut v8::PinScope<'_, '_>,
-    node_data: &NodeData,
-    position: &str,
-    nodes: Vec<NodePtr>,
-) -> bool {
-    match position.to_ascii_lowercase().as_str() {
-        "beforebegin" => {
-            let Some(parent) = find_parent_for_node(node_data) else {
-                return false;
-            };
-            for node in nodes {
-                let _mutation_result = mutation::apply_dom_mutation(
-                    &node_data.registry,
-                    mutation::DomMutation::InsertBefore {
-                        parent: &parent,
-                        new_child: &node,
-                        ref_child: Some(&node_data.node),
-                    },
-                );
-            }
-            node_data.registry.mark_layout_dirty(&parent);
-            true
-        }
-        "afterbegin" => {
-            for node in nodes.into_iter().rev() {
-                let _mutation_result = mutation::apply_dom_mutation(
-                    &node_data.registry,
-                    mutation::DomMutation::PrependChild {
-                        parent: &node_data.node,
-                        child: &node,
-                    },
-                );
-            }
-            node_data.registry.mark_layout_dirty(&node_data.node);
-            true
-        }
-        "beforeend" => {
-            for node in nodes {
-                let _mutation_result = mutation::apply_dom_mutation(
-                    &node_data.registry,
-                    mutation::DomMutation::AppendChild {
-                        parent: &node_data.node,
-                        child: &node,
-                    },
-                );
-            }
-            node_data.registry.mark_layout_dirty(&node_data.node);
-            true
-        }
-        "afterend" => {
-            let Some(parent) = find_parent_for_node(node_data) else {
-                return false;
-            };
-            let reference = sibling_for_node(node_data, 1, false);
-            for node in nodes {
-                let _mutation_result = mutation::apply_dom_mutation(
-                    &node_data.registry,
-                    mutation::DomMutation::InsertBefore {
-                        parent: &parent,
-                        new_child: &node,
-                        ref_child: reference.as_ref(),
-                    },
-                );
-            }
-            node_data.registry.mark_layout_dirty(&parent);
-            true
-        }
-        _ => {
-            let _ = scope;
-            false
-        }
-    }
-}
-
-fn insert_adjacent_html(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut _retval: v8::ReturnValue,
-) {
-    let position = args.get(0).to_rust_string_lossy(scope);
-    let html = args.get(1).to_rust_string_lossy(scope);
-    let Some(node_data) = this_node(scope, &args) else {
-        return;
-    };
-    let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
-    insert_nodes_at_position(scope, node_data, &position, parsed_html_nodes(&html));
-}
-
-fn insert_adjacent_text(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut _retval: v8::ReturnValue,
-) {
-    let position = args.get(0).to_rust_string_lossy(scope);
-    let text = args.get(1).to_rust_string_lossy(scope);
-    let Some(node_data) = this_node(scope, &args) else {
-        return;
-    };
-    let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
-    insert_nodes_at_position(scope, node_data, &position, vec![Node::text(text)]);
-}
-
-fn insert_adjacent_element(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let position = args.get(0).to_rust_string_lossy(scope);
-    let element_value = args.get(1);
-    let Some(node_data) = this_node(scope, &args) else {
-        return;
-    };
-    let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
-    let Some(element) = node_from_js(scope, element_value, &node_data.registry) else {
-        retval.set(v8::null(scope).into());
-        return;
-    };
-    if insert_nodes_at_position(scope, node_data, &position, vec![element]) {
-        retval.set(element_value);
-    } else {
-        retval.set(v8::null(scope).into());
-    }
-}
-
-
-
 
 /// `element.attachInternals()` — the `ElementInternals` handle a
 /// form-associated custom element uses to publish its submission value and

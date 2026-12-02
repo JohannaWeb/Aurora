@@ -10,7 +10,6 @@ use std::rc::Rc;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DomMutationKind {
     AppendChild,
-    PrependChild,
     InsertBefore,
     RemoveChild,
     ReplaceChild,
@@ -31,10 +30,6 @@ pub(crate) struct DomMutationResult {
 
 pub(crate) enum DomMutation<'a> {
     AppendChild {
-        parent: &'a NodePtr,
-        child: &'a NodePtr,
-    },
-    PrependChild {
         parent: &'a NodePtr,
         child: &'a NodePtr,
     },
@@ -104,9 +99,6 @@ fn rejected_insertion(
 ) -> Option<DomMutationResult> {
     let (parent, nodes, kind): (&NodePtr, Vec<&NodePtr>, _) = match mutation {
         DomMutation::AppendChild { parent, child } => (parent, vec![*child], DomMutationKind::AppendChild),
-        DomMutation::PrependChild { parent, child } => {
-            (parent, vec![*child], DomMutationKind::PrependChild)
-        }
         DomMutation::InsertBefore { parent, new_child, .. } => {
             (parent, vec![*new_child], DomMutationKind::InsertBefore)
         }
@@ -159,29 +151,6 @@ pub(crate) fn apply_dom_mutation(
             registry.mark_layout_dirty(parent);
             DomMutationResult {
                 kind: DomMutationKind::AppendChild,
-                render_synced,
-                target_id,
-                changed: true,
-            }
-        }
-        DomMutation::PrependChild { parent, child } => {
-            let target_id = registry.register(parent.clone());
-            let inserted_nodes = insertion_nodes(child);
-            let added_ids = node_ids(registry, &inserted_nodes);
-            enqueue_reactions_for_move(registry, child);
-            prepend_child_ptr(parent, child);
-            enqueue_connected_reactions(registry, &inserted_nodes);
-            script_load::inserted(registry, &inserted_nodes);
-            let render_synced =
-                sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes);
-            if render_synced {
-                mutation_observer::queue_childlist(registry, target_id, added_ids, vec![]);
-            } else {
-                schedule_sync_failure(registry);
-            }
-            registry.mark_layout_dirty(parent);
-            DomMutationResult {
-                kind: DomMutationKind::PrependChild,
                 render_synced,
                 target_id,
                 changed: true,
@@ -817,26 +786,6 @@ pub(crate) fn set_text_content(node: &NodePtr, text: &str) {
         Node::Text(t) | Node::Comment(t) => t.content = text.to_string(),
         Node::Document { .. } => {}
     }
-}
-
-pub(crate) fn prepend_child_ptr(parent: &NodePtr, child: &NodePtr) {
-    if let Some(children) = take_document_fragment_children(child) {
-        for frag_child in children.into_iter().rev() {
-            detach_from_parent(&frag_child);
-            prepend_child_ptr(parent, &frag_child);
-        }
-        return;
-    }
-    detach_from_parent(child);
-    let mut p = parent.borrow_mut();
-    let kids: &mut Vec<NodePtr> = match &mut *p {
-        Node::Element(el) => &mut el.children,
-        Node::Document { children, .. } => children,
-        _ => return,
-    };
-    kids.insert(0, child.clone());
-    drop(p);
-    crate::dom::set_parent(child, parent);
 }
 
 /// Remove `child` from its current parent's child list, if it has one.

@@ -335,6 +335,44 @@ fn insert<'n>(
     Ok(())
 }
 
+/// Where <https://dom.spec.whatwg.org/#insert-adjacent> puts nodes for
+/// `position`: the parent and the child to insert before. `None` when
+/// `beforebegin`/`afterend` find no parent.
+fn adjacent_insertion_point(
+    registry: &NodeRegistry,
+    this: &NodePtr,
+    position: &str,
+) -> Fallible<Option<(NodePtr, Option<NodePtr>)>> {
+    let document = document(registry, this);
+    Ok(match position.to_ascii_lowercase().as_str() {
+        "beforebegin" => parent_of(registry, &document, this).map(|parent| (parent, Some(this.clone()))),
+        "afterbegin" => Some((this.clone(), navigation::first_child(this, false))),
+        "beforeend" => Some((this.clone(), None)),
+        "afterend" => parent_of(registry, &document, this)
+            .map(|parent| (parent, sibling_of(registry, &document, this, 1, false))),
+        _ => {
+            return Err(Error::Dom {
+                name: "SyntaxError",
+                message: format!("'{position}' is not a valid insertion position."),
+            })
+        }
+    })
+}
+
+fn insert_adjacent(
+    scope: Scope,
+    registry: &Rc<NodeRegistry>,
+    parent: &NodePtr,
+    reference: Option<&NodePtr>,
+    node: &NodePtr,
+) -> Fallible<()> {
+    insert(scope, registry, parent, node, |parent, node| mutation::DomMutation::InsertBefore {
+        parent,
+        new_child: node,
+        ref_child: reference,
+    })
+}
+
 fn text_data(node: &NodePtr) -> Option<String> {
     match &*node.borrow() {
         Node::Text(text) => Some(text.content.clone()),
@@ -728,6 +766,56 @@ impl ElementMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-element-getelementsbyclassname>
     fn get_elements_by_class_name(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr, names: String) -> Fallible<Vec<NodePtr>> {
         Ok(elements_by_class_name(this, &names))
+    }
+
+    /// <https://dom.spec.whatwg.org/#dom-element-insertadjacentelement>
+    fn insert_adjacent_element(
+        scope: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        position: String,
+        element: NodePtr,
+    ) -> Fallible<Option<NodePtr>> {
+        let Some((parent, reference)) = adjacent_insertion_point(registry, this, &position)? else {
+            return Ok(None);
+        };
+        insert_adjacent(scope, registry, &parent, reference.as_ref(), &element)?;
+        Ok(Some(element))
+    }
+
+    /// <https://dom.spec.whatwg.org/#dom-element-insertadjacenttext>
+    fn insert_adjacent_text(
+        scope: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        position: String,
+        data: String,
+    ) -> Fallible<()> {
+        if let Some((parent, reference)) = adjacent_insertion_point(registry, this, &position)? {
+            insert_adjacent(scope, registry, &parent, reference.as_ref(), &Node::text(data))?;
+        }
+        Ok(())
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-insertadjacenthtml>
+    fn insert_adjacent_html(
+        scope: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        position: String,
+        string: String,
+    ) -> Fallible<()> {
+        let point = adjacent_insertion_point(registry, this, &position)?;
+        let Some((parent, reference)) = point.filter(|(parent, _)| node_type(parent) != 9) else {
+            return Err(Error::Dom {
+                name: "NoModificationAllowedError",
+                message: "The element has no parent element to insert into.".into(),
+            });
+        };
+        for node in parsed_html_nodes(&string) {
+            insert_adjacent(scope, registry, &parent, reference.as_ref(), &node)?;
+        }
+        Ok(())
     }
 
     /// <https://dom.spec.whatwg.org/#dom-element-classname>
