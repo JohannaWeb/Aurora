@@ -2841,10 +2841,6 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         true
     }
 
-    fn native_custom_element_reactions_enabled(&self) -> bool {
-        self.registry.native_ce_reactions.get()
-    }
-
     fn dispatch_event(&mut self, _node: &NodePtr, _event_type: &str) -> bool {
         // TODO: Full event dispatch
         false
