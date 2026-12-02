@@ -189,11 +189,6 @@
     }
 
     [
-        'appendChild', 'insertBefore', 'removeChild'
-    ].forEach(function(name) {
-        installPrototypeForward(globalThis.Node && Node.prototype, name);
-    });
-    [
         'insertAdjacentHTML', 'insertAdjacentElement', 'insertAdjacentText'
     ].forEach(function(name) {
         installPrototypeForward(globalThis.Element && Element.prototype, name);
