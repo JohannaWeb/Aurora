@@ -2385,5 +2385,4 @@
                 }
                 return fragment;
             };
-            globalThis.__aurora_apply_stamped_bindings__ = applyStampedBindings;
         })();
