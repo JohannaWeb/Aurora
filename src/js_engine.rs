@@ -137,11 +137,6 @@ pub(crate) trait JsRuntime {
         false
     }
 
-    /// Whether the runtime has native custom-element reactions enabled.
-    fn native_custom_element_reactions_enabled(&self) -> bool {
-        false
-    }
-
     /// How far the window has scrolled the page, in CSS pixels.
     fn set_scroll_position(&mut self, _x: f64, _y: f64) {}
 
