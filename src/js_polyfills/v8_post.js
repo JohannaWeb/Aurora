@@ -196,64 +196,6 @@
         installPrototypeForward(globalThis.DocumentFragment && DocumentFragment.prototype, name);
         installPrototypeForward(globalThis.Document && Document.prototype, name);
     });
-    [
-        ['__shady_setAttribute', 'setAttribute'],
-        ['__shady_removeAttribute', 'removeAttribute'],
-        ['__shady_getAttribute', 'getAttribute'],
-        ['__shady_hasAttribute', 'hasAttribute'],
-        ['__shady_getRootNode', 'getRootNode'],
-        ['__shady_appendChild', 'appendChild'],
-        ['__shady_insertBefore', 'insertBefore'],
-        ['__shady_removeChild', 'removeChild'],
-        ['__shady_replaceChild', 'replaceChild'],
-        ['__shady_addEventListener', 'addEventListener'],
-        ['__shady_removeEventListener', 'removeEventListener'],
-        ['__shady_dispatchEvent', 'dispatchEvent']
-    ].forEach(function(pair) {
-        var shadyName = pair[0];
-        var nativeName = pair[1];
-        try {
-            Object.defineProperty(Object.prototype, shadyName, {
-                value: function() {
-                    var fn = this && this[nativeName];
-                    if (typeof fn === 'function') return fn.apply(this, arguments);
-                    return nativeName === 'dispatchEvent' ? true : undefined;
-                },
-                configurable: true,
-                writable: true
-            });
-        } catch (e) {}
-    });
-    [
-        ['__shady_native_contains', 'contains'],
-        ['__shady_native_getRootNode', 'getRootNode'],
-        ['__shady_native_querySelector', 'querySelector'],
-        ['__shady_native_querySelectorAll', 'querySelectorAll'],
-        ['__shady_native_appendChild', 'appendChild'],
-        ['__shady_native_insertBefore', 'insertBefore'],
-        ['__shady_native_removeChild', 'removeChild'],
-        ['__shady_native_replaceChild', 'replaceChild'],
-        ['__shady_native_setAttribute', 'setAttribute'],
-        ['__shady_native_removeAttribute', 'removeAttribute'],
-        ['__shady_native_addEventListener', 'addEventListener'],
-        ['__shady_native_removeEventListener', 'removeEventListener']
-    ].forEach(function(pair) {
-        var shadyName = pair[0];
-        var nativeName = pair[1];
-        if (Object.prototype[shadyName]) return;
-        try {
-            Object.defineProperty(Object.prototype, shadyName, {
-                value: function() {
-                    var fn = this && this[nativeName];
-                    if (typeof fn === 'function') return fn.apply(this, arguments);
-                    return undefined;
-                },
-                configurable: true,
-                writable: true
-            });
-        } catch (e) {}
-    });
-
     function elementTarget(node) {
         var target = node;
         while (target && target.nodeType !== 1) {

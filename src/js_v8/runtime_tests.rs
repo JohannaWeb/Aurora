@@ -2165,16 +2165,15 @@ fn v8_dom_constructor_prototypes_forward_to_native_wrappers() {
             const root = document.getElementById('root');
             const child = HTMLElement.prototype.querySelector.call(root, '#child');
             HTMLElement.prototype.setAttribute.call(child, 'data-proto', 'ok');
-            child.__shady_setAttribute('data-shady', 'yes');
             const clone = Node.prototype.cloneNode.call(child, false);
-            const rootNode = child.__shady_getRootNode();
+            const rootNode = child.getRootNode();
             const all = DocumentFragment.prototype.querySelectorAll.call(document.createRange().createContextualFragment('<a></a><b></b>'), 'a,b');
-            return [child.id, child.getAttribute('data-proto'), child.getAttribute('data-shady'), clone.localName, rootNode.nodeType, root.__shady_native_contains(child), all.length].join('|');
+            return [child.id, child.getAttribute('data-proto'), clone.localName, rootNode.nodeType, Node.prototype.contains.call(root, child), all.length, '__shady_appendChild' in {}].join('|');
             })()
             "#
         ),
         // The connected span's root is the document (nodeType 9).
-        Ok("child|ok|yes|span|9|true|2".to_string())
+        Ok("child|ok|span|9|true|2|false".to_string())
     );
 }
 
