@@ -4454,3 +4454,32 @@ fn v8_ytd_app_with_disable_upgrade_stamps_when_attribute_is_removed() {
         "true,false,0,0,false -> false,true,true,1,1,page-manager"
     );
 }
+
+#[test]
+fn v8_document_cookie_reads_and_writes_the_cookie_jar() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_document_url("https://cookie-binding.test/page");
+
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"
+            (() => {
+            const before = document.cookie;
+            document.cookie = 'a=1; Path=/';
+            document.cookie = 'b=2';
+            document.cookie = 'hidden=1; HttpOnly';
+            const both = document.cookie.split('; ').sort().join(',');
+            document.cookie = 'a=; Max-Age=0';
+            return [JSON.stringify(before), both, document.cookie,
+                Object.getOwnPropertyNames(document).indexOf('cookie'),
+                typeof Object.getOwnPropertyDescriptor(Document.prototype, 'cookie').set].join('|');
+            })()
+            "#
+        ),
+        Ok("\"\"|a=1,b=2|b=2|-1|function".to_string())
+    );
+    let sent = crate::fetch::cookies::JAR
+        .header_for(&url::Url::parse("https://cookie-binding.test/other").unwrap())
+        .unwrap_or_default();
+    assert_eq!(sent, "b=2");
+}

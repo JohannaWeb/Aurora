@@ -727,7 +727,6 @@
     document.readyState = 'loading';
     document.hidden = false;
     document.visibilityState = 'visible';
-    document.cookie = '';
     document.currentScript = null;
     document.compatMode = 'CSS1Compat';
     document.characterSet = 'UTF-8';

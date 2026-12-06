@@ -73,6 +73,7 @@ interface Document : Node {
   readonly attribute HTMLCollection forms;
   readonly attribute HTMLCollection scripts;
   attribute DOMString domain;
+  attribute USVString cookie;
 };
 interface DocumentType : Node {};
 interface DocumentFragment : Node {};
