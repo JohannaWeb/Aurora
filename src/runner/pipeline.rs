@@ -442,11 +442,10 @@ fn print_debug_output(
     if cli.debug_dom {
         println!("{}", dom.borrow());
     }
-    if cli.debug_style {
-        if let Some(style_tree) = style_tree {
+    if cli.debug_style
+        && let Some(style_tree) = style_tree {
             println!("{style_tree}");
         }
-    }
     if cli.debug_layout {
         println!("{layout}");
     }

@@ -404,11 +404,10 @@ impl<'a> selectors::Element for CascadeElement<'a> {
         operation: &AttrSelectorOperation<&CssString>,
     ) -> bool {
         // Ignore namespace for HTML.
-        if let NamespaceConstraint::Specific(ns) = ns {
-            if !ns.0.is_empty() {
+        if let NamespaceConstraint::Specific(ns) = ns
+            && !ns.0.is_empty() {
                 return false;
             }
-        }
         let name = local_name.0.to_ascii_lowercase();
         let actual = self.element.attributes.get(&name).map(String::as_str);
 

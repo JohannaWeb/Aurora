@@ -52,10 +52,9 @@ fn collect_link_styles(
     let (Some(base), Some(href)) = (base_url, element.attributes.get("href")) else {
         return;
     };
-    if let Ok(url) = crate::fetch::resolve_relative_url(base, href) {
-        if let Ok(css) = crate::fetch::fetch_string(&url, identity) {
+    if let Ok(url) = crate::fetch::resolve_relative_url(base, href)
+        && let Ok(css) = crate::fetch::fetch_string(&url, identity) {
             output.push_str(&css);
             output.push('\n');
         }
-    }
 }

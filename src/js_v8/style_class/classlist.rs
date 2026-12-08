@@ -29,26 +29,18 @@ pub(crate) fn build_classlist_object<'s>(
     if let Some(symbol_ctor) = global
         .get(scope, v8_str(scope, "Symbol").into())
         .and_then(|value| value.to_object(scope))
-    {
-        if let Some(iterator_key) = symbol_ctor
+        && let Some(iterator_key) = symbol_ctor
             .get(scope, v8_str(scope, "iterator").into())
             .and_then(|value| v8::Local::<v8::Symbol>::try_from(value).ok())
-        {
-            if let Some(array_ctor) = global
+            && let Some(array_ctor) = global
                 .get(scope, v8_str(scope, "Array").into())
                 .and_then(|value| value.to_object(scope))
-            {
-                if let Some(array_proto) = array_ctor
+                && let Some(array_proto) = array_ctor
                     .get(scope, v8_str(scope, "prototype").into())
                     .and_then(|value| value.to_object(scope))
-                {
-                    if let Some(iterator) = array_proto.get(scope, iterator_key.into()) {
+                    && let Some(iterator) = array_proto.get(scope, iterator_key.into()) {
                         let _ = obj.set(scope, iterator_key.into(), iterator);
                     }
-                }
-            }
-        }
-    }
 
     // Array-like shape (length + indexed tokens) so iteration helpers work.
     // The classList object is rebuilt on every `.classList` access, so a
@@ -133,13 +125,12 @@ fn contains(
     };
 
     let b = node_data.node.borrow();
-    if let Node::Element(el) = &*b {
-        if let Some(v) = el.attributes.get("class") {
+    if let Node::Element(el) = &*b
+        && let Some(v) = el.attributes.get("class") {
             let present = v.split_whitespace().any(|c| c == cls);
             retval.set(v8::Boolean::new(scope, present).into());
             return;
         }
-    }
     retval.set(v8::Boolean::new(scope, false).into());
 }
 
@@ -199,15 +190,13 @@ fn item(
     };
 
     let b = node_data.node.borrow();
-    if let Node::Element(el) = &*b {
-        if let Some(v) = el.attributes.get("class") {
-            if let Some(cls) = v.split_whitespace().nth(idx) {
+    if let Node::Element(el) = &*b
+        && let Some(v) = el.attributes.get("class")
+            && let Some(cls) = v.split_whitespace().nth(idx) {
                 let s = v8_str(scope, cls);
                 retval.set(s.into());
                 return;
             }
-        }
-    }
     retval.set(v8::null(scope).into());
 }
 
@@ -221,13 +210,12 @@ fn to_string(
     };
 
     let b = node_data.node.borrow();
-    if let Node::Element(el) = &*b {
-        if let Some(v) = el.attributes.get("class") {
+    if let Node::Element(el) = &*b
+        && let Some(v) = el.attributes.get("class") {
             let s = v8_str(scope, v);
             retval.set(s.into());
             return;
         }
-    }
     let empty = v8_str(scope, "");
     retval.set(empty.into());
 }

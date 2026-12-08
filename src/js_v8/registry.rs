@@ -172,14 +172,13 @@ impl NodeRegistry {
         callback: v8::Local<v8::Function>,
     ) {
         let mut listeners = self.listeners.borrow_mut();
-        if let Some(by_type) = listeners.get_mut(&node_id) {
-            if let Some(list) = by_type.get_mut(event_type) {
+        if let Some(by_type) = listeners.get_mut(&node_id)
+            && let Some(list) = by_type.get_mut(event_type) {
                 list.retain(|stored| {
                     let stored_local = v8::Local::new(scope, stored);
                     !stored_local.strict_equals(callback.into())
                 });
             }
-        }
     }
 
     pub(super) fn get_listeners(
