@@ -142,11 +142,10 @@ impl StyleMap {
     pub fn resolve_vars(&mut self, ancestors: &[&StyleMap]) {
         let mut resolved = BTreeMap::new();
         for (name, value) in &self.0 {
-            if value.contains("var(") {
-                if let Some(new_value) = self.resolve_single_value(value, ancestors, 0) {
+            if value.contains("var(")
+                && let Some(new_value) = self.resolve_single_value(value, ancestors, 0) {
                     resolved.insert(name.clone(), new_value);
                 }
-            }
         }
         for (name, value) in resolved {
             self.0.insert(name, value);

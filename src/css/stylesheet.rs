@@ -262,9 +262,9 @@ impl<'i> AtRuleParser<'i> for AuroraStyleParser<'_> {
             if url.is_empty() {
                 return Ok(vec![]);
             }
-            if let Some((base, identity)) = self.fetch_ctx {
-                if let Ok(resolved) = crate::fetch::resolve_relative_url(base, &url) {
-                    if let Ok(css) = crate::fetch::fetch_string(&resolved, identity) {
+            if let Some((base, identity)) = self.fetch_ctx
+                && let Ok(resolved) = crate::fetch::resolve_relative_url(base, &url)
+                    && let Ok(css) = crate::fetch::fetch_string(&resolved, identity) {
                         let rules = parse_rules(
                             &css,
                             Some((&resolved, identity)),
@@ -273,8 +273,6 @@ impl<'i> AtRuleParser<'i> for AuroraStyleParser<'_> {
                         );
                         return Ok(rules);
                     }
-                }
-            }
         }
         Ok(vec![])
     }

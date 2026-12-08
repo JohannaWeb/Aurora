@@ -416,11 +416,10 @@ impl BlitzDocument {
         let mut node_id = hit.node_id;
         loop {
             let node = self.inner.get_node(node_id)?;
-            if node.data.is_element_with_tag_name(&local_name!("a")) {
-                if let Some(href) = node.data.attr(local_name!("href")) {
+            if node.data.is_element_with_tag_name(&local_name!("a"))
+                && let Some(href) = node.data.attr(local_name!("href")) {
                     return Some(href.to_string());
                 }
-            }
             node_id = node.parent?;
         }
     }
@@ -652,8 +651,8 @@ impl BlitzDocument {
                         "shadow root has no legacy host parent",
                     ));
                 };
-                if let Some(host_id) = self.blitz_node_id_for_dom(&host) {
-                    if blitz_node.parent != Some(host_id) {
+                if let Some(host_id) = self.blitz_node_id_for_dom(&host)
+                    && blitz_node.parent != Some(host_id) {
                         return Err(MirrorIntegrityError::new(
                             operation,
                             Some(legacy_id),
@@ -664,7 +663,6 @@ impl BlitzDocument {
                             ),
                         ));
                     }
-                }
                 if let Node::Element(host_el) = &*host.borrow() {
                     let expected_host_tag = host_el.tag_name.as_str();
                     if blitz_node
@@ -927,11 +925,10 @@ impl BlitzDocument {
                 return Some(None);
             };
             current = parent;
-            if let Some(dom_node) = self.dom_node_for_blitz_id(current) {
-                if is_shadow_root_node(&dom_node) {
+            if let Some(dom_node) = self.dom_node_for_blitz_id(current)
+                && is_shadow_root_node(&dom_node) {
                     return Some(None);
                 }
-            }
         }
     }
 
@@ -1311,15 +1308,14 @@ impl BlitzDocument {
         let Some(node) = self.inner.get_node(node_id) else {
             return;
         };
-        if let Some(element) = node.data.downcast_element() {
-            if (tag == "*" || (*element.name.local).eq_ignore_ascii_case(tag))
+        if let Some(element) = node.data.downcast_element()
+            && (tag == "*" || (*element.name.local).eq_ignore_ascii_case(tag))
                 && let Some(dom_node) = self.dom_node_for_blitz_id(node_id)
                 && is_element_node(&dom_node)
                 && query_can_see(start, &dom_node)
             {
                 out.push(dom_node);
             }
-        }
         for child_id in node.children.iter().copied() {
             self.collect_by_tag_from_blitz(child_id, tag, start, out);
         }

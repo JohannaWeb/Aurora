@@ -282,12 +282,11 @@ fn append_or_merge_text(children: &mut Vec<NodePtr>, child: NodePtr) {
         _ => None,
     };
 
-    if let (Some(text), Some(last)) = (text, children.last()) {
-        if let Node::Text(last_text) = &mut *last.borrow_mut() {
+    if let (Some(text), Some(last)) = (text, children.last())
+        && let Node::Text(last_text) = &mut *last.borrow_mut() {
             last_text.content.push_str(&text);
             return;
         }
-    }
 
     children.push(child);
 }

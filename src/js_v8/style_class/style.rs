@@ -17,11 +17,10 @@ pub(crate) fn build_style_object<'s>(
     node_data: &NodeData,
 ) -> v8::Local<'s, v8::Object> {
     let style = Rc::new(RefCell::new(BTreeMap::<String, String>::new()));
-    if let Node::Element(el) = &*node_data.node.borrow() {
-        if let Some(css) = el.attributes.get("style") {
+    if let Node::Element(el) = &*node_data.node.borrow()
+        && let Some(css) = el.attributes.get("style") {
             *style.borrow_mut() = parse_style_text(css);
         }
-    }
 
     // Never freed, like the wrapper's `NodeData`.
     let style_data: *const StyleData = Box::into_raw(Box::new(StyleData {

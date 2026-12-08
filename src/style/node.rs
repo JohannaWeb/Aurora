@@ -198,11 +198,10 @@ fn element_siblings_of(children: &[crate::dom::NodePtr]) -> Vec<ElementData> {
 }
 
 fn apply_if_missing(styles: &mut StyleMap, property: &str, value: &Option<String>) {
-    if styles.get(property).is_none() {
-        if let Some(value) = value {
+    if styles.get(property).is_none()
+        && let Some(value) = value {
             styles.set(property, value);
         }
-    }
 }
 
 fn apply_inherited_element_styles(styles: &mut StyleMap, inherited: &InheritedStyles) {
