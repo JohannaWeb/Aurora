@@ -139,11 +139,10 @@ fn should_skip_styled_node(styled_node: &StyledNode) -> bool {
     if styled_node.styles().display_mode() == DisplayMode::None {
         return true;
     }
-    if let Some(tag) = styled_node.tag_name() {
-        if tag == "style" || tag == "script" {
+    if let Some(tag) = styled_node.tag_name()
+        && (tag == "style" || tag == "script") {
             return true;
         }
-    }
     false
 }
 

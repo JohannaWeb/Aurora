@@ -124,11 +124,9 @@ impl ShadowTreeBackend for SyntheticShadowTreeBackend {
         // from a regular parent if a polyfill temporarily inserted it there.
         if let Some(previous_parent) = parent_ptr(shadow_root)
             && !Rc::ptr_eq(&previous_parent, host)
-        {
-            if let Node::Element(el) = &mut *previous_parent.borrow_mut() {
+            && let Node::Element(el) = &mut *previous_parent.borrow_mut() {
                 el.children.retain(|child| !Rc::ptr_eq(child, shadow_root));
             }
-        }
 
         let previous_root = match &mut *host.borrow_mut() {
             Node::Element(el) => el.shadow_root.replace(shadow_root.clone()),
@@ -261,11 +259,10 @@ impl ShadowTreeBackend for SyntheticShadowTreeBackend {
                 slot_name == slottable_name.as_str()
             });
 
-            if let Some(slot) = target_slot {
-                if let Some(slot_el) = slot.borrow_mut().as_element_mut() {
+            if let Some(slot) = target_slot
+                && let Some(slot_el) = slot.borrow_mut().as_element_mut() {
                     slot_el.assigned_nodes.push(child);
                 }
-            }
         }
     }
 

@@ -124,7 +124,11 @@ fn fill_random_bytes(scope: &mut v8::PinScope<'_, '_>, buf: &mut [u8]) -> bool {
         return true;
     }
 
-    if rustls::crypto::ring::default_provider()
+    // rustls deprecates the ring provider (no post-quantum key exchange);
+    // its RNG is still sound. Moving to aws-lc-rs comes with reqwest 0.13.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    if provider
         .secure_random
         .fill(buf)
         .is_err()

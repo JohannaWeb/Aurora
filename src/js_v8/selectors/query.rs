@@ -114,11 +114,10 @@ pub(crate) fn collect_by_class(node: &NodePtr, class: &str, out: &mut Vec<NodePt
     let b = node.borrow();
     match &*b {
         Node::Element(el) => {
-            if let Some(cls) = el.attributes.get("class") {
-                if cls.split_whitespace().any(|c| c == class) {
+            if let Some(cls) = el.attributes.get("class")
+                && cls.split_whitespace().any(|c| c == class) {
                     out.push(node.clone());
                 }
-            }
             for c in &el.children {
                 collect_by_class(c, class, out);
             }
@@ -206,8 +205,8 @@ fn find_parent_scan(root: &NodePtr, target: &NodePtr) -> Option<NodePtr> {
             return Some(found);
         }
     }
-    if let Node::Element(el) = &*root.borrow() {
-        if let Some(content) = &el.template_contents {
+    if let Node::Element(el) = &*root.borrow()
+        && let Some(content) = &el.template_contents {
             if Rc::ptr_eq(content, target) {
                 return Some(root.clone());
             }
@@ -215,7 +214,6 @@ fn find_parent_scan(root: &NodePtr, target: &NodePtr) -> Option<NodePtr> {
                 return Some(found);
             }
         }
-    }
     None
 }
 
@@ -339,8 +337,8 @@ fn collect_matches(
     skip_self: bool,
     on_match: &mut dyn FnMut(&NodePtr) -> bool,
 ) -> bool {
-    if !skip_self {
-        if let Some(data) = element_data_of(node) {
+    if !skip_self
+        && let Some(data) = element_data_of(node) {
             let matched = selectors
                 .iter()
                 .any(|sel| element_matches(sel, &data, ancestors, siblings, sibling_index));
@@ -348,7 +346,6 @@ fn collect_matches(
                 return true;
             }
         }
-    }
 
     let children: Vec<NodePtr> = match &*node.borrow() {
         Node::Element(el) => el.children.clone(),

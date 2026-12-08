@@ -887,12 +887,11 @@ fn invoke_reaction(
             args,
             native_connect,
         } => {
-            if native_connect {
-                if let Some(trampoline) = native_connect_trampoline(scope) {
+            if native_connect
+                && let Some(trampoline) = native_connect_trampoline(scope) {
                     let _ = trampoline.call(scope, recv.into(), &[]);
                     return;
                 }
-            }
             let cb = v8::Local::new(scope, callback);
             let arg_locals: Vec<v8::Local<v8::Value>> =
                 args.iter().map(|a| v8::Local::new(scope, a)).collect();
@@ -914,11 +913,10 @@ fn invoke_reaction(
             // the JS trampoline: enqueueing this reaction made the
             // shim's connect path defer to us, so the connect MUST
             // be delivered here one way or the other.
-            if !invoke_controller_connected(scope, recv) {
-                if let Some(trampoline) = native_connect_trampoline(scope) {
+            if !invoke_controller_connected(scope, recv)
+                && let Some(trampoline) = native_connect_trampoline(scope) {
                     let _ = trampoline.call(scope, recv.into(), &[]);
                 }
-            }
         }
         Reaction::AttributeChanged {
             callback,
