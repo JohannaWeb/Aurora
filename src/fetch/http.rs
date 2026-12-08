@@ -8,9 +8,7 @@ use std::time::{Duration, Instant};
 use super::FetchError;
 use reqwest::Method;
 use reqwest::blocking::Client;
-use reqwest::header::{
-    ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, HeaderName, HeaderValue, USER_AGENT,
-};
+use reqwest::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, USER_AGENT};
 use url::Url;
 
 /// An HTTP response before browser-facing status handling is applied.
@@ -48,29 +46,11 @@ fn ua_for(url: &str) -> &'static str {
     }
 }
 
-// Without a cookie-consent signal, YouTube/Google serve a stripped
-// "accept cookies to see recommendations" page in place of real content
-// (e.g. home's feed collapses to a single feedNudgeRenderer). Real browsers
-// carry a CONSENT cookie once a user has clicked through the consent wall;
-// `YES+1` is the well-known value that satisfies the server-side check
-// without needing to actually render/interact with the consent UI.
-fn consent_cookie_for(url: &str) -> Option<&'static str> {
-    let host = Url::parse(url)
-        .ok()
-        .and_then(|u| u.host_str().map(|h| h.to_string()))
-        .unwrap_or_default();
-    if host.ends_with("youtube.com") || host.ends_with("google.com") || host.ends_with("ytimg.com")
-    {
-        Some("CONSENT=YES+1; SOCS=CAI")
-    } else {
-        None
-    }
-}
-
 static CLIENT: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
         .use_rustls_tls()
         .user_agent(AURORA_UA)
+        .cookie_provider(super::cookies::JAR.clone())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
         .build()
@@ -159,6 +139,9 @@ pub fn fetch_response_with_method(
     headers: &[(String, String)],
 ) -> Result<HttpResponse, FetchError> {
     if let Some(replayed) = super::replay::serve(method, url, body) {
+        if let Ok(response) = &replayed {
+            super::cookies::store_response_headers(url, &response.headers);
+        }
         return replayed;
     }
     let result = send(url, method, body, headers);
@@ -174,13 +157,11 @@ fn send(
 ) -> Result<HttpResponse, FetchError> {
     pace(url);
     let method = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
+    // The client's cookie provider adds the jar's `Cookie` header.
     let mut request = client()
         .request(method, url)
         .header(ACCEPT, "text/html, text/css, */*")
         .header(USER_AGENT, ua_for(url));
-    if let Some(cookie) = consent_cookie_for(url) {
-        request = request.header(COOKIE, cookie);
-    }
 
     let mut has_content_type = false;
     for (name, value) in headers {

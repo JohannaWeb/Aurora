@@ -4,6 +4,7 @@
 
 mod api;
 mod capability;
+pub(crate) mod cookies;
 mod data_url;
 mod errors;
 pub mod http;

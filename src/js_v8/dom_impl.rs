@@ -855,6 +855,16 @@ impl DocumentMembers for Dom {
         }
     }
 
+    /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-cookie>
+    fn cookie(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+        Ok(crate::fetch::cookies::JAR.script_cookies(&super::location::url(registry)))
+    }
+
+    fn set_cookie(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr, value: String) -> Fallible<()> {
+        crate::fetch::cookies::JAR.set_script_cookie(&super::location::url(registry), &value);
+        Ok(())
+    }
+
     /// <https://dom.spec.whatwg.org/#dom-document-getelementsbytagname>,
     /// as a fresh array until HTMLCollection exists.
     fn get_elements_by_tag_name(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr, name: String) -> Fallible<Vec<NodePtr>> {
