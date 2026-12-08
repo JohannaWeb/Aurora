@@ -44,11 +44,7 @@ fn needs_legacy_for_node(node: &StyledNode) -> bool {
         }
     }
 
-    if has_block_margin_collapse_scenario(node) {
-        return true;
-    }
-
-    false
+    has_block_margin_collapse_scenario(node)
 }
 
 /// Legacy block layout collapses vertical margins between block-flow siblings; Taffy does not yet match.

@@ -183,11 +183,10 @@ pub(super) fn create_js_node<'s>(
     if let Some(content) = template_content {
         // Persist so later innerHTML writes land in the same fragment this
         // JS `content` object wraps (script-created templates start empty).
-        if let Node::Element(el) = &mut *node.borrow_mut() {
-            if el.template_contents.is_none() {
+        if let Node::Element(el) = &mut *node.borrow_mut()
+            && el.template_contents.is_none() {
                 el.template_contents = Some(content.clone());
             }
-        }
         crate::dom::set_parent(&content, &node);
         let content_obj = create_js_node(scope, content, registry, document);
         // Script-created/template-parsed content fragments bypass
@@ -230,11 +229,10 @@ pub(super) fn call_global_hook(scope: &mut v8::PinScope<'_, '_>, name: &str, arg
     let context = scope.get_current_context();
     let global = context.global(scope);
     let key = v8_str(scope, name);
-    if let Some(hook) = global.get(scope, key.into()) {
-        if let Ok(hook) = v8::Local::<v8::Function>::try_from(hook) {
+    if let Some(hook) = global.get(scope, key.into())
+        && let Ok(hook) = v8::Local::<v8::Function>::try_from(hook) {
             let _ = hook.call(scope, global.into(), &[arg.into()]);
         }
-    }
 }
 
 /// Read the `flatten` boolean from an `assignedNodes`/`assignedElements`
@@ -260,11 +258,10 @@ fn assigned_flatten_flag(
 /// composed children.
 fn slot_assigned_nodes(node: &NodePtr, flatten: bool) -> Vec<NodePtr> {
     let backend = crate::dom::shadow::SyntheticShadowTreeBackend;
-    if let Some(shadow_root) = backend.nearest_shadow_root(node) {
-        if let Some(host) = backend.host_for_shadow_root(&shadow_root) {
+    if let Some(shadow_root) = backend.nearest_shadow_root(node)
+        && let Some(host) = backend.host_for_shadow_root(&shadow_root) {
             backend.distribute_slots(&host);
         }
-    }
     if flatten {
         backend.composed_children(node)
     } else {
@@ -670,11 +667,10 @@ pub(super) fn parent_of(registry: &NodeRegistry, document: &NodePtr, node: &Node
     if is_document_fragment(node) || crate::dom::SyntheticShadowTreeBackend.is_shadow_root(node) {
         return None;
     }
-    if let Some(parent) = crate::dom::parent_ptr(node) {
-        if query::find_parent(&parent, node).is_some() {
+    if let Some(parent) = crate::dom::parent_ptr(node)
+        && query::find_parent(&parent, node).is_some() {
             return Some(parent);
         }
-    }
     if let Some(parent) = query::find_parent(document, node) {
         return Some(parent);
     }
@@ -804,26 +800,18 @@ fn build_named_node_map<'s>(
     if let Some(symbol_ctor) = global
         .get(scope, v8_str(scope, "Symbol").into())
         .and_then(|value| value.to_object(scope))
-    {
-        if let Some(iterator_key) = symbol_ctor
+        && let Some(iterator_key) = symbol_ctor
             .get(scope, v8_str(scope, "iterator").into())
             .and_then(|value| v8::Local::<v8::Symbol>::try_from(value).ok())
-        {
-            if let Some(array_ctor) = global
+            && let Some(array_ctor) = global
                 .get(scope, v8_str(scope, "Array").into())
                 .and_then(|value| value.to_object(scope))
-            {
-                if let Some(array_proto) = array_ctor
+                && let Some(array_proto) = array_ctor
                     .get(scope, v8_str(scope, "prototype").into())
                     .and_then(|value| value.to_object(scope))
-                {
-                    if let Some(iterator) = array_proto.get(scope, iterator_key.into()) {
+                    && let Some(iterator) = array_proto.get(scope, iterator_key.into()) {
                         let _ = obj.set(scope, iterator_key.into(), iterator);
                     }
-                }
-            }
-        }
-    }
     obj
 }
 
@@ -864,12 +852,11 @@ fn named_node_map_get_named_item(
     let Some(node_data) = this_node(scope, &args) else {
         return;
     };
-    if let Node::Element(el) = &*node_data.node.borrow() {
-        if let Some(value) = el.attributes.get(&name) {
+    if let Node::Element(el) = &*node_data.node.borrow()
+        && let Some(value) = el.attributes.get(&name) {
             retval.set(build_attr_object(scope, &name, value).into());
             return;
         }
-    }
     retval.set(v8::null(scope).into());
 }
 
@@ -1273,22 +1260,20 @@ fn get_layout_metric(
     let name = args.get(0).to_rust_string_lossy(scope);
     // The root element's client size is the viewport, not its box.
     // <https://drafts.csswg.org/cssom-view/#dom-element-clientwidth>
-    if matches!(name.as_str(), "clientWidth" | "clientHeight") && is_root_element(&node_data.node) {
-        if let Some((width, height)) = node_data.registry.viewport_size() {
+    if matches!(name.as_str(), "clientWidth" | "clientHeight") && is_root_element(&node_data.node)
+        && let Some((width, height)) = node_data.registry.viewport_size() {
             let value = if name == "clientWidth" { width } else { height };
             retval.set(v8::Number::new(scope, value as f64).into());
             return;
         }
-    }
     // The root element's scroll size is the document's scrolling area.
     // <https://drafts.csswg.org/cssom-view/#dom-element-scrollheight>
-    if matches!(name.as_str(), "scrollWidth" | "scrollHeight") && is_root_element(&node_data.node) {
-        if let Some((width, height)) = node_data.registry.scrolling_area() {
+    if matches!(name.as_str(), "scrollWidth" | "scrollHeight") && is_root_element(&node_data.node)
+        && let Some((width, height)) = node_data.registry.scrolling_area() {
             let value = if name == "scrollWidth" { width } else { height };
             retval.set(v8::Number::new(scope, value as f64).into());
             return;
         }
-    }
     if name == "rendered" {
         let rendered = node_data.registry.is_rendered(&node_data.node);
         retval.set(v8::Integer::new(scope, rendered.into()).into());

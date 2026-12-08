@@ -33,19 +33,17 @@ pub(crate) fn load_missing_images(
     for source in urls {
         if !is_svg_url(&source.resolved) {
             if cache.contains_key(&source.resolved) {
-                if source.raw != source.resolved {
-                    if let Some(image) = cache.get(&source.resolved).cloned() {
+                if source.raw != source.resolved
+                    && let Some(image) = cache.get(&source.resolved).cloned() {
                         cache.insert(source.raw, image);
                     }
-                }
                 continue;
             }
             load_image(&source.resolved, identity, cache);
-            if source.raw != source.resolved {
-                if let Some(image) = cache.get(&source.resolved).cloned() {
+            if source.raw != source.resolved
+                && let Some(image) = cache.get(&source.resolved).cloned() {
                     cache.insert(source.raw, image);
                 }
-            }
         }
     }
 }
@@ -68,19 +66,17 @@ pub(crate) fn load_missing_svgs(
     for source in urls {
         if is_svg_url(&source.resolved) {
             if cache.contains_key(&source.resolved) {
-                if source.raw != source.resolved {
-                    if let Some(tree) = cache.get(&source.resolved).cloned() {
+                if source.raw != source.resolved
+                    && let Some(tree) = cache.get(&source.resolved).cloned() {
                         cache.insert(source.raw, tree);
                     }
-                }
                 continue;
             }
             load_svg(&source.resolved, identity, cache);
-            if source.raw != source.resolved {
-                if let Some(tree) = cache.get(&source.resolved).cloned() {
+            if source.raw != source.resolved
+                && let Some(tree) = cache.get(&source.resolved).cloned() {
                     cache.insert(source.raw, tree);
                 }
-            }
         }
     }
 }

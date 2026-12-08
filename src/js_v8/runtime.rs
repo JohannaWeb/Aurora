@@ -1767,17 +1767,15 @@ fn ce_define_native(
     // observedAttributes: a static array on the constructor.
     let mut observed_attributes = std::collections::HashSet::new();
     let observed_key = v8_str(scope, "observedAttributes");
-    if let Some(observed_val) = ctor_obj.get(scope, observed_key.into()) {
-        if observed_val.is_array() {
-            if let Ok(arr) = v8::Local::<v8::Array>::try_from(observed_val) {
+    if let Some(observed_val) = ctor_obj.get(scope, observed_key.into())
+        && observed_val.is_array()
+            && let Ok(arr) = v8::Local::<v8::Array>::try_from(observed_val) {
                 for i in 0..arr.length() {
                     if let Some(item) = arr.get_index(scope, i) {
                         observed_attributes.insert(item.to_rust_string_lossy(scope));
                     }
                 }
             }
-        }
-    }
 
     // Lifecycle callbacks live on the constructor's prototype.
     let proto_key = v8_str(scope, "prototype");
@@ -2813,12 +2811,7 @@ impl crate::js_engine::JsRuntime for V8Runtime {
     }
 
     fn drain_animation_frame_callbacks(&mut self, now: Instant) -> bool {
-        let callbacks = self
-            .window
-            .borrow_mut()
-            .animation_frames
-            .drain(..)
-            .collect::<Vec<_>>();
+        let callbacks = std::mem::take(&mut self.window.borrow_mut().animation_frames);
         if callbacks.is_empty() {
             return false;
         }

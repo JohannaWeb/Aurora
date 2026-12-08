@@ -35,11 +35,10 @@ fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
             // <template> elements store their inert content in template_contents,
             // not children. Serialize it so Polymer component styles survive the
             // round-trip through Blitz's HTML parser.
-            if el.tag_name.eq_ignore_ascii_case("template") {
-                if let Some(ref content) = el.template_contents {
+            if el.tag_name.eq_ignore_ascii_case("template")
+                && let Some(ref content) = el.template_contents {
                     serialize_node(content, out, false);
                 }
-            }
 
             for child in &el.children {
                 serialize_node(child, out, el_is_raw);

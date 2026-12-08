@@ -518,8 +518,8 @@ fn enqueue_lifecycle_reactions(
             ),
             _ => (None, Vec::new(), None),
         };
-        if let Some(tag) = tag {
-            if is_connected_to(&document, &node) {
+        if let Some(tag) = tag
+            && is_connected_to(&document, &node) {
                 // "Try to upgrade" runs first: an element inserted before its
                 // definition existed is still Undefined here, and the spec
                 // upgrades it on insertion rather than waiting for script. When
@@ -595,7 +595,6 @@ fn enqueue_lifecycle_reactions(
                     continue;
                 }
             }
-        }
         if let Some(shadow) = shadow {
             stack.push(shadow);
         }

@@ -113,11 +113,10 @@ fn paint_layout_box(
 
     // Paint background.
     if !layout_box.is_viewport() && !layout_box.text().is_some() {
-        if let Some(bg) = styles.background_color() {
-            if let Some(color) = parse_color_str(bg) {
+        if let Some(bg) = styles.background_color()
+            && let Some(color) = parse_color_str(bg) {
                 backend.fill_rect(bounds, color, opacity);
             }
-        }
 
         // Paint border.
         let bw = styles.border_width();
@@ -127,11 +126,10 @@ fn paint_layout_box(
             bottom: Px(bw.bottom),
             left: Px(bw.left),
         };
-        if let Some(bc) = styles.border_color() {
-            if let Some(color) = parse_color_str(bc) {
+        if let Some(bc) = styles.border_color()
+            && let Some(color) = parse_color_str(bc) {
                 backend.stroke_rect(bounds, border_edge, color, opacity);
             }
-        }
     }
 
     // Paint image.

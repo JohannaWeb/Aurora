@@ -3,7 +3,7 @@
 name = "aurora-engine"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.102"
 description = "An experimental, capability-gated web browser engine in Rust (HTML/CSS/layout + headless rendering)."
 license = "MPL-2.0"
 repository = "https://github.com/JohannaWeb/Aurora"
