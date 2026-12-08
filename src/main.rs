@@ -35,6 +35,9 @@ fn main() {
     logging::print_compat_summary();
 }
 
+// rustls deprecates the ring provider (no post-quantum key exchange).
+// Moving to aws-lc-rs comes with reqwest 0.13.
+#[allow(deprecated)]
 fn install_crypto_provider() {
     rustls::crypto::ring::default_provider()
         .install_default()
