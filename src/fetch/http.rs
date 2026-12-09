@@ -116,7 +116,7 @@ pub fn fetch_bytes(url: &str) -> Result<Vec<u8>, FetchError> {
 pub fn fetch_bytes_with_method(
     url: &str,
     method: &str,
-    body: Option<&str>,
+    body: Option<&[u8]>,
 ) -> Result<Vec<u8>, FetchError> {
     let response = fetch_response_with_method(url, method, body, &[])?;
     if !(200..300).contains(&response.status) {
@@ -135,7 +135,7 @@ pub fn fetch_bytes_with_method(
 pub fn fetch_response_with_method(
     url: &str,
     method: &str,
-    body: Option<&str>,
+    body: Option<&[u8]>,
     headers: &[(String, String)],
 ) -> Result<HttpResponse, FetchError> {
     if let Some(replayed) = super::replay::serve(method, url, body) {
@@ -152,7 +152,7 @@ pub fn fetch_response_with_method(
 fn send(
     url: &str,
     method: &str,
-    body: Option<&str>,
+    body: Option<&[u8]>,
     headers: &[(String, String)],
 ) -> Result<HttpResponse, FetchError> {
     pace(url);
@@ -183,7 +183,7 @@ fn send(
         if !has_content_type {
             request = request.header(CONTENT_TYPE, "application/json");
         }
-        request = request.body(body.to_string());
+        request = request.body(body.to_vec());
     }
     let response = request
         .send()
@@ -247,7 +247,7 @@ pub fn fetch_string(url: &str) -> Result<String, FetchError> {
 pub fn fetch_string_with_method(
     url: &str,
     method: &str,
-    body: Option<&str>,
+    body: Option<&[u8]>,
 ) -> Result<String, FetchError> {
     let bytes = fetch_bytes_with_method(url, method, body)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())

@@ -627,37 +627,7 @@ fn extract_input_bytes(
     if val.is_undefined() {
         return Ok(Vec::new());
     }
-    if let Ok(view) = v8::Local::<v8::ArrayBufferView>::try_from(val) {
-        let len = view.byte_length();
-        let mut bytes = vec![0u8; len];
-        if len > 0 {
-            let copied = view.copy_contents(&mut bytes);
-            bytes.truncate(copied);
-        }
-        return Ok(bytes);
-    }
-    if let Ok(ab) = v8::Local::<v8::ArrayBuffer>::try_from(val) {
-        let len = ab.byte_length();
-        if len == 0 || ab.was_detached() {
-            return Ok(Vec::new());
-        }
-        let Some(ptr) = ab.data() else {
-            return Ok(Vec::new());
-        };
-        let mut bytes = vec![0u8; len];
-        // SAFETY: `ab` is live and non-detached with `len` bytes at `ptr`.
-        unsafe { std::ptr::copy_nonoverlapping(ptr.as_ptr().cast::<u8>(), bytes.as_mut_ptr(), len) };
-        return Ok(bytes);
-    }
-    if let Ok(sab) = v8::Local::<v8::SharedArrayBuffer>::try_from(val) {
-        let len = sab.byte_length();
-        let store = sab.get_backing_store();
-        let Some(ptr) = store.data() else {
-            return Ok(Vec::new());
-        };
-        let mut bytes = vec![0u8; len];
-        // SAFETY: `sab` backing store is live with `len` bytes at `ptr`.
-        unsafe { std::ptr::copy_nonoverlapping(ptr.as_ptr().cast::<u8>(), bytes.as_mut_ptr(), len) };
+    if let Some(bytes) = buffer_source_bytes(val) {
         return Ok(bytes);
     }
     throw_type_error(
@@ -665,6 +635,45 @@ fn extract_input_bytes(
         "Failed to execute 'decode' on 'TextDecoder': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.",
     );
     Err(())
+}
+
+/// A copy of the bytes of a `BufferSource` (an `ArrayBufferView`,
+/// `ArrayBuffer` or `SharedArrayBuffer`); `None` for any other value.
+pub(super) fn buffer_source_bytes(val: v8::Local<v8::Value>) -> Option<Vec<u8>> {
+    if let Ok(view) = v8::Local::<v8::ArrayBufferView>::try_from(val) {
+        let len = view.byte_length();
+        let mut bytes = vec![0u8; len];
+        if len > 0 {
+            let copied = view.copy_contents(&mut bytes);
+            bytes.truncate(copied);
+        }
+        return Some(bytes);
+    }
+    if let Ok(ab) = v8::Local::<v8::ArrayBuffer>::try_from(val) {
+        let len = ab.byte_length();
+        if len == 0 || ab.was_detached() {
+            return Some(Vec::new());
+        }
+        let Some(ptr) = ab.data() else {
+            return Some(Vec::new());
+        };
+        let mut bytes = vec![0u8; len];
+        // SAFETY: `ab` is live and non-detached with `len` bytes at `ptr`.
+        unsafe { std::ptr::copy_nonoverlapping(ptr.as_ptr().cast::<u8>(), bytes.as_mut_ptr(), len) };
+        return Some(bytes);
+    }
+    if let Ok(sab) = v8::Local::<v8::SharedArrayBuffer>::try_from(val) {
+        let len = sab.byte_length();
+        let store = sab.get_backing_store();
+        let Some(ptr) = store.data() else {
+            return Some(Vec::new());
+        };
+        let mut bytes = vec![0u8; len];
+        // SAFETY: `sab` backing store is live with `len` bytes at `ptr`.
+        unsafe { std::ptr::copy_nonoverlapping(ptr.as_ptr().cast::<u8>(), bytes.as_mut_ptr(), len) };
+        return Some(bytes);
+    }
+    None
 }
 
 fn decoder_decode(

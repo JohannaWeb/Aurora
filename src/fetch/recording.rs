@@ -50,7 +50,7 @@ static RECORDER: LazyLock<Option<Recorder>> = LazyLock::new(|| {
 pub(super) fn record(
     method: &str,
     url: &str,
-    request_body: Option<&str>,
+    request_body: Option<&[u8]>,
     request_headers: &[(String, String)],
     result: &Result<HttpResponse, FetchError>,
 ) {
@@ -95,12 +95,12 @@ impl Recorder {
         &self,
         method: &str,
         url: &str,
-        request_body: Option<&str>,
+        request_body: Option<&[u8]>,
         request_headers: &[(String, String)],
         result: &Result<HttpResponse, FetchError>,
     ) -> io::Result<()> {
         let request_body = request_body
-            .map(|body| self.store_body(body.as_bytes()))
+            .map(|body| self.store_body(body))
             .transpose()?;
         let mut entry = json!({
             "v": FORMAT_VERSION,
@@ -222,7 +222,7 @@ mod tests {
             .record(
                 "POST",
                 "https://a.test/api",
-                Some("{\"q\":1}"),
+                Some(br#"{"q":1}"#.as_slice()),
                 &headers,
                 &Ok(response(404, "missing")),
             )

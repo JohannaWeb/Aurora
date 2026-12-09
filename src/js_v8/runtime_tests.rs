@@ -2552,6 +2552,81 @@ fn v8_fetch_and_xhr_forward_headers_and_preserve_http_status() {
     );
 }
 
+/// Serves `requests` HTTP requests on a local port, answering each with the
+/// hex of the request body it received.
+fn spawn_body_echo_server(requests: usize) -> u16 {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(requests) {
+            let mut stream = stream.expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).expect("header");
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().expect("length");
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).expect("body");
+            let hex: String = body.iter().map(|b| format!("{b:02x}")).collect();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{hex}",
+                hex.len()
+            )
+            .expect("respond");
+        }
+    });
+    port
+}
+
+#[test]
+fn v8_fetch_and_xhr_send_binary_bodies_as_bytes() {
+    // YouTube posts its continuation requests as gzip-compressed Uint8Arrays;
+    // stringifying them sent "31,139,8,..." and got a 400 back.
+    let port = spawn_body_echo_server(3);
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(&format!(
+            r#"
+            var url = 'http://127.0.0.1:{port}/';
+            var xhr = new XMLHttpRequest();
+            xhr.open('POST', url, false);
+            xhr.send(new Uint8Array([31, 139, 8, 0, 255]));
+            globalThis.__xhr = xhr.responseText;
+            var bytes = new Uint8Array([0, 1, 2, 3, 4, 5]);
+            fetch(new Request(url, {{ method: 'POST', body: bytes.subarray(2, 5) }}))
+                .then(function(r) {{ return r.text(); }})
+                .then(function(t) {{ globalThis.__fetchView = t; }});
+            fetch(url, {{ method: 'POST', body: 'é' }})
+                .then(function(r) {{ return r.text(); }})
+                .then(function(t) {{ globalThis.__fetchText = t; }});
+            "#
+        ))
+        .unwrap();
+    assert_eq!(runtime.eval_to_string("__xhr"), Ok("1f8b0800ff".to_string()));
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while runtime.eval_to_string("typeof __fetchView + typeof __fetchText")
+        != Ok("stringstring".to_string())
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        runtime.tick(std::time::Instant::now());
+    }
+    assert_eq!(runtime.eval_to_string("__fetchView"), Ok("020304".to_string()));
+    assert_eq!(runtime.eval_to_string("__fetchText"), Ok("c3a9".to_string()));
+}
+
 #[test]
 fn v8_url_polyfill_resolves_relative_urls_and_query_params() {
     let mut runtime = V8Runtime::new(blank_dom());
