@@ -1043,6 +1043,16 @@
         var sub = relEnd > relStart ? b.subarray(relStart, relEnd) : new Uint8Array(0);
         return new Blob([sub], { type: contentType || '' });
     };
+    Blob.prototype.stream = function() {
+        var b = this._bytes || new Uint8Array(0);
+        var copy = new Uint8Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+        return new ReadableStream({
+            start: function(controller) {
+                if (copy.byteLength > 0) controller.enqueue(copy);
+                controller.close();
+            }
+        });
+    };
     globalThis.File = function File(parts, name, opts) {
         globalThis.Blob.call(this, parts, opts);
         this.name = name || '';

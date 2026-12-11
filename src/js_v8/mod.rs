@@ -29,6 +29,7 @@ mod runtime;
 mod runtime_tests;
 mod selectors;
 pub(crate) mod storage;
+mod streams;
 mod style_class;
 mod templates;
 mod text_encoding;
