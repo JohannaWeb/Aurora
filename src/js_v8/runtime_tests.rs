@@ -2367,13 +2367,15 @@ fn v8_decorates_video_elements_with_media_surface() {
                 typeof player.play,
                 typeof player.pause,
                 player.canPlayType('video/mp4'),
+                player.canPlayType('video/mp4; codecs="avc1.4d401f"'),
+                player.canPlayType('video/mp4; codecs="hev1.1.6.L93.B0"'),
                 player.videoWidth,
                 player.readyState,
                 player.buffered.length
             ].join('|')
             "#
         ),
-        Ok("function|function|probably|640|4|0".to_string())
+        Ok("function|function|maybe|probably||640|4|0".to_string())
     );
 
     assert_eq!(
@@ -5182,4 +5184,154 @@ fn v8_document_cookie_reads_and_writes_the_cookie_jar() {
         .header_for(&url::Url::parse("https://cookie-binding.test/other").unwrap())
         .unwrap_or_default();
     assert_eq!(sent, "b=2");
+}
+
+#[test]
+fn v8_media_source_extensions_lifecycle_and_capabilities() {
+    let dom = Parser::new("<html><body><video id='v'></video></body></html>").parse_document();
+    let mut runtime = V8Runtime::new(dom);
+
+    runtime
+        .execute(
+            r#"
+            (function() {
+                function u32be(v) { return [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]; }
+                function box(type, payload) {
+                    var len = 8 + payload.length;
+                    var out = new Uint8Array(len);
+                    out.set(u32be(len), 0);
+                    for (var i = 0; i < 4; i++) out[4 + i] = type.charCodeAt(i);
+                    out.set(payload, 8);
+                    return out;
+                }
+                function concat(arrs) {
+                    var total = 0;
+                    for (var i = 0; i < arrs.length; i++) total += arrs[i].length;
+                    var out = new Uint8Array(total);
+                    var off = 0;
+                    for (var j = 0; j < arrs.length; j++) { out.set(arrs[j], off); off += arrs[j].length; }
+                    return out;
+                }
+                // Build synthetic fMP4 moov (duration 19s, timescale 90000, default dur 3000)
+                var mvhd = new Uint8Array(20);
+                mvhd.set(u32be(1000), 12);
+                mvhd.set(u32be(19000), 16);
+                var mdhd = new Uint8Array(20);
+                mdhd.set(u32be(90000), 12);
+                var trak = box('trak', box('mdia', box('mdhd', mdhd)));
+                var trex = new Uint8Array(20);
+                trex.set(u32be(1), 4);
+                trex.set(u32be(3000), 12);
+                var moov = box('moov', concat([box('mvhd', mvhd), trak, box('mvex', box('trex', trex))]));
+
+                function makeMoof(baseTime, sampleCount, sampleDur) {
+                    var tfhd = new Uint8Array(8);
+                    tfhd.set(u32be(1), 4);
+                    var tfdt = new Uint8Array(8);
+                    tfdt.set(u32be(baseTime), 4);
+                    var trun = new Uint8Array(8 + sampleCount * 4);
+                    trun.set([0, 0, 1, 0], 0);
+                    trun.set(u32be(sampleCount), 4);
+                    for (var i = 0; i < sampleCount; i++) trun.set(u32be(sampleDur), 8 + i * 4);
+                    return box('moof', box('traf', concat([box('tfhd', tfhd), box('tfdt', tfdt), box('trun', trun)])));
+                }
+
+                globalThis.__mseLog = [];
+                globalThis.__mseDone = false;
+
+                var v = document.getElementById('v');
+                var ms = new MediaSource();
+                var url = URL.createObjectURL(ms);
+                __mseLog.push('url:' + (url.indexOf('blob:aurora/') === 0));
+                __mseLog.push('sup_h264:' + MediaSource.isTypeSupported('video/mp4; codecs="avc1.4d401f"'));
+                __mseLog.push('sup_hevc:' + MediaSource.isTypeSupported('video/mp4; codecs="hev1.1.6.L93.B0"'));
+                __mseLog.push('closed:' + ms.readyState);
+
+                ms.addEventListener('sourceopen', function() {
+                    __mseLog.push('open:' + ms.readyState);
+                    var sb = ms.addSourceBuffer('video/mp4; codecs="avc1.4d401f"');
+                    __mseLog.push('sblen:' + ms.sourceBuffers.length);
+
+                    var step = 0;
+                    sb.addEventListener('updateend', function() {
+                        step++;
+                        if (step === 1) {
+                            __mseLog.push('meta:' + v.duration + ':' + v.readyState);
+                            sb.appendBuffer(makeMoof(0, 30, 3000)); // [0, 1]
+                        } else if (step === 2) {
+                            sb.appendBuffer(makeMoof(90000, 60, 3000)); // [1, 3]
+                        } else if (step === 3) {
+                            __mseLog.push('buf:' + sb.buffered.length + ':' + sb.buffered.start(0) + ':' + sb.buffered.end(0) + ':' + v.buffered.end(0) + ':' + v.readyState);
+                            sb.remove(1, 2);
+                        } else if (step === 4) {
+                            __mseLog.push('rem:' + sb.buffered.length + ':' + sb.buffered.start(0) + '-' + sb.buffered.end(0) + ',' + sb.buffered.start(1) + '-' + sb.buffered.end(1));
+                            sb.changeType('video/webm; codecs="vp9"');
+                            var badTypeErr = '';
+                            try { sb.changeType('video/mp4; codecs="hev1.1.6.L93.B0"'); } catch (e) { badTypeErr = e.name; }
+                            __mseLog.push('bad:' + badTypeErr);
+                            ms.addEventListener('sourceended', function() {
+                                __mseLog.push('ended:' + ms.readyState);
+                                URL.revokeObjectURL(url);
+                                v.src = '';
+                                __mseLog.push('detached:' + ms.readyState);
+                                globalThis.__mseDone = true;
+                            });
+                            ms.endOfStream();
+                        }
+                    });
+                    sb.appendBuffer(moov);
+                    __mseLog.push('updating:' + sb.updating);
+                });
+
+                v.src = url;
+            })();
+            "#,
+        )
+        .unwrap();
+
+    for _ in 0..8 {
+        runtime.tick(std::time::Instant::now());
+    }
+    assert_eq!(runtime.eval_to_string("String(__mseDone)"), Ok("true".into()));
+    assert_eq!(
+        runtime.eval_to_string("__mseLog.join('|')"),
+        Ok(
+            "url:true|sup_h264:true|sup_hevc:false|closed:closed|open:open|sblen:1|updating:true|meta:19:1|buf:1:0:3:3:4|rem:2:0-1,2-3|bad:NotSupportedError|ended:ended|detached:closed"
+                .into()
+        )
+    );
+
+    // MediaCapabilities.decodingInfo
+    runtime
+        .execute(
+            r#"
+            globalThis.__capResult = '';
+            Promise.all([
+                navigator.mediaCapabilities.decodingInfo({
+                    type: 'media-source',
+                    video: { contentType: 'video/mp4; codecs="avc1.4d401f"', width: 1280, height: 720, bitrate: 2000000, framerate: 30 },
+                    audio: { contentType: 'audio/mp4; codecs="mp4a.40.2"', channels: '2', bitrate: 128000, samplerate: 44100 }
+                }),
+                navigator.mediaCapabilities.decodingInfo({
+                    type: 'media-source',
+                    video: { contentType: 'video/mp4; codecs="hev1.1.6.L93.B0"', width: 1280, height: 720, bitrate: 2000000, framerate: 30 }
+                }),
+                navigator.mediaCapabilities.decodingInfo({
+                    type: 'media-source',
+                    video: { contentType: 'video/mp4; codecs="avc1.4d401f"', width: 1280, height: 720, bitrate: 2000000, framerate: 30 },
+                    keySystemConfiguration: { keySystem: 'com.widevine.alpha' }
+                })
+            ]).then(function(res) {
+                globalThis.__capResult = res.map(function(r) { return r.supported + ':' + r.smooth; }).join('|');
+            });
+            "#,
+        )
+        .unwrap();
+    for _ in 0..4 {
+        runtime.tick(std::time::Instant::now());
+    }
+    assert_eq!(
+        runtime.eval_to_string("__capResult"),
+        Ok("true:true|false:false|false:false".into())
+    );
 }
