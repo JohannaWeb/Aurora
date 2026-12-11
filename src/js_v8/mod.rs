@@ -19,6 +19,7 @@ mod history;
 mod html_all_collection;
 mod image_load;
 mod location;
+mod media_source;
 mod script_load;
 mod mutation_observer;
 mod node_create;

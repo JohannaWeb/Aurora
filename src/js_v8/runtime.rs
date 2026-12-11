@@ -1453,7 +1453,7 @@ impl V8Runtime {
                 // EventTarget members/queueMicrotask that event_constructors and
                 // custom_elements build on; v8_post wires document-dependent
                 // pieces and primes the custom-element registry.
-                let bootstrap_blocks: [(&str, &str); 6] = [
+                let bootstrap_blocks: [(&str, &str); 5] = [
                     ("v8-base", include_str!("../js_polyfills/v8_base.js")),
                     (
                         "event-constructors",
@@ -1468,13 +1468,16 @@ impl V8Runtime {
                         include_str!("../js_polyfills/custom_elements.js"),
                     ),
                     ("css-stub", include_str!("../js_polyfills/css_stub.js")),
-                    ("v8-post", include_str!("../js_polyfills/v8_post.js")),
                 ];
                 registry.ce_registry.set_bootstrap_phase(true);
                 for (label, source) in bootstrap_blocks {
                     if let Err(e) = compile_and_run(scope, source) {
                         log::warn!(target: "aurora::js", "[JS] bootstrap {label} failed: {e}");
                     }
+                }
+                super::media_source::install(scope);
+                if let Err(e) = compile_and_run(scope, include_str!("../js_polyfills/v8_post.js")) {
+                    log::warn!(target: "aurora::js", "[JS] bootstrap v8-post failed: {e}");
                 }
                 registry.ce_registry.set_bootstrap_phase(false);
 
