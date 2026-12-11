@@ -621,6 +621,11 @@ impl AuroraApp {
 
     fn has_active_media(&self) -> bool {
         self.input().media.has_active_media()
+            || self
+                .input()
+                .runtime
+                .as_ref()
+                .is_some_and(|r| r.has_active_media())
     }
 }
 

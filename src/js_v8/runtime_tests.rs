@@ -5335,3 +5335,63 @@ fn v8_media_source_extensions_lifecycle_and_capabilities() {
         Ok("true:true|false:false|false:false".into())
     );
 }
+
+#[test]
+fn v8_media_playback_clock_seeking_and_ended_events() {
+    let dom = Parser::new("<html><body><video id='v'></video></body></html>").parse_document();
+    let mut runtime = V8Runtime::new(dom);
+
+    runtime
+        .execute(
+            r#"
+            globalThis.__events = [];
+            var v = document.getElementById('v');
+            ['play', 'pause', 'seeking', 'seeked', 'timeupdate', 'ratechange', 'ended'].forEach(function(t) {
+                v.addEventListener(t, function() { __events.push(t); });
+            });
+            var ms = new MediaSource();
+            ms.addEventListener('sourceopen', function() {
+                ms.duration = 2.0;
+                ms.endOfStream();
+                v.playbackRate = 2.0;
+                v.play();
+            });
+            v.src = URL.createObjectURL(ms);
+            "#,
+        )
+        .unwrap();
+
+    let t0 = std::time::Instant::now();
+    for _ in 0..4 {
+        runtime.tick(t0);
+    }
+    assert!(runtime.has_active_media());
+
+    // Advance clock 250ms at 2x speed -> +0.5s (clamped per-tick step 0.25s * 2.0 = 0.5s).
+    let _ = runtime.advance_media(t0 + std::time::Duration::from_millis(250));
+    let t_after = runtime
+        .eval_to_string("document.getElementById('v').currentTime.toFixed(2)")
+        .unwrap();
+    assert!(
+        t_after.parse::<f64>().unwrap() >= 0.45,
+        "expected currentTime to advance, got {t_after}"
+    );
+
+    // Seek near the end and let playback finish.
+    runtime
+        .execute("document.getElementById('v').currentTime = 1.9;")
+        .unwrap();
+    runtime.tick(t0 + std::time::Duration::from_millis(260));
+    let _ = runtime.advance_media(t0 + std::time::Duration::from_millis(450));
+    assert_eq!(
+        runtime.eval_to_string(
+            "var v = document.getElementById('v'); [v.ended, v.paused, v.currentTime].join('|')"
+        ),
+        Ok("true|true|2".into())
+    );
+    assert!(!runtime.has_active_media());
+    let evs = runtime.eval_to_string("__events.join(',')").unwrap();
+    for expected in ["ratechange", "play", "seeking", "seeked", "timeupdate", "ended"] {
+        assert!(evs.contains(expected), "missing {expected} in events: {evs}");
+    }
+}

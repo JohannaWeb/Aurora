@@ -1843,6 +1843,57 @@ impl BlitzDocument {
         changed
     }
 
+    /// Uploads a decoded RGBA8 raster frame (e.g. from a `<video>` element) directly
+    /// into the Blitz element's `SpecialElementData::Image` so `blitz-paint` composites
+    /// it in exact CSS stacking order with `object-fit` and border-radius clipping.
+    ///
+    /// Returns `true` when the node exists and was updated. Only marks layout dirty
+    /// when the intrinsic `(width, height)` changed (e.g. first frame or quality switch),
+    /// keeping steady-state 30/60fps playback free of DOM/style reflows.
+    pub fn set_element_raster_frame(
+        &mut self,
+        node: &NodePtr,
+        width: u32,
+        height: u32,
+        data: peniko::Blob<u8>,
+    ) -> bool {
+        let Some(blitz_id) = self.blitz_node_id_for_dom(node) else {
+            return false;
+        };
+        let Some(blitz_node) = self.inner.get_node_mut(blitz_id) else {
+            return false;
+        };
+        let Some(element) = blitz_node.element_data_mut() else {
+            return false;
+        };
+        let same_dims = element
+            .raster_image_data()
+            .is_some_and(|img| img.width == width && img.height == height);
+        element.special_data = blitz_dom::node::SpecialElementData::Image(Box::new(
+            blitz_dom::node::ImageData::Raster(blitz_dom::node::RasterImageData {
+                width,
+                height,
+                data,
+            }),
+        ));
+        if !same_dims {
+            self.needs_resolve = true;
+        }
+        true
+    }
+
+    /// Returns `true` when the Blitz node for `node` currently holds a raster image frame.
+    pub fn element_has_raster_frame(&self, node: &NodePtr) -> bool {
+        let Some(blitz_id) = self.blitz_node_id_for_dom(node) else {
+            return false;
+        };
+        self.inner
+            .get_node(blitz_id)
+            .and_then(|n| n.element_data())
+            .and_then(|e| e.raster_image_data())
+            .is_some()
+    }
+
     pub fn paint_to_scene(&mut self, scene: &mut Scene, width: u32, height: u32) -> PaintResult {
         if !self.resolve_inner() {
             return self.paint_failure_result("resolving before paint");

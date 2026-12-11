@@ -8,7 +8,10 @@
 //! without panicking on malformed or truncated media bytes.
 
 use super::node_create::v8_str;
+use super::registry::NodeRegistry;
 use super::text_encoding::buffer_source_bytes;
+use std::rc::Rc;
+use std::time::Instant;
 
 /// Maximum per-`SourceBuffer` byte budget before `appendBuffer` throws
 /// `QuotaExceededError` (matches Chromium's ~150 MiB video buffer ceiling).
@@ -667,6 +670,244 @@ fn mse_parse_segment_cb(
     rv.set(obj.into());
 }
 
+fn element_node_id(scope: &mut v8::PinScope<'_, '_>, val: v8::Local<v8::Value>) -> Option<u32> {
+    let obj = val.to_object(scope)?;
+    let key = v8_str(scope, "__aurora_node_id");
+    let id = obj.get(scope, key.into())?.uint32_value(scope)?;
+    (id > 0).then_some(id)
+}
+
+fn media_append_cb(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _rv: v8::ReturnValue,
+) {
+    let Some(node_id) = element_node_id(scope, args.get(0)) else {
+        return;
+    };
+    let Some(registry) = scope.get_current_context().get_slot::<NodeRegistry>() else {
+        return;
+    };
+    let sb_id = args.get(1).uint32_value(scope).unwrap_or(0);
+    let mime = args
+        .get(2)
+        .to_string(scope)
+        .map(|s| s.to_rust_string_lossy(scope))
+        .unwrap_or_default();
+    let Some(bytes) = buffer_source_bytes(args.get(3)) else {
+        return;
+    };
+    let ts_offset = args.get(4).number_value(scope).unwrap_or(0.0);
+    let r_start = args.get(5).number_value(scope);
+    let r_end = args.get(6).number_value(scope);
+    let range_hint = match (r_start, r_end) {
+        (Some(s), Some(e)) if s.is_finite() && e.is_finite() && e > s => Some((s, e)),
+        _ => None,
+    };
+
+    let mut players = registry.media_players.borrow_mut();
+    let player = players.entry(node_id).or_default();
+    player.append_buffer(sb_id, &mime, &bytes, ts_offset, range_hint);
+}
+
+fn media_remove_cb(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _rv: v8::ReturnValue,
+) {
+    let Some(node_id) = element_node_id(scope, args.get(0)) else {
+        return;
+    };
+    let Some(registry) = scope.get_current_context().get_slot::<NodeRegistry>() else {
+        return;
+    };
+    let sb_id = args.get(1).uint32_value(scope).unwrap_or(0);
+    let start = args.get(2).number_value(scope).unwrap_or(0.0);
+    let end = args.get(3).number_value(scope).unwrap_or(0.0);
+    if let Some(player) = registry.media_players.borrow_mut().get_mut(&node_id) {
+        player.remove_range(sb_id, start, end);
+    }
+}
+
+fn media_control_cb(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _rv: v8::ReturnValue,
+) {
+    let Some(node_id) = element_node_id(scope, args.get(0)) else {
+        return;
+    };
+    let Some(registry) = scope.get_current_context().get_slot::<NodeRegistry>() else {
+        return;
+    };
+    let cmd = args
+        .get(1)
+        .to_string(scope)
+        .map(|s| s.to_rust_string_lossy(scope))
+        .unwrap_or_default();
+    let now = crate::clock::now();
+    let mut players = registry.media_players.borrow_mut();
+    if cmd == "detach" {
+        if let Some(player) = players.get_mut(&node_id) {
+            player.reset();
+        }
+        return;
+    }
+    let player = players.entry(node_id).or_default();
+    match cmd.as_str() {
+        "play" => player.play(now),
+        "pause" => player.pause(now),
+        "seek" => {
+            if let Some(t) = args.get(2).number_value(scope) {
+                player.seek(t, now);
+            }
+        }
+        "rate" => {
+            if let Some(r) = args.get(2).number_value(scope) {
+                player.set_playback_rate(r, now);
+            }
+        }
+        "volume" => {
+            if let Some(v) = args.get(2).number_value(scope) {
+                player.set_volume(v);
+            }
+        }
+        "muted" => player.set_muted(args.get(2).boolean_value(scope)),
+        "duration" => {
+            if let Some(d) = args.get(2).number_value(scope) {
+                player.set_duration(d);
+            }
+        }
+        "ended" => player.set_media_source_ended(args.get(2).boolean_value(scope)),
+        _ => {}
+    }
+}
+
+fn media_quality_cb(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
+    let (total, dropped) = element_node_id(scope, args.get(0))
+        .and_then(|node_id| {
+            let registry = scope.get_current_context().get_slot::<NodeRegistry>()?;
+            let players = registry.media_players.borrow();
+            players.get(&node_id).map(|p| p.quality_counts())
+        })
+        .unwrap_or((0, 0));
+
+    let obj = v8::Object::new(scope);
+    let tk = v8_str(scope, "totalVideoFrames");
+    let tv = v8::Number::new(scope, total as f64);
+    obj.set(scope, tk.into(), tv.into());
+    let dk = v8_str(scope, "droppedVideoFrames");
+    let dv = v8::Number::new(scope, dropped as f64);
+    obj.set(scope, dk.into(), dv.into());
+    let ck = v8_str(scope, "corruptedVideoFrames");
+    let cv = v8::Number::new(scope, 0.0);
+    obj.set(scope, ck.into(), cv.into());
+    rv.set(obj.into());
+}
+
+/// True if any `<video>`/`<audio>` element is currently playing or decoding frames.
+pub(super) fn has_active_players(registry: &NodeRegistry) -> bool {
+    registry
+        .media_players
+        .borrow()
+        .values()
+        .any(|p| p.is_active())
+}
+
+/// True if any background FFmpeg decoder worker still has segments in flight.
+pub(super) fn has_pending_decodes(registry: &NodeRegistry) -> bool {
+    registry
+        .media_players
+        .borrow()
+        .values()
+        .any(|p| p.has_pending_decode())
+}
+
+/// Advance all MSE media players, upload new video frames into Blitz, and sync
+/// playback state (`currentTime`, `videoWidth`/`videoHeight`, `timeupdate`, `ended`)
+/// back to each JS `<video>`/`<audio>` element.
+///
+/// Returns `true` when at least one video frame was uploaded or JS state changed.
+pub(super) fn advance_players(
+    scope: &mut v8::PinScope<'_, '_>,
+    registry: &Rc<NodeRegistry>,
+    now: Instant,
+) -> bool {
+    if registry.media_players.borrow().is_empty() {
+        return false;
+    }
+
+    let mut updates = Vec::new();
+    let render_doc = registry.render_document();
+    {
+        let mut players = registry.media_players.borrow_mut();
+        for (&node_id, player) in players.iter_mut() {
+            let mut update = player.advance(now);
+            if update.frame.is_none()
+                && let Some(ref doc_rc) = render_doc
+                && let Some(dom_node) = registry.nodes.borrow().get(&node_id).cloned()
+                && !doc_rc.borrow().element_has_raster_frame(&dom_node)
+                && let Some(current) = player.current_frame()
+            {
+                update.frame = Some(current);
+            }
+            updates.push((node_id, update));
+        }
+    }
+
+    let mut changed = false;
+    for (node_id, update) in updates {
+        if let Some(frame) = update.frame
+            && let Some(ref doc_rc) = render_doc
+            && let Some(dom_node) = registry.nodes.borrow().get(&node_id).cloned()
+            && doc_rc
+                .borrow_mut()
+                .set_element_raster_frame(&dom_node, frame.width, frame.height, frame.rgba)
+        {
+            changed = true;
+        }
+
+        if (update.timeupdate_due || update.dimensions_changed || update.newly_ended)
+            && let Some(wrapper) = registry.lookup_js_wrapper(scope, node_id)
+        {
+            let hook_key = v8_str(scope, "__aurora_media_sync__");
+            if let Some(hook_val) = wrapper.get(scope, hook_key.into())
+                && let Ok(hook_fn) = v8::Local::<v8::Function>::try_from(hook_val)
+            {
+                let info = v8::Object::new(scope);
+                let ct_k = v8_str(scope, "currentTime");
+                let ct_v = v8::Number::new(scope, update.current_time);
+                info.set(scope, ct_k.into(), ct_v.into());
+                let vw_k = v8_str(scope, "videoWidth");
+                let vw_v = v8::Integer::new_from_unsigned(scope, update.video_width);
+                info.set(scope, vw_k.into(), vw_v.into());
+                let vh_k = v8_str(scope, "videoHeight");
+                let vh_v = v8::Integer::new_from_unsigned(scope, update.video_height);
+                info.set(scope, vh_k.into(), vh_v.into());
+                let dc_k = v8_str(scope, "dimensionsChanged");
+                let dc_v = v8::Boolean::new(scope, update.dimensions_changed);
+                info.set(scope, dc_k.into(), dc_v.into());
+                let tu_k = v8_str(scope, "timeupdate");
+                let tu_v = v8::Boolean::new(scope, update.timeupdate_due);
+                info.set(scope, tu_k.into(), tu_v.into());
+                let en_k = v8_str(scope, "ended");
+                let en_v = v8::Boolean::new(scope, update.newly_ended);
+                info.set(scope, en_k.into(), en_v.into());
+
+                v8::tc_scope!(let tc, scope);
+                let _ = hook_fn.call(tc, wrapper.into(), &[info.into()]);
+                changed = true;
+            }
+        }
+    }
+
+    changed
+}
+
 /// Install `TimeRanges`, `SourceBufferList`, `SourceBuffer`, `MediaSource`,
 /// and the `URL.createObjectURL` / `URL.revokeObjectURL` object registry.
 ///
@@ -681,6 +922,22 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
     }
     if let Some(f) = v8::Function::new(scope, mse_parse_segment_cb) {
         let k = v8_str(scope, "__aurora_mse_parse_segment__");
+        global.set(scope, k.into(), f.into());
+    }
+    if let Some(f) = v8::Function::new(scope, media_append_cb) {
+        let k = v8_str(scope, "__aurora_media_append__");
+        global.set(scope, k.into(), f.into());
+    }
+    if let Some(f) = v8::Function::new(scope, media_remove_cb) {
+        let k = v8_str(scope, "__aurora_media_remove__");
+        global.set(scope, k.into(), f.into());
+    }
+    if let Some(f) = v8::Function::new(scope, media_control_cb) {
+        let k = v8_str(scope, "__aurora_media_control__");
+        global.set(scope, k.into(), f.into());
+    }
+    if let Some(f) = v8::Function::new(scope, media_quality_cb) {
+        let k = v8_str(scope, "__aurora_media_quality__");
         global.set(scope, k.into(), f.into());
     }
 
@@ -836,7 +1093,9 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
             // ---------------------------------------------------------------
             // SourceBuffer
             // ---------------------------------------------------------------
+            var nextSourceBufferId = 1;
             function SourceBuffer(mediaSource, mimeType) {{
+                this._id = nextSourceBufferId++;
                 this._mediaSource = mediaSource;
                 this._mimeType = mimeType;
                 this._mode = 'segments';
@@ -1021,6 +1280,24 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
                         }}
                     }}
 
+                    if (ms._mediaElement && typeof globalThis.__aurora_media_append__ === 'function') {{
+                        var hintStart = NaN;
+                        var hintEnd = NaN;
+                        if (parsed && parsed.ranges && parsed.ranges.length > 0) {{
+                            hintStart = parsed.ranges[0][0] + self._timestampOffset;
+                            hintEnd = parsed.ranges[parsed.ranges.length - 1][1] + self._timestampOffset;
+                        }}
+                        globalThis.__aurora_media_append__(
+                            ms._mediaElement,
+                            self._id,
+                            self._mimeType,
+                            bytes,
+                            self._timestampOffset,
+                            hintStart,
+                            hintEnd
+                        );
+                    }}
+
                     self._updating = false;
                     self._pendingOp = null;
                     ms._notifyElementUpdate(self._hasInit);
@@ -1062,6 +1339,9 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
                     }}
                     self._segments = remaining;
                     self._byteSize = newSize;
+                    if (ms._mediaElement && typeof globalThis.__aurora_media_remove__ === 'function') {{
+                        globalThis.__aurora_media_remove__(ms._mediaElement, self._id, s, e);
+                    }}
 
                     self._updating = false;
                     self._pendingOp = null;
@@ -1264,6 +1544,12 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
 
             MediaSource.prototype._notifyElementUpdate = function(initReceived) {{
                 var el = this._mediaElement;
+                if (el && typeof globalThis.__aurora_media_control__ === 'function') {{
+                    if (typeof this._duration === 'number' && isFinite(this._duration)) {{
+                        globalThis.__aurora_media_control__(el, 'duration', this._duration);
+                    }}
+                    globalThis.__aurora_media_control__(el, 'ended', this._readyState === 'ended');
+                }}
                 if (!el || typeof el.__aurora_mse_update__ !== 'function') return;
                 var items = this.activeSourceBuffers._items;
                 var anyInit = !!initReceived;
@@ -1301,11 +1587,15 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
                     items[i]._updating = false;
                     items[i]._mediaSource = null;
                 }}
+                var prevEl = this._mediaElement;
                 this.activeSourceBuffers._clear();
                 this.sourceBuffers._clear();
                 this._mediaElement = null;
                 this._duration = NaN;
                 this._liveSeekableRange = null;
+                if (prevEl && typeof globalThis.__aurora_media_control__ === 'function') {{
+                    globalThis.__aurora_media_control__(prevEl, 'detach', 0);
+                }}
                 if (this._readyState !== 'closed') {{
                     this._readyState = 'closed';
                     this.dispatchEvent(new Event('sourceclose'));

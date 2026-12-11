@@ -1,3 +1,5 @@
+pub(crate) mod mse;
+
 use crate::identity::Identity;
 use crate::layout::LayoutBox;
 #[cfg(feature = "media-ffmpeg")]
