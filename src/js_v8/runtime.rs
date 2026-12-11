@@ -86,7 +86,7 @@ impl NetworkTasks {
         &mut self,
         url: String,
         method: String,
-        body: Option<String>,
+        body: Option<Vec<u8>>,
         headers: Vec<(String, String)>,
     ) -> u32 {
         let id = self.next_id;
@@ -97,7 +97,7 @@ impl NetworkTasks {
             log::info!(
                 target: "aurora::net",
                 "[NET] JS async#{id} {method} {url} body={}B headers={}",
-                body.as_ref().map_or(0, String::len),
+                body.as_ref().map_or(0, Vec::len),
                 headers.len()
             );
         }
@@ -734,6 +734,13 @@ impl V8Runtime {
                         return headers;
                     }
 
+                    // Binary bodies reach Rust as bytes; everything else as text.
+                    function __aurora_request_body__(body) {
+                        if (body == null) return '';
+                        if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return body;
+                        return String(body);
+                    }
+
                     function __aurora_request_async__(url, method, body, headers) {
                         return new Promise(function(resolve, reject) {
                             var id;
@@ -791,7 +798,7 @@ impl V8Runtime {
                         var self = this;
                         var method = (this._method || 'GET').toUpperCase();
                         var url = __aurora_request_url__(this._url || '');
-                        var requestBody = body == null ? '' : String(body);
+                        var requestBody = __aurora_request_body__(body);
                         var requestHeaders = __aurora_serialize_headers__(this._requestHeaders);
                         if (globalThis.__aurora_debug_youtube__) {
                             console.log('[yt-net] xhr ' + method + ' ' + url);
@@ -879,9 +886,9 @@ impl V8Runtime {
                             ? options.method.toUpperCase()
                             : (url && typeof url === 'object' && url.method ? String(url.method).toUpperCase() : 'GET');
                         var requestUrl = __aurora_request_url__(url);
-                        var requestBody = options && options.body != null
-                            ? String(options.body)
-                            : (url && typeof url === 'object' && url.body != null ? String(url.body) : '');
+                        var requestBody = __aurora_request_body__(options && options.body != null
+                            ? options.body
+                            : (url && typeof url === 'object' ? url.body : null));
                         var requestHeaders = new Headers(url && typeof url === 'object' ? url.headers : null);
                         __aurora_copy_headers__(requestHeaders, options && options.headers);
                         if (globalThis.__aurora_debug_youtube__) {
@@ -2307,20 +2314,20 @@ fn aurora_fetch_sync(
 ) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let method = args.get(1).to_rust_string_lossy(scope);
-    let body = args.get(2).to_rust_string_lossy(scope);
+    let body = request_body(scope, args.get(2));
     let encoded_headers = args.get(3).to_rust_string_lossy(scope);
     let request_headers: Vec<(String, String)> =
         url::form_urlencoded::parse(encoded_headers.as_bytes())
             .map(|(name, value)| (name.into_owned(), value.into_owned()))
             .collect();
-    let body_arg = (!body.is_empty()).then_some(body.as_str());
+    let body_arg = body.as_deref();
     let debug_net = youtube_network_debug_enabled();
 
     if debug_net {
         log::info!(
             target: "aurora::net",
             "[NET] JS {method} {url} body={}B headers={}",
-            body.len(),
+            body.as_ref().map_or(0, Vec::len),
             request_headers.len()
         );
     }
@@ -2350,18 +2357,30 @@ fn aurora_fetch_start(
 ) {
     let url = args.get(0).to_rust_string_lossy(scope);
     let method = args.get(1).to_rust_string_lossy(scope);
-    let body = args.get(2).to_rust_string_lossy(scope);
+    let body = request_body(scope, args.get(2));
     let headers = args.get(3).to_rust_string_lossy(scope);
     let headers = url::form_urlencoded::parse(headers.as_bytes())
         .map(|(name, value)| (name.into_owned(), value.into_owned()))
         .collect();
-    let body = (!body.is_empty()).then_some(body);
 
     let external = v8::Local::<v8::External>::try_from(args.data())
         .expect("callback data is always the External we installed");
     let tasks = unsafe { &*(external.value() as *const Rc<RefCell<NetworkTasks>>) };
     let id = tasks.borrow_mut().start(url, method, body, headers);
     retval.set(v8::Integer::new(scope, id as i32).into());
+}
+
+/// The bytes of a request body handed over by the fetch/XHR bindings: a
+/// `BufferSource` is sent as is (YouTube posts gzip-compressed
+/// `Uint8Array`s), anything else as the UTF-8 of its string. `null`,
+/// `undefined` and `""` mean no body.
+fn request_body(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<v8::Value>) -> Option<Vec<u8>> {
+    if value.is_null_or_undefined() {
+        return None;
+    }
+    let bytes = super::text_encoding::buffer_source_bytes(value)
+        .unwrap_or_else(|| value.to_rust_string_lossy(scope).into_bytes());
+    (!bytes.is_empty()).then_some(bytes)
 }
 
 fn aurora_fetch_poll(

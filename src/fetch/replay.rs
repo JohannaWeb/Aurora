@@ -47,7 +47,7 @@ static REPLAYER: LazyLock<Option<Result<Replayer, String>>> = LazyLock::new(|| {
 pub(super) fn serve(
     method: &str,
     url: &str,
-    request_body: Option<&str>,
+    request_body: Option<&[u8]>,
 ) -> Option<Result<HttpResponse, FetchError>> {
     let replayer = REPLAYER.as_ref()?;
     Some(match replayer {
@@ -124,9 +124,9 @@ impl Replayer {
         &self,
         method: &str,
         url: &str,
-        request_body: Option<&str>,
+        request_body: Option<&[u8]>,
     ) -> Result<HttpResponse, FetchError> {
-        let key = key(method, url, request_body.map(|b| body_name(b.as_bytes())));
+        let key = key(method, url, request_body.map(body_name));
         let Some(candidates) = self.entries.get(&key) else {
             eprintln!("Aurora: replay miss: {method} {url}");
             return Err(FetchError::Network(format!(
@@ -205,8 +205,8 @@ mod tests {
         let recorder = Recorder::open(&dir).unwrap();
         let ok = |status, body| Ok(response(status, body));
         recorder.record("GET", "https://a.test/x", None, &[], &ok(200, "get")).unwrap();
-        recorder.record("POST", "https://a.test/x", Some("q=1"), &[], &ok(201, "one")).unwrap();
-        recorder.record("POST", "https://a.test/x", Some("q=2"), &[], &ok(202, "two")).unwrap();
+        recorder.record("POST", "https://a.test/x", Some(b"q=1".as_slice()), &[], &ok(201, "one")).unwrap();
+        recorder.record("POST", "https://a.test/x", Some(b"q=2".as_slice()), &[], &ok(202, "two")).unwrap();
         recorder
             .record(
                 "GET",
@@ -221,11 +221,11 @@ mod tests {
         let get = replayer.serve("get", "https://a.test/x", None).unwrap();
         assert_eq!((get.status, get.body.as_slice()), (200, b"get".as_slice()));
         assert_eq!(get.headers, vec![("content-type".to_string(), "text/css".to_string())]);
-        assert_eq!(replayer.serve("POST", "https://a.test/x", Some("q=2")).unwrap().status, 202);
-        assert_eq!(replayer.serve("POST", "https://a.test/x", Some("q=1")).unwrap().status, 201);
+        assert_eq!(replayer.serve("POST", "https://a.test/x", Some(b"q=2".as_slice())).unwrap().status, 202);
+        assert_eq!(replayer.serve("POST", "https://a.test/x", Some(b"q=1".as_slice())).unwrap().status, 201);
         let refused = replayer.serve("GET", "https://down.test/", None).err().unwrap();
         assert!(refused.to_string().contains("refused"));
-        let miss = replayer.serve("POST", "https://a.test/x", Some("q=3")).err().unwrap();
+        let miss = replayer.serve("POST", "https://a.test/x", Some(b"q=3".as_slice())).err().unwrap();
         assert!(miss.to_string().contains("replay miss"));
         let _ = fs::remove_dir_all(&dir);
     }
