@@ -3,6 +3,7 @@
 //! Public API: string/byte fetching and relative URL resolution.
 
 mod api;
+mod cache;
 mod capability;
 pub(crate) mod cookies;
 mod data_url;
