@@ -1,15 +1,22 @@
-//! HTTP(S) transport via reqwest::blocking.
-//! Replaces the hand-rolled TLS + chunked + redirect stack.
+//! Async HTTP(S) transport on a single dedicated Tokio runtime thread.
+//!
+//! All live HTTP requests share one `reqwest::Client` (connection pool, TLS
+//! sessions, cookie jar) and one `"aurora-net"` runtime thread instead of
+//! spawning an OS thread per request. Blocking callers (`fetch_bytes`, sync XHR,
+//! HTML loads) drive the same runtime via `block_on`; async JS `fetch` / XHR
+//! use [`start_streaming_request`] to receive headers and body chunks as they
+//! arrive off the wire and cancel the underlying Tokio task on `abort()`.
 
-use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::collections::{HashMap, VecDeque};
+use std::sync::{LazyLock, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use super::FetchError;
-use reqwest::Method;
-use reqwest::blocking::Client;
 use reqwest::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, USER_AGENT};
+use reqwest::{Client, Method};
+use tokio::task::AbortHandle;
 use url::Url;
+
+use super::FetchError;
 
 /// An HTTP response before browser-facing status handling is applied.
 ///
@@ -23,6 +30,152 @@ pub struct HttpResponse {
     pub status_text: String,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+}
+
+/// Response status and headers delivered as soon as the server sends them,
+/// before the body finishes streaming.
+#[derive(Clone)]
+pub struct ResponseHead {
+    pub status: u16,
+    pub status_text: String,
+    pub headers: Vec<(String, String)>,
+}
+
+/// Result of non-blocking head poll on a [`StreamingRequest`].
+pub enum PollHead {
+    /// Headers and the full body are already complete (replay, cache hit,
+    /// small fast response, or transport error before headers).
+    Complete(Result<HttpResponse, String>),
+    /// Headers arrived and body chunks are streaming asynchronously.
+    Streaming(ResponseHead),
+}
+
+/// Next incremental chunk from a streaming [`StreamingRequest`].
+pub enum StreamChunk {
+    Bytes(Vec<u8>),
+    Done,
+    Error(String),
+}
+
+enum StreamEvent {
+    Headers(ResponseHead),
+    Chunk(Vec<u8>),
+    Done,
+    Error(String),
+}
+
+/// Handle to an in-flight asynchronous HTTP request on the shared `"aurora-net"`
+/// runtime. Dropping or calling [`StreamingRequest::abort`] cancels the Tokio
+/// task immediately, dropping the underlying socket mid-transfer.
+pub struct StreamingRequest {
+    receiver: mpsc::Receiver<StreamEvent>,
+    abort_handle: Option<AbortHandle>,
+    head: Option<ResponseHead>,
+    buffered_chunks: VecDeque<Vec<u8>>,
+    finished: bool,
+    error: Option<String>,
+}
+
+impl StreamingRequest {
+    fn from_ready(result: Result<HttpResponse, String>) -> Self {
+        let (tx, rx) = mpsc::channel();
+        match result {
+            Ok(response) => {
+                let _ = tx.send(StreamEvent::Headers(ResponseHead {
+                    status: response.status,
+                    status_text: response.status_text,
+                    headers: response.headers,
+                }));
+                if !response.body.is_empty() {
+                    let _ = tx.send(StreamEvent::Chunk(response.body));
+                }
+                let _ = tx.send(StreamEvent::Done);
+            }
+            Err(error) => {
+                let _ = tx.send(StreamEvent::Error(error));
+            }
+        }
+        Self {
+            receiver: rx,
+            abort_handle: None,
+            head: None,
+            buffered_chunks: VecDeque::new(),
+            finished: false,
+            error: None,
+        }
+    }
+
+    fn drain_events(&mut self) {
+        while let Ok(event) = self.receiver.try_recv() {
+            match event {
+                StreamEvent::Headers(head) => self.head = Some(head),
+                StreamEvent::Chunk(chunk) => {
+                    if !chunk.is_empty() {
+                        self.buffered_chunks.push_back(chunk);
+                    }
+                }
+                StreamEvent::Done => self.finished = true,
+                StreamEvent::Error(err) => {
+                    self.error = Some(err);
+                    self.finished = true;
+                }
+            }
+        }
+    }
+
+    /// Non-blocking check for response headers (or full completion when the
+    /// whole body is already queued).
+    pub fn try_poll_head(&mut self) -> Option<PollHead> {
+        self.drain_events();
+        if let Some(head) = self.head.take() {
+            if self.finished && self.error.is_none() {
+                let total_len: usize = self.buffered_chunks.iter().map(Vec::len).sum();
+                let mut body = Vec::with_capacity(total_len);
+                while let Some(chunk) = self.buffered_chunks.pop_front() {
+                    body.extend_from_slice(&chunk);
+                }
+                return Some(PollHead::Complete(Ok(HttpResponse {
+                    status: head.status,
+                    status_text: head.status_text,
+                    headers: head.headers,
+                    body,
+                })));
+            }
+            return Some(PollHead::Streaming(head));
+        }
+        if let Some(error) = self.error.take() {
+            return Some(PollHead::Complete(Err(error)));
+        }
+        None
+    }
+
+    /// Non-blocking read of the next body chunk after [`PollHead::Streaming`].
+    pub fn try_read_chunk(&mut self) -> Option<StreamChunk> {
+        self.drain_events();
+        if let Some(chunk) = self.buffered_chunks.pop_front() {
+            return Some(StreamChunk::Bytes(chunk));
+        }
+        if let Some(error) = self.error.take() {
+            return Some(StreamChunk::Error(error));
+        }
+        if self.finished {
+            return Some(StreamChunk::Done);
+        }
+        None
+    }
+
+    /// Cancels the in-flight Tokio task immediately.
+    pub fn abort(&mut self) {
+        if let Some(handle) = self.abort_handle.take() {
+            handle.abort();
+        }
+    }
+}
+
+impl Drop for StreamingRequest {
+    fn drop(&mut self) {
+        self.abort();
+    }
 }
 
 /// Spoofed Chrome UA: sites gate their modern bundles on UA sniffing —
@@ -47,33 +200,41 @@ fn ua_for(url: &str) -> &'static str {
     }
 }
 
+/// Single dedicated Tokio runtime thread for all live network I/O.
+static RUNTIME: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| {
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("aurora-net".into())
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("failed to build aurora-net Tokio runtime");
+            let _ = tx.send(rt.handle().clone());
+            rt.block_on(std::future::pending::<()>());
+        })
+        .expect("failed to spawn aurora-net thread");
+    rx.recv().expect("aurora-net runtime failed to start")
+});
+
 static CLIENT: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
         .use_rustls_tls()
         .user_agent(AURORA_UA)
         .cookie_provider(super::cookies::JAR.clone())
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
+        .read_timeout(Duration::from_secs(30))
         .build()
-        .expect("failed to build HTTP client")
+        .expect("failed to build async HTTP client")
 });
 
-// Global token bucket: at most one outgoing request every 150 ms.
-// Blitz spawns one thread per image, so without this every image fires simultaneously
-// and upload.wikimedia.org immediately 429s the whole batch.
-#[allow(dead_code)]
-static LAST_REQUEST: LazyLock<Mutex<Instant>> = LazyLock::new(|| {
-    Mutex::new(
-        Instant::now()
-            .checked_sub(Duration::from_millis(150))
-            .unwrap_or(Instant::now()),
-    )
-});
+// Per-host token bucket for Wikimedia: at most one outgoing request every
+// 150 ms so parallel asset fetches do not trigger 429s.
 const REQUEST_INTERVAL: Duration = Duration::from_millis(150);
 static RATE_LIMITERS: LazyLock<Mutex<HashMap<String, Instant>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-fn pace(url: &str) {
+async fn pace_async(url: &str) {
     let host = Url::parse(url)
         .ok()
         .and_then(|u| u.host_str().map(|h| h.to_string()))
@@ -97,15 +258,261 @@ fn pace(url: &str) {
         };
         *last = Instant::now() + sleep_for;
         sleep_for
-    }; // lock dropped here
+    };
 
     if sleep_for > Duration::ZERO {
-        std::thread::sleep(sleep_for);
+        tokio::time::sleep(sleep_for).await;
     }
 }
 
-fn client() -> &'static Client {
-    &CLIENT
+fn build_request(
+    url: &str,
+    method: &str,
+    body: Option<&[u8]>,
+    headers: &[(String, String)],
+) -> reqwest::RequestBuilder {
+    let method = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
+    // The client's cookie provider adds the jar's `Cookie` header.
+    let mut request = CLIENT
+        .request(method, url)
+        .header(ACCEPT, "text/html, text/css, */*")
+        .header(USER_AGENT, ua_for(url));
+
+    let mut has_content_type = false;
+    for (name, value) in headers {
+        let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
+            continue;
+        };
+        if is_forbidden_request_header(&name) {
+            continue;
+        }
+        let Ok(value) = HeaderValue::from_str(value) else {
+            continue;
+        };
+        if name == CONTENT_TYPE {
+            has_content_type = true;
+        }
+        request = request.header(name, value);
+    }
+    if let Some(body) = body {
+        if !has_content_type {
+            request = request.header(CONTENT_TYPE, "application/json");
+        }
+        request = request.body(body.to_vec());
+    }
+    request
+}
+
+fn extract_response_head(response: &reqwest::Response) -> ResponseHead {
+    let status = response.status().as_u16();
+    let status_text = response
+        .status()
+        .canonical_reason()
+        .unwrap_or("")
+        .to_string();
+    let headers = response
+        .headers()
+        .iter()
+        .filter_map(|(name, value)| {
+            value
+                .to_str()
+                .ok()
+                .map(|value| (name.as_str().to_string(), value.to_string()))
+        })
+        .collect();
+    ResponseHead {
+        status,
+        status_text,
+        headers,
+    }
+}
+
+async fn send_buffered(
+    url: &str,
+    method: &str,
+    body: Option<&[u8]>,
+    headers: &[(String, String)],
+) -> Result<HttpResponse, FetchError> {
+    pace_async(url).await;
+    let response = build_request(url, method, body, headers)
+        .send()
+        .await
+        .map_err(|e| FetchError::Network(e.to_string()))?;
+
+    let head = extract_response_head(&response);
+    let body = response
+        .bytes()
+        .await
+        .map(|b| b.to_vec())
+        .map_err(|e| FetchError::Network(e.to_string()))?;
+
+    Ok(HttpResponse {
+        status: head.status,
+        status_text: head.status_text,
+        headers: head.headers,
+        body,
+    })
+}
+
+/// Starts an asynchronous HTTP request on the shared `"aurora-net"` runtime
+/// thread, delivering response headers and body chunks incrementally as they
+/// arrive off the wire.
+///
+/// Under `AURORA_REPLAY`, the recorded response resolves immediately with no
+/// async thread scheduling so replays stay deterministic.
+pub fn start_streaming_request(
+    url: String,
+    method: String,
+    body: Option<Vec<u8>>,
+    headers: Vec<(String, String)>,
+) -> StreamingRequest {
+    if let Some(replayed) = super::replay::serve(&method, &url, body.as_deref()) {
+        if let Ok(response) = &replayed {
+            super::cookies::store_response_headers(&url, &response.headers);
+        }
+        return StreamingRequest::from_ready(replayed.map_err(|e| e.to_string()));
+    }
+
+    let recording = super::recording::is_active();
+    let stale = if recording {
+        None
+    } else {
+        match super::cache::lookup(&method, &url, &headers) {
+            super::cache::CacheLookup::Fresh(response) => {
+                return StreamingRequest::from_ready(Ok(response));
+            }
+            super::cache::CacheLookup::Stale(revalidate) => Some(revalidate),
+            super::cache::CacheLookup::Miss => None,
+        }
+    };
+
+    let (tx, rx) = mpsc::channel();
+    let join = RUNTIME.spawn(async move {
+        pace_async(&url).await;
+        let outgoing_headers = match &stale {
+            Some(revalidate) => {
+                let mut merged = headers.clone();
+                merged.extend(revalidate.validators.iter().cloned());
+                merged
+            }
+            None => headers.clone(),
+        };
+        let sent = build_request(&url, &method, body.as_deref(), &outgoing_headers)
+            .send()
+            .await
+            .map_err(|e| FetchError::Network(e.to_string()));
+        let mut response = match sent {
+            Ok(resp) => resp,
+            Err(error) => {
+                let msg = error.to_string();
+                if recording {
+                    super::recording::record(&method, &url, body.as_deref(), &headers, &Err(error));
+                }
+                let _ = tx.send(StreamEvent::Error(msg));
+                return;
+            }
+        };
+
+        let head = extract_response_head(&response);
+        if head.status == 304
+            && let Some(revalidate) = stale
+        {
+            let not_modified = HttpResponse {
+                status: head.status,
+                status_text: head.status_text,
+                headers: head.headers,
+                body: Vec::new(),
+            };
+            let refreshed = super::cache::apply_not_modified(
+                &url,
+                &headers,
+                revalidate.entry,
+                &not_modified,
+            );
+            let _ = tx.send(StreamEvent::Headers(ResponseHead {
+                status: refreshed.status,
+                status_text: refreshed.status_text,
+                headers: refreshed.headers,
+            }));
+            if !refreshed.body.is_empty() {
+                let _ = tx.send(StreamEvent::Chunk(refreshed.body));
+            }
+            let _ = tx.send(StreamEvent::Done);
+            return;
+        }
+
+        if tx.send(StreamEvent::Headers(head.clone())).is_err() {
+            return;
+        }
+
+        let collect_for_store = recording || method.eq_ignore_ascii_case("GET");
+        let mut accumulated = Vec::new();
+        let mut overflowed = false;
+        const MAX_ACCUMULATE_BYTES: usize = 16 * 1024 * 1024;
+
+        loop {
+            match response.chunk().await {
+                Ok(Some(chunk)) => {
+                    if collect_for_store && !overflowed {
+                        if accumulated.len() + chunk.len() <= MAX_ACCUMULATE_BYTES || recording {
+                            accumulated.extend_from_slice(&chunk);
+                        } else {
+                            accumulated.clear();
+                            overflowed = true;
+                        }
+                    }
+                    if tx.send(StreamEvent::Chunk(chunk.to_vec())).is_err() {
+                        return;
+                    }
+                }
+                Ok(None) => {
+                    if recording {
+                        let full = HttpResponse {
+                            status: head.status,
+                            status_text: head.status_text,
+                            headers: head.headers,
+                            body: accumulated,
+                        };
+                        super::recording::record(&method, &url, body.as_deref(), &headers, &Ok(full));
+                    } else if collect_for_store && !overflowed {
+                        let full = HttpResponse {
+                            status: head.status,
+                            status_text: head.status_text,
+                            headers: head.headers,
+                            body: accumulated,
+                        };
+                        super::cache::store(&method, &url, &headers, &full);
+                    }
+                    let _ = tx.send(StreamEvent::Done);
+                    return;
+                }
+                Err(error) => {
+                    let fetch_err = FetchError::Network(error.to_string());
+                    let msg = fetch_err.to_string();
+                    if recording {
+                        super::recording::record(
+                            &method,
+                            &url,
+                            body.as_deref(),
+                            &headers,
+                            &Err(fetch_err),
+                        );
+                    }
+                    let _ = tx.send(StreamEvent::Error(msg));
+                    return;
+                }
+            }
+        }
+    });
+
+    StreamingRequest {
+        receiver: rx,
+        abort_handle: Some(join.abort_handle()),
+        head: None,
+        buffered_chunks: VecDeque::new(),
+        finished: false,
+        error: None,
+    }
 }
 
 /// Fetch a URL and return the body as bytes.
@@ -146,7 +553,7 @@ pub fn fetch_response_with_method(
         return replayed;
     }
     if super::recording::is_active() {
-        let result = send(url, method, body, headers);
+        let result = RUNTIME.block_on(send_buffered(url, method, body, headers));
         super::recording::record(method, url, body, headers, &result);
         return result;
     }
@@ -159,9 +566,9 @@ pub fn fetch_response_with_method(
         Some(revalidate) => {
             let mut merged_headers = headers.to_vec();
             merged_headers.extend(revalidate.validators.iter().cloned());
-            send(url, method, body, &merged_headers)
+            RUNTIME.block_on(send_buffered(url, method, body, &merged_headers))
         }
-        None => send(url, method, body, headers),
+        None => RUNTIME.block_on(send_buffered(url, method, body, headers)),
     };
     match (result, stale) {
         (Ok(response), Some(revalidate)) if response.status == 304 => {
@@ -178,75 +585,6 @@ pub fn fetch_response_with_method(
         }
         (Err(error), _) => Err(error),
     }
-}
-
-fn send(
-    url: &str,
-    method: &str,
-    body: Option<&[u8]>,
-    headers: &[(String, String)],
-) -> Result<HttpResponse, FetchError> {
-    pace(url);
-    let method = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
-    // The client's cookie provider adds the jar's `Cookie` header.
-    let mut request = client()
-        .request(method, url)
-        .header(ACCEPT, "text/html, text/css, */*")
-        .header(USER_AGENT, ua_for(url));
-
-    let mut has_content_type = false;
-    for (name, value) in headers {
-        let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
-            continue;
-        };
-        if is_forbidden_request_header(&name) {
-            continue;
-        }
-        let Ok(value) = HeaderValue::from_str(value) else {
-            continue;
-        };
-        if name == CONTENT_TYPE {
-            has_content_type = true;
-        }
-        request = request.header(name, value);
-    }
-    if let Some(body) = body {
-        if !has_content_type {
-            request = request.header(CONTENT_TYPE, "application/json");
-        }
-        request = request.body(body.to_vec());
-    }
-    let response = request
-        .send()
-        .map_err(|e| FetchError::Network(e.to_string()))?;
-
-    let status = response.status().as_u16();
-    let status_text = response
-        .status()
-        .canonical_reason()
-        .unwrap_or("")
-        .to_string();
-    let headers = response
-        .headers()
-        .iter()
-        .filter_map(|(name, value)| {
-            value
-                .to_str()
-                .ok()
-                .map(|value| (name.as_str().to_string(), value.to_string()))
-        })
-        .collect();
-    let body = response
-        .bytes()
-        .map(|b| b.to_vec())
-        .map_err(|e| FetchError::Network(e.to_string()))?;
-
-    Ok(HttpResponse {
-        status,
-        status_text,
-        headers,
-        body,
-    })
 }
 
 fn is_forbidden_request_header(name: &HeaderName) -> bool {

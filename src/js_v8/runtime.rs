@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::{Once, mpsc};
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use crate::css::Stylesheet;
@@ -66,21 +66,14 @@ type NetworkTaskResult = Result<crate::fetch::http::HttpResponse, String>;
 
 struct NetworkTasks {
     next_id: u32,
-    completed: HashMap<u32, NetworkTaskResult>,
-    cancelled: std::collections::HashSet<u32>,
-    sender: mpsc::Sender<(u32, NetworkTaskResult)>,
-    receiver: mpsc::Receiver<(u32, NetworkTaskResult)>,
+    tasks: HashMap<u32, crate::fetch::http::StreamingRequest>,
 }
 
 impl NetworkTasks {
     fn new() -> Self {
-        let (sender, receiver) = mpsc::channel();
         Self {
             next_id: 1,
-            completed: HashMap::new(),
-            cancelled: std::collections::HashSet::new(),
-            sender,
-            receiver,
+            tasks: HashMap::new(),
         }
     }
 
@@ -93,9 +86,7 @@ impl NetworkTasks {
     ) -> u32 {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
-        let sender = self.sender.clone();
-        let debug_net = youtube_network_debug_enabled();
-        if debug_net {
+        if youtube_network_debug_enabled() {
             log::info!(
                 target: "aurora::net",
                 "[NET] JS async#{id} {method} {url} body={}B headers={}",
@@ -103,65 +94,32 @@ impl NetworkTasks {
                 headers.len()
             );
         }
-        // Under replay the answer comes from disk: resolve it now so the
-        // first poll sees it, instead of after a thread-timing-dependent
-        // number of polls.
-        if crate::clock::is_standing() {
-            let result = crate::fetch::http::fetch_response_with_method(
-                &url,
-                &method,
-                body.as_deref(),
-                &headers,
-            )
-            .map_err(|error| error.to_string());
-            self.completed.insert(id, result);
-            return id;
-        }
-        std::thread::spawn(move || {
-            let result = crate::fetch::http::fetch_response_with_method(
-                &url,
-                &method,
-                body.as_deref(),
-                &headers,
-            )
-            .map_err(|error| error.to_string());
-            if debug_net {
-                match &result {
-                    Ok(response) => log::info!(
-                        target: "aurora::net",
-                        "[NET] JS async#{id} {method} {url} -> {} {}B",
-                        response.status,
-                        response.body.len()
-                    ),
-                    Err(error) => log::info!(
-                        target: "aurora::net",
-                        "[NET] JS async#{id} {method} {url} -> error {error}"
-                    ),
-                }
-            }
-            let _ = sender.send((id, result));
-        });
+        let stream = crate::fetch::http::start_streaming_request(url, method, body, headers);
+        self.tasks.insert(id, stream);
         id
     }
 
-    fn drain_completed(&mut self) {
-        while let Ok((completed_id, result)) = self.receiver.try_recv() {
-            if !self.cancelled.remove(&completed_id) {
-                self.completed.insert(completed_id, result);
-            }
+    fn poll(&mut self, id: u32) -> Option<crate::fetch::http::PollHead> {
+        let head = self.tasks.get_mut(&id)?.try_poll_head()?;
+        if matches!(head, crate::fetch::http::PollHead::Complete(_)) {
+            self.tasks.remove(&id);
         }
+        Some(head)
     }
 
-    fn poll(&mut self, id: u32) -> Option<NetworkTaskResult> {
-        self.drain_completed();
-        self.completed.remove(&id)
+    fn read_chunk(&mut self, id: u32) -> Option<crate::fetch::http::StreamChunk> {
+        let chunk = self.tasks.get_mut(&id)?.try_read_chunk()?;
+        if matches!(
+            chunk,
+            crate::fetch::http::StreamChunk::Done | crate::fetch::http::StreamChunk::Error(_)
+        ) {
+            self.tasks.remove(&id);
+        }
+        Some(chunk)
     }
 
     fn abort(&mut self, id: u32) {
-        self.drain_completed();
-        if self.completed.remove(&id).is_none() {
-            self.cancelled.insert(id);
-        }
+        self.tasks.remove(&id);
     }
 }
 
@@ -576,6 +534,16 @@ impl V8Runtime {
             );
             global.set(
                 scope,
+                v8_str(scope, "__aurora_fetch_read__").into(),
+                v8::FunctionTemplate::builder(aurora_fetch_read)
+                    .data(network_data.into())
+                    .build(scope)
+                    .get_function(scope)
+                    .expect("function template yields a function outside of a pending exception")
+                    .into(),
+            );
+            global.set(
+                scope,
                 v8_str(scope, "__aurora_fetch_abort__").into(),
                 v8::FunctionTemplate::builder(aurora_fetch_abort)
                     .data(network_data.into())
@@ -808,6 +776,90 @@ impl V8Runtime {
                         return err;
                     }
 
+                    function __aurora_create_wire_stream__(id, signal) {
+                        var done = false;
+                        var timer = null;
+                        var ctrlRef = null;
+                        function cleanup() {
+                            if (timer !== null) {
+                                clearTimeout(timer);
+                                timer = null;
+                            }
+                            if (signal && typeof signal.removeEventListener === 'function') {
+                                signal.removeEventListener('abort', onAbort);
+                            }
+                        }
+                        function onAbort() {
+                            if (done) return;
+                            done = true;
+                            cleanup();
+                            if (typeof globalThis.__aurora_fetch_abort__ === 'function') {
+                                try { globalThis.__aurora_fetch_abort__(id); } catch (e) {}
+                            }
+                            if (ctrlRef) ctrlRef.error(__aurora_abort_reason__(signal));
+                        }
+                        return new ReadableStream({
+                            start: function(controller) {
+                                ctrlRef = controller;
+                                if (signal) {
+                                    if (signal.aborted) {
+                                        onAbort();
+                                    } else if (typeof signal.addEventListener === 'function') {
+                                        signal.addEventListener('abort', onAbort, { once: true });
+                                    }
+                                }
+                            },
+                            pull: function(controller) {
+                                if (done) return Promise.resolve();
+                                return new Promise(function(resolve) {
+                                    function step() {
+                                        timer = null;
+                                        if (done) { resolve(); return; }
+                                        var chunk;
+                                        try {
+                                            chunk = globalThis.__aurora_fetch_read__(id);
+                                        } catch (e) {
+                                            done = true;
+                                            cleanup();
+                                            controller.error(e);
+                                            resolve();
+                                            return;
+                                        }
+                                        if (chunk === null) {
+                                            timer = setTimeout(step, 4);
+                                            return;
+                                        }
+                                        if (chunk.error) {
+                                            done = true;
+                                            cleanup();
+                                            controller.error(new Error(chunk.error));
+                                            resolve();
+                                            return;
+                                        }
+                                        if (chunk.done) {
+                                            done = true;
+                                            cleanup();
+                                            controller.close();
+                                            resolve();
+                                            return;
+                                        }
+                                        controller.enqueue(new Uint8Array(chunk.bytes));
+                                        resolve();
+                                    }
+                                    step();
+                                });
+                            },
+                            cancel: function() {
+                                if (done) return;
+                                done = true;
+                                cleanup();
+                                if (typeof globalThis.__aurora_fetch_abort__ === 'function') {
+                                    try { globalThis.__aurora_fetch_abort__(id); } catch (e) {}
+                                }
+                            }
+                        });
+                    }
+
                     function __aurora_request_async__(url, method, body, headers, signal) {
                         return new Promise(function(resolve, reject) {
                             if (signal && signal.aborted) {
@@ -895,6 +947,11 @@ impl V8Runtime {
                         var ctrl = this._abortController;
                         this._abortController = null;
                         if (ctrl) ctrl.abort();
+                        var sid = this._streamId;
+                        this._streamId = null;
+                        if (sid != null && typeof globalThis.__aurora_fetch_abort__ === 'function') {
+                            try { globalThis.__aurora_fetch_abort__(sid); } catch (e) {}
+                        }
                     };
                     globalThis.XMLHttpRequest.prototype.open = function(method, url, async) {
                         this._cancelInFlight();
@@ -936,9 +993,97 @@ impl V8Runtime {
                         }
                         function finish(result) {
                             if (seq !== self._sendSeq) return;
+                            self._responseHeaders = __aurora_deserialize_headers__(result && result.headers);
+                            if (result && result.ok && result.streaming) {
+                                self.status = Number(result.status) || 0;
+                                self.statusText = result.statusText != null ? String(result.statusText) : "";
+                                self.responseURL = url;
+                                var contentLength = Number(self._responseHeaders.get("content-length") || 0);
+                                var computable = contentLength > 0;
+                                var streamId = result.id;
+                                var rt = self.responseType || "";
+                                var chunks = [];
+                                var loaded = 0;
+                                self._streamId = streamId;
+                                self.readyState = 2;
+                                self._emit('readystatechange');
+                                if (seq !== self._sendSeq) return;
+                                function readNext() {
+                                    if (seq !== self._sendSeq) return;
+                                    var chunk;
+                                    try { chunk = globalThis.__aurora_fetch_read__(streamId); }
+                                    catch (e) {
+                                        self._streamId = null;
+                                        finish({ ok: false, status: 0, error: String(e) });
+                                        return;
+                                    }
+                                    if (chunk === null) {
+                                        setTimeout(readNext, 4);
+                                        return;
+                                    }
+                                    if (chunk.error) {
+                                        self._streamId = null;
+                                        finish({ ok: false, status: 0, error: chunk.error });
+                                        return;
+                                    }
+                                    if (chunk.done) {
+                                        self._streamId = null;
+                                        self._inFlight = false;
+                                        self._abortController = null;
+                                        var out = new Uint8Array(loaded);
+                                        var offset = 0;
+                                        for (var i = 0; i < chunks.length; i++) {
+                                            out.set(chunks[i], offset);
+                                            offset += chunks[i].byteLength;
+                                        }
+                                        if (rt === "arraybuffer") {
+                                            self.response = out.buffer;
+                                            self.responseText = "";
+                                        } else if (rt === "blob") {
+                                            var contentType = self._responseHeaders.get("content-type") || "";
+                                            self.response = new Blob([out.buffer], { type: contentType });
+                                            self.responseText = "";
+                                        } else {
+                                            self.responseText = __aurora_utf8_decoder__.decode(out);
+                                            if (rt === "json") {
+                                                try { self.response = JSON.parse(self.responseText || "null"); }
+                                                catch (e) { self.response = null; }
+                                            } else {
+                                                self.response = self.responseText;
+                                            }
+                                        }
+                                        var finalProgress = { lengthComputable: true, loaded: loaded, total: loaded };
+                                        self.readyState = 4;
+                                        self._emit('readystatechange');
+                                        if (seq !== self._sendSeq) return;
+                                        self._emit('load', finalProgress);
+                                        self._emit('loadend', finalProgress);
+                                        return;
+                                    }
+                                    var piece = new Uint8Array(chunk.bytes);
+                                    chunks.push(piece);
+                                    loaded += piece.byteLength;
+                                    if (rt === "" || rt === "text") {
+                                        self.responseText += __aurora_utf8_decoder__.decode(piece, { stream: true });
+                                        self.response = self.responseText;
+                                    }
+                                    self.readyState = 3;
+                                    self._emit('readystatechange');
+                                    if (seq !== self._sendSeq) return;
+                                    self._emit('progress', {
+                                        lengthComputable: computable,
+                                        loaded: loaded,
+                                        total: computable ? contentLength : 0
+                                    });
+                                    if (seq !== self._sendSeq) return;
+                                    setTimeout(readNext, 0);
+                                }
+                                readNext();
+                                return;
+                            }
                             self._inFlight = false;
                             self._abortController = null;
-                            self._responseHeaders = __aurora_deserialize_headers__(result && result.headers);
+                            self._streamId = null;
                             if (result && result.ok) {
                                 self.status = Number(result.status) || 0;
                                 self.statusText = result.statusText != null ? String(result.statusText) : "";
@@ -1090,6 +1235,27 @@ impl V8Runtime {
                         ).then(function(result) {
                             if (result.ok) {
                                 var status = result.status;
+                                var headers = __aurora_deserialize_headers__(result.headers);
+                                if (result.streaming) {
+                                    if (status === 204 || status === 304) {
+                                        if (typeof globalThis.__aurora_fetch_abort__ === 'function') {
+                                            try { globalThis.__aurora_fetch_abort__(result.id); } catch (e) {}
+                                        }
+                                        return new Response(null, {
+                                            status: status,
+                                            statusText: result.statusText || String(status),
+                                            headers: headers,
+                                            url: requestUrl
+                                        });
+                                    }
+                                    var wireStream = __aurora_create_wire_stream__(result.id, signal);
+                                    return new Response(wireStream, {
+                                        status: status,
+                                        statusText: result.statusText || String(status),
+                                        headers: headers,
+                                        url: requestUrl
+                                    });
+                                }
                                 var bytes = __aurora_result_bytes__(result);
                                 if (globalThis.__aurora_debug_youtube__) {
                                     console.log('[yt-net] fetch-done status=' + status +
@@ -1098,7 +1264,7 @@ impl V8Runtime {
                                 var resp = new Response(null, {
                                     status: status,
                                     statusText: result.statusText || String(status),
-                                    headers: __aurora_deserialize_headers__(result.headers),
+                                    headers: headers,
                                     url: requestUrl,
                                     _ownedBytes: bytes,
                                     _hasBody: status !== 204 && status !== 304
@@ -2683,9 +2849,59 @@ fn aurora_fetch_poll(
     let external = v8::Local::<v8::External>::try_from(args.data())
         .expect("callback data is always the External we installed");
     let tasks = unsafe { &*(external.value() as *const Rc<RefCell<NetworkTasks>>) };
-    let result = tasks.borrow_mut().poll(id);
-    match result {
-        Some(result) => set_fetch_result(scope, &mut retval, result),
+    let polled = tasks.borrow_mut().poll(id);
+    match polled {
+        Some(crate::fetch::http::PollHead::Complete(result)) => {
+            set_fetch_result(scope, &mut retval, result)
+        }
+        Some(crate::fetch::http::PollHead::Streaming(head)) => {
+            let obj = v8::Object::new(scope);
+            let mut headers = url::form_urlencoded::Serializer::new(String::new());
+            for (name, value) in &head.headers {
+                headers.append_pair(name, value);
+            }
+            let headers = headers.finish();
+            obj.set(scope, v8_str(scope, "ok").into(), v8::Boolean::new(scope, true).into());
+            obj.set(scope, v8_str(scope, "streaming").into(), v8::Boolean::new(scope, true).into());
+            obj.set(scope, v8_str(scope, "id").into(), v8::Integer::new_from_unsigned(scope, id).into());
+            obj.set(scope, v8_str(scope, "status").into(), v8::Integer::new(scope, head.status.into()).into());
+            obj.set(scope, v8_str(scope, "statusText").into(), v8_str(scope, &head.status_text).into());
+            obj.set(scope, v8_str(scope, "headers").into(), v8_str(scope, &headers).into());
+            retval.set(obj.into());
+        }
+        None => retval.set(v8::null(scope).into()),
+    }
+}
+
+fn aurora_fetch_read(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    let id = args.get(0).uint32_value(scope).unwrap_or(0);
+    let external = v8::Local::<v8::External>::try_from(args.data())
+        .expect("callback data is always the External we installed");
+    let tasks = unsafe { &*(external.value() as *const Rc<RefCell<NetworkTasks>>) };
+    let chunk = tasks.borrow_mut().read_chunk(id);
+    match chunk {
+        Some(crate::fetch::http::StreamChunk::Bytes(bytes)) => {
+            let obj = v8::Object::new(scope);
+            let store = v8::ArrayBuffer::new_backing_store_from_vec(bytes).make_shared();
+            let ab = v8::ArrayBuffer::with_backing_store(scope, &store);
+            obj.set(scope, v8_str(scope, "done").into(), v8::Boolean::new(scope, false).into());
+            obj.set(scope, v8_str(scope, "bytes").into(), ab.into());
+            retval.set(obj.into());
+        }
+        Some(crate::fetch::http::StreamChunk::Done) => {
+            let obj = v8::Object::new(scope);
+            obj.set(scope, v8_str(scope, "done").into(), v8::Boolean::new(scope, true).into());
+            retval.set(obj.into());
+        }
+        Some(crate::fetch::http::StreamChunk::Error(err)) => {
+            let obj = v8::Object::new(scope);
+            obj.set(scope, v8_str(scope, "error").into(), v8_str(scope, &err).into());
+            retval.set(obj.into());
+        }
         None => retval.set(v8::null(scope).into()),
     }
 }
