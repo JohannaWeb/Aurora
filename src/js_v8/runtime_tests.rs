@@ -3073,6 +3073,127 @@ fn v8_readable_stream_and_response_body_streaming() {
 }
 
 #[test]
+fn v8_fetch_and_xhr_stream_incremental_wire_chunks_and_abort_mid_stream() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+
+    // 1. Gated chunked server: flushes chunk 1 and waits on `gate` before
+    // sending chunk 2 + EOF. A buffered client would deadlock here.
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let (gate1_tx, gate1_rx) = mpsc::channel::<()>();
+    let (gate2_tx, gate2_rx) = mpsc::channel::<()>();
+    let (gate3_tx, gate3_rx) = mpsc::channel::<()>();
+
+    std::thread::spawn(move || {
+        let mut gates = [Some(gate1_rx), Some(gate2_rx), Some(gate3_rx)];
+        for (idx, stream) in listener.incoming().take(3).enumerate() {
+            let mut stream = stream.expect("accept");
+            let gate = gates[idx].take().expect("gate");
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).expect("header");
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                }
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\ncontent-type: text/plain\r\nconnection: close\r\n\r\n5\r\nhello\r\n"
+                )
+                .expect("write chunk 1");
+                stream.flush().expect("flush chunk 1");
+                // Wait until the client has observed chunk 1 (or aborted).
+                let _ = gate.recv_timeout(std::time::Duration::from_secs(5));
+                let _ = write!(stream, "6\r\n world\r\n0\r\n\r\n");
+                let _ = stream.flush();
+            });
+        }
+    });
+
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(&format!(
+            r#"
+            var dec = new TextDecoder();
+            // Request 1: fetch().body streams chunk 1 before chunk 2 is sent.
+            (async function() {{
+                var res = await fetch('http://127.0.0.1:{port}/s1');
+                var reader = res.body.getReader();
+                var c1 = await reader.read();
+                globalThis.__fetchChunk1 = dec.decode(c1.value);
+                var c2 = await reader.read();
+                var c3 = await reader.read();
+                globalThis.__fetchRest = dec.decode(c2.value) + '|' + c3.done;
+            }})();
+
+            // Request 2: XHR fires progress with chunk 1 before chunk 2 is sent.
+            var xhr = new XMLHttpRequest();
+            var xhrProgress = [];
+            xhr.onprogress = function(e) {{ xhrProgress.push(e.loaded + ':' + xhr.responseText); }};
+            xhr.onload = function() {{ globalThis.__xhrDone = xhr.responseText + '|' + xhrProgress.join(','); }};
+            xhr.open('GET', 'http://127.0.0.1:{port}/s2', true);
+            xhr.send();
+            globalThis.__xhrRef = xhr;
+
+            // Request 3: AbortSignal cancels mid-stream after chunk 1.
+            (async function() {{
+                var ctrl = new AbortController();
+                var res = await fetch('http://127.0.0.1:{port}/s3', {{ signal: ctrl.signal }});
+                var reader = res.body.getReader();
+                var c1 = await reader.read();
+                globalThis.__abortChunk1 = dec.decode(c1.value);
+                ctrl.abort();
+                try {{
+                    await reader.read();
+                    globalThis.__abortErr = 'unexpected-ok';
+                }} catch (e) {{
+                    globalThis.__abortErr = e.name;
+                }}
+            }})();
+            "#
+        ))
+        .unwrap();
+
+    // Pump until chunk 1 arrives on all three streams BEFORE releasing any gate!
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while runtime.eval_to_string(
+        "[globalThis.__fetchChunk1 || '', __xhrRef.responseText || '', globalThis.__abortChunk1 || '', globalThis.__abortErr || ''].join('|')",
+    ) != Ok("hello|hello|hello|AbortError".to_string())
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        runtime.tick(std::time::Instant::now());
+    }
+    assert_eq!(runtime.eval_to_string("__fetchChunk1"), Ok("hello".to_string()));
+    assert_eq!(runtime.eval_to_string("__xhrRef.responseText"), Ok("hello".to_string()));
+    assert_eq!(runtime.eval_to_string("__abortChunk1"), Ok("hello".to_string()));
+    assert_eq!(runtime.eval_to_string("__abortErr"), Ok("AbortError".to_string()));
+
+    // Now release the server gates so chunk 2 + EOF arrive on requests 1 & 2.
+    let _ = gate1_tx.send(());
+    let _ = gate2_tx.send(());
+    let _ = gate3_tx.send(());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while runtime.eval_to_string("typeof __fetchRest + '|' + typeof __xhrDone")
+        != Ok("string|string".to_string())
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        runtime.tick(std::time::Instant::now());
+    }
+    assert_eq!(runtime.eval_to_string("__fetchRest"), Ok(" world|true".to_string()));
+    assert_eq!(
+        runtime.eval_to_string("__xhrDone"),
+        Ok("hello world|5:hello,11:hello world".to_string())
+    );
+}
+
+#[test]
 fn v8_storage_interface_and_origin_partitioning() {
     let mut rt_a1 = V8Runtime::new(blank_dom());
     rt_a1.set_document_url("https://storage-origin-a.test/first");

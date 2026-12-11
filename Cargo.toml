@@ -72,7 +72,8 @@ taffy = "0.10.1"
 # parley pinned: 0.9 currently conflicts with the active vello/peniko/text stack.
 # Revisit once Linebender crate versions align.
 parley = "0.7"
-reqwest = { version = "0.12", features = ["blocking", "rustls-tls", "gzip", "deflate", "brotli", "cookies"], default-features = false }
+reqwest = { version = "0.12", features = ["rustls-tls", "gzip", "deflate", "brotli", "cookies"], default-features = false }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 cookie_store = "0.22"
 usvg = "0.47.0"
 winit = "0.30.13"
