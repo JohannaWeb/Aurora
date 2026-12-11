@@ -2825,6 +2825,105 @@ fn v8_fetch_and_xhr_preserve_binary_response_bodies() {
 }
 
 #[test]
+fn v8_fetch_and_xhr_abort_cancellation() {
+    let mut runtime = V8Runtime::new(blank_dom());
+
+    // 1. Pre-aborted signals must reject without ever starting a network call.
+    runtime
+        .execute(
+            r#"
+            globalThis.__starts = [];
+            globalThis.__aborts = [];
+            var origStart = globalThis.__aurora_fetch_start__;
+            var origPoll = globalThis.__aurora_fetch_poll__;
+            var origAbort = globalThis.__aurora_fetch_abort__;
+            globalThis.__aurora_fetch_start__ = function(url) {
+                __starts.push(url);
+                return __starts.length;
+            };
+            globalThis.__aurora_fetch_poll__ = function() { return null; };
+            globalThis.__aurora_fetch_abort__ = function(id) { __aborts.push(id); };
+
+            fetch('https://example.test/pre-default', { signal: AbortSignal.abort() }).then(
+                function() { globalThis.__preDefault = 'resolved'; },
+                function(e) { globalThis.__preDefault = e.name; }
+            );
+            fetch(new Request('https://example.test/pre-custom', { signal: AbortSignal.abort('stop-now') })).then(
+                function() { globalThis.__preCustom = 'resolved'; },
+                function(e) { globalThis.__preCustom = String(e); }
+            );
+
+            // 2. In-flight fetch abort rejects with AbortError and cancels the Rust task.
+            var c1 = new AbortController();
+            fetch('https://example.test/in-flight', { signal: c1.signal }).then(
+                function() { globalThis.__inFlight = 'resolved'; },
+                function(e) { globalThis.__inFlight = e.name; }
+            );
+            c1.abort();
+
+            // 3. In-flight XHR abort fires readystatechange(4) -> abort -> loadend, resets to 0.
+            globalThis.__xhr = new XMLHttpRequest();
+            var xhr = globalThis.__xhr;
+            var events = [];
+            xhr.onreadystatechange = function() { events.push('rs:' + xhr.readyState); };
+            xhr.onabort = function() { events.push('abort'); };
+            xhr.onload = function() { events.push('load'); };
+            xhr.onerror = function() { events.push('error'); };
+            xhr.onloadend = function() { events.push('loadend'); };
+            xhr.open('GET', 'https://example.test/xhr-slow', true);
+            xhr.send();
+            xhr.abort();
+            var afterAbortState = xhr.readyState;
+            // Calling abort() again when idle fires no extra events.
+            xhr.abort();
+            globalThis.__xhrAbort = events.join(',') + '|' + afterAbortState + '|' + xhr.readyState;
+
+            // Restore real hooks for live reuse check below.
+            globalThis.__aurora_fetch_start__ = origStart;
+            globalThis.__aurora_fetch_poll__ = origPoll;
+            globalThis.__aurora_fetch_abort__ = origAbort;
+            "#,
+        )
+        .unwrap();
+    runtime.tick(std::time::Instant::now() + std::time::Duration::from_millis(10));
+
+    assert_eq!(runtime.eval_to_string("__preDefault"), Ok("AbortError".to_string()));
+    assert_eq!(runtime.eval_to_string("__preCustom"), Ok("stop-now".to_string()));
+    assert_eq!(runtime.eval_to_string("__inFlight"), Ok("AbortError".to_string()));
+    assert_eq!(
+        runtime.eval_to_string("__starts.length + '|' + __aborts.join(',')"),
+        Ok("2|1,2".to_string())
+    );
+    assert_eq!(
+        runtime.eval_to_string("__xhrAbort"),
+        Ok("rs:4,abort,loadend|0|0".to_string())
+    );
+
+    // 4. Reusing the aborted XHR instance against a real local server succeeds cleanly.
+    let port = spawn_binary_response_server(1, "text/plain", b"recovered".to_vec());
+    runtime
+        .execute(&format!(
+            r#"
+            __xhr.open('GET', 'http://127.0.0.1:{port}/reuse', true);
+            __xhr.onload = function() {{ globalThis.__reused = __xhr.status + ':' + __xhr.responseText; }};
+            __xhr.send();
+            "#
+        ))
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while runtime.eval_to_string("typeof __reused") != Ok("string".to_string())
+        && std::time::Instant::now() < deadline
+    {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        runtime.tick(std::time::Instant::now());
+    }
+    assert_eq!(
+        runtime.eval_to_string("__reused"),
+        Ok("200:recovered".to_string())
+    );
+}
+
+#[test]
 fn v8_storage_interface_and_origin_partitioning() {
     let mut rt_a1 = V8Runtime::new(blank_dom());
     rt_a1.set_document_url("https://storage-origin-a.test/first");
