@@ -541,11 +541,42 @@
         el.transferControlToOffscreen = function() { return el; };
     };
 
+    // MediaError + HTMLMediaElement state constants (W3C HTML / MSE)
+    if (typeof globalThis.MediaError !== 'function') {
+        function MediaError(code, message) {
+            this.code = code || 0;
+            this.message = message || '';
+        }
+        MediaError.MEDIA_ERR_ABORTED = 1;
+        MediaError.MEDIA_ERR_NETWORK = 2;
+        MediaError.MEDIA_ERR_DECODE = 3;
+        MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+        MediaError.prototype.MEDIA_ERR_ABORTED = 1;
+        MediaError.prototype.MEDIA_ERR_NETWORK = 2;
+        MediaError.prototype.MEDIA_ERR_DECODE = 3;
+        MediaError.prototype.MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+        globalThis.MediaError = MediaError;
+    }
+    if (typeof globalThis.HTMLMediaElement === 'function') {
+        var mediaConsts = {
+            HAVE_NOTHING: 0, HAVE_METADATA: 1, HAVE_CURRENT_DATA: 2,
+            HAVE_FUTURE_DATA: 3, HAVE_ENOUGH_DATA: 4,
+            NETWORK_EMPTY: 0, NETWORK_IDLE: 1, NETWORK_LOADING: 2, NETWORK_NO_SOURCE: 3
+        };
+        Object.keys(mediaConsts).forEach(function(k) {
+            globalThis.HTMLMediaElement[k] = mediaConsts[k];
+            if (globalThis.HTMLMediaElement.prototype) {
+                globalThis.HTMLMediaElement.prototype[k] = mediaConsts[k];
+            }
+        });
+    }
+
     // Media decoration — HTMLMediaElement state wired to MediaSource
     // Extensions (via blob: URL or srcObject) and plain URL fallback.
     if (typeof globalThis.__aurora_TimeRanges__ !== 'function') {
         globalThis.__aurora_TimeRanges__ = globalThis.TimeRanges;
     }
+    var scheduleMediaTask = globalThis.setTimeout;
     globalThis.__aurora_install_media_element__ = function(el) {
         if (!el || el.__media_installed__) return;
         el.__media_installed__ = true;
@@ -576,6 +607,13 @@
         var metadataFired = false;
         var loadedDataFired = false;
         var canPlayFired = false;
+
+        function queueMediaEvent(type) {
+            var source = attachedMediaSource;
+            scheduleMediaTask(function() {
+                if (attachedMediaSource === source) fire(type);
+            }, 0);
+        }
 
         function detachMediaSource() {
             if (attachedMediaSource) {
@@ -633,25 +671,25 @@
                 if (!attachedMediaSource || !info) return;
                 if (typeof info.duration === 'number' && !isNaN(info.duration) && info.duration !== state.duration) {
                     state.duration = info.duration;
-                    fire('durationchange');
+                    queueMediaEvent('durationchange');
                 }
                 if (info.hasInit && !metadataFired) {
                     metadataFired = true;
                     if (state.readyState < 1) state.readyState = 1;
-                    fire('loadedmetadata');
+                    queueMediaEvent('loadedmetadata');
                 }
                 if (info.hasBuffered) {
                     if (state.readyState < 4) state.readyState = 4;
                     if (!loadedDataFired) {
                         loadedDataFired = true;
-                        fire('loadeddata');
+                        queueMediaEvent('loadeddata');
                     }
                     if (!canPlayFired) {
                         canPlayFired = true;
-                        fire('canplay');
-                        fire('canplaythrough');
+                        queueMediaEvent('canplay');
+                        queueMediaEvent('canplaythrough');
                         if (!state.paused) {
-                            fire('playing');
+                            queueMediaEvent('playing');
                         } else if (state.autoplay) {
                             el.play();
                         }
@@ -659,6 +697,27 @@
                 }
                 if (info.ended) {
                     state.networkState = 1;
+                }
+            },
+            configurable: true
+        });
+
+        Object.defineProperty(el, '__aurora_mse_error__', {
+            value: function(kind) {
+                if (state.readyState === 0) {
+                    state.error = new globalThis.MediaError(4, 'MSE ' + kind + ' error before HAVE_METADATA');
+                    state.networkState = 3;
+                    queueMediaEvent('error');
+                    if (attachedMediaSource) {
+                        var ms = attachedMediaSource;
+                        attachedMediaSource = null;
+                        ms._detach();
+                    }
+                } else {
+                    var code = (kind === 'network') ? 2 : 3;
+                    state.error = new globalThis.MediaError(code, 'MSE ' + kind + ' error');
+                    state.networkState = 1;
+                    queueMediaEvent('error');
                 }
             },
             configurable: true
@@ -769,8 +828,17 @@
         });
         Object.defineProperty(el, 'seekable', {
             get: function() {
-                if (attachedMediaSource && attachedMediaSource._liveSeekableRange) {
-                    return new TimeRanges([attachedMediaSource._liveSeekableRange]);
+                if (attachedMediaSource) {
+                    var duration = attachedMediaSource.duration;
+                    if (isNaN(duration)) return new TimeRanges([]);
+                    if (isFinite(duration)) return new TimeRanges([[0, duration]]);
+                    var buffered = attachedMediaSource._computeBuffered();
+                    var live = attachedMediaSource._liveSeekableRange;
+                    if (!buffered.length) return new TimeRanges(live ? [live] : []);
+                    var end = buffered.end(buffered.length - 1);
+                    return new TimeRanges([live
+                        ? [Math.min(live[0], buffered.start(0)), Math.max(live[1], end)]
+                        : [0, end]]);
                 }
                 return new TimeRanges(isFinite(state.duration) && state.duration > 0 ? [[0, state.duration]] : []);
             },

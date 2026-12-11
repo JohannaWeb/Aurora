@@ -3,6 +3,7 @@
 
     scripts/wpt.py fetch                    # sparse checkout of the pinned WPT commit
     scripts/wpt.py run [--update] [path...] # run tests, print pass counts
+    scripts/wpt.py run --strict media-source # require all discovered window pages to pass
 
 Tests are served from the checkout ($AURORA_WPT, default .wpt/) over a local
 HTTP server, so absolute paths like /resources/testharness.js resolve. The
@@ -41,8 +42,9 @@ TEST_DIRS = [
     "custom-elements",
     "shadow-dom",
     "html/webappapis/timers",
+    "media-source",
 ]
-SUPPORT_DIRS = ["resources", "common"]
+SUPPORT_DIRS = ["resources", "common", "interfaces", "media", "encrypted-media/util"]
 EXPECTATIONS = ROOT / "tests" / "wpt" / "expectations.json"
 REPORTER = ROOT / "scripts" / "wpt" / "testharnessreport.js"
 DUMP = ROOT / "scripts" / "wpt" / "dump.js"
@@ -333,6 +335,16 @@ def run(args) -> int:
     if args.json:
         args.json.write_text(json.dumps(results, indent=2, sort_keys=True) + "\n")
 
+    if args.strict:
+        incomplete = [
+            test for test, result in sorted(results.items())
+            if result["harness"] != "OK" or not result["subtests"]
+            or any(status != "PASS" for status in result["subtests"].values())
+        ]
+        for test in incomplete:
+            print(f"INCOMPLETE {test}")
+        return int(bool(incomplete))
+
     expected = json.loads(EXPECTATIONS.read_text()) if EXPECTATIONS.exists() else {}
     if args.paths:
         expected = {t: e for t, e in expected.items() if t in results}
@@ -364,7 +376,10 @@ def main() -> int:
     sub.add_parser("fetch", help="check out the pinned WPT commit")
     run_parser = sub.add_parser("run", help="run tests and compare with expectations")
     run_parser.add_argument("paths", nargs="*", help="only tests under these paths")
-    run_parser.add_argument("--update", action="store_true", help="rewrite expectations")
+    mode = run_parser.add_mutually_exclusive_group()
+    mode.add_argument("--update", action="store_true", help="rewrite expectations")
+    mode.add_argument("--strict", action="store_true",
+                      help="require every discovered file to complete with all subtests passing")
     run_parser.add_argument("--json", type=Path, help="write full results as JSON")
     run_parser.add_argument("--jobs", type=int, default=os.cpu_count() or 2)
     run_parser.add_argument("--timeout", type=int, default=60, help="seconds per test")

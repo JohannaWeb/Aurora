@@ -5212,28 +5212,58 @@ fn v8_media_source_extensions_lifecycle_and_capabilities() {
                     for (var j = 0; j < arrs.length; j++) { out.set(arrs[j], off); off += arrs[j].length; }
                     return out;
                 }
-                // Build synthetic fMP4 moov (duration 19s, timescale 90000, default dur 3000)
+                // Build spec-valid ISO BMFF init segment (ftyp + moov with mvhd, trak, mvex/trex)
+                var ftyp = box('ftyp', new Uint8Array([0x69,0x73,0x6f,0x35,0,0,0,0,0x69,0x73,0x6f,0x35]));
                 var mvhd = new Uint8Array(20);
                 mvhd.set(u32be(1000), 12);
                 mvhd.set(u32be(19000), 16);
+                var tkhd = new Uint8Array(24);
+                tkhd.set(u32be(1), 12);
                 var mdhd = new Uint8Array(20);
                 mdhd.set(u32be(90000), 12);
-                var trak = box('trak', box('mdia', box('mdhd', mdhd)));
-                var trex = new Uint8Array(20);
+                var hdlr = new Uint8Array(20);
+                hdlr.set([0x76,0x69,0x64,0x65], 8); // 'vide'
+                var avc1Body = new Uint8Array(78);
+                avc1Body[24] = 2; avc1Body[25] = 128; // 640
+                avc1Body[26] = 1; avc1Body[27] = 104; // 360
+                var avc1 = box('avc1', concat([avc1Body, box('avcC', new Uint8Array([1, 0x4d, 0x40, 0x1f]))]));
+                var stsdHdr = new Uint8Array(8);
+                stsdHdr.set(u32be(1), 4);
+                var stsd = box('stsd', concat([stsdHdr, avc1]));
+                var stsz = box('stsz', new Uint8Array(12));
+                var minf = box('minf', box('stbl', concat([stsd, stsz])));
+                var mdia = box('mdia', concat([box('mdhd', mdhd), box('hdlr', hdlr), minf]));
+                var trak = box('trak', concat([box('tkhd', tkhd), mdia]));
+                var trex = new Uint8Array(24);
                 trex.set(u32be(1), 4);
                 trex.set(u32be(3000), 12);
-                var moov = box('moov', concat([box('mvhd', mvhd), trak, box('mvex', box('trex', trex))]));
+                var moov = concat([ftyp, box('moov', concat([box('mvhd', mvhd), trak, box('mvex', box('trex', trex))]))]);
 
                 function makeMoof(baseTime, sampleCount, sampleDur) {
+                    var mfhd = new Uint8Array(8);
+                    mfhd.set(u32be(1), 4);
                     var tfhd = new Uint8Array(8);
+                    tfhd.set([0, 2, 0, 0], 0); // default-base-is-moof
                     tfhd.set(u32be(1), 4);
                     var tfdt = new Uint8Array(8);
                     tfdt.set(u32be(baseTime), 4);
-                    var trun = new Uint8Array(8 + sampleCount * 4);
-                    trun.set([0, 0, 1, 0], 0);
+                    // trun: flags = data_offset(1) | sample_duration(0x100) | sample_size(0x200) | sample_flags(0x400)
+                    var trun = new Uint8Array(12 + sampleCount * 12);
+                    trun.set([0, 0, 7, 1], 0);
                     trun.set(u32be(sampleCount), 4);
-                    for (var i = 0; i < sampleCount; i++) trun.set(u32be(sampleDur), 8 + i * 4);
-                    return box('moof', box('traf', concat([box('tfhd', tfhd), box('tfdt', tfdt), box('trun', trun)])));
+                    for (var i = 0; i < sampleCount; i++) {
+                        trun.set(u32be(sampleDur), 12 + i * 12);
+                        trun.set(u32be(4), 16 + i * 12);
+                        // Mark every 30th frame (1s GOP) as keyframe so remove(1, 2) preserves [2, 3]
+                        trun.set(u32be((i % 30 === 0) ? 0 : 0x00010000), 20 + i * 12);
+                    }
+                    var traf = box('traf', concat([box('tfhd', tfhd), box('tfdt', tfdt), box('trun', trun)]));
+                    var moof = box('moof', concat([box('mfhd', mfhd), traf]));
+                    // Patch trun data_offset = moof.length + 8 (mdat header)
+                    var dataOffsetPos = 8 + 16 + 8 + 16 + 16 + 8 + 8;
+                    moof.set(u32be(moof.length + 8), dataOffsetPos);
+                    var mdat = box('mdat', new Uint8Array(sampleCount * 4));
+                    return concat([moof, mdat]);
                 }
 
                 globalThis.__mseLog = [];
@@ -5289,7 +5319,7 @@ fn v8_media_source_extensions_lifecycle_and_capabilities() {
         )
         .unwrap();
 
-    for _ in 0..8 {
+    for _ in 0..16 {
         runtime.tick(std::time::Instant::now());
     }
     assert_eq!(runtime.eval_to_string("String(__mseDone)"), Ok("true".into()));
@@ -5337,9 +5367,74 @@ fn v8_media_source_extensions_lifecycle_and_capabilities() {
 }
 
 #[test]
+fn v8_media_source_abort_order_and_live_seekable() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(
+            r#"
+        var video = document.createElement('video');
+        var ms = new MediaSource();
+        var events = [], sb;
+        ms.addEventListener('sourceopen', () => {
+            sb = ms.addSourceBuffer('video/webm; codecs="vp8"');
+            for (const name of ['updatestart', 'update', 'abort', 'updateend']) {
+                sb.addEventListener(name, () => events.push(name));
+            }
+            sb.appendBuffer(new Uint8Array(0));
+            sb.abort();
+            Promise.resolve().then(() => events.push('microtask'));
+        });
+        video.src = URL.createObjectURL(ms);
+    "#,
+        )
+        .unwrap();
+    for _ in 0..4 {
+        runtime.tick(std::time::Instant::now());
+    }
+    assert_eq!(
+        runtime.eval_to_string("events.join(',')").unwrap(),
+        "microtask,updatestart,abort,updateend"
+    );
+    let bytes = include_bytes!("../../tests/media/two-frames.webm");
+    runtime
+        .execute(&format!(
+            "sb.timestampOffset = 6; sb.appendBuffer(new Uint8Array({bytes:?}));"
+        ))
+        .unwrap();
+    for _ in 0..4 {
+        runtime.tick(std::time::Instant::now());
+    }
+    assert_eq!(
+        runtime
+            .eval_to_string(
+                r#"
+            function range() {
+                const r = video.seekable;
+                return r.length ? [r.start(0), r.end(0)].join('-') : 'empty';
+            }
+            ms.setLiveSeekableRange(7, 12);
+            const finite = range();
+            ms.duration = Infinity;
+            const live = range();
+            ms.clearLiveSeekableRange();
+            [finite, live, range()].join('|');
+        "#
+            )
+            .unwrap(),
+        "0-8|6-12|0-8"
+    );
+}
+
+#[test]
 fn v8_media_playback_clock_seeking_and_ended_events() {
     let dom = Parser::new("<html><body><video id='v'></video></body></html>").parse_document();
     let mut runtime = V8Runtime::new(dom);
+
+    // Two 1 fps VP8 frames. EOS derives duration from buffered media.
+    let bytes = include_bytes!("../../tests/media/two-frames.webm");
+    runtime
+        .execute(&format!("var clip = new Uint8Array({bytes:?})"))
+        .unwrap();
 
     runtime
         .execute(
@@ -5351,20 +5446,23 @@ fn v8_media_playback_clock_seeking_and_ended_events() {
             });
             var ms = new MediaSource();
             ms.addEventListener('sourceopen', function() {
-                ms.duration = 2.0;
-                ms.endOfStream();
-                v.playbackRate = 2.0;
-                v.play();
+                var sb = ms.addSourceBuffer('video/webm; codecs="vp8"');
+                sb.addEventListener('updateend', function() {
+                    ms.endOfStream();
+                    v.playbackRate = 2.0;
+                    v.play();
+                });
+                sb.appendBuffer(clip);
             });
             v.src = URL.createObjectURL(ms);
             "#,
         )
         .unwrap();
 
-    let t0 = std::time::Instant::now();
-    for _ in 0..4 {
-        runtime.tick(t0);
+    for _ in 0..6 {
+        runtime.tick(std::time::Instant::now());
     }
+    let t0 = std::time::Instant::now();
     assert!(runtime.has_active_media());
 
     // Advance clock 250ms at 2x speed -> +0.5s (clamped per-tick step 0.25s * 2.0 = 0.5s).
@@ -5389,7 +5487,18 @@ fn v8_media_playback_clock_seeking_and_ended_events() {
         ),
         Ok("true|true|2".into())
     );
+    // Real segments can finish decoding after the playback clock reaches EOS.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while runtime.has_active_media() && std::time::Instant::now() < deadline {
+        runtime.advance_media(t0 + std::time::Duration::from_millis(450));
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     assert!(!runtime.has_active_media());
+    #[cfg(feature = "media-ffmpeg")]
+    assert_eq!(
+        runtime.eval_to_string("[v.videoWidth, v.videoHeight].join('x')").unwrap(),
+        "16x16"
+    );
     let evs = runtime.eval_to_string("__events.join(',')").unwrap();
     for expected in ["ratechange", "play", "seeking", "seeked", "timeupdate", "ended"] {
         assert!(evs.contains(expected), "missing {expected} in events: {evs}");

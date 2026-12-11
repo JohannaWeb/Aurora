@@ -269,7 +269,12 @@ fn pump_ready_work(runtime: &mut dyn crate::js_engine::JsRuntime) {
         // no-ops here so the full turn ordering stays explicit.
         let raf_due = runtime.has_animation_frame_callbacks() && now >= next_frame;
         let fired_phases = run_event_loop_turn(|phase| match phase {
-            EventLoopPhase::RunTask => runtime.tick(now),
+            EventLoopPhase::RunTask => {
+                let ran_task = runtime.tick(now);
+                let media_updated = now >= next_frame && runtime.has_active_media()
+                    && runtime.advance_media(now);
+                ran_task || media_updated
+            }
             // V8 drains microtasks at the end of each task, so this is implicit.
             EventLoopPhase::MicrotaskCheckpoint => false,
             EventLoopPhase::MutationObserverDelivery => runtime.deliver_mutation_records(),
@@ -281,7 +286,7 @@ fn pump_ready_work(runtime: &mut dyn crate::js_engine::JsRuntime) {
             EventLoopPhase::Paint => runtime.perform_paint(),
             EventLoopPhase::IdleCallbacks => false,
         });
-        if raf_due {
+        if raf_due || (now >= next_frame && runtime.has_active_media()) {
             next_frame = now + FRAME;
         }
         // On a standing virtual clock running a task takes no time, so a
@@ -299,8 +304,7 @@ fn pump_ready_work(runtime: &mut dyn crate::js_engine::JsRuntime) {
         }
 
         let next_timer = runtime.next_deadline();
-        let next_raf = runtime
-            .has_animation_frame_callbacks()
+        let next_raf = (runtime.has_animation_frame_callbacks() || runtime.has_active_media())
             .then_some(next_frame);
         let next = match (next_timer, next_raf) {
             (Some(a), Some(b)) => Some(a.min(b)),

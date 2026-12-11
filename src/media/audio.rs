@@ -130,6 +130,11 @@ impl AudioQueue {
         self.clock_updated_at = None;
     }
 
+    #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
+    pub(crate) fn queued_secs(&self) -> f64 {
+        self.queued_samples as f64 / (48_000.0 * 2.0)
+    }
+
     pub(crate) fn clear(&mut self) {
         self.chunks.clear();
         self.queued_samples = 0;
@@ -290,6 +295,7 @@ impl Default for AudioSink {
 }
 
 impl AudioSink {
+    #[allow(dead_code)]
     pub(crate) fn push_chunks(&mut self, chunks: Vec<DecodedAudioChunk>) {
         if chunks.is_empty() {
             return;
@@ -346,6 +352,14 @@ impl AudioSink {
         if let Ok(mut q) = self.queue.lock() {
             q.clear();
         }
+    }
+
+    pub(crate) fn queue_handle(&self) -> Arc<Mutex<AudioQueue>> {
+        Arc::clone(&self.queue)
+    }
+
+    pub(crate) fn ensure_hardware_stream(&mut self) {
+        self.ensure_stream();
     }
 
     /// Returns the audio hardware's current presentation timestamp when actively
