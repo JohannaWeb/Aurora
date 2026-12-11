@@ -688,6 +688,9 @@ impl V8Runtime {
                 window.borrow().session.clone(),
             );
 
+            // Web Streams (installed before Response/fetch)
+            super::streams::install(scope);
+
             // Networking polyfills
             {
                 v8::tc_scope!(let scope, scope);
@@ -1097,7 +1100,8 @@ impl V8Runtime {
                                     statusText: result.statusText || String(status),
                                     headers: __aurora_deserialize_headers__(result.headers),
                                     url: requestUrl,
-                                    _ownedBytes: bytes
+                                    _ownedBytes: bytes,
+                                    _hasBody: status !== 204 && status !== 304
                                 });
                                 return resp;
                             } else {
@@ -1137,11 +1141,50 @@ impl V8Runtime {
                         __aurora_copy_headers__(this.headers, init && init.headers);
                         this.signal = (init && init.signal) || (url && url.signal) || null;
                     };
+                    function __aurora_read_stream_bytes__(stream) {
+                        var reader = stream.getReader();
+                        var chunks = [];
+                        var total = 0;
+                        function step() {
+                            return reader.read().then(function(res) {
+                                if (res.done) {
+                                    var out = new Uint8Array(total);
+                                    var offset = 0;
+                                    for (var i = 0; i < chunks.length; i++) {
+                                        out.set(chunks[i], offset);
+                                        offset += chunks[i].byteLength;
+                                    }
+                                    return out.buffer;
+                                }
+                                var v = res.value;
+                                var bytes;
+                                if (v instanceof Uint8Array) {
+                                    bytes = v;
+                                } else if (v instanceof ArrayBuffer) {
+                                    bytes = new Uint8Array(v);
+                                } else if (ArrayBuffer.isView(v)) {
+                                    bytes = new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+                                } else if (v != null) {
+                                    bytes = __aurora_utf8_encoder__.encode(String(v));
+                                } else {
+                                    bytes = new Uint8Array(0);
+                                }
+                                chunks.push(bytes);
+                                total += bytes.byteLength;
+                                return step();
+                            });
+                        }
+                        return step();
+                    }
                     globalThis.Response = function Response(body, init) {
-                        this.body = body != null ? body : null;
-                        this._bytes = (init && init._ownedBytes instanceof ArrayBuffer)
-                            ? init._ownedBytes
-                            : __aurora_to_array_buffer__(body);
+                        var isStream = typeof ReadableStream === 'function' && body instanceof ReadableStream;
+                        this._hasBody = isStream || (init && init._ownedBytes instanceof ArrayBuffer && init._hasBody !== false) || body != null;
+                        this._stream = isStream ? body : undefined;
+                        this._bytes = isStream
+                            ? null
+                            : ((init && init._ownedBytes instanceof ArrayBuffer)
+                                ? init._ownedBytes
+                                : __aurora_to_array_buffer__(body));
                         this.status = (init && init.status != null) ? Number(init.status) : 200;
                         this.statusText = (init && init.statusText != null) ? String(init.statusText) : '';
                         this.ok = this.status >= 200 && this.status < 300;
@@ -1151,39 +1194,71 @@ impl V8Runtime {
                             : new Headers(init && init.headers);
                         this.bodyUsed = false;
                     };
-                    globalThis.Response.prototype.arrayBuffer = function() {
+                    Object.defineProperty(globalThis.Response.prototype, 'body', {
+                        get: function() {
+                            if (!this._hasBody) return null;
+                            if (this._stream === undefined) {
+                                var self = this;
+                                var buf = this._bytes || new ArrayBuffer(0);
+                                this._stream = new ReadableStream({
+                                    pull: function(controller) {
+                                        self.bodyUsed = true;
+                                        if (buf.byteLength > 0) {
+                                            controller.enqueue(new Uint8Array(buf.slice(0)));
+                                        }
+                                        controller.close();
+                                    }
+                                });
+                            }
+                            return this._stream;
+                        },
+                        enumerable: true,
+                        configurable: true
+                    });
+                    globalThis.Response.prototype._consumeBytes = function() {
                         this.bodyUsed = true;
-                        return Promise.resolve(this._bytes.slice(0));
+                        if (this._bytes === null && this._stream) {
+                            return __aurora_read_stream_bytes__(this._stream);
+                        }
+                        return Promise.resolve((this._bytes || new ArrayBuffer(0)).slice(0));
+                    };
+                    globalThis.Response.prototype.arrayBuffer = function() {
+                        return this._consumeBytes();
                     };
                     globalThis.Response.prototype.bytes = function() {
-                        this.bodyUsed = true;
-                        return Promise.resolve(new Uint8Array(this._bytes.slice(0)));
+                        return this._consumeBytes().then(function(buf) { return new Uint8Array(buf); });
                     };
                     globalThis.Response.prototype.text = function() {
-                        this.bodyUsed = true;
-                        return Promise.resolve(__aurora_utf8_decoder__.decode(this._bytes));
+                        return this._consumeBytes().then(function(buf) { return __aurora_utf8_decoder__.decode(buf); });
                     };
                     globalThis.Response.prototype.json = function() {
-                        this.bodyUsed = true;
-                        try { return Promise.resolve(JSON.parse(__aurora_utf8_decoder__.decode(this._bytes))); }
-                        catch (e) { return Promise.reject(e); }
+                        return this.text().then(function(text) { return JSON.parse(text); });
                     };
                     globalThis.Response.prototype.blob = function() {
-                        this.bodyUsed = true;
                         var type = this.headers.get('content-type') || '';
-                        return Promise.resolve(new Blob([this._bytes.slice(0)], { type: type }));
+                        return this._consumeBytes().then(function(buf) { return new Blob([buf], { type: type }); });
                     };
                     globalThis.Response.prototype.clone = function() {
                         var clonedHeaders = new Headers();
                         __aurora_copy_headers__(clonedHeaders, this.headers);
-                        var copy = new Response(this._bytes.slice(0), {
+                        if (this._bytes === null && this._stream) {
+                            var branches = this._stream.tee();
+                            this._stream = branches[0];
+                            return new Response(branches[1], {
+                                status: this.status,
+                                statusText: this.statusText,
+                                headers: clonedHeaders,
+                                url: this.url
+                            });
+                        }
+                        return new Response(null, {
                             status: this.status,
                             statusText: this.statusText,
                             headers: clonedHeaders,
-                            url: this.url
+                            url: this.url,
+                            _ownedBytes: (this._bytes || new ArrayBuffer(0)).slice(0),
+                            _hasBody: this._hasBody
                         });
-                        copy.body = this.body;
-                        return copy;
                     };
                     globalThis.URL = function(u, base) {
                         this.href = u; this.origin = ''; this.protocol = ''; this.host = ''; this.hostname = '';
@@ -2764,7 +2839,7 @@ fn base64_decode(input: &str) -> Option<String> {
 }
 
 /// Compile and run a script, returning its completion value stringified.
-fn compile_and_run(
+pub(super) fn compile_and_run(
     scope: &mut v8::PinnedRef<'_, v8::TryCatch<v8::HandleScope>>,
     source: &str,
 ) -> Result<String, String> {
