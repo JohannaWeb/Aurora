@@ -1,3 +1,4 @@
+pub(crate) mod audio;
 pub(crate) mod mse;
 
 use crate::identity::Identity;

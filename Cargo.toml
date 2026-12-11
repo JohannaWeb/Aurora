@@ -44,8 +44,8 @@ path = "src/main.rs"
 # other metadata-only builds can use `--no-default-features` without downloading
 # the prebuilt V8 archive.
 [features]
-default = ["v8"]
-media-ffmpeg = ["dep:ffmpeg-next"]
+default = ["v8", "media-ffmpeg"]
+media-ffmpeg = ["dep:ffmpeg-next", "dep:cpal"]
 taffy-document = []
 v8 = ["dep:v8"]
 
@@ -63,6 +63,7 @@ peniko = "0.6"
 #lowered dep because of blitz-dom transitive
 image = "0.25.6"
 ffmpeg-next = { version = "8.1.0", optional = true }
+cpal = { version = "0.17", optional = true }
 html5ever = "0.40.1"
 markup5ever = "0.40.0"
 cssparser = "0.37.0"

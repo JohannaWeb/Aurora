@@ -8,6 +8,7 @@
 //! is enabled. Decoded video frames are held in a bounded PTS-ordered buffer
 //! and presented into Blitz via `BlitzDocument::set_element_raster_frame`.
 
+use super::audio::AudioSink;
 use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -33,8 +34,7 @@ pub(crate) struct DecodedVideoFrame {
     pub(crate) rgba: peniko::Blob<u8>,
 }
 
-/// One decoded stereo f32 PCM audio chunk (prepared for the audio sink).
-#[allow(dead_code)]
+/// One decoded stereo f32 PCM audio chunk (interleaved stereo @ 48 kHz).
 #[derive(Clone)]
 pub(crate) struct DecodedAudioChunk {
     pub(crate) pts_secs: f64,
@@ -137,8 +137,7 @@ pub(crate) struct MseMediaPlayer {
 
     video_frames: Vec<DecodedVideoFrame>,
     decoded_frame_bytes: usize,
-    #[allow(dead_code)]
-    audio_chunks: Vec<DecodedAudioChunk>,
+    audio_sink: AudioSink,
 
     playing: bool,
     ended: bool,
@@ -167,7 +166,7 @@ impl Default for MseMediaPlayer {
             generation: 1,
             video_frames: Vec::new(),
             decoded_frame_bytes: 0,
-            audio_chunks: Vec::new(),
+            audio_sink: AudioSink::default(),
             playing: false,
             ended: false,
             media_source_ended: false,
@@ -239,10 +238,10 @@ impl MseMediaPlayer {
             }
         }
 
-        if is_video && !newly_added.is_empty() {
+        if !newly_added.is_empty() {
             self.ensure_worker();
             for (idx, seg) in newly_added {
-                self.submit_decode(sb_id, idx, seg, true);
+                self.submit_decode(sb_id, idx, seg, is_video);
             }
         }
     }
@@ -258,8 +257,7 @@ impl MseMediaPlayer {
                     .retain(|f| f.pts_secs < start || f.pts_secs >= end);
                 self.recompute_frame_bytes();
             } else {
-                self.audio_chunks
-                    .retain(|c| c.pts_secs < start || c.pts_secs >= end);
+                self.audio_sink.remove_range(start, end);
             }
         }
     }
@@ -271,12 +269,14 @@ impl MseMediaPlayer {
         self.playing = true;
         self.ended = false;
         self.last_tick = Some(now);
+        self.audio_sink.set_playing(true);
     }
 
     pub(crate) fn pause(&mut self, now: Instant) {
         self.advance_clock_only(now);
         self.playing = false;
         self.last_tick = None;
+        self.audio_sink.set_playing(false);
     }
 
     pub(crate) fn seek(&mut self, target_secs: f64, now: Instant) {
@@ -292,32 +292,34 @@ impl MseMediaPlayer {
         self.ended = false;
         self.presented_pts = None;
         self.last_tick = self.playing.then_some(now);
+        self.audio_sink.seek(t);
 
-        // If the sought timestamp was evicted from decoded frames, re-queue matching segments.
+        // Re-queue evicted video segments and audio segments around the seek target.
         let have_near = self
             .video_frames
             .iter()
             .any(|f| (f.pts_secs - t).abs() <= 1.0);
-        if !have_near {
-            self.requeue_segments_around(t);
-        }
+        self.requeue_segments_around(t, !have_near);
     }
 
     pub(crate) fn set_playback_rate(&mut self, rate: f64, now: Instant) {
         self.advance_clock_only(now);
         if rate.is_finite() && rate > 0.0 {
             self.playback_rate = rate;
+            self.audio_sink.set_playback_rate(rate);
         }
     }
 
     pub(crate) fn set_volume(&mut self, volume: f64) {
         if volume.is_finite() {
             self.volume = volume.clamp(0.0, 1.0);
+            self.audio_sink.set_volume(self.volume);
         }
     }
 
     pub(crate) fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
+        self.audio_sink.set_muted(muted);
     }
 
     pub(crate) fn set_duration(&mut self, duration: f64) {
@@ -335,7 +337,8 @@ impl MseMediaPlayer {
         self.tracks.clear();
         self.video_frames.clear();
         self.decoded_frame_bytes = 0;
-        self.audio_chunks.clear();
+        self.audio_sink.set_playing(false);
+        self.audio_sink.clear();
         self.playing = false;
         self.ended = false;
         self.media_source_ended = false;
@@ -437,18 +440,22 @@ impl MseMediaPlayer {
         if !self.playing || self.ended {
             return;
         }
-        let Some(last) = self.last_tick else {
+        let mut next = if let Some(audio_clock) = self.audio_sink.master_clock(now) {
             self.last_tick = Some(now);
-            return;
+            audio_clock
+        } else {
+            let Some(last) = self.last_tick else {
+                self.last_tick = Some(now);
+                return;
+            };
+            let dt = now.saturating_duration_since(last).as_secs_f64();
+            self.last_tick = Some(now);
+            if dt <= 0.0 {
+                return;
+            }
+            // Clamp huge single-tick jumps (e.g. window dragged or paused by OS).
+            self.current_time + dt.min(0.25) * self.playback_rate
         };
-        let dt = now.saturating_duration_since(last).as_secs_f64();
-        self.last_tick = Some(now);
-        if dt <= 0.0 {
-            return;
-        }
-        // Clamp huge single-tick jumps (e.g. window dragged or paused by OS).
-        let clamped_dt = dt.min(0.25);
-        let mut next = self.current_time + clamped_dt * self.playback_rate;
 
         if let Some(max_end) = self.max_playable_time()
             && next >= max_end
@@ -462,6 +469,7 @@ impl MseMediaPlayer {
                 }
                 self.ended = true;
                 self.playing = false;
+                self.audio_sink.set_playing(false);
             }
         }
         self.current_time = next;
@@ -513,23 +521,23 @@ impl MseMediaPlayer {
         }
     }
 
-    fn requeue_segments_around(&mut self, target_secs: f64) {
+    fn requeue_segments_around(&mut self, target_secs: f64, include_video: bool) {
         let mut to_submit = Vec::new();
         for (&sb_id, track) in &mut self.tracks {
-            if !track.is_video {
+            if track.is_video && !include_video {
                 continue;
             }
             for (idx, seg) in track.segments.iter_mut().enumerate() {
                 if seg.end_hint >= target_secs && seg.start_hint <= target_secs + 5.0 {
                     seg.decoded = false;
-                    to_submit.push((sb_id, idx, seg.clone()));
+                    to_submit.push((sb_id, idx, seg.clone(), track.is_video));
                 }
             }
         }
         if !to_submit.is_empty() {
             self.ensure_worker();
-            for (sb_id, idx, seg) in to_submit {
-                self.submit_decode(sb_id, idx, seg, true);
+            for (sb_id, idx, seg, is_video) in to_submit {
+                self.submit_decode(sb_id, idx, seg, is_video);
             }
         }
     }
@@ -559,9 +567,7 @@ impl MseMediaPlayer {
                 self.recompute_frame_bytes();
             }
             if !res.audio_chunks.is_empty() {
-                self.audio_chunks.extend(res.audio_chunks);
-                self.audio_chunks
-                    .sort_by(|a, b| a.pts_secs.total_cmp(&b.pts_secs));
+                self.audio_sink.push_chunks(res.audio_chunks);
             }
         }
     }
@@ -1048,13 +1054,214 @@ fn decode_job(job: DecodeJob) -> DecodeResult {
             },
         }
     } else {
-        DecodeResult {
-            generation: job.generation,
-            video_frames: Vec::new(),
-            audio_chunks: Vec::new(),
-            error: None,
+        match decode_audio_from_memory(combined, job.timestamp_offset) {
+            Ok(audio_chunks) => DecodeResult {
+                generation: job.generation,
+                video_frames: Vec::new(),
+                audio_chunks,
+                error: None,
+            },
+            Err(err) => DecodeResult {
+                generation: job.generation,
+                video_frames: Vec::new(),
+                audio_chunks: Vec::new(),
+                error: Some(err),
+            },
         }
     }
+}
+
+/// Output sample rate used by FFmpeg `swresample` for all decoded audio tracks.
+#[cfg(feature = "media-ffmpeg")]
+const AUDIO_OUT_RATE: u32 = 48_000;
+
+#[cfg(feature = "media-ffmpeg")]
+pub(crate) fn decode_audio_from_memory(
+    bytes: Vec<u8>,
+    timestamp_offset: f64,
+) -> Result<Vec<DecodedAudioChunk>, String> {
+    if !ensure_ffmpeg_init() {
+        return Err("ffmpeg init failed".into());
+    }
+    let mut mem = MemoryInput::open(bytes)?;
+    let input = mem.input_mut();
+    let stream = input
+        .streams()
+        .best(ffmpeg::media::Type::Audio)
+        .ok_or_else(|| "no audio stream found".to_string())?;
+    let stream_index = stream.index();
+    let time_base = stream.time_base();
+
+    let codec_ctx = ffmpeg::codec::context::Context::from_parameters(stream.parameters())
+        .map_err(|e| e.to_string())?;
+    let mut decoder = codec_ctx.decoder().audio().map_err(|e| e.to_string())?;
+
+    let mut resampler: Option<(
+        ffmpeg::format::Sample,
+        ffmpeg::ChannelLayout,
+        u32,
+        ffmpeg::software::resampling::Context,
+    )> = None;
+    let mut chunks = Vec::new();
+    let mut fallback_pts = timestamp_offset.max(0.0);
+
+    for (pkt_stream, packet) in input.packets() {
+        if pkt_stream.index() != stream_index {
+            continue;
+        }
+        if decoder.send_packet(&packet).is_err() {
+            continue;
+        }
+        drain_audio_frames(
+            &mut decoder,
+            &mut resampler,
+            time_base,
+            timestamp_offset,
+            &mut fallback_pts,
+            &mut chunks,
+        )?;
+    }
+
+    let _ = decoder.send_eof();
+    drain_audio_frames(
+        &mut decoder,
+        &mut resampler,
+        time_base,
+        timestamp_offset,
+        &mut fallback_pts,
+        &mut chunks,
+    )?;
+
+    if let Some((_, _, _, ref mut ctx)) = resampler {
+        loop {
+            let mut tail = ffmpeg::util::frame::Audio::empty();
+            unsafe {
+                tail.alloc(
+                    ffmpeg::format::Sample::F32(ffmpeg::format::sample::Type::Packed),
+                    1024,
+                    ffmpeg::ChannelLayout::STEREO,
+                );
+            }
+            let more = ctx.flush(&mut tail).map_err(|e| e.to_string())?;
+            let out_frames = tail.samples();
+            if out_frames == 0 {
+                break;
+            }
+            push_resampled_audio(&tail, fallback_pts, &mut chunks);
+            fallback_pts += out_frames as f64 / AUDIO_OUT_RATE as f64;
+            if more.is_none() {
+                break;
+            }
+        }
+    }
+
+    Ok(chunks)
+}
+
+#[cfg(feature = "media-ffmpeg")]
+fn push_resampled_audio(
+    resampled: &ffmpeg::util::frame::Audio,
+    pts_secs: f64,
+    out: &mut Vec<DecodedAudioChunk>,
+) {
+    let out_frames = resampled.samples();
+    if out_frames == 0 {
+        return;
+    }
+    let byte_len = out_frames * 2 * std::mem::size_of::<f32>();
+    let raw = &resampled.data(0)[..byte_len.min(resampled.data(0).len())];
+    let mut samples = Vec::with_capacity(raw.len() / 4);
+    for &chunk in raw.as_chunks::<4>().0 {
+        samples.push(f32::from_ne_bytes(chunk));
+    }
+    out.push(DecodedAudioChunk {
+        pts_secs: pts_secs.max(0.0),
+        sample_rate: AUDIO_OUT_RATE,
+        channels: 2,
+        samples,
+    });
+}
+
+#[cfg(feature = "media-ffmpeg")]
+fn drain_audio_frames(
+    decoder: &mut ffmpeg::decoder::Audio,
+    resampler: &mut Option<(
+        ffmpeg::format::Sample,
+        ffmpeg::ChannelLayout,
+        u32,
+        ffmpeg::software::resampling::Context,
+    )>,
+    time_base: ffmpeg::Rational,
+    timestamp_offset: f64,
+    fallback_pts: &mut f64,
+    out: &mut Vec<DecodedAudioChunk>,
+) -> Result<(), String> {
+    let mut decoded = ffmpeg::util::frame::Audio::empty();
+    while decoder.receive_frame(&mut decoded).is_ok() {
+        let rate = decoded.rate();
+        let fmt = decoded.format();
+        if rate == 0 || decoded.samples() == 0 {
+            continue;
+        }
+        let mut layout = decoded.channel_layout();
+        if layout.is_empty() {
+            layout = ffmpeg::ChannelLayout::default(decoded.channels() as i32);
+            decoded.set_channel_layout(layout);
+        }
+        let needs_new = match resampler {
+            Some((sf, sl, sr, _)) => *sf != fmt || *sl != layout || *sr != rate,
+            None => true,
+        };
+        if needs_new {
+            let ctx = ffmpeg::software::resampling::Context::get(
+                fmt,
+                layout,
+                rate,
+                ffmpeg::format::Sample::F32(ffmpeg::format::sample::Type::Packed),
+                ffmpeg::ChannelLayout::STEREO,
+                AUDIO_OUT_RATE,
+            )
+            .map_err(|e| e.to_string())?;
+            *resampler = Some((fmt, layout, rate, ctx));
+        }
+
+        // Pre-allocate enough room for upsampling (e.g. 44.1 kHz -> 48 kHz),
+        // because ffmpeg-next's `run` only allocates `decoded.samples()`.
+        let out_cap = ((decoded.samples() as u64 * AUDIO_OUT_RATE as u64) / rate as u64 + 64) as usize;
+        let mut resampled = ffmpeg::util::frame::Audio::empty();
+        unsafe {
+            resampled.alloc(
+                ffmpeg::format::Sample::F32(ffmpeg::format::sample::Type::Packed),
+                out_cap,
+                ffmpeg::ChannelLayout::STEREO,
+            );
+        }
+        resampler
+            .as_mut()
+            .expect("resampler initialized")
+            .3
+            .run(&decoded, &mut resampled)
+            .map_err(|e| e.to_string())?;
+
+        let out_frames = resampled.samples();
+        if out_frames == 0 {
+            continue;
+        }
+
+        let raw_pts = decoded.pts().or_else(|| decoded.timestamp());
+        let pts_secs = match raw_pts {
+            Some(pts) if time_base.denominator() > 0 => {
+                (pts as f64 * time_base.numerator() as f64 / time_base.denominator() as f64)
+                    + timestamp_offset
+            }
+            _ => *fallback_pts,
+        }
+        .max(0.0);
+        *fallback_pts = pts_secs + (out_frames as f64 / AUDIO_OUT_RATE as f64);
+
+        push_resampled_audio(&resampled, pts_secs, out);
+    }
+    Ok(())
 }
 
 #[cfg(feature = "media-ffmpeg")]
@@ -1270,5 +1477,45 @@ mod tests {
         assert_eq!(u2.current_time, 2.0);
         assert!(u2.newly_ended);
         assert!(!player.is_active());
+    }
+
+    #[cfg(feature = "media-ffmpeg")]
+    #[test]
+    fn ffmpeg_decodes_and_resamples_audio_in_memory_to_stereo_48khz() {
+        // Minimal 44.1 kHz mono i16 WAV containing 0.1s of a 440 Hz sine wave.
+        let sample_rate: u32 = 44_100;
+        let num_samples: u32 = 4_410;
+        let data_bytes: u32 = num_samples * 2;
+        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        for i in 0..num_samples {
+            let t = i as f32 / sample_rate as f32;
+            let s = ((2.0 * std::f32::consts::PI * 440.0 * t).sin() * 16_000.0) as i16;
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+
+        let chunks = decode_audio_from_memory(wav, 0.0).expect("in-memory audio decode succeeds");
+        assert!(!chunks.is_empty());
+        assert_eq!(chunks[0].sample_rate, AUDIO_OUT_RATE);
+        assert_eq!(chunks[0].channels, 2);
+        let total_frames: usize = chunks.iter().map(|c| c.samples.len() / 2).sum();
+        // ~0.1s resampled to 48 kHz -> ~4800 stereo frames.
+        assert!(total_frames >= 4500 && total_frames <= 5000, "got {total_frames}");
+        let peak = chunks
+            .iter()
+            .flat_map(|c| c.samples.iter().copied())
+            .fold(0.0f32, |m, s| m.max(s.abs()));
+        assert!(peak > 0.3 && peak < 0.7, "expected ~0.49 peak, got {peak}");
     }
 }
