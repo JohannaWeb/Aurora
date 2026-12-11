@@ -45,6 +45,11 @@ static RECORDER: LazyLock<Option<Recorder>> = LazyLock::new(|| {
     }
 });
 
+/// Whether network recording (`AURORA_RECORD`) is active for this process.
+pub(super) fn is_active() -> bool {
+    RECORDER.is_some()
+}
+
 /// Record one exchange if `AURORA_RECORD` is set. Never fails the fetch: a
 /// recording error is reported and the exchange is skipped.
 pub(super) fn record(

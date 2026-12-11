@@ -17,6 +17,7 @@ use url::Url;
 /// non-success statuses into `FetchError::HttpStatus`. JavaScript `fetch` and
 /// XHR need the status and response body even for 4xx/5xx responses, so they
 /// use this lower-level representation instead.
+#[derive(Clone)]
 pub struct HttpResponse {
     pub status: u16,
     pub status_text: String,
@@ -144,9 +145,39 @@ pub fn fetch_response_with_method(
         }
         return replayed;
     }
-    let result = send(url, method, body, headers);
-    super::recording::record(method, url, body, headers, &result);
-    result
+    if super::recording::is_active() {
+        let result = send(url, method, body, headers);
+        super::recording::record(method, url, body, headers, &result);
+        return result;
+    }
+    let stale = match super::cache::lookup(method, url, headers) {
+        super::cache::CacheLookup::Fresh(response) => return Ok(response),
+        super::cache::CacheLookup::Stale(revalidate) => Some(revalidate),
+        super::cache::CacheLookup::Miss => None,
+    };
+    let result = match &stale {
+        Some(revalidate) => {
+            let mut merged_headers = headers.to_vec();
+            merged_headers.extend(revalidate.validators.iter().cloned());
+            send(url, method, body, &merged_headers)
+        }
+        None => send(url, method, body, headers),
+    };
+    match (result, stale) {
+        (Ok(response), Some(revalidate)) if response.status == 304 => {
+            Ok(super::cache::apply_not_modified(
+                url,
+                headers,
+                revalidate.entry,
+                &response,
+            ))
+        }
+        (Ok(response), _) => {
+            super::cache::store(method, url, headers, &response);
+            Ok(response)
+        }
+        (Err(error), _) => Err(error),
+    }
 }
 
 fn send(
