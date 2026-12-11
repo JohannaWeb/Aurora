@@ -991,11 +991,57 @@
     URL.revokeObjectURL = function() {};
 
     globalThis.Blob = function Blob(parts, opts) {
-        this.size = 0;
-        this.type = (opts && opts.type) || '';
-        this.text = function() { return Promise.resolve(''); };
-        this.arrayBuffer = function() { return Promise.resolve(new ArrayBuffer(0)); };
-        this.slice = function() { return this; };
+        var chunks = [];
+        var total = 0;
+        if (parts != null) {
+            var list = Array.from(parts);
+            var encoder = new TextEncoder();
+            for (var i = 0; i < list.length; i++) {
+                var part = list[i];
+                var bytes;
+                if (part instanceof ArrayBuffer) {
+                    bytes = new Uint8Array(part);
+                } else if (ArrayBuffer.isView(part)) {
+                    bytes = new Uint8Array(part.buffer, part.byteOffset, part.byteLength);
+                } else if (part instanceof Blob && part._bytes instanceof Uint8Array) {
+                    bytes = part._bytes;
+                } else {
+                    bytes = encoder.encode(String(part));
+                }
+                chunks.push(bytes);
+                total += bytes.byteLength;
+            }
+        }
+        var combined = new Uint8Array(total);
+        var offset = 0;
+        for (var j = 0; j < chunks.length; j++) {
+            combined.set(chunks[j], offset);
+            offset += chunks[j].byteLength;
+        }
+        this._bytes = combined;
+        this.size = total;
+        var rawType = (opts && opts.type != null) ? String(opts.type).toLowerCase() : '';
+        this.type = /^[\x20-\x7e]*$/.test(rawType) ? rawType : '';
+    };
+    Blob.prototype.arrayBuffer = function() {
+        var b = this._bytes || new Uint8Array(0);
+        return Promise.resolve(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength));
+    };
+    Blob.prototype.bytes = function() {
+        var b = this._bytes || new Uint8Array(0);
+        return Promise.resolve(new Uint8Array(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength)));
+    };
+    Blob.prototype.text = function() {
+        var b = this._bytes || new Uint8Array(0);
+        return Promise.resolve(new TextDecoder().decode(b));
+    };
+    Blob.prototype.slice = function(start, end, contentType) {
+        var b = this._bytes || new Uint8Array(0);
+        var len = b.byteLength;
+        var relStart = start == null ? 0 : (start < 0 ? Math.max(len + start, 0) : Math.min(start, len));
+        var relEnd = end == null ? len : (end < 0 ? Math.max(len + end, 0) : Math.min(end, len));
+        var sub = relEnd > relStart ? b.subarray(relStart, relEnd) : new Uint8Array(0);
+        return new Blob([sub], { type: contentType || '' });
     };
     globalThis.File = function File(parts, name, opts) {
         globalThis.Blob.call(this, parts, opts);
@@ -1003,6 +1049,7 @@
         this.lastModified = Date.now();
     };
     File.prototype = Object.create(Blob.prototype);
+    File.prototype.constructor = File;
 
     globalThis.FormData = function FormData() {
         var m = {};
