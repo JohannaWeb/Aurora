@@ -28,6 +28,7 @@ mod runtime;
 #[cfg(test)]
 mod runtime_tests;
 mod selectors;
+pub(crate) mod storage;
 mod style_class;
 mod templates;
 mod text_encoding;

@@ -199,10 +199,11 @@ fn save_file(store: &CookieStore, path: &Path) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|error| error.to_string())
 }
 
-/// `<data dir>/aurora/profiles/<did>/cookies.json`, where the data dir is
+/// `<data dir>/aurora/profiles/<did>/<filename>`, where the data dir is
 /// `$XDG_DATA_HOME` or `~/.local/share`. Characters other than ASCII
 /// letters, digits, `-` and `_` in the DID become `_`.
-fn profile_cookie_file(did: &str) -> Option<PathBuf> {
+#[allow(dead_code)]
+pub(crate) fn profile_file(did: &str, filename: &str) -> Option<PathBuf> {
     let data_dir = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
@@ -223,8 +224,27 @@ fn profile_cookie_file(did: &str) -> Option<PathBuf> {
         data_dir
             .join("aurora/profiles")
             .join(profile)
-            .join("cookies.json"),
+            .join(filename),
     )
+}
+
+#[cfg(test)]
+fn profile_cookie_file(did: &str) -> Option<PathBuf> {
+    profile_file(did, "cookies.json")
+}
+
+/// Whether this run is automated (replay, recording, screenshot, or headless)
+/// and must stay isolated from the user's on-disk profile state.
+#[allow(dead_code)]
+pub(crate) fn is_automated_run() -> bool {
+    [
+        "AURORA_REPLAY",
+        "AURORA_RECORD",
+        "AURORA_SCREENSHOT",
+        "AURORA_HEADLESS",
+    ]
+    .iter()
+    .any(|name| std::env::var_os(name).is_some())
 }
 
 /// Keeps the shared jar in `did`'s profile across runs. Does nothing for
@@ -233,18 +253,10 @@ fn profile_cookie_file(did: &str) -> Option<PathBuf> {
 // Only the binary's main() calls this; the library build doesn't.
 #[allow(dead_code)]
 pub(crate) fn persist_for_identity(did: &str) {
-    let automated = [
-        "AURORA_REPLAY",
-        "AURORA_RECORD",
-        "AURORA_SCREENSHOT",
-        "AURORA_HEADLESS",
-    ]
-    .iter()
-    .any(|name| std::env::var_os(name).is_some());
-    if automated {
+    if is_automated_run() {
         return;
     }
-    if let Some(path) = profile_cookie_file(did) {
+    if let Some(path) = profile_file(did, "cookies.json") {
         log::info!("Aurora: cookies persist in {}", path.display());
         JAR.persist_to(path);
     }

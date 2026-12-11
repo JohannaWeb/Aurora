@@ -32,6 +32,8 @@ fn main() {
     let cli = runner::CliOptions::from_env();
     let identity = default_identity(&cli);
     fetch::cookies::persist_for_identity(&identity.did);
+    #[cfg(feature = "v8")]
+    js_v8::storage::persist_for_identity(&identity.did);
     runner::run_browser(cli, identity);
     logging::print_compat_summary();
 }

@@ -655,17 +655,12 @@ impl V8Runtime {
             );
 
             // Storage
-            let local_storage = build_storage_object(scope, window.borrow().storage.clone());
-            global.set(
+            super::storage::install(
                 scope,
-                v8_str(scope, "localStorage").into(),
-                local_storage.into(),
-            );
-            let session_storage = build_storage_object(scope, window.borrow().session.clone());
-            global.set(
-                scope,
-                v8_str(scope, "sessionStorage").into(),
-                session_storage.into(),
+                global,
+                &registry,
+                window.borrow().storage.clone(),
+                window.borrow().session.clone(),
             );
 
             // Networking polyfills
@@ -2567,131 +2562,6 @@ fn set_fetch_result(
         }
     }
     retval.set(obj.into());
-}
-
-fn build_storage_object<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    backing: Rc<RefCell<std::collections::BTreeMap<String, String>>>,
-) -> v8::Local<'s, v8::Object> {
-    let template = v8::ObjectTemplate::new(scope);
-    let data = v8::External::new(scope, Box::into_raw(Box::new(backing)) as *mut _);
-
-    let get_item = v8::FunctionTemplate::builder(storage_get_item)
-        .data(data.into())
-        .build(scope);
-    template.set(v8_str(scope, "getItem").into(), get_item.into());
-
-    let set_item = v8::FunctionTemplate::builder(storage_set_item)
-        .data(data.into())
-        .build(scope);
-    template.set(v8_str(scope, "setItem").into(), set_item.into());
-
-    let remove_item = v8::FunctionTemplate::builder(storage_remove_item)
-        .data(data.into())
-        .build(scope);
-    template.set(v8_str(scope, "removeItem").into(), remove_item.into());
-
-    let clear = v8::FunctionTemplate::builder(storage_clear)
-        .data(data.into())
-        .build(scope);
-    template.set(v8_str(scope, "clear").into(), clear.into());
-
-    let key = v8::FunctionTemplate::builder(storage_key)
-        .data(data.into())
-        .build(scope);
-    template.set(v8_str(scope, "key").into(), key.into());
-
-    template
-        .new_instance(scope)
-        .expect("object template instantiation failed")
-}
-
-fn storage_get_item(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let key = args.get(0).to_rust_string_lossy(scope);
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let map_ptr =
-        external.value() as *const Rc<RefCell<std::collections::BTreeMap<String, String>>>;
-    let map = unsafe { &*map_ptr };
-
-    if let Some(val) = map.borrow().get(&key) {
-        retval.set(v8_str(scope, val).into());
-    } else {
-        retval.set(v8::null(scope).into());
-    }
-}
-
-fn storage_set_item(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut _retval: v8::ReturnValue,
-) {
-    let key = args.get(0).to_rust_string_lossy(scope);
-    let val = args.get(1).to_rust_string_lossy(scope);
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let map_ptr =
-        external.value() as *const Rc<RefCell<std::collections::BTreeMap<String, String>>>;
-    let map = unsafe { &*map_ptr };
-
-    map.borrow_mut().insert(key, val);
-}
-
-fn storage_remove_item(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut _retval: v8::ReturnValue,
-) {
-    let key = args.get(0).to_rust_string_lossy(scope);
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let map_ptr =
-        external.value() as *const Rc<RefCell<std::collections::BTreeMap<String, String>>>;
-    let map = unsafe { &*map_ptr };
-
-    map.borrow_mut().remove(&key);
-}
-
-fn storage_clear(
-    _scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut _retval: v8::ReturnValue,
-) {
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let map_ptr =
-        external.value() as *const Rc<RefCell<std::collections::BTreeMap<String, String>>>;
-    let map = unsafe { &*map_ptr };
-
-    map.borrow_mut().clear();
-}
-
-fn storage_key(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let idx = args.get(0).uint32_value(scope).unwrap_or(0) as usize;
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let map_ptr =
-        external.value() as *const Rc<RefCell<std::collections::BTreeMap<String, String>>>;
-    let map = unsafe { &*map_ptr };
-
-    if let Some(k) = map.borrow().keys().nth(idx) {
-        retval.set(v8_str(scope, k).into());
-    } else {
-        retval.set(v8::null(scope).into());
-    }
 }
 
 // Base64 utilities shared with the JS environment.
