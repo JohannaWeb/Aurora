@@ -2628,6 +2628,66 @@ fn v8_fetch_and_xhr_send_binary_bodies_as_bytes() {
 }
 
 #[test]
+fn v8_storage_interface_and_origin_partitioning() {
+    let mut rt_a1 = V8Runtime::new(blank_dom());
+    rt_a1.set_document_url("https://storage-origin-a.test/first");
+    rt_a1.execute("localStorage.clear();").unwrap();
+
+    assert_eq!(
+        rt_a1.eval_to_string(
+            r#"
+            var ctorThrew = false;
+            try { new Storage(); } catch (e) { ctorThrew = e instanceof TypeError; }
+            localStorage.setItem('alpha', '1');
+            localStorage.beta = '2';
+            sessionStorage.setItem('sess', 'only-a1');
+            var keys = Object.keys(localStorage).sort().join(',');
+            var hasBeta = 'beta' in localStorage;
+            var lenBefore = localStorage.length;
+            var k0 = localStorage.key(0);
+            var deleted = delete localStorage.beta;
+            [
+                ctorThrew,
+                localStorage instanceof Storage,
+                sessionStorage instanceof Storage,
+                Object.prototype.toString.call(localStorage),
+                keys,
+                hasBeta,
+                lenBefore,
+                k0,
+                deleted,
+                localStorage.length,
+                localStorage.beta === undefined,
+                typeof localStorage.getItem
+            ].join('|')
+            "#
+        ),
+        Ok("true|true|true|[object Storage]|alpha,beta|true|2|alpha|true|1|true|function".to_string())
+    );
+
+    // Same origin on a different path sees localStorage, but not sessionStorage.
+    let mut rt_a2 = V8Runtime::new(blank_dom());
+    rt_a2.set_document_url("https://storage-origin-a.test/second");
+    assert_eq!(
+        rt_a2.eval_to_string(
+            "[localStorage.getItem('alpha'), localStorage.length, sessionStorage.getItem('sess')].join('|')"
+        ),
+        Ok("1|1|".to_string())
+    );
+
+    // A different origin cannot read origin A's keys.
+    let mut rt_b = V8Runtime::new(blank_dom());
+    rt_b.set_document_url("https://storage-origin-b.test/first");
+    assert_eq!(
+        rt_b.eval_to_string("[localStorage.getItem('alpha') === null, localStorage.length].join('|')"),
+        Ok("true|0".to_string())
+    );
+
+    rt_a2.execute("localStorage.clear();").unwrap();
+    assert_eq!(rt_a1.eval_to_string("localStorage.length"), Ok("0".to_string()));
+}
+
+#[test]
 fn v8_url_polyfill_resolves_relative_urls_and_query_params() {
     let mut runtime = V8Runtime::new(blank_dom());
 
