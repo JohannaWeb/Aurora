@@ -735,10 +735,44 @@ impl V8Runtime {
                     }
 
                     // Binary bodies reach Rust as bytes; everything else as text.
+                    var __aurora_utf8_decoder__ = new TextDecoder();
+                    var __aurora_utf8_encoder__ = new TextEncoder();
+
                     function __aurora_request_body__(body) {
                         if (body == null) return '';
                         if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return body;
+                        if (typeof Blob === 'function' && body instanceof Blob && body._bytes instanceof Uint8Array) {
+                            return body._bytes;
+                        }
                         return String(body);
+                    }
+
+                    function __aurora_to_array_buffer__(body) {
+                        if (body == null) return new ArrayBuffer(0);
+                        if (body instanceof ArrayBuffer) return body.slice(0);
+                        if (ArrayBuffer.isView(body)) {
+                            return body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
+                        }
+                        if (typeof Blob === 'function' && body instanceof Blob && body._bytes instanceof Uint8Array) {
+                            var b = body._bytes;
+                            return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength);
+                        }
+                        var encoded = __aurora_utf8_encoder__.encode(String(body));
+                        return encoded.buffer.slice(encoded.byteOffset, encoded.byteOffset + encoded.byteLength);
+                    }
+
+                    function __aurora_result_bytes__(result) {
+                        if (result && result.bodyBytes instanceof ArrayBuffer) {
+                            return result.bodyBytes;
+                        }
+                        return __aurora_to_array_buffer__(result && result.body != null ? String(result.body) : '');
+                    }
+
+                    function __aurora_result_text__(result) {
+                        if (result && result.bodyBytes instanceof ArrayBuffer) {
+                            return __aurora_utf8_decoder__.decode(result.bodyBytes);
+                        }
+                        return result && result.body != null ? String(result.body) : '';
                     }
 
                     function __aurora_request_async__(url, method, body, headers) {
@@ -767,12 +801,17 @@ impl V8Runtime {
                     globalThis.XMLHttpRequest = function() {
                         this.readyState = 0;
                         this.status = 0;
+                        this.statusText = "";
+                        this.responseURL = "";
                         this.responseText = "";
                         this.response = null;
                         this.responseType = "";
                         this.onreadystatechange = null;
                         this.onload = null;
                         this.onerror = null;
+                        this.onprogress = null;
+                        this.onloadstart = null;
+                        this.onloadend = null;
                         this._listeners = {};
                         this._requestHeaders = new Headers();
                         this._responseHeaders = new Headers();
@@ -783,8 +822,11 @@ impl V8Runtime {
                         this._async = async !== false;
                         this.readyState = 1;
                     };
-                    globalThis.XMLHttpRequest.prototype._emit = function(type) {
+                    globalThis.XMLHttpRequest.prototype._emit = function(type, extra) {
                         var evt = { type: type, target: this, currentTarget: this };
+                        if (extra) {
+                            for (var k in extra) evt[k] = extra[k];
+                        }
                         var listeners = this._listeners && this._listeners[type] ? this._listeners[type].slice() : [];
                         for (var i = 0; i < listeners.length; i++) {
                             try { listeners[i].call(this, evt); } catch (e) {}
@@ -804,12 +846,36 @@ impl V8Runtime {
                             console.log('[yt-net] xhr ' + method + ' ' + url);
                         }
                         function finish(result) {
-                            self.readyState = 4;
                             self._responseHeaders = __aurora_deserialize_headers__(result && result.headers);
                             if (result && result.ok) {
                                 self.status = Number(result.status) || 0;
-                                self.responseText = String(result.body || "");
-                                if (self.responseType === "json") {
+                                self.statusText = result.statusText != null ? String(result.statusText) : "";
+                                self.responseURL = url;
+                                var rt = self.responseType || "";
+                                var bytes = null;
+                                var byteLen = 0;
+                                if (rt === "arraybuffer" || rt === "blob") {
+                                    bytes = __aurora_result_bytes__(result);
+                                    byteLen = bytes.byteLength;
+                                    self.responseText = "";
+                                } else {
+                                    self.responseText = __aurora_result_text__(result);
+                                    byteLen = result.bodyBytes instanceof ArrayBuffer
+                                        ? result.bodyBytes.byteLength
+                                        : self.responseText.length;
+                                }
+                                self.readyState = 2;
+                                self._emit('readystatechange');
+                                self.readyState = 3;
+                                self._emit('readystatechange');
+                                var progress = { lengthComputable: true, loaded: byteLen, total: byteLen };
+                                self._emit('progress', progress);
+                                if (rt === "arraybuffer") {
+                                    self.response = bytes;
+                                } else if (rt === "blob") {
+                                    var contentType = self._responseHeaders.get("content-type") || "";
+                                    self.response = new Blob([bytes], { type: contentType });
+                                } else if (rt === "json") {
                                     try { self.response = JSON.parse(self.responseText || "null"); }
                                     catch (e) { self.response = null; }
                                 } else {
@@ -817,13 +883,16 @@ impl V8Runtime {
                                 }
                                 if (globalThis.__aurora_debug_youtube__) {
                                     console.log('[yt-net] xhr-done status=' + self.status +
-                                        ' bytes=' + self.responseText.length + ' ' + url);
+                                        ' bytes=' + byteLen + ' ' + url);
                                 }
+                                self.readyState = 4;
                                 self._emit('readystatechange');
-                                self._emit('load');
-                                self._emit('loadend');
+                                self._emit('load', progress);
+                                self._emit('loadend', progress);
                             } else {
+                                self.readyState = 4;
                                 self.status = result && result.status ? result.status : 0;
+                                self.statusText = "";
                                 self.responseText = "";
                                 self.response = null;
                                 if (globalThis.__aurora_debug_youtube__) {
@@ -901,27 +970,20 @@ impl V8Runtime {
                             __aurora_serialize_headers__(requestHeaders)
                         ).then(function(result) {
                             if (result.ok) {
-                                var responseText = result.body;
                                 var status = result.status;
+                                var bytes = __aurora_result_bytes__(result);
                                 if (globalThis.__aurora_debug_youtube__) {
                                     console.log('[yt-net] fetch-done status=' + status +
-                                        ' bytes=' + responseText.length + ' ' + requestUrl);
+                                        ' bytes=' + bytes.byteLength + ' ' + requestUrl);
                                 }
-                                return {
-                                    ok: status >= 200 && status < 300,
+                                var resp = new Response(null, {
                                     status: status,
                                     statusText: result.statusText || String(status),
-                                    url: requestUrl,
                                     headers: __aurora_deserialize_headers__(result.headers),
-                                    text: function() { return Promise.resolve(responseText); },
-                                    json: function() {
-                                        try { return Promise.resolve(JSON.parse(responseText)); }
-                                        catch(e) { return Promise.reject(e); }
-                                    },
-                                    arrayBuffer: function() { return Promise.resolve(new ArrayBuffer(0)); },
-                                    blob: function() { return Promise.resolve({ text: function() { return Promise.resolve(responseText); } }); },
-                                    clone: function() { return this; }
-                                };
+                                    url: requestUrl,
+                                    _ownedBytes: bytes
+                                });
+                                return resp;
                             } else {
                                 if (globalThis.__aurora_debug_youtube__) {
                                     console.log('[yt-net] fetch-fail status=' + result.status +
@@ -958,12 +1020,53 @@ impl V8Runtime {
                         this.headers = new Headers(url && url.headers);
                         __aurora_copy_headers__(this.headers, init && init.headers);
                     };
-                    globalThis.Response = function(body, init) {
-                        this.body = body; this.status = (init && init.status) || 200; this.ok = this.status >= 200 && this.status < 300;
-                        this.text = function() { return Promise.resolve(String(body)); };
-                        this.json = function() { try { return Promise.resolve(JSON.parse(String(body))); } catch (e) { return Promise.reject(e); } };
-                        this.arrayBuffer = function() { return Promise.resolve(new ArrayBuffer(0)); };
-                        this.blob = function() { return Promise.resolve({}); };
+                    globalThis.Response = function Response(body, init) {
+                        this.body = body != null ? body : null;
+                        this._bytes = (init && init._ownedBytes instanceof ArrayBuffer)
+                            ? init._ownedBytes
+                            : __aurora_to_array_buffer__(body);
+                        this.status = (init && init.status != null) ? Number(init.status) : 200;
+                        this.statusText = (init && init.statusText != null) ? String(init.statusText) : '';
+                        this.ok = this.status >= 200 && this.status < 300;
+                        this.url = (init && init.url) || '';
+                        this.headers = (init && init.headers instanceof Headers)
+                            ? init.headers
+                            : new Headers(init && init.headers);
+                        this.bodyUsed = false;
+                    };
+                    globalThis.Response.prototype.arrayBuffer = function() {
+                        this.bodyUsed = true;
+                        return Promise.resolve(this._bytes.slice(0));
+                    };
+                    globalThis.Response.prototype.bytes = function() {
+                        this.bodyUsed = true;
+                        return Promise.resolve(new Uint8Array(this._bytes.slice(0)));
+                    };
+                    globalThis.Response.prototype.text = function() {
+                        this.bodyUsed = true;
+                        return Promise.resolve(__aurora_utf8_decoder__.decode(this._bytes));
+                    };
+                    globalThis.Response.prototype.json = function() {
+                        this.bodyUsed = true;
+                        try { return Promise.resolve(JSON.parse(__aurora_utf8_decoder__.decode(this._bytes))); }
+                        catch (e) { return Promise.reject(e); }
+                    };
+                    globalThis.Response.prototype.blob = function() {
+                        this.bodyUsed = true;
+                        var type = this.headers.get('content-type') || '';
+                        return Promise.resolve(new Blob([this._bytes.slice(0)], { type: type }));
+                    };
+                    globalThis.Response.prototype.clone = function() {
+                        var clonedHeaders = new Headers();
+                        __aurora_copy_headers__(clonedHeaders, this.headers);
+                        var copy = new Response(this._bytes.slice(0), {
+                            status: this.status,
+                            statusText: this.statusText,
+                            headers: clonedHeaders,
+                            url: this.url
+                        });
+                        copy.body = this.body;
+                        return copy;
                     };
                     globalThis.URL = function(u, base) {
                         this.href = u; this.origin = ''; this.protocol = ''; this.host = ''; this.hostname = '';
@@ -2407,7 +2510,8 @@ fn set_fetch_result(
     let obj = v8::Object::new(scope);
     match result {
         Ok(response) => {
-            let body = String::from_utf8_lossy(&response.body).into_owned();
+            let store = v8::ArrayBuffer::new_backing_store_from_vec(response.body).make_shared();
+            let body_bytes = v8::ArrayBuffer::with_backing_store(scope, &store);
             let mut headers = url::form_urlencoded::Serializer::new(String::new());
             for (name, value) in &response.headers {
                 headers.append_pair(name, value);
@@ -2430,8 +2534,8 @@ fn set_fetch_result(
             );
             obj.set(
                 scope,
-                v8_str(scope, "body").into(),
-                v8_str(scope, &body).into(),
+                v8_str(scope, "bodyBytes").into(),
+                body_bytes.into(),
             );
             obj.set(
                 scope,
