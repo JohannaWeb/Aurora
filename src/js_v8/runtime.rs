@@ -67,6 +67,7 @@ type NetworkTaskResult = Result<crate::fetch::http::HttpResponse, String>;
 struct NetworkTasks {
     next_id: u32,
     completed: HashMap<u32, NetworkTaskResult>,
+    cancelled: std::collections::HashSet<u32>,
     sender: mpsc::Sender<(u32, NetworkTaskResult)>,
     receiver: mpsc::Receiver<(u32, NetworkTaskResult)>,
 }
@@ -77,6 +78,7 @@ impl NetworkTasks {
         Self {
             next_id: 1,
             completed: HashMap::new(),
+            cancelled: std::collections::HashSet::new(),
             sender,
             receiver,
         }
@@ -142,11 +144,24 @@ impl NetworkTasks {
         id
     }
 
-    fn poll(&mut self, id: u32) -> Option<NetworkTaskResult> {
+    fn drain_completed(&mut self) {
         while let Ok((completed_id, result)) = self.receiver.try_recv() {
-            self.completed.insert(completed_id, result);
+            if !self.cancelled.remove(&completed_id) {
+                self.completed.insert(completed_id, result);
+            }
         }
+    }
+
+    fn poll(&mut self, id: u32) -> Option<NetworkTaskResult> {
+        self.drain_completed();
         self.completed.remove(&id)
+    }
+
+    fn abort(&mut self, id: u32) {
+        self.drain_completed();
+        if self.completed.remove(&id).is_none() {
+            self.cancelled.insert(id);
+        }
     }
 }
 
@@ -559,6 +574,16 @@ impl V8Runtime {
                     .expect("function template yields a function outside of a pending exception")
                     .into(),
             );
+            global.set(
+                scope,
+                v8_str(scope, "__aurora_fetch_abort__").into(),
+                v8::FunctionTemplate::builder(aurora_fetch_abort)
+                    .data(network_data.into())
+                    .build(scope)
+                    .get_function(scope)
+                    .expect("function template yields a function outside of a pending exception")
+                    .into(),
+            );
 
             // Stubs and no-ops
             let noop = v8::FunctionTemplate::new(scope, noop_callback)
@@ -770,8 +795,22 @@ impl V8Runtime {
                         return result && result.body != null ? String(result.body) : '';
                     }
 
-                    function __aurora_request_async__(url, method, body, headers) {
+                    function __aurora_abort_reason__(signal) {
+                        if (signal && signal.reason !== undefined) return signal.reason;
+                        if (typeof DOMException === 'function') {
+                            return new DOMException('The operation was aborted.', 'AbortError');
+                        }
+                        var err = new Error('The operation was aborted.');
+                        err.name = 'AbortError';
+                        return err;
+                    }
+
+                    function __aurora_request_async__(url, method, body, headers, signal) {
                         return new Promise(function(resolve, reject) {
+                            if (signal && signal.aborted) {
+                                reject(__aurora_abort_reason__(signal));
+                                return;
+                            }
                             var id;
                             try {
                                 id = globalThis.__aurora_fetch_start__(url, method, body, headers);
@@ -779,17 +818,49 @@ impl V8Runtime {
                                 reject(error);
                                 return;
                             }
+                            var settled = false;
+                            var timer = null;
+                            function cleanup() {
+                                if (timer !== null) {
+                                    clearTimeout(timer);
+                                    timer = null;
+                                }
+                                if (signal && typeof signal.removeEventListener === 'function') {
+                                    signal.removeEventListener('abort', onAbort);
+                                }
+                            }
+                            function onAbort() {
+                                if (settled) return;
+                                settled = true;
+                                cleanup();
+                                if (typeof globalThis.__aurora_fetch_abort__ === 'function') {
+                                    try { globalThis.__aurora_fetch_abort__(id); } catch (e) {}
+                                }
+                                reject(__aurora_abort_reason__(signal));
+                            }
+                            if (signal && typeof signal.addEventListener === 'function') {
+                                signal.addEventListener('abort', onAbort, { once: true });
+                            }
                             function poll() {
+                                timer = null;
+                                if (settled) return;
                                 var result;
                                 try { result = globalThis.__aurora_fetch_poll__(id); }
-                                catch (error) { reject(error); return; }
-                                if (result === null) {
-                                    setTimeout(poll, 4);
+                                catch (error) {
+                                    settled = true;
+                                    cleanup();
+                                    reject(error);
                                     return;
                                 }
+                                if (result === null) {
+                                    timer = setTimeout(poll, 4);
+                                    return;
+                                }
+                                settled = true;
+                                cleanup();
                                 resolve(result);
                             }
-                            setTimeout(poll, 0);
+                            timer = setTimeout(poll, 0);
                         });
                     }
 
@@ -804,17 +875,36 @@ impl V8Runtime {
                         this.onreadystatechange = null;
                         this.onload = null;
                         this.onerror = null;
+                        this.onabort = null;
                         this.onprogress = null;
                         this.onloadstart = null;
                         this.onloadend = null;
                         this._listeners = {};
                         this._requestHeaders = new Headers();
                         this._responseHeaders = new Headers();
+                        this._inFlight = false;
+                        this._abortController = null;
+                        this._sendSeq = 0;
+                    };
+                    globalThis.XMLHttpRequest.prototype._cancelInFlight = function() {
+                        this._sendSeq++;
+                        this._inFlight = false;
+                        var ctrl = this._abortController;
+                        this._abortController = null;
+                        if (ctrl) ctrl.abort();
                     };
                     globalThis.XMLHttpRequest.prototype.open = function(method, url, async) {
+                        this._cancelInFlight();
                         this._method = method;
                         this._url = url;
                         this._async = async !== false;
+                        this.status = 0;
+                        this.statusText = "";
+                        this.responseURL = "";
+                        this.responseText = "";
+                        this.response = null;
+                        this._requestHeaders = new Headers();
+                        this._responseHeaders = new Headers();
                         this.readyState = 1;
                     };
                     globalThis.XMLHttpRequest.prototype._emit = function(type, extra) {
@@ -833,6 +923,7 @@ impl V8Runtime {
                     };
                     globalThis.XMLHttpRequest.prototype.send = function(body) {
                         var self = this;
+                        var seq = ++this._sendSeq;
                         var method = (this._method || 'GET').toUpperCase();
                         var url = __aurora_request_url__(this._url || '');
                         var requestBody = __aurora_request_body__(body);
@@ -841,6 +932,9 @@ impl V8Runtime {
                             console.log('[yt-net] xhr ' + method + ' ' + url);
                         }
                         function finish(result) {
+                            if (seq !== self._sendSeq) return;
+                            self._inFlight = false;
+                            self._abortController = null;
                             self._responseHeaders = __aurora_deserialize_headers__(result && result.headers);
                             if (result && result.ok) {
                                 self.status = Number(result.status) || 0;
@@ -861,10 +955,13 @@ impl V8Runtime {
                                 }
                                 self.readyState = 2;
                                 self._emit('readystatechange');
+                                if (seq !== self._sendSeq) return;
                                 self.readyState = 3;
                                 self._emit('readystatechange');
+                                if (seq !== self._sendSeq) return;
                                 var progress = { lengthComputable: true, loaded: byteLen, total: byteLen };
                                 self._emit('progress', progress);
+                                if (seq !== self._sendSeq) return;
                                 if (rt === "arraybuffer") {
                                     self.response = bytes;
                                 } else if (rt === "blob") {
@@ -882,6 +979,7 @@ impl V8Runtime {
                                 }
                                 self.readyState = 4;
                                 self._emit('readystatechange');
+                                if (seq !== self._sendSeq) return;
                                 self._emit('load', progress);
                                 self._emit('loadend', progress);
                             } else {
@@ -895,6 +993,7 @@ impl V8Runtime {
                                         ' error=' + (result && result.error ? result.error : '') + ' ' + url);
                                 }
                                 self._emit('readystatechange');
+                                if (seq !== self._sendSeq) return;
                                 self._emit('error');
                                 self._emit('loadend');
                             }
@@ -910,9 +1009,15 @@ impl V8Runtime {
                             finish(result);
                             return;
                         }
-                        __aurora_request_async__(url, method, requestBody, requestHeaders).then(
+                        var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+                        this._inFlight = true;
+                        this._abortController = ctrl;
+                        __aurora_request_async__(url, method, requestBody, requestHeaders, ctrl ? ctrl.signal : null).then(
                             finish,
-                            function(error) { finish({ ok: false, status: 0, error: String(error) }); }
+                            function(error) {
+                                if (seq !== self._sendSeq) return;
+                                finish({ ok: false, status: 0, error: String(error) });
+                            }
                         );
                     };
                     globalThis.XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
@@ -929,7 +1034,21 @@ impl V8Runtime {
                         });
                         return lines.length ? lines.join('\r\n') + '\r\n' : '';
                     };
-                    globalThis.XMLHttpRequest.prototype.abort = function() {};
+                    globalThis.XMLHttpRequest.prototype.abort = function() {
+                        var wasInFlight = this._inFlight;
+                        this._cancelInFlight();
+                        if (wasInFlight) {
+                            this.readyState = 4;
+                            this.status = 0;
+                            this.statusText = "";
+                            this.responseText = "";
+                            this.response = null;
+                            this._emit('readystatechange');
+                            this._emit('abort');
+                            this._emit('loadend');
+                        }
+                        this.readyState = 0;
+                    };
                     globalThis.XMLHttpRequest.prototype.addEventListener = function(type, listener) {
                         if (typeof listener !== 'function') return;
                         (this._listeners[type] || (this._listeners[type] = [])).push(listener);
@@ -955,6 +1074,7 @@ impl V8Runtime {
                             : (url && typeof url === 'object' ? url.body : null));
                         var requestHeaders = new Headers(url && typeof url === 'object' ? url.headers : null);
                         __aurora_copy_headers__(requestHeaders, options && options.headers);
+                        var signal = (options && options.signal) || (url && typeof url === 'object' ? url.signal : null);
                         if (globalThis.__aurora_debug_youtube__) {
                             console.log('[yt-net] fetch ' + method + ' ' + requestUrl);
                         }
@@ -962,7 +1082,8 @@ impl V8Runtime {
                             requestUrl,
                             method,
                             requestBody,
-                            __aurora_serialize_headers__(requestHeaders)
+                            __aurora_serialize_headers__(requestHeaders),
+                            signal
                         ).then(function(result) {
                             if (result.ok) {
                                 var status = result.status;
@@ -1014,6 +1135,7 @@ impl V8Runtime {
                         this.body = init && init.body != null ? init.body : (url && url.body != null ? url.body : null);
                         this.headers = new Headers(url && url.headers);
                         __aurora_copy_headers__(this.headers, init && init.headers);
+                        this.signal = (init && init.signal) || (url && url.signal) || null;
                     };
                     globalThis.Response = function Response(body, init) {
                         this.body = body != null ? body : null;
@@ -1080,10 +1202,6 @@ impl V8Runtime {
                         this.delete = function(k){ delete m[k]; };
                         this.toString = function(){ var o=[]; for (var k in m) o.push(encodeURIComponent(k)+'='+encodeURIComponent(m[k])); return o.join('&'); };
                         this.forEach = function(fn){ for (var k in m) fn(m[k], k, this); };
-                    };
-                    globalThis.AbortController = function() {
-                        this.signal = { aborted: false, addEventListener: function(){}, removeEventListener: function(){} };
-                        this.abort = function(){ this.signal.aborted = true; };
                     };
                 "#;
                 if let Err(e) = compile_and_run(scope, polyfill) {
@@ -2495,6 +2613,18 @@ fn aurora_fetch_poll(
         Some(result) => set_fetch_result(scope, &mut retval, result),
         None => retval.set(v8::null(scope).into()),
     }
+}
+
+fn aurora_fetch_abort(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _retval: v8::ReturnValue,
+) {
+    let id = args.get(0).uint32_value(scope).unwrap_or(0);
+    let external = v8::Local::<v8::External>::try_from(args.data())
+        .expect("callback data is always the External we installed");
+    let tasks = unsafe { &*(external.value() as *const Rc<RefCell<NetworkTasks>>) };
+    tasks.borrow_mut().abort(id);
 }
 
 fn set_fetch_result(
