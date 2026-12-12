@@ -114,6 +114,17 @@ pub(crate) fn append_child_ptr(parent: &NodePtr, child: &NodePtr) {
     }
 }
 
+fn next_sibling_in_parent(parent: &NodePtr, child: &NodePtr) -> Option<NodePtr> {
+    let borrow = parent.borrow();
+    let kids: &[NodePtr] = match &*borrow {
+        Node::Element(el) => &el.children,
+        Node::Document { children, .. } => children,
+        _ => return None,
+    };
+    let pos = kids.iter().position(|c| Rc::ptr_eq(c, child))?;
+    kids.get(pos + 1).cloned()
+}
+
 pub(crate) fn insert_before_ptr(
     parent: &NodePtr,
     new_child: &NodePtr,
@@ -125,8 +136,14 @@ pub(crate) fn insert_before_ptr(
         }
         return;
     }
-    // Detach first (move semantics), then resolve the ref position so indices are
-    // correct even when moving a node within its current parent.
+    // DOM Standard "pre-insert" steps 2-3: resolve the reference child BEFORE
+    // detaching `new_child`. When `ref_child` is `new_child`, advance to
+    // `new_child`'s next sibling so `p.insertBefore(a, a)` preserves order.
+    let resolved_ref = match ref_child {
+        Some(rc) if Rc::ptr_eq(rc, new_child) => next_sibling_in_parent(parent, new_child),
+        Some(rc) => Some(rc.clone()),
+        None => None,
+    };
     detach_from_parent(new_child);
     {
         let mut p = parent.borrow_mut();
@@ -135,7 +152,10 @@ pub(crate) fn insert_before_ptr(
             Node::Document { children, .. } => children,
             _ => return,
         };
-        match ref_child.and_then(|rc| kids.iter().position(|c| Rc::ptr_eq(c, rc))) {
+        match resolved_ref
+            .as_ref()
+            .and_then(|rc| kids.iter().position(|c| Rc::ptr_eq(c, rc)))
+        {
             Some(pos) => kids.insert(pos, new_child.clone()),
             None => kids.push(new_child.clone()),
         }
@@ -161,49 +181,64 @@ pub(crate) fn remove_child_ptr(parent: &NodePtr, child: &NodePtr) {
 }
 
 pub(crate) fn replace_child_ptr(parent: &NodePtr, new_child: &NodePtr, old_child: &NodePtr) {
+    // DOM Standard "replace" steps 7-8: resolve `referenceChild` BEFORE
+    // removing `old_child` or detaching `new_child`.
+    let reference_child = {
+        let borrow = parent.borrow();
+        let kids: &[NodePtr] = match &*borrow {
+            Node::Element(el) => &el.children,
+            Node::Document { children, .. } => children,
+            _ => return,
+        };
+        let Some(old_pos) = kids.iter().position(|c| Rc::ptr_eq(c, old_child)) else {
+            return;
+        };
+        match kids.get(old_pos + 1) {
+            Some(next) if Rc::ptr_eq(next, new_child) => kids.get(old_pos + 2).cloned(),
+            Some(next) => Some(next.clone()),
+            None => None,
+        }
+    };
+
     if let Some(children) = take_document_fragment_children(new_child) {
-        let mut replaced = false;
-        {
-            let mut p = parent.borrow_mut();
-            let kids: &mut Vec<NodePtr> = match &mut *p {
-                Node::Element(el) => &mut el.children,
-                Node::Document { children, .. } => children,
-                _ => return,
-            };
-            if let Some(pos) = kids.iter().position(|c| Rc::ptr_eq(c, old_child)) {
-                kids.remove(pos);
-                for (idx, frag_child) in children.into_iter().enumerate() {
-                    kids.insert(pos + idx, frag_child.clone());
-                    crate::dom::set_parent(&frag_child, parent);
-                }
-                replaced = true;
-            }
-        }
-        if replaced {
-            crate::dom::clear_parent(old_child);
-        }
-        return;
-    }
-    detach_from_parent(new_child);
-    let replaced = {
+        remove_child_ptr(parent, old_child);
         let mut p = parent.borrow_mut();
         let kids: &mut Vec<NodePtr> = match &mut *p {
             Node::Element(el) => &mut el.children,
             Node::Document { children, .. } => children,
             _ => return,
         };
-        match kids.iter().position(|c| Rc::ptr_eq(c, old_child)) {
-            Some(pos) => {
-                kids[pos] = new_child.clone();
-                true
-            }
-            None => false,
+        let insert_pos = reference_child
+            .as_ref()
+            .and_then(|rc| kids.iter().position(|c| Rc::ptr_eq(c, rc)))
+            .unwrap_or(kids.len());
+        for (idx, frag_child) in children.into_iter().enumerate() {
+            kids.insert(insert_pos + idx, frag_child.clone());
+            crate::dom::set_parent(&frag_child, parent);
         }
-    };
-    if replaced {
-        crate::dom::set_parent(new_child, parent);
-        crate::dom::clear_parent(old_child);
+        return;
     }
+
+    remove_child_ptr(parent, old_child);
+    if !Rc::ptr_eq(new_child, old_child) {
+        detach_from_parent(new_child);
+    }
+    {
+        let mut p = parent.borrow_mut();
+        let kids: &mut Vec<NodePtr> = match &mut *p {
+            Node::Element(el) => &mut el.children,
+            Node::Document { children, .. } => children,
+            _ => return,
+        };
+        match reference_child
+            .as_ref()
+            .and_then(|rc| kids.iter().position(|c| Rc::ptr_eq(c, rc)))
+        {
+            Some(pos) => kids.insert(pos, new_child.clone()),
+            None => kids.push(new_child.clone()),
+        }
+    }
+    crate::dom::set_parent(new_child, parent);
 }
 
 pub(crate) fn clone_node(node: &NodePtr, deep: bool) -> NodePtr {

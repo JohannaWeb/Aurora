@@ -1,24 +1,39 @@
 use crate::dom::{Node, NodePtr};
 use crate::js_v8::node_create::{NodeData, this_node, v8_str};
+use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::templates::{self, NativeTag, TemplateKind};
+use crate::js_v8::tree::mutation::{self, DomMutation};
 use std::collections::BTreeSet;
+use std::rc::Rc;
 
 pub(crate) fn build_classlist_object<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     node_data: &NodeData,
 ) -> v8::Local<'s, v8::Object> {
-    let template = templates::cached(scope, &node_data.registry, TemplateKind::ClassList, |scope, template| {
-        install_method(scope, template, "add", add);
-        install_method(scope, template, "remove", remove);
-        install_method(scope, template, "contains", contains);
-        install_method(scope, template, "toggle", toggle);
-        install_method(scope, template, "replace", replace);
-        install_method(scope, template, "item", item);
-        install_method(scope, template, "toString", to_string);
-    });
-    let obj = templates::instantiate(scope, template, NativeTag::Node, node_data as *const NodeData);
+    let template = templates::cached(
+        scope,
+        &node_data.registry,
+        TemplateKind::ClassList,
+        |scope, template| {
+            install_method(scope, template, "add", add);
+            install_method(scope, template, "remove", remove);
+            install_method(scope, template, "contains", contains);
+            install_method(scope, template, "toggle", toggle);
+            install_method(scope, template, "replace", replace);
+            install_method(scope, template, "item", item);
+            install_method(scope, template, "toString", to_string);
+        },
+    );
+    let obj = templates::instantiate(
+        scope,
+        template,
+        NativeTag::Node,
+        node_data as *const NodeData,
+    );
     let global = scope.get_current_context().global(scope);
-    let ctor = global.get(scope, v8_str(scope, "DOMTokenList").into()).and_then(|value| value.to_object(scope));
+    let ctor = global
+        .get(scope, v8_str(scope, "DOMTokenList").into())
+        .and_then(|value| value.to_object(scope));
     if let Some(proto) = ctor.and_then(|ctor| ctor.get(scope, v8_str(scope, "prototype").into())) {
         let _ = obj.set_prototype(scope, proto);
     }
@@ -32,15 +47,16 @@ pub(crate) fn build_classlist_object<'s>(
         && let Some(iterator_key) = symbol_ctor
             .get(scope, v8_str(scope, "iterator").into())
             .and_then(|value| v8::Local::<v8::Symbol>::try_from(value).ok())
-            && let Some(array_ctor) = global
-                .get(scope, v8_str(scope, "Array").into())
-                .and_then(|value| value.to_object(scope))
-                && let Some(array_proto) = array_ctor
-                    .get(scope, v8_str(scope, "prototype").into())
-                    .and_then(|value| value.to_object(scope))
-                    && let Some(iterator) = array_proto.get(scope, iterator_key.into()) {
-                        let _ = obj.set(scope, iterator_key.into(), iterator);
-                    }
+        && let Some(array_ctor) = global
+            .get(scope, v8_str(scope, "Array").into())
+            .and_then(|value| value.to_object(scope))
+        && let Some(array_proto) = array_ctor
+            .get(scope, v8_str(scope, "prototype").into())
+            .and_then(|value| value.to_object(scope))
+        && let Some(iterator) = array_proto.get(scope, iterator_key.into())
+    {
+        let _ = obj.set(scope, iterator_key.into(), iterator);
+    }
 
     // Array-like shape (length + indexed tokens) so iteration helpers work.
     // The classList object is rebuilt on every `.classList` access, so a
@@ -86,14 +102,19 @@ fn add(
     let Some(node_data) = this_node(scope, &args) else {
         return;
     };
-
-    for i in 0..args.length() {
-        let cls = args.get(i).to_rust_string_lossy(scope);
-        modify_classlist(&node_data.node, |set| {
-            set.insert(cls);
-        });
+    if args.length() == 0 {
+        return;
     }
-    node_data.registry.mark_style_dirty(&node_data.node);
+
+    let tokens: Vec<String> = (0..args.length())
+        .map(|i| args.get(i).to_rust_string_lossy(scope))
+        .collect();
+    modify_classlist(&node_data.registry, &node_data.node, |set| {
+        for cls in tokens {
+            set.insert(cls);
+        }
+        true
+    });
 }
 
 fn remove(
@@ -104,14 +125,22 @@ fn remove(
     let Some(node_data) = this_node(scope, &args) else {
         return;
     };
-
-    for i in 0..args.length() {
-        let cls = args.get(i).to_rust_string_lossy(scope);
-        modify_classlist(&node_data.node, |set| {
-            set.remove(&cls);
-        });
+    if args.length() == 0 {
+        return;
     }
-    node_data.registry.mark_style_dirty(&node_data.node);
+
+    let tokens: Vec<String> = (0..args.length())
+        .map(|i| args.get(i).to_rust_string_lossy(scope))
+        .collect();
+    modify_classlist(&node_data.registry, &node_data.node, |set| {
+        let mut changed = false;
+        for cls in &tokens {
+            if set.remove(cls) {
+                changed = true;
+            }
+        }
+        changed
+    });
 }
 
 fn contains(
@@ -126,11 +155,12 @@ fn contains(
 
     let b = node_data.node.borrow();
     if let Node::Element(el) = &*b
-        && let Some(v) = el.attributes.get("class") {
-            let present = v.split_whitespace().any(|c| c == cls);
-            retval.set(v8::Boolean::new(scope, present).into());
-            return;
-        }
+        && let Some(v) = el.attributes.get("class")
+    {
+        let present = v.split_whitespace().any(|c| c == cls);
+        retval.set(v8::Boolean::new(scope, present).into());
+        return;
+    }
     retval.set(v8::Boolean::new(scope, false).into());
 }
 
@@ -140,20 +170,36 @@ fn toggle(
     mut retval: v8::ReturnValue,
 ) {
     let cls = args.get(0).to_rust_string_lossy(scope);
+    let force = (args.length() > 1 && !args.get(1).is_undefined())
+        .then(|| args.get(1).boolean_value(scope));
     let Some(node_data) = this_node(scope, &args) else {
         return;
     };
 
     let mut present = false;
-    modify_classlist(&node_data.node, |set| {
-        if set.contains(&cls) {
-            set.remove(&cls);
-        } else {
-            set.insert(cls);
-            present = true;
+    modify_classlist(&node_data.registry, &node_data.node, |set| {
+        let already = set.contains(&cls);
+        match force {
+            Some(true) => {
+                present = true;
+                set.insert(cls)
+            }
+            Some(false) => {
+                present = false;
+                set.remove(&cls)
+            }
+            None => {
+                if already {
+                    set.remove(&cls);
+                    present = false;
+                } else {
+                    set.insert(cls);
+                    present = true;
+                }
+                true
+            }
         }
     });
-    node_data.registry.mark_style_dirty(&node_data.node);
     retval.set(v8::Boolean::new(scope, present).into());
 }
 
@@ -169,13 +215,13 @@ fn replace(
     };
 
     let mut swapped = false;
-    modify_classlist(&node_data.node, |set| {
+    modify_classlist(&node_data.registry, &node_data.node, |set| {
         if set.remove(&old_cls) {
             set.insert(new_cls);
             swapped = true;
         }
+        swapped
     });
-    node_data.registry.mark_style_dirty(&node_data.node);
     retval.set(v8::Boolean::new(scope, swapped).into());
 }
 
@@ -192,11 +238,12 @@ fn item(
     let b = node_data.node.borrow();
     if let Node::Element(el) = &*b
         && let Some(v) = el.attributes.get("class")
-            && let Some(cls) = v.split_whitespace().nth(idx) {
-                let s = v8_str(scope, cls);
-                retval.set(s.into());
-                return;
-            }
+        && let Some(cls) = v.split_whitespace().nth(idx)
+    {
+        let s = v8_str(scope, cls);
+        retval.set(s.into());
+        return;
+    }
     retval.set(v8::null(scope).into());
 }
 
@@ -211,28 +258,55 @@ fn to_string(
 
     let b = node_data.node.borrow();
     if let Node::Element(el) = &*b
-        && let Some(v) = el.attributes.get("class") {
-            let s = v8_str(scope, v);
-            retval.set(s.into());
-            return;
-        }
+        && let Some(v) = el.attributes.get("class")
+    {
+        let s = v8_str(scope, v);
+        retval.set(s.into());
+        return;
+    }
     let empty = v8_str(scope, "");
     retval.set(empty.into());
 }
 
-fn modify_classlist<F: FnOnce(&mut BTreeSet<String>)>(node: &NodePtr, f: F) {
-    if let Node::Element(el) = &mut *node.borrow_mut() {
-        let mut set: BTreeSet<String> = el
-            .attributes
-            .get("class")
-            .map(|s| s.split_whitespace().map(String::from).collect())
-            .unwrap_or_default();
-        f(&mut set);
-        let joined = set.into_iter().collect::<Vec<_>>().join(" ");
-        if joined.is_empty() {
-            el.attributes.remove("class");
-        } else {
-            el.attributes.insert("class".to_string(), joined);
+fn modify_classlist<F: FnOnce(&mut BTreeSet<String>) -> bool>(
+    registry: &Rc<NodeRegistry>,
+    node: &NodePtr,
+    f: F,
+) {
+    let (had_class, mut set) = match &*node.borrow() {
+        Node::Element(el) => match el.attributes.get("class") {
+            Some(s) => (
+                true,
+                s.split_whitespace()
+                    .map(String::from)
+                    .collect::<BTreeSet<_>>(),
+            ),
+            None => (false, BTreeSet::new()),
+        },
+        _ => return,
+    };
+    if !f(&mut set) {
+        return;
+    }
+    let joined = set.into_iter().collect::<Vec<_>>().join(" ");
+    if joined.is_empty() {
+        if had_class {
+            mutation::apply_dom_mutation(
+                registry,
+                DomMutation::RemoveAttribute {
+                    node,
+                    name: "class",
+                },
+            );
         }
+    } else {
+        mutation::apply_dom_mutation(
+            registry,
+            DomMutation::SetAttribute {
+                node,
+                name: "class",
+                value: &joined,
+            },
+        );
     }
 }

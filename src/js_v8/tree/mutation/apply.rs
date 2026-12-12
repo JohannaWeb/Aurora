@@ -20,95 +20,91 @@ use crate::js_v8::script_load;
 use crate::window::SnapshotRebuildReason;
 use std::rc::Rc;
 
+fn schedule_sync_failure(registry: &Rc<NodeRegistry>) {
+    registry.schedule_snapshot_rebuild_reason(SnapshotRebuildReason::SyncOperationFailed);
+}
+
+fn moved_from_parent(registry: &Rc<NodeRegistry>, node: &NodePtr) -> Option<(u32, u32)> {
+    let is_fragment =
+        matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "#document-fragment");
+    if is_fragment {
+        return None;
+    }
+    let old_parent = crate::dom::parent_ptr(node)?;
+    Some((
+        registry.register(old_parent),
+        registry.register(node.clone()),
+    ))
+}
+
+fn apply_child_insertion(
+    registry: &Rc<NodeRegistry>,
+    kind: DomMutationKind,
+    parent: &NodePtr,
+    node: &NodePtr,
+    insert_fn: impl FnOnce(),
+) -> DomMutationResult {
+    let target_id = registry.register(parent.clone());
+    let inserted_nodes = insertion_nodes(node);
+    let added_ids = node_ids(registry, &inserted_nodes);
+    let moved_from = moved_from_parent(registry, node);
+    enqueue_reactions_for_move(registry, node);
+    insert_fn();
+    enqueue_connected_reactions(registry, &inserted_nodes);
+    script_load::inserted(registry, &inserted_nodes);
+    link_load::inserted(registry, &inserted_nodes);
+    let render_synced = sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes);
+    if render_synced {
+        if let Some((old_parent_id, moved_id)) = moved_from {
+            mutation_observer::queue_childlist(registry, old_parent_id, vec![], vec![moved_id]);
+        }
+        mutation_observer::queue_childlist(registry, target_id, added_ids, vec![]);
+    } else {
+        schedule_sync_failure(registry);
+    }
+    registry.mark_layout_dirty(parent);
+    DomMutationResult {
+        kind,
+        render_synced,
+        target_id,
+        changed: true,
+    }
+}
+
 pub(crate) fn apply_dom_mutation(
     registry: &Rc<NodeRegistry>,
     mutation: DomMutation<'_>,
 ) -> DomMutationResult {
-    fn schedule_sync_failure(registry: &Rc<NodeRegistry>) {
-        registry.schedule_snapshot_rebuild_reason(SnapshotRebuildReason::SyncOperationFailed);
-    }
-
     if let Some(rejected) = rejected_insertion(registry, &mutation) {
         return rejected;
     }
 
     match mutation {
-        DomMutation::AppendChild { parent, child } => {
-            let target_id = registry.register(parent.clone());
-            let inserted_nodes = insertion_nodes(child);
-            let added_ids = node_ids(registry, &inserted_nodes);
-            enqueue_reactions_for_move(registry, child);
-            append_child_ptr(parent, child);
-            enqueue_connected_reactions(registry, &inserted_nodes);
-            script_load::inserted(registry, &inserted_nodes);
-            link_load::inserted(registry, &inserted_nodes);
-            let render_synced =
-                sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes);
-            if render_synced {
-                mutation_observer::queue_childlist(registry, target_id, added_ids, vec![]);
-            } else {
-                schedule_sync_failure(registry);
-            }
-            registry.mark_layout_dirty(parent);
-            DomMutationResult {
-                kind: DomMutationKind::AppendChild,
-                render_synced,
-                target_id,
-                changed: true,
-            }
-        }
-        DomMutation::PrependChild { parent, child } => {
-            let target_id = registry.register(parent.clone());
-            let inserted_nodes = insertion_nodes(child);
-            let added_ids = node_ids(registry, &inserted_nodes);
-            enqueue_reactions_for_move(registry, child);
-            prepend_child_ptr(parent, child);
-            enqueue_connected_reactions(registry, &inserted_nodes);
-            script_load::inserted(registry, &inserted_nodes);
-            link_load::inserted(registry, &inserted_nodes);
-            let render_synced =
-                sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes);
-            if render_synced {
-                mutation_observer::queue_childlist(registry, target_id, added_ids, vec![]);
-            } else {
-                schedule_sync_failure(registry);
-            }
-            registry.mark_layout_dirty(parent);
-            DomMutationResult {
-                kind: DomMutationKind::PrependChild,
-                render_synced,
-                target_id,
-                changed: true,
-            }
-        }
+        DomMutation::AppendChild { parent, child } => apply_child_insertion(
+            registry,
+            DomMutationKind::AppendChild,
+            parent,
+            child,
+            || append_child_ptr(parent, child),
+        ),
+        DomMutation::PrependChild { parent, child } => apply_child_insertion(
+            registry,
+            DomMutationKind::PrependChild,
+            parent,
+            child,
+            || prepend_child_ptr(parent, child),
+        ),
         DomMutation::InsertBefore {
             parent,
             new_child,
             ref_child,
-        } => {
-            let target_id = registry.register(parent.clone());
-            let inserted_nodes = insertion_nodes(new_child);
-            let added_ids = node_ids(registry, &inserted_nodes);
-            enqueue_reactions_for_move(registry, new_child);
-            insert_before_ptr(parent, new_child, ref_child);
-            enqueue_connected_reactions(registry, &inserted_nodes);
-            script_load::inserted(registry, &inserted_nodes);
-            link_load::inserted(registry, &inserted_nodes);
-            let render_synced =
-                sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes);
-            if render_synced {
-                mutation_observer::queue_childlist(registry, target_id, added_ids, vec![]);
-            } else {
-                schedule_sync_failure(registry);
-            }
-            registry.mark_layout_dirty(parent);
-            DomMutationResult {
-                kind: DomMutationKind::InsertBefore,
-                render_synced,
-                target_id,
-                changed: true,
-            }
-        }
+        } => apply_child_insertion(
+            registry,
+            DomMutationKind::InsertBefore,
+            parent,
+            new_child,
+            || insert_before_ptr(parent, new_child, ref_child),
+        ),
         DomMutation::RemoveChild { parent, child } => {
             let target_id = registry.register(parent.clone());
             let child_id = registry.register(child.clone());
@@ -141,15 +137,37 @@ pub(crate) fn apply_dom_mutation(
             let inserted_nodes = insertion_nodes(new_child);
             let added_ids = node_ids(registry, &inserted_nodes);
             let old_id = registry.register(old_child.clone());
+            let self_replace = Rc::ptr_eq(new_child, old_child);
+            let moved_from = if self_replace {
+                None
+            } else {
+                moved_from_parent(registry, new_child)
+            };
             enqueue_disconnected_reactions(registry, old_child);
-            enqueue_reactions_for_move(registry, new_child);
+            if !self_replace {
+                enqueue_reactions_for_move(registry, new_child);
+            }
             replace_child_ptr(parent, new_child, old_child);
             enqueue_connected_reactions(registry, &inserted_nodes);
             script_load::inserted(registry, &inserted_nodes);
             link_load::inserted(registry, &inserted_nodes);
-            let render_synced = sync_removed_node_from_render_document(registry, old_child)
-                && sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes);
+            let render_synced = if needs_composed_sync(parent, std::slice::from_ref(old_child))
+                || needs_composed_sync(parent, &inserted_nodes)
+            {
+                registry.sync_children_to_render_document(parent)
+            } else {
+                sync_removed_node_from_render_document(registry, old_child)
+                    && sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes)
+            };
             if render_synced {
+                if let Some((old_parent_id, moved_id)) = moved_from {
+                    mutation_observer::queue_childlist(
+                        registry,
+                        old_parent_id,
+                        vec![],
+                        vec![moved_id],
+                    );
+                }
                 mutation_observer::queue_childlist(registry, target_id, added_ids, vec![old_id]);
             } else {
                 schedule_sync_failure(registry);
@@ -217,8 +235,6 @@ pub(crate) fn apply_dom_mutation(
                 changed = true;
             }
             let render_synced = if changed {
-                // Only a real removal (the attribute existed) is an attribute
-                // change for the callback's purposes.
                 if old_value.is_some() {
                     enqueue_attribute_changed_reaction(
                         registry,
@@ -259,12 +275,6 @@ pub(crate) fn apply_dom_mutation(
         DomMutation::SetTextContent { node, text } => {
             let target_id = registry.register(node.clone());
             let mut render_synced = true;
-            // Apply the structural mutation under the borrow, then release it
-            // BEFORE syncing. The render-sync hooks (`sync_text_node`,
-            // `sync_replace_children`) walk parent pointers via `parent_ptr`/
-            // `is_shadow_root_node`, which re-borrow `node`; holding the
-            // `borrow_mut` across the sync call aborts with "already mutably
-            // borrowed" (hit constantly by Polymer rewriting `textContent`).
             enum TextTarget {
                 TextNode,
                 Element,
@@ -272,8 +282,6 @@ pub(crate) fn apply_dom_mutation(
             }
             let mut old_text = None;
             let target = match &mut *node.borrow_mut() {
-                // Setting textContent on a Comment replaces its data, same as
-                // Text; it has no render mirror content to resync beyond that.
                 Node::Text(t) | Node::Comment(t) => {
                     old_text = Some(t.content.clone());
                     t.content = text.clone();
@@ -316,27 +324,17 @@ pub(crate) fn apply_dom_mutation(
         }
         DomMutation::ReplaceChildren { node, children } => {
             let target_id = registry.register(node.clone());
-            // Old children become disconnected; capture them (while still
-            // connected) and the incoming set for the connect pass. Only when
-            // native reactions are on, to keep the opt-out path allocation-free.
-            let native_reactions = registry.native_ce_reactions.get();
-            let old_children: Vec<NodePtr> = if native_reactions {
-                match &*node.borrow() {
-                    Node::Element(el) => el.children.clone(),
-                    Node::Document { children, .. } => children.clone(),
-                    _ => Vec::new(),
-                }
-            } else {
-                Vec::new()
+            let old_children: Vec<NodePtr> = match &*node.borrow() {
+                Node::Element(el) => el.children.clone(),
+                Node::Document { children, .. } => children.clone(),
+                _ => Vec::new(),
             };
+            let removed_ids = node_ids(registry, &old_children);
+            let added_ids = node_ids(registry, &children);
             for old in &old_children {
                 enqueue_disconnected_reactions(registry, old);
             }
-            let new_children: Vec<NodePtr> = if native_reactions {
-                children.clone()
-            } else {
-                Vec::new()
-            };
+            let new_children = children.clone();
             let changed = match &mut *node.borrow_mut() {
                 Node::Element(el) => {
                     el.children = children;
@@ -352,6 +350,9 @@ pub(crate) fn apply_dom_mutation(
             };
             let mut render_synced = true;
             if changed {
+                for old in &old_children {
+                    crate::dom::clear_parent(old);
+                }
                 crate::dom::reparent_subtree(node);
                 enqueue_connected_reactions(registry, &new_children);
                 script_load::inserted(registry, &new_children);
@@ -360,6 +361,7 @@ pub(crate) fn apply_dom_mutation(
                 if !render_synced {
                     schedule_sync_failure(registry);
                 }
+                mutation_observer::queue_childlist(registry, target_id, added_ids, removed_ids);
             }
             DomMutationResult {
                 kind: DomMutationKind::ReplaceChildren,

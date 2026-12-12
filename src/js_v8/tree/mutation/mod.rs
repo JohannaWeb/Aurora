@@ -6,6 +6,8 @@ mod apply;
 mod mirror;
 mod reactions;
 #[cfg(test)]
+mod dom_defects_tests;
+#[cfg(test)]
 mod tests;
 mod tree_ops;
 
