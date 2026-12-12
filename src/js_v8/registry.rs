@@ -7,7 +7,6 @@ use crate::window::SnapshotRebuildReason;
 
 type EventListeners = BTreeMap<u32, BTreeMap<String, Vec<v8::Global<v8::Function>>>>;
 type ComputedStyleKey = (usize, Option<crate::blitz_document::ComputedPseudo>, bool);
-type ComputedStyleTargets = BTreeMap<ComputedStyleKey, Box<super::style_class::computed_style::ComputedStyleData>>;
 
 pub(super) struct NodeRegistry {
     pub(super) nodes: RefCell<BTreeMap<u32, NodePtr>>,
@@ -38,9 +37,10 @@ pub(super) struct NodeRegistry {
     /// `window.performance` clock origin and User Timing entries.
     pub(super) performance: RefCell<super::performance::PerformanceState>,
     snapshot_rebuild_reason: RefCell<Option<SnapshotRebuildReason>>,
-    /// Cached `getComputedStyle` targets keyed by `(node_id, pseudo)` so repeat
-    /// calls do not leak per-call heap allocations.
-    computed_style_targets: RefCell<ComputedStyleTargets>,
+    /// Cached `getComputedStyle` targets keyed by `(node_ptr, pseudo, valid)`
+    /// -> table index, without holding a back-reference to `NodeRegistry`.
+    computed_style_ids: RefCell<BTreeMap<ComputedStyleKey, u32>>,
+    computed_style_targets: RefCell<Vec<super::style_class::computed_style::ComputedStyleTarget>>,
     /// Native mirror of the JS `customElements` registry (Phase 1 of the native
     /// custom-element-reaction plan). Populated from `customElements.define`.
     pub(super) ce_registry: super::custom_elements::CeRegistry,
@@ -124,7 +124,8 @@ impl NodeRegistry {
             mo_next: RefCell::new(1),
             performance: RefCell::new(super::performance::PerformanceState::new()),
             snapshot_rebuild_reason: RefCell::new(None),
-            computed_style_targets: RefCell::new(BTreeMap::new()),
+            computed_style_ids: RefCell::new(BTreeMap::new()),
+            computed_style_targets: RefCell::new(Vec::new()),
             ce_registry: super::custom_elements::CeRegistry::default(),
             focused: RefCell::new(None),
             input_values: RefCell::new(BTreeMap::new()),
@@ -175,23 +176,6 @@ impl NodeRegistry {
             .entry(event_type)
             .or_default()
             .push(callback);
-    }
-
-    pub(super) fn remove_event_listener(
-        &self,
-        scope: &mut v8::PinScope<'_, '_>,
-        node_id: u32,
-        event_type: &str,
-        callback: v8::Local<v8::Function>,
-    ) {
-        let mut listeners = self.listeners.borrow_mut();
-        if let Some(by_type) = listeners.get_mut(&node_id)
-            && let Some(list) = by_type.get_mut(event_type) {
-                list.retain(|stored| {
-                    let stored_local = v8::Local::new(scope, stored);
-                    !stored_local.strict_equals(callback.into())
-                });
-            }
     }
 
     pub(super) fn get_listeners(
@@ -580,23 +564,48 @@ impl NodeRegistry {
         doc.matches_media_query(query)
     }
 
-    pub(super) fn computed_style_target(
-        registry: &Rc<NodeRegistry>,
+    /// Release every `v8::Global` handle owned by this registry before the
+    /// isolate is disposed during `V8Runtime::drop`.
+    pub(super) fn clear_v8_handles(&self) {
+        self.wrappers.borrow_mut().clear();
+        self.templates.borrow_mut().clear();
+        self.interface_prototypes.borrow_mut().clear();
+        self.listeners.borrow_mut().clear();
+        self.mo_observers.borrow_mut().clear();
+        *self.all_collection.borrow_mut() = None;
+        self.ce_registry.clear_v8_handles();
+    }
+
+    pub(super) fn register_computed_style_target(
+        &self,
         node: &NodePtr,
         pseudo: Option<crate::blitz_document::ComputedPseudo>,
         valid_pseudo: bool,
-    ) -> *const super::style_class::computed_style::ComputedStyleData {
-        let mut targets = registry.computed_style_targets.borrow_mut();
+    ) -> u32 {
         let key = (Rc::as_ptr(node) as usize, pseudo, valid_pseudo);
-        let entry = targets.entry(key).or_insert_with(|| {
-            Box::new(super::style_class::computed_style::ComputedStyleData {
-                node: node.clone(),
-                registry: registry.clone(),
-                pseudo,
-                valid_pseudo,
-            })
+        let mut ids = self.computed_style_ids.borrow_mut();
+        if let Some(&id) = ids.get(&key) {
+            return id;
+        }
+        let mut targets = self.computed_style_targets.borrow_mut();
+        let id = targets.len() as u32;
+        targets.push(super::style_class::computed_style::ComputedStyleTarget {
+            node: node.clone(),
+            pseudo,
+            valid_pseudo,
         });
-        entry.as_ref() as *const _
+        ids.insert(key, id);
+        id
+    }
+
+    pub(super) fn lookup_computed_style_target(
+        &self,
+        id: u32,
+    ) -> Option<super::style_class::computed_style::ComputedStyleTarget> {
+        self.computed_style_targets
+            .borrow()
+            .get(id as usize)
+            .cloned()
     }
 
     pub(super) fn computed_style_property(

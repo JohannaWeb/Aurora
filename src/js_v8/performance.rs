@@ -76,12 +76,10 @@ impl PerformanceState {
 pub(super) fn install<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     global: v8::Local<'s, v8::Object>,
-    registry_data: v8::Local<'s, v8::External>,
+    registry: &NodeRegistry,
 ) {
     let entry_ctor = build_illegal_ctor(scope, "PerformanceEntry");
-    let mark_ctor = v8::FunctionTemplate::builder(construct_mark)
-        .data(registry_data.into())
-        .build(scope);
+    let mark_ctor = v8::FunctionTemplate::new(scope, construct_mark);
     mark_ctor.set_class_name(v8_str(scope, "PerformanceMark"));
     mark_ctor.inherit(entry_ctor);
     let measure_ctor = build_illegal_ctor(scope, "PerformanceMeasure");
@@ -115,36 +113,18 @@ pub(super) fn install<'s>(
 
     let perf_ctor = build_illegal_ctor(scope, "Performance");
     let proto = perf_ctor.prototype_template(scope);
-    install_method(scope, proto, "now", perf_now, registry_data);
-    install_method(scope, proto, "mark", perf_mark, registry_data);
-    install_method(scope, proto, "measure", perf_measure, registry_data);
-    install_method(scope, proto, "clearMarks", perf_clear_marks, registry_data);
-    install_method(
-        scope,
-        proto,
-        "clearMeasures",
-        perf_clear_measures,
-        registry_data,
-    );
-    install_method(scope, proto, "getEntries", perf_get_entries, registry_data);
-    install_method(
-        scope,
-        proto,
-        "getEntriesByType",
-        perf_get_entries_by_type,
-        registry_data,
-    );
-    install_method(
-        scope,
-        proto,
-        "getEntriesByName",
-        perf_get_entries_by_name,
-        registry_data,
-    );
-    install_method(scope, proto, "toJSON", perf_to_json, registry_data);
+    install_method(scope, proto, "now", perf_now);
+    install_method(scope, proto, "mark", perf_mark);
+    install_method(scope, proto, "measure", perf_measure);
+    install_method(scope, proto, "clearMarks", perf_clear_marks);
+    install_method(scope, proto, "clearMeasures", perf_clear_measures);
+    install_method(scope, proto, "getEntries", perf_get_entries);
+    install_method(scope, proto, "getEntriesByType", perf_get_entries_by_type);
+    install_method(scope, proto, "getEntriesByName", perf_get_entries_by_name);
+    install_method(scope, proto, "toJSON", perf_to_json);
     proto.set_accessor_with_configuration(
         v8_str(scope, "timeOrigin").into(),
-        v8::AccessorConfiguration::new(perf_time_origin).data(registry_data.into()),
+        v8::AccessorConfiguration::new(perf_time_origin),
     );
 
     let perf_ctor_fn = perf_ctor.get_function(scope).expect("Performance ctor");
@@ -163,7 +143,6 @@ pub(super) fn install<'s>(
         .expect("Performance.prototype");
     let _ = inst.set_prototype(scope, perf_proto);
 
-    let registry = registry_from(registry_data.into());
     let timing = build_timing_object(scope, registry.performance.borrow().time_origin_ms);
     let navigation = build_navigation_object(scope);
     inst.set(scope, v8_str(scope, "timing").into(), timing.into());
@@ -195,18 +174,13 @@ fn install_method<'s>(
     proto: v8::Local<'s, v8::ObjectTemplate>,
     name: &str,
     callback: impl v8::MapFnTo<v8::FunctionCallback>,
-    data: v8::Local<'s, v8::External>,
 ) {
-    let fn_t = v8::FunctionTemplate::builder(callback)
-        .data(data.into())
-        .build(scope);
+    let fn_t = v8::FunctionTemplate::new(scope, callback);
     proto.set(v8_str(scope, name).into(), fn_t.into());
 }
 
-fn registry_from<'a>(data: v8::Local<'a, v8::Value>) -> &'a Rc<NodeRegistry> {
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("performance callback data is always Registry external");
-    unsafe { &*(external.value() as *const Rc<NodeRegistry>) }
+fn registry_from_context(scope: &v8::PinScope<'_, '_>) -> Option<Rc<NodeRegistry>> {
+    scope.get_current_context().get_slot::<NodeRegistry>()
 }
 
 fn build_timing_object<'s>(
@@ -296,21 +270,25 @@ fn entry_to_v8<'s>(
 }
 
 fn perf_now(
-    _scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
+    scope: &mut v8::PinScope<'_, '_>,
+    _args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let registry = registry_from(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     retval.set_double(registry.performance.borrow().now_ms());
 }
 
 fn perf_time_origin(
     scope: &mut v8::PinScope<'_, '_>,
     _name: v8::Local<v8::Name>,
-    args: v8::PropertyCallbackArguments,
+    _args: v8::PropertyCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let registry = registry_from(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     let val = v8::Number::new(scope, registry.performance.borrow().time_origin_ms);
     retval.set(val.into());
 }
@@ -329,7 +307,9 @@ fn construct_mark(
         scope.throw_exception(err);
         return;
     }
-    let registry = registry_from(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     if let Some(entry) = parse_mark_entry(scope, &args, &registry.performance.borrow()) {
         retval.set(entry_to_v8(scope, &entry).into());
     }
@@ -394,7 +374,9 @@ fn perf_mark(
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let registry = registry_from(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     let entry = {
         let perf = registry.performance.borrow();
         let Some(entry) = parse_mark_entry(scope, &args, &perf) else {
@@ -448,7 +430,9 @@ fn perf_measure(
         scope.throw_exception(err);
         return;
     }
-    let registry = registry_from(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     let name = args.get(0).to_rust_string_lossy(scope);
     let arg1 = args.get(1);
     let arg2 = args.get(2);
@@ -556,7 +540,9 @@ fn clear_by_type(
     args: &v8::FunctionCallbackArguments,
     entry_type: &str,
 ) {
-    let registry = registry_from(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     let name_arg = args.get(0);
     let filter_name = if name_arg.is_undefined() {
         None
@@ -601,10 +587,12 @@ fn return_entries<'s>(
 
 fn perf_get_entries(
     scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
+    _args: v8::FunctionCallbackArguments,
     retval: v8::ReturnValue,
 ) {
-    let registry = registry_from(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     return_entries(scope, &registry.performance.borrow(), None, None, retval);
 }
 
@@ -613,7 +601,9 @@ fn perf_get_entries_by_type(
     args: v8::FunctionCallbackArguments,
     retval: v8::ReturnValue,
 ) {
-    let registry = registry_from(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     let ty = args.get(0).to_rust_string_lossy(scope);
     return_entries(
         scope,
@@ -629,7 +619,9 @@ fn perf_get_entries_by_name(
     args: v8::FunctionCallbackArguments,
     retval: v8::ReturnValue,
 ) {
-    let registry = registry_from(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     let name = args.get(0).to_rust_string_lossy(scope);
     let type_arg = args.get(1);
     let ty = if type_arg.is_undefined() {
@@ -648,10 +640,12 @@ fn perf_get_entries_by_name(
 
 fn perf_to_json(
     scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
+    _args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let registry = registry_from(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     let origin_ms = registry.performance.borrow().time_origin_ms;
     let origin_val = v8::Number::new(scope, origin_ms);
     let timing = build_timing_object(scope, origin_ms);

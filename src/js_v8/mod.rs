@@ -33,6 +33,8 @@ mod selectors;
 pub(crate) mod storage;
 mod streams;
 mod style_class;
+#[cfg(test)]
+mod teardown_tests;
 mod templates;
 mod text_encoding;
 mod tree;

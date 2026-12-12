@@ -31,12 +31,15 @@ fn ensure_platform() {
 }
 
 pub(crate) struct V8Runtime {
-    isolate: v8::OwnedIsolate,
     context: v8::Global<v8::Context>,
     window: Rc<RefCell<WindowCapture>>,
-    _network_tasks: Rc<RefCell<NetworkTasks>>,
+    network_tasks: Rc<RefCell<NetworkTasks>>,
     pub(super) registry: Rc<NodeRegistry>,
     document: NodePtr,
+    // Must be declared last so every `v8::Global` inside `context`, `window`,
+    // and `registry` drops while the isolate is alive and entered, before
+    // `OwnedIsolate::drop` exits and disposes V8.
+    isolate: v8::OwnedIsolate,
 }
 
 /// RAII entry into this runtime's isolate.
@@ -64,7 +67,7 @@ impl Drop for EnteredIsolate {
 
 type NetworkTaskResult = Result<crate::fetch::http::HttpResponse, String>;
 
-struct NetworkTasks {
+pub(super) struct NetworkTasks {
     next_id: u32,
     tasks: HashMap<u32, crate::fetch::http::StreamingRequest>,
     registry: Rc<NodeRegistry>,
@@ -146,11 +149,6 @@ fn youtube_network_debug_enabled() -> bool {
     )
 }
 
-struct DocumentData {
-    document: NodePtr,
-    registry: Rc<NodeRegistry>,
-}
-
 impl V8Runtime {
     #[allow(dead_code)]
     pub(crate) fn new(document: NodePtr) -> Self {
@@ -199,6 +197,12 @@ impl V8Runtime {
             );
             let scope = &mut v8::ContextScope::new(scope, context);
 
+            // Context-owned native state: dropped automatically when the
+            // context/isolate tears down (and explicitly released in `Drop`).
+            context.set_slot(registry.clone());
+            context.set_slot(window.clone());
+            context.set_slot(network_tasks.clone());
+
             let global = context.global(scope);
 
             // window, self, globalThis aliases.
@@ -221,71 +225,23 @@ impl V8Runtime {
                 .expect("object template instantiation failed");
             global.set(scope, v8_str(scope, "console").into(), console_obj.into());
 
-            // Document.
-            let doc_data = Box::into_raw(Box::new(DocumentData {
-                document: document.clone(),
-                registry: registry.clone(),
-            })) as *mut _;
-            let doc_external = v8::External::new(scope, doc_data);
-
             // The document node's one wrapper: the same object the registry
             // hands out for it (e.g. as `documentElement.parentNode`), with
             // the document-only entry points on top. Document members move to
             // generated bindings in P2.5.
             let document_obj = create_js_node(scope, document.clone(), &registry, &document);
-            document_method(scope, document_obj, "getElementById", get_element_by_id, doc_external);
-            document_method(scope, document_obj, "createElement", create_element, doc_external);
-            document_method(scope, document_obj, "createTextNode", create_text_node, doc_external);
-            document_method(scope, document_obj, "createComment", create_comment, doc_external);
-            document_method(scope, document_obj, "elementFromPoint", element_from_point, doc_external);
+            document_method(scope, document_obj, "getElementById", get_element_by_id);
+            document_method(scope, document_obj, "createElement", create_element);
+            document_method(scope, document_obj, "createTextNode", create_text_node);
+            document_method(scope, document_obj, "createComment", create_comment);
+            document_method(scope, document_obj, "elementFromPoint", element_from_point);
             global.set(scope, v8_str(scope, "document").into(), document_obj.into());
-            install_audio_factory(scope, &registry, doc_external);
+            install_audio_factory(scope, &registry);
 
-            // Native custom-element registry bindings (Phase 1 of the native
-            // custom-element-reaction plan, docs/NATIVE_CUSTOM_ELEMENTS_PLAN.md).
-            // `customElements.define` mirrors each definition into the native
-            // registry via `__aurora_ce_define_native`; the JS shim still drives
-            // upgrade/connection for now. `__aurora_ce_is_defined_native` lets JS
-            // (and tests) consult native state.
-            let ce_define_fn = v8::FunctionTemplate::builder(ce_define_native)
-                .data(doc_external.into())
-                .build(scope);
-            global.set(
-                scope,
-                v8_str(scope, "__aurora_ce_define_native").into(),
-                ce_define_fn
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-            let ce_is_defined_fn = v8::FunctionTemplate::builder(ce_is_defined_native)
-                .data(doc_external.into())
-                .build(scope);
-            global.set(
-                scope,
-                v8_str(scope, "__aurora_ce_is_defined_native").into(),
-                ce_is_defined_fn
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-            let ce_upgrade_candidates_fn =
-                v8::FunctionTemplate::builder(ce_upgrade_candidates_native)
-                    .data(doc_external.into())
-                    .build(scope);
-            global.set(
-                scope,
-                v8_str(scope, "__aurora_ce_upgrade_candidates_native").into(),
-                ce_upgrade_candidates_fn
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
+            // Native custom-element registry bindings.
             macro_rules! install_global_fn {
                 ($js_name:literal, $callback:expr) => {
-                    let function = v8::FunctionTemplate::builder($callback)
-                        .data(doc_external.into())
-                        .build(scope)
+                    let function = v8::FunctionTemplate::new(scope, $callback)
                         .get_function(scope)
                         .expect(
                             "function template yields a function outside of a pending exception",
@@ -293,6 +249,12 @@ impl V8Runtime {
                     global.set(scope, v8_str(scope, $js_name).into(), function.into());
                 };
             }
+            install_global_fn!("__aurora_ce_define_native", ce_define_native);
+            install_global_fn!("__aurora_ce_is_defined_native", ce_is_defined_native);
+            install_global_fn!(
+                "__aurora_ce_upgrade_candidates_native",
+                ce_upgrade_candidates_native
+            );
             install_global_fn!("__aurora_ce_get_native", ce_get_native);
             install_global_fn!("__aurora_ce_when_defined_native", ce_when_defined_native);
             install_global_fn!(
@@ -301,18 +263,9 @@ impl V8Runtime {
             );
             install_global_fn!("__aurora_ce_state_native", ce_state_native);
             install_global_fn!("__aurora_ce_upgrade_now_native__", ce_upgrade_now_native);
-
-            let ce_has_pending_reaction_fn =
-                v8::FunctionTemplate::builder(ce_has_pending_connected_reaction_native)
-                    .data(doc_external.into())
-                    .build(scope);
-            global.set(
-                scope,
-                v8_str(scope, "__aurora_ce_has_pending_connected_reaction_native").into(),
-                ce_has_pending_reaction_fn
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
+            install_global_fn!(
+                "__aurora_ce_has_pending_connected_reaction_native",
+                ce_has_pending_connected_reaction_native
             );
             // When native CE reactions are on (the default; see
             // `NodeRegistry::native_ce_reactions`), the JS shim's upgrade path
@@ -411,88 +364,20 @@ impl V8Runtime {
             super::history::install(scope, global);
 
             // Timer and rAF support.
-            let window_data =
-                v8::External::new(scope, Box::into_raw(Box::new(window.clone())) as *mut _);
-
-            let set_timeout_fn = v8::FunctionTemplate::builder(set_timeout)
-                .data(window_data.into())
-                .build(scope);
-            global.set(
-                scope,
-                v8_str(scope, "setTimeout").into(),
-                set_timeout_fn
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-
-            let set_interval_fn = v8::FunctionTemplate::builder(set_interval)
-                .data(window_data.into())
-                .build(scope);
-            global.set(
-                scope,
-                v8_str(scope, "setInterval").into(),
-                set_interval_fn
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-
-            let clear_timer_fn = v8::FunctionTemplate::builder(clear_timer)
-                .data(window_data.into())
-                .build(scope);
-            global.set(
-                scope,
-                v8_str(scope, "clearTimeout").into(),
-                clear_timer_fn
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-            global.set(
-                scope,
-                v8_str(scope, "clearInterval").into(),
-                clear_timer_fn
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-
-            let raf_fn = v8::FunctionTemplate::builder(request_animation_frame)
-                .data(window_data.into())
-                .build(scope);
-            global.set(
-                scope,
-                v8_str(scope, "requestAnimationFrame").into(),
-                raf_fn
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-
-            let cancel_raf_fn = v8::FunctionTemplate::builder(cancel_animation_frame)
-                .data(window_data.into())
-                .build(scope);
-            global.set(
-                scope,
-                v8_str(scope, "cancelAnimationFrame").into(),
-                cancel_raf_fn
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-
-            // Event listeners.
-            let registry_data =
-                v8::External::new(scope, Box::into_raw(Box::new(registry.clone())) as *mut _);
-
-            let add_event_listener_fn = v8::FunctionTemplate::builder(add_event_listener)
-                .data(registry_data.into())
-                .build(scope);
-            let add_event_listener_js = add_event_listener_fn
+            install_global_fn!("setTimeout", set_timeout);
+            install_global_fn!("setInterval", set_interval);
+            let clear_timer_js = v8::FunctionTemplate::new(scope, clear_timer)
                 .get_function(scope)
                 .expect("function template yields a function outside of a pending exception");
+            global.set(scope, v8_str(scope, "clearTimeout").into(), clear_timer_js.into());
+            global.set(scope, v8_str(scope, "clearInterval").into(), clear_timer_js.into());
+            install_global_fn!("requestAnimationFrame", request_animation_frame);
+            install_global_fn!("cancelAnimationFrame", cancel_animation_frame);
 
+            // Event listeners.
+            let add_event_listener_js = v8::FunctionTemplate::new(scope, add_event_listener)
+                .get_function(scope)
+                .expect("function template yields a function outside of a pending exception");
             global.set(
                 scope,
                 v8_str(scope, "addEventListener").into(),
@@ -504,10 +389,7 @@ impl V8Runtime {
                 add_event_listener_js.into(),
             );
 
-            let dispatch_event_fn = v8::FunctionTemplate::builder(dispatch_event_global)
-                .data(registry_data.into())
-                .build(scope);
-            let dispatch_event_js = dispatch_event_fn
+            let dispatch_event_js = v8::FunctionTemplate::new(scope, dispatch_event_global)
                 .get_function(scope)
                 .expect("function template yields a function outside of a pending exception");
             global.set(
@@ -522,63 +404,14 @@ impl V8Runtime {
             );
 
             // Real MutationObserver (replaces the never-firing JS stub).
-            super::mutation_observer::install(scope, global, registry_data);
+            super::mutation_observer::install(scope, global);
 
             // --- Browser APIs ---
-            let network_data = v8::External::new(
-                scope,
-                Box::into_raw(Box::new(network_tasks.clone())) as *mut _,
-            );
-            global.set(
-                scope,
-                v8_str(scope, "__aurora_fetch_sync__").into(),
-                v8::FunctionTemplate::builder(aurora_fetch_sync)
-                    .data(network_data.into())
-                    .build(scope)
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-            global.set(
-                scope,
-                v8_str(scope, "__aurora_fetch_start__").into(),
-                v8::FunctionTemplate::builder(aurora_fetch_start)
-                    .data(network_data.into())
-                    .build(scope)
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-            global.set(
-                scope,
-                v8_str(scope, "__aurora_fetch_poll__").into(),
-                v8::FunctionTemplate::builder(aurora_fetch_poll)
-                    .data(network_data.into())
-                    .build(scope)
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-            global.set(
-                scope,
-                v8_str(scope, "__aurora_fetch_read__").into(),
-                v8::FunctionTemplate::builder(aurora_fetch_read)
-                    .data(network_data.into())
-                    .build(scope)
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
-            global.set(
-                scope,
-                v8_str(scope, "__aurora_fetch_abort__").into(),
-                v8::FunctionTemplate::builder(aurora_fetch_abort)
-                    .data(network_data.into())
-                    .build(scope)
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
+            install_global_fn!("__aurora_fetch_sync__", aurora_fetch_sync);
+            install_global_fn!("__aurora_fetch_start__", aurora_fetch_start);
+            install_global_fn!("__aurora_fetch_poll__", aurora_fetch_poll);
+            install_global_fn!("__aurora_fetch_read__", aurora_fetch_read);
+            install_global_fn!("__aurora_fetch_abort__", aurora_fetch_abort);
 
             // Stubs and no-ops
             let noop = v8::FunctionTemplate::new(scope, noop_callback)
@@ -615,58 +448,17 @@ impl V8Runtime {
             );
 
             super::crypto::install(scope, global);
-            super::performance::install(scope, global, registry_data);
+            super::performance::install(scope, global, &registry);
 
-            // [width, height, scrollX, scrollY] of the viewport in CSS pixels.
-            let view_fn = v8::FunctionTemplate::builder(viewport_view)
-                .data(registry_data.into())
-                .build(scope)
-                .get_function(scope)
-                .expect("function template yields a function outside of a pending exception");
-            global.set(scope, v8_str(scope, "__aurora_view__").into(), view_fn.into());
-
-            // __aurora_scroll_to__(x, y): window.scrollTo after option parsing.
-            let scroll_fn = v8::FunctionTemplate::builder(viewport_scroll_to)
-                .data(registry_data.into())
-                .build(scope)
-                .get_function(scope)
-                .expect("function template yields a function outside of a pending exception");
-            global.set(scope, v8_str(scope, "__aurora_scroll_to__").into(), scroll_fn.into());
-
-            let observe_resizes_fn = v8::FunctionTemplate::builder(observe_resizes)
-                .data(registry_data.into())
-                .build(scope)
-                .get_function(scope)
-                .expect("function template yields a function outside of a pending exception");
-            global.set(scope, v8_str(scope, "__aurora_observe_resizes__").into(), observe_resizes_fn.into());
-
-            // __aurora_match_media__(query): [matches, serialized_media].
-            let match_media_fn = v8::FunctionTemplate::builder(match_media_query)
-                .data(registry_data.into())
-                .build(scope)
-                .get_function(scope)
-                .expect("function template yields a function outside of a pending exception");
-            global.set(scope, v8_str(scope, "__aurora_match_media__").into(), match_media_fn.into());
-
-            let get_computed_style_fn = v8::FunctionTemplate::builder(
-                super::style_class::computed_style::get_computed_style,
-            )
-            .data(registry_data.into())
-            .build(scope)
-            .get_function(scope)
-            .expect("function template yields a function outside of a pending exception");
-            global.set(
-                scope,
-                v8_str(scope, "getComputedStyle").into(),
-                get_computed_style_fn.into(),
+            install_global_fn!("__aurora_view__", viewport_view);
+            install_global_fn!("__aurora_scroll_to__", viewport_scroll_to);
+            install_global_fn!("__aurora_observe_resizes__", observe_resizes);
+            install_global_fn!("__aurora_match_media__", match_media_query);
+            install_global_fn!(
+                "getComputedStyle",
+                super::style_class::computed_style::get_computed_style
             );
-
-            let observe_fn = v8::FunctionTemplate::builder(observe_intersections)
-                .data(registry_data.into())
-                .build(scope)
-                .get_function(scope)
-                .expect("function template yields a function outside of a pending exception");
-            global.set(scope, v8_str(scope, "__aurora_observe_intersections__").into(), observe_fn.into());
+            install_global_fn!("__aurora_observe_intersections__", observe_intersections);
 
             global.set(
                 scope,
@@ -1586,7 +1378,7 @@ impl V8Runtime {
             isolate,
             context,
             window,
-            _network_tasks: network_tasks,
+            network_tasks,
             registry,
             document,
         }
@@ -1877,18 +1669,62 @@ impl V8Runtime {
         );
         self.run_js_quiet(&source);
     }
+    #[cfg(test)]
+    pub(super) fn weak_owners(&self) -> (std::rc::Weak<NodeRegistry>, std::rc::Weak<RefCell<WindowCapture>>, std::rc::Weak<RefCell<NetworkTasks>>) {
+        (
+            Rc::downgrade(&self.registry),
+            Rc::downgrade(&self.window),
+            Rc::downgrade(&self.network_tasks),
+        )
+    }
 }
 
 impl Drop for V8Runtime {
     fn drop(&mut self) {
         // `OwnedIsolate::drop` asserts its isolate is the thread's current one
         // and exits it. The runtime keeps its isolate un-entered at rest, so
-        // enter here (unbalanced on purpose — the OwnedIsolate exit is the
-        // matching exit, and the `isolate` field drops first). This is what
-        // lets runtimes (tabs) be dropped in any order.
+        // enter here (unbalanced on purpose — `isolate` is the last field and
+        // performs the matching exit).
         let isolate: &v8::Isolate = &self.isolate;
         unsafe { isolate.enter() };
+
+        // Release every context slot and V8 `Global` handle while the isolate
+        // is alive and entered so `NodeRegistry`, `WindowCapture`,
+        // `NetworkTasks`, and every DOM node drop cleanly with zero leaks.
+        {
+            v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+            let ctx = scope.get_current_context();
+            let _ = ctx.remove_slot::<NodeRegistry>();
+            let _ = ctx.remove_slot::<RefCell<WindowCapture>>();
+            let _ = ctx.remove_slot::<RefCell<NetworkTasks>>();
+        }
+        self.window.borrow_mut().timers.clear();
+        self.window.borrow_mut().animation_frames.clear();
+        self.network_tasks.borrow_mut().tasks.clear();
+        self.registry.clear_v8_handles();
     }
+}
+
+fn ctx_registry(scope: &v8::PinScope<'_, '_>) -> Option<Rc<NodeRegistry>> {
+    scope.get_current_context().get_slot::<NodeRegistry>()
+}
+
+fn ctx_registry_and_document(scope: &v8::PinScope<'_, '_>) -> Option<(Rc<NodeRegistry>, NodePtr)> {
+    let registry = ctx_registry(scope)?;
+    let document = registry.document.borrow().clone()?;
+    Some((registry, document))
+}
+
+fn ctx_window(scope: &v8::PinScope<'_, '_>) -> Option<Rc<RefCell<WindowCapture>>> {
+    scope
+        .get_current_context()
+        .get_slot::<RefCell<WindowCapture>>()
+}
+
+fn ctx_network(scope: &v8::PinScope<'_, '_>) -> Option<Rc<RefCell<NetworkTasks>>> {
+    scope
+        .get_current_context()
+        .get_slot::<RefCell<NetworkTasks>>()
 }
 
 fn v8_str<'s>(scope: &v8::PinScope<'s, '_, ()>, s: &str) -> v8::Local<'s, v8::String> {
@@ -1941,11 +1777,9 @@ fn add_timer(
     let delay_ms = args.get(1).int32_value(scope).unwrap_or(0).max(0) as u64;
     let duration = Duration::from_millis(delay_ms);
 
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let window_ptr = external.value() as *const Rc<RefCell<WindowCapture>>;
-    let window_rc = unsafe { &*window_ptr };
+    let Some(window_rc) = ctx_window(scope) else {
+        return;
+    };
 
     let mut window = window_rc.borrow_mut();
     let id = window.next_timer_id;
@@ -1962,20 +1796,18 @@ fn add_timer(
 }
 
 fn clear_timer(
-    _scope: &mut v8::PinScope<'_, '_>,
+    scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     mut _retval: v8::ReturnValue,
 ) {
-    let id = args.get(0).int32_value(_scope).unwrap_or(0) as u32;
+    let id = args.get(0).int32_value(scope).unwrap_or(0) as u32;
     if id == 0 {
         return;
     }
 
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let window_ptr = external.value() as *const Rc<RefCell<WindowCapture>>;
-    let window_rc = unsafe { &*window_ptr };
+    let Some(window_rc) = ctx_window(scope) else {
+        return;
+    };
 
     let mut window = window_rc.borrow_mut();
     window.timers.retain(|t| t.id != id);
@@ -1992,11 +1824,9 @@ fn request_animation_frame(
     };
     let callback_global = v8::Global::new(scope, callback);
 
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let window_ptr = external.value() as *const Rc<RefCell<WindowCapture>>;
-    let window_rc = unsafe { &*window_ptr };
+    let Some(window_rc) = ctx_window(scope) else {
+        return;
+    };
 
     let mut window = window_rc.borrow_mut();
     let id = window.next_raf_id;
@@ -2013,20 +1843,18 @@ fn request_animation_frame(
 }
 
 fn cancel_animation_frame(
-    _scope: &mut v8::PinScope<'_, '_>,
+    scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     mut _retval: v8::ReturnValue,
 ) {
-    let id = args.get(0).int32_value(_scope).unwrap_or(0) as u32;
+    let id = args.get(0).int32_value(scope).unwrap_or(0) as u32;
     if id == 0 {
         return;
     }
 
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let window_ptr = external.value() as *const Rc<RefCell<WindowCapture>>;
-    let window_rc = unsafe { &*window_ptr };
+    let Some(window_rc) = ctx_window(scope) else {
+        return;
+    };
 
     let mut window = window_rc.borrow_mut();
     window.animation_frames.retain(|f| f.id != id);
@@ -2044,11 +1872,9 @@ fn add_event_listener(
     };
     let callback_global = v8::Global::new(scope, callback);
 
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let registry_ptr = external.value() as *const Rc<NodeRegistry>;
-    let registry = unsafe { &*registry_ptr };
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
 
     // For now, always register on document (id 0) if called on window/document stub.
     // In a real implementation, we'd check 'this' to get the node id.
@@ -2060,37 +1886,37 @@ fn add_event_listener(
 /// stubs, so YouTube's document-level listeners (`yt-navigate-finish`, etc.)
 /// never ran and the app never navigated past its shell.
 fn observe_intersections(
-    _scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
+    scope: &mut v8::PinScope<'_, '_>,
+    _args: v8::FunctionCallbackArguments,
     _retval: v8::ReturnValue,
 ) {
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let registry = unsafe { &*(external.value() as *const Rc<NodeRegistry>) };
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
     registry.observes_intersections.set(true);
     registry.intersections_checked.set(None);
 }
 
 fn observe_resizes(
-    _scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
+    scope: &mut v8::PinScope<'_, '_>,
+    _args: v8::FunctionCallbackArguments,
     _retval: v8::ReturnValue,
 ) {
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let registry = unsafe { &*(external.value() as *const Rc<NodeRegistry>) };
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
     registry.observes_resizes.set(true);
     registry.resizes_checked.set(None);
 }
 
 fn viewport_view(
     scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
+    _args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let registry = unsafe { &*(external.value() as *const Rc<NodeRegistry>) };
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
     let Some((width, height)) = registry.viewport_size() else {
         return;
     };
@@ -2104,9 +1930,9 @@ fn viewport_scroll_to(
     args: v8::FunctionCallbackArguments,
     _retval: v8::ReturnValue,
 ) {
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let registry = unsafe { &*(external.value() as *const Rc<NodeRegistry>) };
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
     let x = args.get(0).number_value(scope).unwrap_or(0.0);
     let y = args.get(1).number_value(scope).unwrap_or(0.0);
     registry.scroll_viewport_to(x, y);
@@ -2117,9 +1943,9 @@ fn match_media_query(
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let registry = unsafe { &*(external.value() as *const Rc<NodeRegistry>) };
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
     let query = args.get(0).to_rust_string_lossy(scope);
     let (matches, media) = registry.match_media(&query);
     let values = [
@@ -2135,11 +1961,9 @@ fn dispatch_event_global(
     mut retval: v8::ReturnValue,
 ) {
     let event = args.get(0);
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let registry_ptr = external.value() as *const Rc<NodeRegistry>;
-    let registry = unsafe { &*registry_ptr };
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
 
     let mut event_type = String::new();
     if let Some(event_obj) = event.to_object(scope) {
@@ -2165,15 +1989,13 @@ fn get_element_by_id(
     mut retval: v8::ReturnValue,
 ) {
     let id = args.get(0).to_rust_string_lossy(scope);
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let doc_data_ptr = external.value() as *const DocumentData;
-    let doc_data = unsafe { &*doc_data_ptr };
+    let Some((registry, document)) = ctx_registry_and_document(scope) else {
+        return;
+    };
 
-    let node = query::find_by_id(&doc_data.document, &id);
+    let node = query::find_by_id(&document, &id);
     if let Some(node) = node {
-        let js_node = create_js_node(scope, node, &doc_data.registry, &doc_data.document);
+        let js_node = create_js_node(scope, node, &registry, &document);
         retval.set(js_node.into());
     } else {
         retval.set(v8::null(scope).into());
@@ -2186,18 +2008,16 @@ fn create_element(
     mut retval: v8::ReturnValue,
 ) {
     let tag = args.get(0).to_rust_string_lossy(scope).to_lowercase();
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let doc_data_ptr = external.value() as *const DocumentData;
-    let doc_data = unsafe { &*doc_data_ptr };
+    let Some((registry, document)) = ctx_registry_and_document(scope) else {
+        return;
+    };
 
     let is_script = tag == "script";
     let node = Node::element(tag, vec![]);
     if is_script {
-        super::script_load::created(&doc_data.registry, &node);
+        super::script_load::created(&registry, &node);
     }
-    let js_node = create_js_node(scope, node, &doc_data.registry, &doc_data.document);
+    let js_node = create_js_node(scope, node, &registry, &document);
     retval.set(js_node.into());
 }
 
@@ -2207,14 +2027,12 @@ fn create_text_node(
     mut retval: v8::ReturnValue,
 ) {
     let text = args.get(0).to_rust_string_lossy(scope);
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let doc_data_ptr = external.value() as *const DocumentData;
-    let doc_data = unsafe { &*doc_data_ptr };
+    let Some((registry, document)) = ctx_registry_and_document(scope) else {
+        return;
+    };
 
     let node = Node::text(text);
-    let js_node = create_js_node(scope, node, &doc_data.registry, &doc_data.document);
+    let js_node = create_js_node(scope, node, &registry, &document);
     retval.set(js_node.into());
 }
 
@@ -2227,14 +2045,12 @@ fn create_comment(
     mut retval: v8::ReturnValue,
 ) {
     let text = args.get(0).to_rust_string_lossy(scope);
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let doc_data_ptr = external.value() as *const DocumentData;
-    let doc_data = unsafe { &*doc_data_ptr };
+    let Some((registry, document)) = ctx_registry_and_document(scope) else {
+        return;
+    };
 
     let node = Node::comment(text);
-    let js_node = create_js_node(scope, node, &doc_data.registry, &doc_data.document);
+    let js_node = create_js_node(scope, node, &registry, &document);
     retval.set(js_node.into());
 }
 
@@ -2323,11 +2139,10 @@ fn ce_define_native(
         .get(scope, v8_str(scope, "formAssociated").into())
         .is_some_and(|v| v.is_true());
 
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let doc_data = unsafe { &*(external.value() as *const DocumentData) };
-    let ce = &doc_data.registry.ce_registry;
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
+    let ce = &registry.ce_registry;
 
     if ce.definition_is_running() {
         throw_dom_exception(
@@ -2381,10 +2196,8 @@ use super::dom_exception::throw_dom_exception;
 fn install_audio_factory<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     registry: &NodeRegistry,
-    doc_external: v8::Local<'s, v8::External>,
 ) {
     let template = v8::FunctionTemplate::builder(construct_audio)
-        .data(doc_external.into())
         .length(0)
         .build(scope);
     template.set_class_name(v8_str(scope, "Audio"));
@@ -2417,9 +2230,11 @@ fn construct_audio(
         let Some(src) = args.get(0).to_string(scope) else { return };
         attributes.insert("src".to_string(), src.to_rust_string_lossy(scope));
     }
-    let doc_data: &DocumentData = super::node_create::external_data(args.data());
+    let Some((registry, document)) = ctx_registry_and_document(scope) else {
+        return;
+    };
     let node = Node::element_with_attributes("audio", attributes, vec![]);
-    let js_node = create_js_node(scope, node, &doc_data.registry, &doc_data.document);
+    let js_node = create_js_node(scope, node, &registry, &document);
     retval.set(js_node.into());
 }
 
@@ -2428,11 +2243,8 @@ fn document_method<'s>(
     document: v8::Local<'s, v8::Object>,
     name: &str,
     callback: impl v8::MapFnTo<v8::FunctionCallback>,
-    data: v8::Local<'s, v8::External>,
 ) {
-    let function = v8::FunctionTemplate::builder(callback)
-        .data(data.into())
-        .build(scope)
+    let function = v8::FunctionTemplate::new(scope, callback)
         .get_function(scope)
         .expect("function template yields a function outside of a pending exception");
     document.set(scope, v8_str(scope, name).into(), function.into());
@@ -2446,10 +2258,10 @@ fn ce_get_native<'s>(
     mut retval: v8::ReturnValue,
 ) {
     let name = args.get(0).to_rust_string_lossy(scope);
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let doc_data = unsafe { &*(external.value() as *const DocumentData) };
-    match doc_data.registry.ce_registry.lookup(&name) {
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
+    match registry.ce_registry.lookup(&name) {
         Some(definition) => {
             let ctor = v8::Local::new(scope, &definition.constructor);
             retval.set(ctor.into());
@@ -2467,9 +2279,9 @@ fn ce_when_defined_native<'s>(
     mut retval: v8::ReturnValue,
 ) {
     let name = args.get(0).to_rust_string_lossy(scope);
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let doc_data = unsafe { &*(external.value() as *const DocumentData) };
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
     let Some(resolver) = v8::PromiseResolver::new(scope) else {
         return;
     };
@@ -2484,17 +2296,14 @@ fn ce_when_defined_native<'s>(
         }
         return;
     }
-    match doc_data.registry.ce_registry.lookup(&name) {
+    match registry.ce_registry.lookup(&name) {
         Some(definition) => {
             let ctor = v8::Local::new(scope, &definition.constructor);
             resolver.resolve(scope, ctor.into());
         }
         None => {
             let global = v8::Global::new(scope, resolver);
-            doc_data
-                .registry
-                .ce_registry
-                .push_when_defined(&name, global);
+            registry.ce_registry.push_when_defined(&name, global);
         }
     }
 }
@@ -2505,14 +2314,14 @@ fn ce_when_defined_native<'s>(
 /// shim's own `upgradeStack`.
 fn ce_construction_stack_top_native<'s>(
     scope: &mut v8::PinScope<'s, '_>,
-    args: v8::FunctionCallbackArguments<'s>,
+    _args: v8::FunctionCallbackArguments<'s>,
     mut retval: v8::ReturnValue,
 ) {
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let doc_data = unsafe { &*(external.value() as *const DocumentData) };
-    match doc_data.registry.ce_registry.construction_stack_top() {
-        Some(id) => match doc_data.registry.lookup_js_wrapper(scope, id) {
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
+    match registry.ce_registry.construction_stack_top() {
+        Some(id) => match registry.lookup_js_wrapper(scope, id) {
             Some(wrapper) => retval.set(wrapper.into()),
             None => retval.set(v8::null(scope).into()),
         },
@@ -2527,16 +2336,13 @@ fn ce_state_native<'s>(
     args: v8::FunctionCallbackArguments<'s>,
     mut retval: v8::ReturnValue,
 ) {
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let doc_data = unsafe { &*(external.value() as *const DocumentData) };
-    let state = match js_value_to_node(scope, args.get(0), &doc_data.registry) {
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
+    let state = match js_value_to_node(scope, args.get(0), &registry) {
         Some(node) => {
-            let id = doc_data.registry.register(node.clone());
-            let tracked = doc_data.registry.ce_registry.element_state(id);
-            // An element that has never been through the insertion path has no
-            // recorded state; its name still determines whether it could ever
-            // be customized.
+            let id = registry.register(node.clone());
+            let tracked = registry.ce_registry.element_state(id);
             let name = match &*node.borrow() {
                 Node::Element(el) => el.tag_name.clone(),
                 _ => String::new(),
@@ -2561,29 +2367,16 @@ fn ce_state_native<'s>(
     retval.set(v8_str(scope, text).into());
 }
 
-/// `__aurora_ce_upgrade_now_native__(el)` — synchronously run "upgrade an
-/// element" for a single element. Stage 3 of the custom-element migration:
-/// the JS shim's `tryUpgrade` no longer does its own prototype swap and
-/// ES5-adapter/class-style constructor replay — it schedules (handling all
-/// of YouTube's Polymer-specific timing: pending-definition tracking,
-/// deferred-during-stamping upgrades, the connect retry ladder), and this is
-/// what it calls to actually construct. Differs from `try_upgrade_element`
-/// (the insertion path's entry point) by running
-/// `run_upgrade_constructor` immediately instead of enqueueing a reaction to
-/// run at the next drain — required because a synchronous
-/// `document.createElement` of an already-defined name must return a fully
-/// constructed element, not one that upgrades on a later microtask. Returns
-/// whether an upgrade was attempted.
 fn ce_upgrade_now_native<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
     mut retval: v8::ReturnValue,
 ) {
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let doc_data = unsafe { &*(external.value() as *const DocumentData) };
-    let attempted = match js_value_to_node(scope, args.get(0), &doc_data.registry) {
-        Some(node) => super::custom_elements::upgrade_element_now(scope, &doc_data.registry, &node),
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
+    let attempted = match js_value_to_node(scope, args.get(0), &registry) {
+        Some(node) => super::custom_elements::upgrade_element_now(scope, &registry, &node),
         None => false,
     };
     retval.set(v8::Boolean::new(scope, attempted).into());
@@ -2597,11 +2390,10 @@ fn ce_is_defined_native(
     mut retval: v8::ReturnValue,
 ) {
     let name = args.get(0).to_rust_string_lossy(scope);
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let doc_data = unsafe { &*(external.value() as *const DocumentData) };
-    let defined = doc_data.registry.ce_registry.is_defined(&name);
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
+    let defined = registry.ce_registry.is_defined(&name);
     retval.set(v8::Boolean::new(scope, defined).into());
 }
 
@@ -2610,70 +2402,36 @@ fn js_value_to_node<'s>(
     val: v8::Local<'s, v8::Value>,
     registry: &NodeRegistry,
 ) -> Option<NodePtr> {
-    if !val.is_object() {
-        return None;
-    }
-    let obj = val.to_object(scope)?;
-    let key = v8_str(scope, "__aurora_node_id");
-    let id_val = obj.get(scope, key.into())?;
-    if id_val.is_int32() {
-        let id = id_val.int32_value(scope)? as u32;
-        return registry.lookup(id);
-    }
-    let blitz_key = v8_str(scope, "__aurora_blitz_node_id");
-    let blitz_id_val = obj.get(scope, blitz_key.into())?;
-    if !blitz_id_val.is_big_int() {
-        return None;
-    }
-    let blitz_id = blitz_id_val.to_big_int(scope)?.u64_value().0;
-    registry.dom_node_for_blitz_id(blitz_dom::NodeId::from_u64(blitz_id))
+    super::node_create::node_from_js(scope, val, registry)
 }
 
-/// `__aurora_ce_has_pending_connected_reaction_native(el)` — whether the
-/// native reaction queue already holds a (not-yet-drained) `connectedCallback`
-/// reaction for `el`. The JS shim's upgrade path (`connectUpgraded` in
-/// custom_elements.js) calls this to decide whether it still needs to invoke
-/// `connectedCallback` itself: when a real native mutation (e.g.
-/// `appendChild`) already enqueued the reaction, JS must not fire it again;
-/// when none is queued (an out-of-band upgrade, like Aurora's
-/// detached-ShadyDOM-fragment composition), JS falls back to calling it
-/// directly.
 fn ce_has_pending_connected_reaction_native<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
     mut retval: v8::ReturnValue,
 ) {
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let doc_data = unsafe { &*(external.value() as *const DocumentData) };
-    let pending = match js_value_to_node(scope, args.get(0), &doc_data.registry) {
+    let Some(registry) = ctx_registry(scope) else {
+        return;
+    };
+    let pending = match js_value_to_node(scope, args.get(0), &registry) {
         Some(node) => {
-            let id = doc_data.registry.register(node);
-            doc_data
-                .registry
-                .ce_registry
-                .has_pending_connected_reaction(id)
+            let id = registry.register(node);
+            registry.ce_registry.has_pending_connected_reaction(id)
         }
         None => false,
     };
     retval.set(v8::Boolean::new(scope, pending).into());
 }
 
-/// `__aurora_ce_upgrade_candidates_native(root)` — collect the elements in a
-/// subtree that JS should consider for `customElements.upgrade(root)`. The JS
-/// shim still executes constructors and lifecycle hooks; Rust now owns the
-/// subtree walk, which is the native half of upgrade discovery.
 fn ce_upgrade_candidates_native<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
     mut retval: v8::ReturnValue,
 ) {
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let doc_data = unsafe { &*(external.value() as *const DocumentData) };
-    let Some(root) = js_value_to_node(scope, args.get(0), &doc_data.registry) else {
+    let Some((registry, document)) = ctx_registry_and_document(scope) else {
+        return;
+    };
+    let Some(root) = js_value_to_node(scope, args.get(0), &registry) else {
         retval.set(v8::Array::new(scope, 0).into());
         return;
     };
@@ -2684,21 +2442,19 @@ fn ce_upgrade_candidates_native<'s>(
     let array = v8::Array::new(scope, total as i32);
     let mut index = 0u32;
     if include_root {
-        let js_root = create_js_node(scope, root.clone(), &doc_data.registry, &doc_data.document);
+        let js_root = create_js_node(scope, root.clone(), &registry, &document);
         array.set_index(scope, index, js_root.into());
         index += 1;
     }
     for node in candidates {
-        let js_node = create_js_node(scope, node, &doc_data.registry, &doc_data.document);
+        let js_node = create_js_node(scope, node, &registry, &document);
         array.set_index(scope, index, js_node.into());
         index += 1;
     }
     retval.set(array.into());
 }
 
-/// `document.elementFromPoint(x, y)` — hit-tests the Blitz layout (Phase 8.2
-/// follow-up). Returns the wrapper for the deepest element at the point, or
-/// `null` when there is no render document or nothing is hit.
+/// `document.elementFromPoint(x, y)` — hit-tests the Blitz layout.
 fn element_from_point(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
@@ -2706,20 +2462,18 @@ fn element_from_point(
 ) {
     let x = args.get(0).number_value(scope).unwrap_or(f64::NAN) as f32;
     let y = args.get(1).number_value(scope).unwrap_or(f64::NAN) as f32;
-    let data = args.data();
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    let doc_data_ptr = external.value() as *const DocumentData;
-    let doc_data = unsafe { &*doc_data_ptr };
+    let Some((registry, document)) = ctx_registry_and_document(scope) else {
+        return;
+    };
 
     let hit = if x.is_finite() && y.is_finite() {
-        doc_data.registry.hit_test(x, y)
+        registry.hit_test(x, y)
     } else {
         None
     };
     match hit {
         Some(node) => {
-            let js_node = create_js_node(scope, node, &doc_data.registry, &doc_data.document);
+            let js_node = create_js_node(scope, node, &registry, &document);
             retval.set(js_node.into());
         }
         None => retval.set(v8::null(scope).into()),
@@ -2871,10 +2625,8 @@ fn aurora_fetch_sync(
             request_headers.len()
         );
     }
-    let (doc_url, capabilities) = v8::Local::<v8::External>::try_from(args.data())
-        .ok()
-        .map(|external| {
-            let tasks = unsafe { &*(external.value() as *const Rc<RefCell<NetworkTasks>>) };
+    let (doc_url, capabilities) = ctx_network(scope)
+        .map(|tasks| {
             let tasks = tasks.borrow();
             (
                 tasks.document_url(),
@@ -2920,9 +2672,9 @@ fn aurora_fetch_start(
         .map(|(name, value)| (name.into_owned(), value.into_owned()))
         .collect();
 
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let tasks = unsafe { &*(external.value() as *const Rc<RefCell<NetworkTasks>>) };
+    let Some(tasks) = ctx_network(scope) else {
+        return;
+    };
     let id = tasks.borrow_mut().start(url, method, body, headers);
     retval.set(v8::Integer::new(scope, id as i32).into());
 }
@@ -2946,9 +2698,9 @@ fn aurora_fetch_poll(
     mut retval: v8::ReturnValue,
 ) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let tasks = unsafe { &*(external.value() as *const Rc<RefCell<NetworkTasks>>) };
+    let Some(tasks) = ctx_network(scope) else {
+        return;
+    };
     let polled = tasks.borrow_mut().poll(id);
     match polled {
         Some(crate::fetch::http::PollHead::Complete(result)) => {
@@ -2979,9 +2731,9 @@ fn aurora_fetch_read(
     mut retval: v8::ReturnValue,
 ) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let tasks = unsafe { &*(external.value() as *const Rc<RefCell<NetworkTasks>>) };
+    let Some(tasks) = ctx_network(scope) else {
+        return;
+    };
     let chunk = tasks.borrow_mut().read_chunk(id);
     match chunk {
         Some(crate::fetch::http::StreamChunk::Bytes(bytes)) => {
@@ -3012,9 +2764,9 @@ fn aurora_fetch_abort(
     _retval: v8::ReturnValue,
 ) {
     let id = args.get(0).uint32_value(scope).unwrap_or(0);
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the External we installed");
-    let tasks = unsafe { &*(external.value() as *const Rc<RefCell<NetworkTasks>>) };
+    let Some(tasks) = ctx_network(scope) else {
+        return;
+    };
     tasks.borrow_mut().abort(id);
 }
 

@@ -1,19 +1,15 @@
 //! Object templates shared by every native object of a kind.
 //!
-//! Element wrappers, their `style` and `classList` objects and `attributes`
-//! maps used to be built from a fresh `ObjectTemplate` with fresh
-//! `FunctionTemplate`s whose data was that object's native pointer. V8 never
-//! frees a `FunctionTemplate`, every such object got its own hidden class,
-//! and `classList`/`attributes` rebuilt theirs on each access, so the heap
-//! grew with every node and every access: ~240 MB of V8 heap on a Wikipedia
-//! article, most of it templates, accessor records and object shapes.
-//!
-//! Now each kind's template is built once per runtime and cached in the
-//! registry. Its callbacks carry no data; they find the native pointer in the
-//! receiver's internal fields, tagged with what it points to so a method
-//! called on the wrong kind of object throws instead of misreading memory.
+//! Each kind's template is built once per runtime and cached in the registry.
+//! Callbacks carry no raw pointers; they read a tagged integer ID from the
+//! receiver's internal fields and resolve it against the current V8 context's
+//! [`NodeRegistry`] slot. Type and lifetime safety are therefore checked by
+//! Rust with zero `unsafe` casts or leaked heap allocations.
 
+use super::node_create::NodeData;
 use super::registry::NodeRegistry;
+use super::style_class::computed_style::ComputedStyleData;
+use super::style_class::style::StyleData;
 
 /// Which shared template an object is instantiated from.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -30,18 +26,19 @@ pub(super) enum TemplateKind {
     ElementInternals,
 }
 
-/// What the pointer in an object's internal fields points to.
+/// What the ID in an object's internal fields refers to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum NativeTag {
-    /// `node_create::NodeData`.
+enum NativeTag {
+    /// A node wrapper, `classList`, `NamedNodeMap`, or `ElementInternals`
+    /// backed by a `NodeRegistry` node ID.
     Node = 1,
-    /// `style::StyleData`.
+    /// An element's inline `.style` declaration backed by a node ID.
     Style = 2,
-    /// `computed_style::ComputedStyleData`.
+    /// A `getComputedStyle(el, pseudo)` declaration backed by a target ID.
     ComputedStyle = 3,
 }
 
-const POINTER_FIELD: usize = 0;
+const ID_FIELD: usize = 0;
 const TAG_FIELD: usize = 1;
 const FIELD_COUNT: usize = 2;
 
@@ -65,55 +62,145 @@ pub(super) fn cached<'s>(
     template
 }
 
-/// Instantiate `template` and point it at `native`, which must outlive it.
-pub(super) fn instantiate<'s, T>(
+fn instantiate_id<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     template: v8::Local<'s, v8::ObjectTemplate>,
     tag: NativeTag,
-    native: *const T,
+    id: u32,
 ) -> v8::Local<'s, v8::Object> {
     let obj = template
         .new_instance(scope)
         .expect("object template instantiation failed");
-    let external = v8::External::new(scope, native as *mut std::ffi::c_void);
-    obj.set_internal_field(POINTER_FIELD, external.into());
-    let tag = v8::Integer::new(scope, tag as i32);
-    obj.set_internal_field(TAG_FIELD, tag.into());
+    let id_val = v8::Integer::new_from_unsigned(scope, id);
+    obj.set_internal_field(ID_FIELD, id_val.into());
+    let tag_val = v8::Integer::new(scope, tag as i32);
+    obj.set_internal_field(TAG_FIELD, tag_val.into());
     obj
 }
 
-/// The native data behind `obj`, if it was instantiated with `tag`.
-pub(super) fn native<'a, T>(
+fn tagged_id(
     scope: &v8::PinScope<'_, '_>,
     obj: v8::Local<v8::Object>,
-    tag: NativeTag,
-) -> Option<&'a T> {
+    expected_tag: NativeTag,
+) -> Option<u32> {
     if obj.internal_field_count() < FIELD_COUNT {
         return None;
     }
     let stored: v8::Local<v8::Value> = obj.get_internal_field(scope, TAG_FIELD)?.try_into().ok()?;
-    if !stored.is_int32() || stored.int32_value(scope)? != tag as i32 {
+    if !stored.is_int32() || stored.int32_value(scope)? != expected_tag as i32 {
         return None;
     }
-    let pointer: v8::Local<v8::Value> = obj.get_internal_field(scope, POINTER_FIELD)?.try_into().ok()?;
-    let external = v8::Local::<v8::External>::try_from(pointer).ok()?;
-    // SAFETY: only `instantiate` sets these fields, with a `T` for this tag
-    // that lives as long as the registry.
-    Some(unsafe { &*(external.value() as *const T) })
+    let id_val: v8::Local<v8::Value> = obj.get_internal_field(scope, ID_FIELD)?.try_into().ok()?;
+    id_val.uint32_value(scope)
 }
 
-/// `native`, throwing a TypeError like a browser's "Illegal invocation" when
-/// the receiver is not that kind of object.
-pub(super) fn receiver<'a, T>(
+fn throw_illegal_invocation(scope: &mut v8::PinScope<'_, '_>) {
+    let message = v8::String::new(scope, "Illegal invocation").expect("string allocation");
+    let error = v8::Exception::type_error(scope, message);
+    scope.throw_exception(error);
+}
+
+/// Instantiate a DOM node wrapper (or node-backed view such as `classList`,
+/// `attributes`, or `ElementInternals`) bound to `node_id`.
+pub(super) fn instantiate_node<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    template: v8::Local<'s, v8::ObjectTemplate>,
+    node_id: u32,
+) -> v8::Local<'s, v8::Object> {
+    instantiate_id(scope, template, NativeTag::Node, node_id)
+}
+
+/// Instantiate an inline `CSSStyleDeclaration` bound to `node_id`.
+pub(super) fn instantiate_style<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    template: v8::Local<'s, v8::ObjectTemplate>,
+    node_id: u32,
+) -> v8::Local<'s, v8::Object> {
+    instantiate_id(scope, template, NativeTag::Style, node_id)
+}
+
+/// Instantiate a computed `CSSStyleDeclaration` bound to `target_id`.
+pub(super) fn instantiate_computed_style<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    template: v8::Local<'s, v8::ObjectTemplate>,
+    target_id: u32,
+) -> v8::Local<'s, v8::Object> {
+    instantiate_id(scope, template, NativeTag::ComputedStyle, target_id)
+}
+
+/// Extract the internal node ID from a node wrapper without inspecting JS
+/// properties.
+pub(super) fn node_id(scope: &v8::PinScope<'_, '_>, obj: v8::Local<v8::Object>) -> Option<u32> {
+    tagged_id(scope, obj, NativeTag::Node)
+}
+
+/// Resolve a checked `NodeData` handle from `obj` against the current context's
+/// `NodeRegistry`.
+pub(super) fn node_handle(
+    scope: &v8::PinScope<'_, '_>,
+    obj: v8::Local<v8::Object>,
+) -> Option<NodeData> {
+    let id = tagged_id(scope, obj, NativeTag::Node)?;
+    let registry = scope.get_current_context().get_slot::<NodeRegistry>()?;
+    let node = registry.lookup(id)?;
+    let document = registry.document.borrow().clone()?;
+    Some(NodeData {
+        node,
+        registry,
+        document,
+    })
+}
+
+/// Resolve a `NodeData` receiver, throwing `TypeError: Illegal invocation` if
+/// `obj` is not a native node wrapper.
+pub(super) fn node_receiver(
     scope: &mut v8::PinScope<'_, '_>,
     obj: v8::Local<v8::Object>,
-    tag: NativeTag,
-) -> Option<&'a T> {
-    let found = native(scope, obj, tag);
+) -> Option<NodeData> {
+    let found = node_handle(scope, obj);
     if found.is_none() {
-        let message = v8::String::new(scope, "Illegal invocation").expect("string allocation");
-        let error = v8::Exception::type_error(scope, message);
-        scope.throw_exception(error);
+        throw_illegal_invocation(scope);
+    }
+    found
+}
+
+/// Resolve a `StyleData` receiver, throwing `TypeError: Illegal invocation` if
+/// `obj` is not an inline `style` object.
+pub(super) fn style_receiver(
+    scope: &mut v8::PinScope<'_, '_>,
+    obj: v8::Local<v8::Object>,
+) -> Option<StyleData> {
+    let found = tagged_id(scope, obj, NativeTag::Style).and_then(|id| {
+        let registry = scope.get_current_context().get_slot::<NodeRegistry>()?;
+        let node = registry.lookup(id)?;
+        Some(StyleData { node, registry })
+    });
+    if found.is_none() {
+        throw_illegal_invocation(scope);
+    }
+    found
+}
+
+/// Resolve a checked `ComputedStyleData` handle without throwing.
+pub(super) fn computed_style_handle(
+    scope: &v8::PinScope<'_, '_>,
+    obj: v8::Local<v8::Object>,
+) -> Option<ComputedStyleData> {
+    let id = tagged_id(scope, obj, NativeTag::ComputedStyle)?;
+    let registry = scope.get_current_context().get_slot::<NodeRegistry>()?;
+    let target = registry.lookup_computed_style_target(id)?;
+    Some(ComputedStyleData { target, registry })
+}
+
+/// Resolve a `ComputedStyleData` receiver, throwing `TypeError: Illegal
+/// invocation` if `obj` is not a computed style object.
+pub(super) fn computed_style_receiver(
+    scope: &mut v8::PinScope<'_, '_>,
+    obj: v8::Local<v8::Object>,
+) -> Option<ComputedStyleData> {
+    let found = computed_style_handle(scope, obj);
+    if found.is_none() {
+        throw_illegal_invocation(scope);
     }
     found
 }

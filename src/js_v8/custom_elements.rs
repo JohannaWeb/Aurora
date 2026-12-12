@@ -718,6 +718,13 @@ impl CeRegistry {
     }
 
     /// Whether any reactions are queued.
+    pub(crate) fn clear_v8_handles(&self) {
+        self.definitions.borrow_mut().clear();
+        self.reaction_queues.borrow_mut().clear();
+        self.element_definitions.borrow_mut().clear();
+        self.when_defined.borrow_mut().clear();
+    }
+
     pub(crate) fn has_pending_reactions(&self) -> bool {
         !self.backup_queue.borrow().is_empty()
     }

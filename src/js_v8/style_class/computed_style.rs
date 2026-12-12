@@ -3,16 +3,23 @@ use std::rc::Rc;
 use crate::blitz_document::{BlitzDocument, ComputedPseudo};
 use crate::dom::{Node, NodePtr};
 use crate::js_v8::dom_exception::throw_dom_exception;
-use crate::js_v8::node_create::{NodeData, v8_str};
+use crate::js_v8::node_create::v8_str;
 use crate::js_v8::registry::NodeRegistry;
-use crate::js_v8::templates::{self, NativeTag, TemplateKind};
+use crate::js_v8::templates::{self, TemplateKind};
 
-/// Target backing a `getComputedStyle(elt, pseudoElt)` declaration.
-pub(crate) struct ComputedStyleData {
+/// Cycle-free target stored inside `NodeRegistry` for a `getComputedStyle` call.
+#[derive(Clone)]
+pub(crate) struct ComputedStyleTarget {
     pub(crate) node: NodePtr,
-    pub(crate) registry: Rc<NodeRegistry>,
     pub(crate) pseudo: Option<ComputedPseudo>,
     pub(crate) valid_pseudo: bool,
+}
+
+/// Checked handle resolved from a computed style receiver against the current
+/// context's `NodeRegistry`.
+pub(crate) struct ComputedStyleData {
+    pub(crate) target: ComputedStyleTarget,
+    pub(crate) registry: Rc<NodeRegistry>,
 }
 
 /// `window.getComputedStyle(elt, pseudoElt?)`: returns a live read-only
@@ -22,16 +29,16 @@ pub(crate) fn get_computed_style(
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let external = v8::Local::<v8::External>::try_from(args.data())
-        .expect("getComputedStyle callback data is always Registry external");
-    let registry = unsafe { &*(external.value() as *const Rc<NodeRegistry>) };
+    let Some(registry) = scope.get_current_context().get_slot::<NodeRegistry>() else {
+        return;
+    };
 
     let elt_val = args.get(0);
     let Some(elt_obj) = elt_val.to_object(scope) else {
         throw_element_type_error(scope);
         return;
     };
-    let Some(node_data) = templates::native::<NodeData>(scope, elt_obj, NativeTag::Node) else {
+    let Some(node_data) = templates::node_handle(scope, elt_obj) else {
         throw_element_type_error(scope);
         return;
     };
@@ -48,13 +55,9 @@ pub(crate) fn get_computed_style(
         parse_pseudo_arg(&raw)
     };
 
-    let target_ptr = NodeRegistry::computed_style_target(
-        registry,
-        &node_data.node,
-        pseudo,
-        valid_pseudo,
-    );
-    let template = templates::cached(scope, registry, TemplateKind::ComputedStyle, |scope, template| {
+    let target_id =
+        registry.register_computed_style_target(&node_data.node, pseudo, valid_pseudo);
+    let template = templates::cached(scope, &registry, TemplateKind::ComputedStyle, |scope, template| {
         install_method(scope, template, "getPropertyValue", get_property_value);
         install_method(scope, template, "getPropertyPriority", get_property_priority);
         install_method(scope, template, "setProperty", set_readonly_error);
@@ -83,7 +86,7 @@ pub(crate) fn get_computed_style(
         );
     });
 
-    let obj = templates::instantiate(scope, template, NativeTag::ComputedStyle, target_ptr);
+    let obj = templates::instantiate_computed_style(scope, template, target_id);
     if let Some(proto) = computed_style_prototype(scope) {
         let _ = obj.set_prototype(scope, proto.into());
     }
@@ -129,35 +132,35 @@ fn throw_readonly_error(scope: &mut v8::PinScope<'_, '_>) {
     );
 }
 
-fn this_computed<'a>(
+fn this_computed(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::FunctionCallbackArguments,
-) -> Option<&'a ComputedStyleData> {
-    templates::receiver(scope, args.this(), NativeTag::ComputedStyle)
+) -> Option<ComputedStyleData> {
+    templates::computed_style_receiver(scope, args.this())
 }
 
-fn holder_computed<'a>(
+fn holder_computed(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::PropertyCallbackArguments,
-) -> Option<&'a ComputedStyleData> {
-    templates::receiver(scope, args.holder(), NativeTag::ComputedStyle)
+) -> Option<ComputedStyleData> {
+    templates::computed_style_receiver(scope, args.holder())
 }
 
 fn read_computed_property(data: &ComputedStyleData, property: &str) -> String {
-    if !data.valid_pseudo {
+    if !data.target.valid_pseudo {
         return String::new();
     }
     data.registry
-        .computed_style_property(&data.node, data.pseudo, property)
+        .computed_style_property(&data.target.node, data.target.pseudo, property)
         .unwrap_or_default()
 }
 
 fn read_computed_names(data: &ComputedStyleData) -> Vec<String> {
-    if !data.valid_pseudo {
+    if !data.target.valid_pseudo {
         return Vec::new();
     }
     data.registry
-        .computed_style_property_names(&data.node, data.pseudo)
+        .computed_style_property_names(&data.target.node, data.target.pseudo)
 }
 
 /// Converts a JS CSSStyleDeclaration property name (`marginBottom`, `cssFloat`,
@@ -243,7 +246,7 @@ fn get_property_value(
         return;
     };
     let property = args.get(0).to_rust_string_lossy(scope);
-    let val = read_computed_property(data, &property);
+    let val = read_computed_property(&data, &property);
     retval.set(v8_str(scope, &val).into());
 }
 
@@ -277,7 +280,7 @@ fn item(
         return;
     };
     let idx = args.get(0).uint32_value(scope).unwrap_or(u32::MAX) as usize;
-    let names = read_computed_names(data);
+    let names = read_computed_names(&data);
     let name = names.get(idx).map(String::as_str).unwrap_or("");
     retval.set(v8_str(scope, name).into());
 }
@@ -291,7 +294,7 @@ fn get_length(
     let Some(data) = holder_computed(scope, &args) else {
         return;
     };
-    let len = read_computed_names(data).len() as u32;
+    let len = read_computed_names(&data).len() as u32;
     retval.set(v8::Integer::new_from_unsigned(scope, len).into());
 }
 
@@ -329,18 +332,18 @@ fn get_parent_rule(
     }
 }
 
-fn native_holder<'a>(
+fn native_holder(
     scope: &v8::PinScope<'_, '_>,
     args: &v8::PropertyCallbackArguments,
-) -> Option<&'a ComputedStyleData> {
-    templates::native::<ComputedStyleData>(scope, args.holder(), NativeTag::ComputedStyle)
+) -> Option<ComputedStyleData> {
+    templates::computed_style_handle(scope, args.holder())
 }
 
-fn resolve_named_css_property<'a>(
+fn resolve_named_css_property(
     scope: &mut v8::PinScope<'_, '_>,
     name: v8::Local<v8::Name>,
     args: &v8::PropertyCallbackArguments,
-) -> Option<(&'a ComputedStyleData, String)> {
+) -> Option<(ComputedStyleData, String)> {
     let data = native_holder(scope, args)?;
     let js_name = name.to_rust_string_lossy(scope);
     let css_name = js_name_to_css_name(&js_name)?;
@@ -356,7 +359,7 @@ fn named_getter(
     let Some((data, css_name)) = resolve_named_css_property(scope, name, &args) else {
         return v8::Intercepted::kNo;
     };
-    let val = read_computed_property(data, &css_name);
+    let val = read_computed_property(&data, &css_name);
     retval.set(v8_str(scope, &val).into());
     v8::Intercepted::kYes
 }
@@ -397,7 +400,7 @@ fn named_enumerator(
     let Some(data) = native_holder(scope, &args) else {
         return;
     };
-    let items: Vec<v8::Local<v8::Value>> = read_computed_names(data)
+    let items: Vec<v8::Local<v8::Value>> = read_computed_names(&data)
         .iter()
         .map(|name| v8_str(scope, name).into())
         .collect();
@@ -413,7 +416,7 @@ fn indexed_getter(
     let Some(data) = native_holder(scope, &args) else {
         return v8::Intercepted::kNo;
     };
-    let names = read_computed_names(data);
+    let names = read_computed_names(&data);
     let Some(name) = names.get(index as usize) else {
         return v8::Intercepted::kNo;
     };
@@ -430,7 +433,7 @@ fn indexed_query(
     let Some(data) = native_holder(scope, &args) else {
         return v8::Intercepted::kNo;
     };
-    if (index as usize) < read_computed_names(data).len() {
+    if (index as usize) < read_computed_names(&data).len() {
         retval.set(v8::Integer::new(scope, 0));
         v8::Intercepted::kYes
     } else {
@@ -446,7 +449,7 @@ fn indexed_enumerator(
     let Some(data) = native_holder(scope, &args) else {
         return;
     };
-    let count = read_computed_names(data).len() as u32;
+    let count = read_computed_names(&data).len() as u32;
     let items: Vec<v8::Local<v8::Value>> = (0..count)
         .map(|idx| v8::Integer::new_from_unsigned(scope, idx).into())
         .collect();

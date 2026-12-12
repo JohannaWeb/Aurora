@@ -2,7 +2,7 @@ use super::custom_elements::CeReactionsGuard;
 use super::form_associated;
 use super::registry::NodeRegistry;
 use super::selectors::query;
-use super::templates::{self, NativeTag, TemplateKind};
+use super::templates::{self, TemplateKind};
 use super::style_class::{classlist, style};
 use super::tree::mutation;
 use crate::dom::{Node, NodePtr, ShadowTreeBackend};
@@ -10,8 +10,6 @@ use std::rc::Rc;
 
 pub(super) struct NodeData {
     pub node: NodePtr,
-    #[allow(dead_code)]
-    pub blitz_node_id: Option<blitz_dom::NodeId>,
     pub registry: Rc<NodeRegistry>,
     pub document: NodePtr,
 }
@@ -20,7 +18,7 @@ pub(super) fn create_js_node<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     node: NodePtr,
     registry: &Rc<NodeRegistry>,
-    document: &NodePtr,
+    _document: &NodePtr,
 ) -> v8::Local<'s, v8::Object> {
     let node_id = registry.register(node.clone());
     if let Some(existing) = registry.lookup_js_wrapper(scope, node_id) {
@@ -28,14 +26,6 @@ pub(super) fn create_js_node<'s>(
     }
 
     let blitz_node_id = registry.blitz_node_id(&node);
-    // Never freed: wrappers live as long as the registry that maps them.
-    let node_data: *const NodeData = Box::into_raw(Box::new(NodeData {
-        node: node.clone(),
-        blitz_node_id,
-        registry: registry.clone(),
-        document: document.clone(),
-    }));
-
     let kind = if crate::dom::SyntheticShadowTreeBackend.is_shadow_root(&node) {
         TemplateKind::ShadowRoot
     } else if matches!(&*node.borrow(), Node::Element(el) if el.tag_name.eq_ignore_ascii_case("slot")) {
@@ -46,7 +36,7 @@ pub(super) fn create_js_node<'s>(
     let template = templates::cached(scope, registry, kind, |scope, template| {
         build_wrapper_template(scope, template, kind)
     });
-    let obj = templates::instantiate(scope, template, NativeTag::Node, node_data);
+    let obj = templates::instantiate_node(scope, template, node_id);
     if let Some(blitz_id) = blitz_node_id {
         obj.set(
             scope,
@@ -61,8 +51,7 @@ pub(super) fn create_js_node<'s>(
         v8::Integer::new(scope, node_id as i32).into(),
     );
     if node_type(&node) == 1 {
-        // SAFETY: allocated above and never freed.
-        let style_obj = style::build_style_object(scope, unsafe { &*node_data });
+        let style_obj = style::build_style_object(scope, registry, node_id);
         // Hidden slot, exposed as `style` by the HTMLElement/SVGElement
         // prototype accessor in v8_base.js. An own `style` data property would
         // shadow custom-element class accessors: YouTube's wrapped components
@@ -191,7 +180,7 @@ pub(super) fn create_js_node<'s>(
                 el.template_contents = Some(content.clone());
             }
         crate::dom::set_parent(&content, &node);
-        let content_obj = create_js_node(scope, content, registry, document);
+        let content_obj = create_js_node(scope, content, registry, _document);
         // Script-created/template-parsed content fragments bypass
         // document.createDocumentFragment and cloneNode, so explicitly pass
         // them through the lifecycle owner tracker as well.
@@ -295,7 +284,7 @@ fn assigned_nodes(
     };
     let flatten = assigned_flatten_flag(scope, &args);
     let nodes = slot_assigned_nodes(&node_data.node, flatten);
-    retval.set(nodes_to_js_array(scope, nodes, node_data).into());
+    retval.set(nodes_to_js_array(scope, nodes, &node_data).into());
 }
 
 /// `HTMLSlotElement.assignedElements([options])` — like `assignedNodes` but
@@ -313,7 +302,7 @@ fn assigned_elements(
         .into_iter()
         .filter(|node| matches!(&*node.borrow(), Node::Element(_)))
         .collect();
-    retval.set(nodes_to_js_array(scope, elements, node_data).into());
+    retval.set(nodes_to_js_array(scope, elements, &node_data).into());
 }
 
 pub(super) fn v8_str<'s>(scope: &v8::PinScope<'s, '_, ()>, s: &str) -> v8::Local<'s, v8::String> {
@@ -322,17 +311,6 @@ pub(super) fn v8_str<'s>(scope: &v8::PinScope<'s, '_, ()>, s: &str) -> v8::Local
     v8::String::new(scope, s).expect("v8 string allocation failed")
 }
 
-/// Recover the `&T` that a callback's data External points at.
-///
-/// Every callback's function/accessor template is built with an External over a
-/// leaked `Box<T>` (a `NodeData`, `StyleData`, …), so the data slot is always
-/// that External. The caller must request the same `T` the External was built
-/// with.
-///
-/// # Safety
-/// Sound as long as the data slot really is the External we installed for this
-/// callback and the pointee `T` matches — which is an invariant of how the
-/// templates are constructed here, `classlist.rs`, and `style.rs`.
 /// Members every wrapper of `kind` gets as own properties. Built once per
 /// runtime; the callbacks find their node through the receiver.
 fn build_wrapper_template<'s>(
@@ -459,32 +437,21 @@ fn build_wrapper_template<'s>(
     }
 }
 
-pub(super) fn external_data<'a, T>(data: v8::Local<'a, v8::Value>) -> &'a T {
-    let external = v8::Local::<v8::External>::try_from(data)
-        .expect("callback data is always the External we installed");
-    unsafe { &*(external.value() as *const T) }
-}
-
 /// The node behind a method's receiver (a wrapper, its `classList` or its
 /// `attributes`); throws and returns `None` for any other receiver.
-pub(super) fn this_node<'a>(
+pub(super) fn this_node(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::FunctionCallbackArguments,
-) -> Option<&'a NodeData> {
-    templates::receiver(scope, args.this(), NativeTag::Node)
+) -> Option<NodeData> {
+    templates::node_receiver(scope, args.this())
 }
 
 /// The node behind a wrapper accessor's holder; throws if there is none.
-fn holder_node<'a>(
+fn holder_node(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::PropertyCallbackArguments,
-) -> Option<&'a NodeData> {
-    templates::receiver(scope, args.holder(), NativeTag::Node)
-}
-
-/// Recover the `&NodeData` a per-node method callback was installed with.
-pub(super) fn node_data_from<'a>(data: v8::Local<'a, v8::Value>) -> &'a NodeData {
-    external_data(data)
+) -> Option<NodeData> {
+    templates::node_receiver(scope, args.holder())
 }
 
 fn data_attr_to_dataset_key(name: &str) -> Option<String> {
@@ -621,6 +588,9 @@ pub(super) fn node_from_js(
         return None;
     }
     let obj = val.to_object(scope)?;
+    if let Some(id) = templates::node_id(scope, obj) {
+        return registry.lookup(id);
+    }
     let key = v8_str(scope, "__aurora_node_id");
     let id_val = obj.get(scope, key.into())?;
     if id_val.is_int32() {
@@ -784,7 +754,8 @@ fn build_named_node_map<'s>(
         install_method(scope, template, "setNamedItem", named_node_map_set_named_item);
         install_method(scope, template, "removeNamedItem", named_node_map_remove_named_item);
     });
-    let obj = templates::instantiate(scope, template, NativeTag::Node, node_data as *const NodeData);
+    let node_id = node_data.registry.register(node_data.node.clone());
+    let obj = templates::instantiate_node(scope, template, node_id);
     let entries = attr_entries(node_data);
     obj.set(
         scope,
@@ -827,7 +798,7 @@ fn get_attributes<'s>(
     let Some(node_data) = holder_node(scope, &args) else {
         return;
     };
-    let attrs = build_named_node_map(scope, node_data);
+    let attrs = build_named_node_map(scope, &node_data);
     retval.set(attrs.into());
 }
 
@@ -840,7 +811,7 @@ fn named_node_map_item(
     let Some(node_data) = this_node(scope, &args) else {
         return;
     };
-    match attr_entries(node_data).into_iter().nth(idx) {
+    match attr_entries(&node_data).into_iter().nth(idx) {
         Some((name, value)) => retval.set(build_attr_object(scope, &name, &value).into()),
         None => retval.set(v8::null(scope).into()),
     }
@@ -1094,7 +1065,7 @@ fn get_classlist(
     let Some(node_data) = holder_node(scope, &args) else {
         return;
     };
-    let obj = classlist::build_classlist_object(scope, node_data);
+    let obj = classlist::build_classlist_object(scope, &node_data);
     retval.set(obj.into());
 }
 
@@ -1106,48 +1077,6 @@ pub(super) fn child_nodes_of(node: &NodePtr) -> Vec<NodePtr> {
         Node::Document { children, .. } => children.clone(),
         _ => Vec::new(),
     }
-}
-
-
-
-
-
-#[allow(dead_code)]
-fn node_add_event_listener(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut _retval: v8::ReturnValue,
-) {
-    let event_type = args.get(0).to_rust_string_lossy(scope);
-    let callback = args.get(1);
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(callback) else {
-        return;
-    };
-    let callback_global = v8::Global::new(scope, callback);
-
-    let node_data = node_data_from(args.data());
-    let node_id = node_data.registry.register(node_data.node.clone());
-    node_data
-        .registry
-        .add_event_listener(node_id, event_type, callback_global);
-}
-
-#[allow(dead_code)]
-fn node_remove_event_listener(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut _retval: v8::ReturnValue,
-) {
-    let event_type = args.get(0).to_rust_string_lossy(scope);
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(1)) else {
-        return;
-    };
-
-    let node_data = node_data_from(args.data());
-    let node_id = node_data.registry.register(node_data.node.clone());
-    node_data
-        .registry
-        .remove_event_listener(scope, node_id, &event_type, callback);
 }
 
 /// Build a DOMRect-shaped object from the node's Blitz/Stylo layout (Phase 8.2).
@@ -1186,7 +1115,7 @@ fn get_bounding_client_rect(
     let Some(node_data) = this_node(scope, &args) else {
         return;
     };
-    let obj = bounding_rect_object(scope, node_data);
+    let obj = bounding_rect_object(scope, &node_data);
     retval.set(obj.into());
 }
 
@@ -1203,7 +1132,7 @@ fn get_client_rects(
     // no client rects.
     match metrics {
         Some(m) if m.width > 0.0 || m.height > 0.0 => {
-            let rect = bounding_rect_object(scope, node_data);
+            let rect = bounding_rect_object(scope, &node_data);
             let array = v8::Array::new(scope, 1);
             array.set_index(scope, 0, rect.into());
             retval.set(array.into());
@@ -1395,7 +1324,7 @@ fn insert_adjacent_html(
         return;
     };
     let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
-    insert_nodes_at_position(scope, node_data, &position, parsed_html_nodes(&html));
+    insert_nodes_at_position(scope, &node_data, &position, parsed_html_nodes(&html));
 }
 
 fn insert_adjacent_text(
@@ -1409,7 +1338,7 @@ fn insert_adjacent_text(
         return;
     };
     let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
-    insert_nodes_at_position(scope, node_data, &position, vec![Node::text(text)]);
+    insert_nodes_at_position(scope, &node_data, &position, vec![Node::text(text)]);
 }
 
 fn insert_adjacent_element(
@@ -1427,7 +1356,7 @@ fn insert_adjacent_element(
         retval.set(v8::null(scope).into());
         return;
     };
-    if insert_nodes_at_position(scope, node_data, &position, vec![element]) {
+    if insert_nodes_at_position(scope, &node_data, &position, vec![element]) {
         retval.set(element_value);
     } else {
         retval.set(v8::null(scope).into());
@@ -1525,7 +1454,7 @@ fn attach_internals<'s>(
             internals_check_validity,
         );
     });
-    let internals = templates::instantiate(scope, template, NativeTag::Node, node_data as *const NodeData);
+    let internals = templates::instantiate_node(scope, template, node_id);
     retval.set(internals.into());
 }
 

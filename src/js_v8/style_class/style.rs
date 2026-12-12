@@ -1,42 +1,33 @@
 use crate::css::parse_style_text;
 use crate::dom::{Node, NodePtr};
-use crate::js_v8::node_create::{NodeData, v8_str};
-use crate::js_v8::templates::{self, NativeTag, TemplateKind};
+use crate::js_v8::node_create::v8_str;
+use crate::js_v8::registry::NodeRegistry;
+use crate::js_v8::templates::{self, TemplateKind};
 use crate::js_v8::tree::mutation::{self, DomMutation};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub(crate) struct StyleData {
     pub(crate) node: NodePtr,
-    pub(crate) registry: Rc<crate::js_v8::registry::NodeRegistry>,
+    pub(crate) registry: Rc<NodeRegistry>,
 }
 
 pub(crate) fn build_style_object<'s>(
     scope: &mut v8::PinScope<'s, '_>,
-    node_data: &NodeData,
+    registry: &NodeRegistry,
+    node_id: u32,
 ) -> v8::Local<'s, v8::Object> {
-    // Never freed, like the wrapper's `NodeData`.
-    let style_data: *const StyleData = Box::into_raw(Box::new(StyleData {
-        node: node_data.node.clone(),
-        registry: node_data.registry.clone(),
-    }));
-
-    let template = templates::cached(
-        scope,
-        &node_data.registry,
-        TemplateKind::Style,
-        |scope, template| {
-            install_method(scope, template, "getPropertyValue", get_property_value);
-            install_method(scope, template, "setProperty", set_property);
-            install_method(scope, template, "removeProperty", remove_property);
-            install_method(scope, template, "item", item);
-            install_accessor(scope, template, "cssText", get_css_text, set_css_text);
-            for (js_name, css_name) in STYLE_PROPERTIES {
-                install_style_property_accessor(scope, template, js_name, css_name);
-            }
-        },
-    );
-    templates::instantiate(scope, template, NativeTag::Style, style_data)
+    let template = templates::cached(scope, registry, TemplateKind::Style, |scope, template| {
+        install_method(scope, template, "getPropertyValue", get_property_value);
+        install_method(scope, template, "setProperty", set_property);
+        install_method(scope, template, "removeProperty", remove_property);
+        install_method(scope, template, "item", item);
+        install_accessor(scope, template, "cssText", get_css_text, set_css_text);
+        for (js_name, css_name) in STYLE_PROPERTIES {
+            install_style_property_accessor(scope, template, js_name, css_name);
+        }
+    });
+    templates::instantiate_style(scope, template, node_id)
 }
 
 fn read_style_map(node: &NodePtr) -> BTreeMap<String, String> {
@@ -78,18 +69,18 @@ fn commit_style_map(style_data: &StyleData, style: &BTreeMap<String, String>) {
     }
 }
 
-fn this_style<'a>(
+fn this_style(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::FunctionCallbackArguments,
-) -> Option<&'a StyleData> {
-    templates::receiver(scope, args.this(), NativeTag::Style)
+) -> Option<StyleData> {
+    templates::style_receiver(scope, args.this())
 }
 
-fn holder_style<'a>(
+fn holder_style(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::PropertyCallbackArguments,
-) -> Option<&'a StyleData> {
-    templates::receiver(scope, args.holder(), NativeTag::Style)
+) -> Option<StyleData> {
+    templates::style_receiver(scope, args.holder())
 }
 
 fn install_method<'s>(
@@ -152,7 +143,7 @@ fn set_property(
         true
     };
     if mutated {
-        commit_style_map(style_data, &style);
+        commit_style_map(&style_data, &style);
     }
 }
 
@@ -169,7 +160,7 @@ fn remove_property(
     let mut style = read_style_map(&style_data.node);
     let old = style.remove(&k);
     if old.is_some() {
-        commit_style_map(style_data, &style);
+        commit_style_map(&style_data, &style);
     }
     let s = v8_str(scope, old.as_deref().unwrap_or(""));
     retval.set(s.into());
@@ -224,7 +215,7 @@ fn set_css_text(
 
     let css = value.to_rust_string_lossy(scope);
     let style = parse_style_text(&css);
-    commit_style_map(style_data, &style);
+    commit_style_map(&style_data, &style);
 }
 
 fn serialize_style(style: &BTreeMap<String, String>) -> String {
@@ -318,7 +309,7 @@ fn style_property_setter(
             true
         };
         if mutated {
-            commit_style_map(style_data, &style);
+            commit_style_map(&style_data, &style);
         }
     }
 }

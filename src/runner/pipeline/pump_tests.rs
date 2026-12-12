@@ -271,9 +271,10 @@ fn real_v8_timer_schedules_raf_and_nested_raf_waits_for_next_frame() {
         Ok("timer|raf1|raf2".into())
     );
     assert_eq!(
-        runtime.eval_to_string("(t2 - t1) >= 16"),
+        runtime.eval_to_string("Math.round(t2 - t1) >= 16"),
         Ok("true".into())
     );
+    assert!(stats.elapsed >= FRAME_INTERVAL);
     assert!(stats.elapsed < Duration::from_millis(40));
 }
 

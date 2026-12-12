@@ -59,15 +59,12 @@ fn v8_str<'s>(scope: &v8::PinScope<'s, '_, ()>, s: &str) -> v8::Local<'s, v8::St
 
 // ── Install ───────────────────────────────────────────────────────────────────
 
-/// Define `globalThis.MutationObserver` backed by `registry`.
+/// Define `globalThis.MutationObserver` backed by the context's `NodeRegistry`.
 pub(super) fn install(
     scope: &mut v8::PinScope<'_, '_>,
     global: v8::Local<v8::Object>,
-    registry_data: v8::Local<v8::External>,
 ) {
-    let ctor = v8::FunctionTemplate::builder(mutation_observer_ctor)
-        .data(registry_data.into())
-        .build(scope);
+    let ctor = v8::FunctionTemplate::new(scope, mutation_observer_ctor);
     let ctor_fn = ctor
         .get_function(scope)
         .expect("function template yields a function outside of a pending exception");
@@ -78,11 +75,8 @@ pub(super) fn install(
     );
 }
 
-fn registry_from_data<'a>(args_data: v8::Local<'a, v8::Value>) -> &'a Rc<NodeRegistry> {
-    let external = v8::Local::<v8::External>::try_from(args_data)
-        .expect("callback data is always the registry External we installed");
-    let registry_ptr = external.value() as *const Rc<NodeRegistry>;
-    unsafe { &*registry_ptr }
+fn registry_from_context(scope: &v8::PinScope<'_, '_>) -> Option<Rc<NodeRegistry>> {
+    scope.get_current_context().get_slot::<NodeRegistry>()
 }
 
 // ── Constructor + methods ───────────────────────────────────────────────────────
@@ -92,7 +86,9 @@ fn mutation_observer_ctor(
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let registry = registry_from_data(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
 
     let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
         return;
@@ -104,32 +100,9 @@ fn mutation_observer_ctor(
     let id_key = v8_str(scope, "__mo_id__");
     observer_obj.set(scope, id_key.into(), id_val.into());
 
-    // Bind the instance methods with their own External over the same registry
-    // pointer; each method recovers its observer id from `this.__mo_id__`.
-    let registry_ptr = v8::Local::<v8::External>::try_from(args.data())
-        .expect("callback data is always the registry External we installed")
-        .value();
-    install_method(
-        scope,
-        observer_obj,
-        "observe",
-        mutation_observer_observe,
-        registry_ptr,
-    );
-    install_method(
-        scope,
-        observer_obj,
-        "disconnect",
-        mutation_observer_disconnect,
-        registry_ptr,
-    );
-    install_method(
-        scope,
-        observer_obj,
-        "takeRecords",
-        mutation_observer_take_records,
-        registry_ptr,
-    );
+    install_method(scope, observer_obj, "observe", mutation_observer_observe);
+    install_method(scope, observer_obj, "disconnect", mutation_observer_disconnect);
+    install_method(scope, observer_obj, "takeRecords", mutation_observer_take_records);
 
     registry.mo_observers.borrow_mut().insert(
         observer_id,
@@ -147,12 +120,8 @@ fn install_method(
     obj: v8::Local<v8::Object>,
     name: &str,
     callback: impl v8::MapFnTo<v8::FunctionCallback>,
-    registry_ptr: *mut std::ffi::c_void,
 ) {
-    let ext = v8::External::new(scope, registry_ptr);
-    let t = v8::FunctionTemplate::builder(callback)
-        .data(ext.into())
-        .build(scope);
+    let t = v8::FunctionTemplate::new(scope, callback);
     let f = t
         .get_function(scope)
         .expect("function template yields a function outside of a pending exception");
@@ -174,12 +143,14 @@ fn mutation_observer_observe(
     args: v8::FunctionCallbackArguments,
     _retval: v8::ReturnValue,
 ) {
-    let registry = registry_from_data(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     let Some(observer_id) = observer_id_of(scope, &args) else {
         return;
     };
 
-    // Resolve the target node id from its wrapper's `__aurora_node_id`.
+    // Resolve the target node id from its internal native field.
     let target = args.get(0);
     if !target.is_object() {
         return;
@@ -187,11 +158,7 @@ fn mutation_observer_observe(
     let Some(obj) = target.to_object(scope) else {
         return;
     };
-    let key = v8_str(scope, "__aurora_node_id");
-    let Some(target_id) = obj
-        .get(scope, key.into())
-        .and_then(|v| v.uint32_value(scope))
-    else {
+    let Some(target_id) = super::templates::node_id(scope, obj) else {
         return;
     };
 
@@ -252,7 +219,9 @@ fn mutation_observer_disconnect(
     args: v8::FunctionCallbackArguments,
     _retval: v8::ReturnValue,
 ) {
-    let registry = registry_from_data(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     if let Some(observer_id) = observer_id_of(scope, &args) {
         registry
             .mo_entries
@@ -266,7 +235,9 @@ fn mutation_observer_take_records(
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let registry = registry_from_data(args.data());
+    let Some(registry) = registry_from_context(scope) else {
+        return;
+    };
     let mut records = Vec::new();
     if let Some(observer_id) = observer_id_of(scope, &args) {
         for entry in registry.mo_entries.borrow_mut().iter_mut() {
@@ -275,7 +246,7 @@ fn mutation_observer_take_records(
             }
         }
     }
-    let arr = build_records_array(scope, registry, &records);
+    let arr = build_records_array(scope, &registry, &records);
     retval.set(arr.into());
 }
 

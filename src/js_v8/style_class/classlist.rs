@@ -1,7 +1,7 @@
 use crate::dom::{Node, NodePtr};
 use crate::js_v8::node_create::{NodeData, this_node, v8_str};
 use crate::js_v8::registry::NodeRegistry;
-use crate::js_v8::templates::{self, NativeTag, TemplateKind};
+use crate::js_v8::templates::{self, TemplateKind};
 use crate::js_v8::tree::mutation::{self, DomMutation};
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -24,12 +24,8 @@ pub(crate) fn build_classlist_object<'s>(
             install_method(scope, template, "toString", to_string);
         },
     );
-    let obj = templates::instantiate(
-        scope,
-        template,
-        NativeTag::Node,
-        node_data as *const NodeData,
-    );
+    let node_id = node_data.registry.register(node_data.node.clone());
+    let obj = templates::instantiate_node(scope, template, node_id);
     let global = scope.get_current_context().global(scope);
     let ctor = global
         .get(scope, v8_str(scope, "DOMTokenList").into())
