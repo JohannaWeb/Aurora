@@ -689,6 +689,17 @@
                 if (info.timeupdate) {
                     fire('timeupdate');
                 }
+                if (info.waiting && !state.ended && !state.paused) {
+                    if (state.readyState > 2) state.readyState = 2;
+                    canPlayFired = false;
+                    fire('waiting');
+                }
+                if (info.resumed && !state.ended && !state.paused) {
+                    if (state.readyState < 3) state.readyState = 3;
+                    canPlayFired = true;
+                    fire('canplay');
+                    fire('playing');
+                }
                 if (info.ended && !state.ended) {
                     state.ended = true;
                     state.paused = true;

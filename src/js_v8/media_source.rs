@@ -216,6 +216,12 @@ fn sb_prepare_append_cb(
         .borrow_mut()
         .get_mut(&node_id)
         .is_none_or(|p| p.prepare_append(sb_id, byte_len).is_ok());
+    if !ok {
+        log::warn!(
+            target: "aurora::media",
+            "[MSE] QuotaExceededError on node={node_id} sb={sb_id} (requested={byte_len} bytes)"
+        );
+    }
     rv.set(v8::Boolean::new(scope, ok).into());
 }
 
@@ -246,6 +252,17 @@ fn sb_append_cb(
 
     let obj = v8::Object::new(scope);
     if let Some(err) = result.append_error {
+        let head: String = bytes
+            .iter()
+            .take(16)
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        log::warn!(
+            target: "aurora::media",
+            "[MSE] appendError on node={node_id} sb={sb_id} (len={} head=[{head}]): {err}",
+            bytes.len()
+        );
         let k = v8_str(scope, "appendError");
         let v = v8_str(scope, &err);
         obj.set(scope, k.into(), v.into());
@@ -633,7 +650,11 @@ pub(super) fn advance_players(
             changed = true;
         }
 
-        if (update.timeupdate_due || update.dimensions_changed || update.newly_ended)
+        if (update.timeupdate_due
+            || update.dimensions_changed
+            || update.newly_ended
+            || update.newly_waiting
+            || update.newly_resumed)
             && let Some(wrapper) = registry.lookup_js_wrapper(scope, node_id)
         {
             let hook_key = v8_str(scope, "__aurora_media_sync__");
@@ -659,6 +680,12 @@ pub(super) fn advance_players(
                 let en_k = v8_str(scope, "ended");
                 let en_v = v8::Boolean::new(scope, update.newly_ended);
                 info.set(scope, en_k.into(), en_v.into());
+                let wt_k = v8_str(scope, "waiting");
+                let wt_v = v8::Boolean::new(scope, update.newly_waiting);
+                info.set(scope, wt_k.into(), wt_v.into());
+                let rs_k = v8_str(scope, "resumed");
+                let rs_v = v8::Boolean::new(scope, update.newly_resumed);
+                info.set(scope, rs_k.into(), rs_v.into());
 
                 v8::tc_scope!(let tc, scope);
                 let _ = hook_fn.call(tc, wrapper.into(), &[info.into()]);

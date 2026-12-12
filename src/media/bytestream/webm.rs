@@ -155,6 +155,19 @@ impl ByteStreamParser for WebMByteStreamParser {
             EbmlRead::Invalid(msg) => Err(ParseError::Corrupted(msg)),
             EbmlRead::Ok((EBML_ID, _)) => Ok(SegmentType::InitializationSegment),
             EbmlRead::Ok((CLUSTER_ID, _)) => Ok(SegmentType::MediaSegment),
+            // If `skip_ignored_bytes` left an ignorable top-level element in the
+            // buffer, it is incomplete across appendBuffer() chunks — wait for
+            // more bytes rather than raising a spurious Append Error.
+            EbmlRead::Ok((
+                CUES_ID
+                | CHAPTERS_ID
+                | TAGS_ID
+                | SEEKHEAD_ID
+                | ATTACHMENTS_ID
+                | VOID_ID
+                | CRC32_ID,
+                _,
+            )) => Ok(SegmentType::Incomplete),
             EbmlRead::Ok(_) => Ok(SegmentType::Unknown),
         }
     }
@@ -1033,5 +1046,17 @@ mod tests {
         let bad_cluster = [0x1F, 0x43, 0xB6, 0x75, 0x85, 0xA3, 0x83, 0x81, 0x00, 0x00];
         let err = parser.parse_media_segment(&bad_cluster).unwrap_err();
         assert!(matches!(err, ParseError::Corrupted(_)));
+    }
+
+    #[test]
+    fn partial_cues_between_clusters_waits_for_more_bytes() {
+        let mut parser = WebMByteStreamParser::default();
+        // Truncated Cues element (ID 0x1C53BB6B, declared size 32 bytes, only 4 bytes present)
+        let partial_cues = [0x1C, 0x53, 0xBB, 0x6B, 0xA0, 0x00, 0x01, 0x02, 0x03];
+        assert_eq!(parser.skip_ignored_bytes(&partial_cues).unwrap(), 0);
+        assert_eq!(
+            parser.sniff_segment_type(&partial_cues).unwrap(),
+            SegmentType::Incomplete
+        );
     }
 }

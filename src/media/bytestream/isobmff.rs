@@ -20,7 +20,8 @@ use std::sync::Arc;
 fn is_ignored_top_level_box(fourcc: &[u8; 4]) -> bool {
     matches!(
         fourcc,
-        b"free" | b"skip" | b"pdin" | b"sidx" | b"ssix" | b"prft" | b"emsg" | b"meta"
+        b"free" | b"skip" | b"pdin" | b"sidx" | b"ssix" | b"prft" | b"emsg" | b"meta" | b"uuid"
+            | b"mfra"
     )
 }
 
@@ -265,6 +266,15 @@ impl ByteStreamParser for IsoBmffByteStreamParser {
                     moof_box = Some(b);
                     offset = b.end;
                     break;
+                }
+                // Standalone `styp`/`sidx` chunk followed by a new init segment (e.g. ABR switch):
+                // consume the leading optional boxes and return to WAITING_FOR_SEGMENT.
+                b"ftyp" | b"moov" if offset > 0 => {
+                    return Ok(MediaSegmentParseResult {
+                        consumed: offset,
+                        completed_segment: true,
+                        coded_frames: Vec::new(),
+                    });
                 }
                 b"mdat" => {
                     return Err(ParseError::Corrupted(
@@ -1080,6 +1090,10 @@ fn parse_traf(
         } else {
             None
         };
+
+        if sample_count == 0 {
+            continue;
+        }
 
         let mut sample_pos = if let Some(rel) = data_offset {
             let base = if default_base_is_moof {

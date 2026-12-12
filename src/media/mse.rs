@@ -145,6 +145,8 @@ pub(crate) struct MediaTickUpdate {
     pub(crate) dimensions_changed: bool,
     pub(crate) timeupdate_due: bool,
     pub(crate) newly_ended: bool,
+    pub(crate) newly_waiting: bool,
+    pub(crate) newly_resumed: bool,
 }
 
 /// Per-`<video>` / `<audio>` MSE playback engine and presentation clock.
@@ -158,6 +160,7 @@ pub(crate) struct MseMediaPlayer {
     playing: bool,
     ended: bool,
     media_source_ended: bool,
+    stalled_for_buffer: bool,
     current_time: f64,
     duration: f64,
     playback_rate: f64,
@@ -181,6 +184,7 @@ impl Default for MseMediaPlayer {
             playing: false,
             ended: false,
             media_source_ended: false,
+            stalled_for_buffer: false,
             current_time: 0.0,
             duration: f64::NAN,
             playback_rate: 1.0,
@@ -352,6 +356,7 @@ impl MseMediaPlayer {
         }
         self.playing = true;
         self.ended = false;
+        self.stalled_for_buffer = false;
         self.last_tick = Some(now);
         self.audio_sink.set_playing(true);
     }
@@ -359,6 +364,7 @@ impl MseMediaPlayer {
     pub(crate) fn pause(&mut self, now: Instant) {
         self.advance_clock_only(now);
         self.playing = false;
+        self.stalled_for_buffer = false;
         self.last_tick = None;
         self.audio_sink.set_playing(false);
     }
@@ -374,6 +380,7 @@ impl MseMediaPlayer {
         }
         self.current_time = t;
         self.ended = false;
+        self.stalled_for_buffer = false;
         self.last_tick = self.playing.then_some(now);
         self.audio_sink.seek(t);
         self.video_sink.clear_for_seek();
@@ -415,6 +422,10 @@ impl MseMediaPlayer {
 
     pub(crate) fn set_media_source_ended(&mut self, ended: bool) {
         self.media_source_ended = ended;
+        if ended && self.stalled_for_buffer && self.playing && !self.ended {
+            self.stalled_for_buffer = false;
+            self.audio_sink.set_playing(true);
+        }
         for sb in self.source_buffers.values() {
             if ended {
                 sb.set_reached_end_of_stream();
@@ -435,6 +446,7 @@ impl MseMediaPlayer {
         self.playing = false;
         self.ended = false;
         self.media_source_ended = false;
+        self.stalled_for_buffer = false;
         self.current_time = 0.0;
         self.duration = f64::NAN;
         self.last_tick = None;
@@ -478,6 +490,7 @@ impl MseMediaPlayer {
     pub(crate) fn advance(&mut self, now: Instant) -> MediaTickUpdate {
         let prev_time = self.current_time;
         let prev_ended = self.ended;
+        let prev_stalled = self.stalled_for_buffer;
         self.advance_clock_only(now);
 
         let cur_us = secs_to_us(self.current_time);
@@ -503,6 +516,8 @@ impl MseMediaPlayer {
         }
 
         let newly_ended = !prev_ended && self.ended;
+        let newly_waiting = !prev_stalled && self.stalled_for_buffer && !self.ended;
+        let newly_resumed = prev_stalled && !self.stalled_for_buffer && self.playing && !self.ended;
         let time_moved = (self.current_time - prev_time).abs() > 1e-4;
         let timeupdate_due = newly_ended
             || (time_moved
@@ -521,6 +536,8 @@ impl MseMediaPlayer {
             dimensions_changed,
             timeupdate_due,
             newly_ended,
+            newly_waiting,
+            newly_resumed,
         }
     }
 
@@ -528,6 +545,21 @@ impl MseMediaPlayer {
         if !self.playing || self.ended {
             return;
         }
+        let max_playable = self.max_playable_time();
+        if self.stalled_for_buffer {
+            // Resume automatically once new media data extends past the stall point (or EOS).
+            if self.media_source_ended
+                || max_playable.is_none_or(|m| m > self.current_time + 0.05)
+            {
+                self.stalled_for_buffer = false;
+                self.audio_sink.set_playing(true);
+                self.last_tick = Some(now);
+            } else {
+                self.last_tick = Some(now);
+                return;
+            }
+        }
+
         let mut next = if let Some(audio_clock) = self.audio_sink.master_clock(now) {
             self.last_tick = Some(now);
             audio_clock
@@ -545,7 +577,7 @@ impl MseMediaPlayer {
             self.current_time + dt.min(0.25) * self.playback_rate
         };
 
-        if let Some(max_end) = self.max_playable_time()
+        if let Some(max_end) = max_playable
             && next >= max_end
         {
             next = max_end;
@@ -558,18 +590,33 @@ impl MseMediaPlayer {
                 self.ended = true;
                 self.playing = false;
                 self.audio_sink.set_playing(false);
+            } else if !self.media_source_ended && max_end > 0.0 {
+                // Reached the end of buffered data while stream is still open:
+                // pause audio output and signal `waiting` until more media arrives.
+                self.stalled_for_buffer = true;
+                self.audio_sink.set_playing(false);
             }
         }
         self.current_time = next;
     }
 
     fn max_playable_time(&self) -> Option<f64> {
-        let mut max_end_us: i64 = 0;
+        // When open, playback cannot advance past the shortest buffered track
+        // (matching `HTMLMediaElement.buffered` intersection); once ended, tracks
+        // extend to the highest buffered end per W3C MSE §2.4.7.
+        let mut bound_us: Option<i64> = None;
         for sb in self.source_buffers.values() {
             let end_us = sb.buffered_ranges(self.media_source_ended).highest_end_us();
-            max_end_us = max_end_us.max(end_us);
+            if end_us <= 0 {
+                continue;
+            }
+            bound_us = Some(match bound_us {
+                None => end_us,
+                Some(prev) if self.media_source_ended => prev.max(end_us),
+                Some(prev) => prev.min(end_us),
+            });
         }
-        let mut max_t = (max_end_us > 0).then(|| us_to_secs(max_end_us));
+        let mut max_t = bound_us.map(us_to_secs);
         if self.duration.is_finite() && self.duration > 0.0 {
             max_t = Some(max_t.map_or(self.duration, |m| m.min(self.duration)));
         }
@@ -688,5 +735,45 @@ mod tests {
         for px in rgba_b.as_ref().chunks_exact(4) {
             assert!(px[0] <= 2 && px[1] <= 2 && px[2] <= 2 && px[3] == 255, "got {px:?}");
         }
+    }
+
+    #[test]
+    fn mse_player_signals_waiting_on_buffer_starvation_and_resumes_when_refilled() {
+        let mut player = MseMediaPlayer::default();
+        player.set_duration(10.0);
+        player.add_source_buffer(1, r#"video/webm; codecs="vp8""#).unwrap();
+        let webm = include_bytes!("../../tests/media/two-frames.webm");
+        let res = player.append_and_parse(1, webm);
+        assert!(res.append_error.is_none());
+
+        let t0 = Instant::now();
+        player.play(t0);
+        // Advance past the 2-second buffered range while MediaSource is still open.
+        let mut saw_waiting = false;
+        let mut t = t0;
+        for _ in 0..25 {
+            t += Duration::from_millis(100);
+            let u = player.advance(t);
+            if u.newly_waiting {
+                saw_waiting = true;
+                assert!(!u.newly_ended);
+                break;
+            }
+        }
+        assert!(saw_waiting, "expected newly_waiting when hitting end of open buffer");
+
+        // Appending more data at timestampOffset=2.0 must clear the stall and emit newly_resumed.
+        player.set_sb_timestamp_offset(1, 2.0);
+        let res2 = player.append_and_parse(1, webm);
+        assert!(res2.append_error.is_none());
+        t += Duration::from_millis(50);
+        let u_res = player.advance(t);
+        assert!(u_res.newly_resumed, "expected newly_resumed once buffer extends past stall");
+
+        // Ending the stream and advancing to end must finish cleanly.
+        player.set_media_source_ended(true);
+        player.set_duration(player.current_time);
+        let u_end = player.advance(t + Duration::from_millis(50));
+        assert!(u_end.newly_ended);
     }
 }
