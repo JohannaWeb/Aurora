@@ -112,8 +112,7 @@ impl winit::application::ApplicationHandler for AuroraApp {
             .blitz_doc
             .as_ref()
             .is_some_and(|doc| doc.borrow().has_delivered_resources());
-        if (self.has_animation_frame_callbacks()
-            || self.timer_is_due()
+        if (self.timer_is_due()
             || self.has_active_media()
             || self.input().needs_reflow
             || runtime_dirty
@@ -702,21 +701,17 @@ impl AuroraApp {
     }
 
     fn schedule_next_frame(&self, event_loop: &winit::event_loop::ActiveEventLoop) {
-        if self.has_animation_frame_callbacks() {
-            event_loop.set_control_flow(ControlFlow::Poll);
+        let media_deadline = self
+            .has_active_media()
+            .then(|| crate::clock::now() + std::time::Duration::from_millis(8));
+        let next_deadline = [self.next_runtime_deadline(), media_deadline]
+            .into_iter()
+            .flatten()
+            .min();
+        if let Some(deadline) = next_deadline {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(crate::clock::to_real(deadline)));
         } else {
-            let media_deadline = self
-                .has_active_media()
-                .then(|| crate::clock::now() + std::time::Duration::from_millis(8));
-            let next_deadline = [self.next_runtime_deadline(), media_deadline]
-                .into_iter()
-                .flatten()
-                .min();
-            if let Some(deadline) = next_deadline {
-                event_loop.set_control_flow(ControlFlow::WaitUntil(crate::clock::to_real(deadline)));
-            } else {
-                event_loop.set_control_flow(ControlFlow::Wait);
-            }
+            event_loop.set_control_flow(ControlFlow::Wait);
         }
     }
 

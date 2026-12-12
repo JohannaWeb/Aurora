@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 mod debug;
 mod pump;
+#[cfg(test)]
+mod pump_tests;
 mod scripts;
 #[cfg(test)]
 mod tests;

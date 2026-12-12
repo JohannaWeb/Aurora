@@ -188,19 +188,22 @@ fn wait_for_loads(input: &mut WindowInput, width: u32, height: u32) {
 
 fn flush_ready_frame_tasks(input: &mut WindowInput, width: u32, height: u32) {
     let frames = env_u32("AURORA_SCREENSHOT_FRAMES").unwrap_or(4).min(60);
+    let mut scheduler = crate::runner::event_loop::FrameScheduler::new(crate::clock::now());
     for _ in 0..frames {
         let (needs_reflow, media_updated) = {
             let Some(runtime) = input.runtime.as_mut() else {
                 return;
             };
             let now = crate::clock::now();
-            let reflow = runtime.tick(now)
-                | runtime.drain_animation_frame_callbacks(now)
-                | runtime.deliver_mutation_records()
-                | runtime.perform_style_and_layout()
-                | runtime.take_needs_reflow();
-            let media = runtime.advance_media(now);
-            (reflow, media)
+            let outcome = scheduler.run_turn(
+                now,
+                runtime.as_mut(),
+                true,
+                |rt| rt.perform_style_and_layout(),
+                |_| false,
+            );
+            let media = outcome.media_advanced || runtime.advance_media(now);
+            (outcome.needs_reflow, media)
         };
         let needs_reflow = needs_reflow
             || input

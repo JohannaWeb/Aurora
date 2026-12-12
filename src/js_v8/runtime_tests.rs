@@ -167,8 +167,21 @@ fn v8_drains_raf_scheduled_from_timer_then_zero_timer() {
         .unwrap();
 
     let now = std::time::Instant::now();
-    runtime.tick(now + std::time::Duration::from_millis(1));
-    runtime.tick(now + std::time::Duration::from_millis(2));
+    let mut scheduler = crate::runner::event_loop::FrameScheduler::new(now);
+    scheduler.run_turn(
+        now + std::time::Duration::from_millis(1),
+        &mut runtime,
+        false,
+        |rt| rt.perform_style_and_layout(),
+        |_| false,
+    );
+    scheduler.run_turn(
+        now + std::time::Duration::from_millis(2),
+        &mut runtime,
+        false,
+        |rt| rt.perform_style_and_layout(),
+        |_| false,
+    );
 
     assert_eq!(
         runtime.eval_to_string("chain.join('|')"),

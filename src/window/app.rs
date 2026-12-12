@@ -11,12 +11,14 @@ use super::chrome::{ChromeProps, ChromeRenderer};
 use super::input::{SnapshotRebuildReason, WindowInput};
 use crate::blitz_document::PaintResult;
 use crate::media::gpu_yuv::GpuVideoCompositor;
+use crate::runner::event_loop::FrameScheduler;
 
 /// One browser tab: its page state plus per-tab view state. Each tab owns its
 /// own JS runtime (and thus its own V8 isolate); `V8Runtime` keeps isolates
 /// un-entered at rest, so tabs can be closed (dropped) in any order.
 pub(super) struct Tab {
     pub(super) input: WindowInput,
+    pub(super) scheduler: FrameScheduler,
     pub(super) scroll_y: f64,
     pub(super) history: super::session_history::SessionHistory,
     frame_cache: LastGoodSceneState,
@@ -35,6 +37,7 @@ impl Tab {
     pub(super) fn new(input: WindowInput) -> Self {
         Self {
             history: super::session_history::SessionHistory::new(input.base_url.as_deref()),
+            scheduler: FrameScheduler::new(crate::clock::now()),
             input,
             scroll_y: 0.0,
             frame_cache: LastGoodSceneState::default(),
@@ -240,22 +243,27 @@ impl AuroraApp {
         let mut scrolled_to = None;
 
         let mut media_advanced = false;
-        if let Some(runtime) = input.runtime.as_mut() {
+        let tab = &mut self.tabs[self.active];
+        if let Some(runtime) = tab.input.runtime.as_mut() {
             scrolled_to = runtime.take_scroll_request();
             let (_, y) = scrolled_to.unwrap_or((0.0, scroll_y));
             runtime.set_scroll_position(0.0, y);
-            let runtime_needs_reflow = runtime.tick(now)
-                | runtime.drain_animation_frame_callbacks(now)
-                | runtime.deliver_mutation_records()
-                | runtime.perform_style_and_layout()
-                | runtime.take_needs_reflow();
-            media_advanced = runtime.advance_media(now);
-            if runtime_needs_reflow {
+            let outcome = tab.scheduler.run_turn(
+                now,
+                runtime.as_mut(),
+                false,
+                |rt| rt.perform_style_and_layout(),
+                |_| false,
+            );
+            media_advanced = outcome.media_advanced
+                || (runtime.has_active_media() && runtime.advance_media(now));
+            if outcome.needs_reflow {
                 runtime_dirtied_blitz = true;
                 needs_reflow = true;
             }
             scrolled_to = runtime.take_scroll_request().or(scrolled_to);
         }
+        let input = self.input_mut();
         if runtime_dirtied_blitz && input.blitz_doc.is_none() {
             input.mark_blitz_snapshot_dirty(SnapshotRebuildReason::MissingMapping);
         }
@@ -303,16 +311,13 @@ impl AuroraApp {
             .blitz_doc
             .as_ref()
             .is_some_and(|doc| doc.borrow().has_pending_resources());
+        let now = crate::clock::now();
+        let tab = self.tab();
         let runtime_deadline = input.runtime.as_ref().and_then(|runtime| {
-            // Nothing wakes the window when an image or script arrives,
-            // so look again next frame while one is loading.
-            let load = runtime
-                .has_pending_loads()
-                .then(|| crate::clock::now() + Duration::from_millis(16));
-            [runtime.next_deadline(), load].into_iter().flatten().min()
+            tab.scheduler
+                .next_deadline(now, runtime.as_ref(), Duration::from_millis(16))
         });
-        let blitz_deadline =
-            blitz_pending.then(|| crate::clock::now() + Duration::from_millis(16));
+        let blitz_deadline = blitz_pending.then(|| now + Duration::from_millis(16));
         [runtime_deadline, blitz_deadline]
             .into_iter()
             .flatten()

@@ -3267,8 +3267,8 @@ impl crate::js_engine::JsRuntime for V8Runtime {
     }
 
     fn perform_paint(&mut self) -> bool {
-        // Paint acknowledge phase
-        true
+        // V8 does not own a render surface; hosts perform real painting.
+        false
     }
 
     fn tick(&mut self, now: Instant) -> bool {
@@ -3307,10 +3307,6 @@ impl crate::js_engine::JsRuntime for V8Runtime {
                         });
                 }
             }
-        }
-
-        if self.has_animation_frame_callbacks() {
-            let _ = self.drain_animation_frame_callbacks(now);
         }
 
         true

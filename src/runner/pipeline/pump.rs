@@ -1,20 +1,56 @@
-use crate::runner::event_loop::{EventLoopPhase, run_event_loop_turn};
+use crate::js_engine::JsRuntime;
+use crate::runner::event_loop::{EventLoopPhase, FrameScheduler};
 use std::env;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const VIRTUAL_TURN_COST: Duration = Duration::from_millis(1);
+const ACTIVE_MEDIA_GRACE: Duration = Duration::from_millis(200);
+const SLEEP_SLICE: Duration = Duration::from_millis(4);
+const STANDING_LOAD_POLL_CAP: usize = 250;
+
+/// Clock abstraction for [`pump_ready_work_with_clock`] so scheduler tests can
+/// drive deterministic fake time without real sleeps.
+pub(crate) trait PumpClock {
+    fn now(&self) -> Instant;
+    fn sleep(&mut self, duration: Duration);
+    fn is_standing(&self) -> bool;
+    /// Wait briefly for background I/O without consuming virtual clock time.
+    fn wait_for_background_io(&mut self) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+struct SystemPumpClock;
+
+impl PumpClock for SystemPumpClock {
+    fn now(&self) -> Instant {
+        crate::clock::now()
+    }
+
+    fn sleep(&mut self, duration: Duration) {
+        crate::clock::sleep(duration);
+    }
+
+    fn is_standing(&self) -> bool {
+        crate::clock::is_standing()
+    }
+}
+
+/// Phase-count telemetry returned by [`pump_ready_work_with_clock`].
+#[derive(Debug, Default, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) struct PumpStats {
+    pub(crate) turns: usize,
+    pub(crate) fired_phases: Vec<EventLoopPhase>,
+    pub(crate) elapsed: Duration,
+}
 
 /// Drive the JS event loop toward quiescence after a script or lifecycle step.
 ///
-/// This intentionally uses wall-clock `Instant::now()` instead of teleporting a
-/// virtual clock to each scheduled deadline. Timers and rAF callbacks therefore
-/// run only when real time has advanced far enough, which keeps ordering closer
-/// to a browser event loop and avoids simulating an SPA to quiescence in a burst.
-pub(super) fn pump_ready_work(
-    runtime: &mut dyn crate::js_engine::JsRuntime,
-    allow_media_playback: bool,
-) {
-    const FRAME: Duration = Duration::from_millis(16);
-    const VIRTUAL_TURN_COST: Duration = Duration::from_millis(1);
-    const ACTIVE_MEDIA_GRACE: Duration = Duration::from_millis(200);
+/// Exits immediately when no work, timers, animation frames, active media, or
+/// pending resource loads remain; sleeps until the next deadline otherwise,
+/// bounded by an overall budget for busy pages.
+pub(super) fn pump_ready_work(runtime: &mut dyn JsRuntime, allow_media_playback: bool) {
     let explicit_boot_ms = env::var("AURORA_BOOT_REAL_MS")
         .ok()
         .and_then(|s| s.parse::<u64>().ok());
@@ -24,13 +60,31 @@ pub(super) fn pump_ready_work(
     } else {
         real_budget
     };
+    let mut clock = SystemPumpClock;
+    let _ = pump_ready_work_with_clock(
+        runtime,
+        allow_media_playback,
+        real_budget,
+        media_budget,
+        &mut clock,
+    );
+}
 
-    let real_start = crate::clock::now();
-    let mut next_frame = real_start;
-    let mut media_grace_until = real_start;
+pub(crate) fn pump_ready_work_with_clock(
+    runtime: &mut dyn JsRuntime,
+    allow_media_playback: bool,
+    real_budget: Duration,
+    media_budget: Duration,
+    clock: &mut dyn PumpClock,
+) -> PumpStats {
+    let start = clock.now();
+    let mut scheduler = FrameScheduler::new(start);
+    let mut media_grace_until = start;
+    let mut stats = PumpStats::default();
+    let mut standing_load_polls = 0usize;
 
     loop {
-        let now = crate::clock::now();
+        let now = clock.now();
         if allow_media_playback && runtime.has_active_media() {
             media_grace_until = now + ACTIVE_MEDIA_GRACE;
         }
@@ -39,73 +93,78 @@ pub(super) fn pump_ready_work(
         } else {
             real_budget
         };
-        if now.duration_since(real_start) >= active_budget {
+        if now.duration_since(start) >= active_budget {
             break;
         }
 
-        // Drive one event-loop turn through explicit, canonically-ordered phases
-        // (Phase 7). The headless pump implements the JS-relevant phases; style,
-        // layout, paint, and idle callbacks are window-loop concerns left as
-        // no-ops here so the full turn ordering stays explicit.
-        let raf_due = runtime.has_animation_frame_callbacks() && now >= next_frame;
-        let fired_phases = run_event_loop_turn(|phase| match phase {
-            EventLoopPhase::RunTask => {
-                let ran_task = runtime.tick(now);
-                let media_updated = now >= next_frame
-                    && runtime.has_active_media()
-                    && runtime.advance_media(now);
-                ran_task || media_updated
+        // Headless boot owns no window surface, so the Paint phase is a no-op
+        // (`false`) rather than a fake acknowledgement.
+        let outcome = scheduler.run_turn(
+            now,
+            runtime,
+            false,
+            |rt| rt.perform_style_and_layout(),
+            |rt| rt.perform_paint(),
+        );
+        stats.turns += 1;
+        stats.fired_phases.extend_from_slice(&outcome.fired_phases);
+
+        if !outcome.fired_phases.is_empty() {
+            standing_load_polls = 0;
+            // On a standing virtual clock running a task takes no time, so a
+            // setTimeout(0) chain would spin forever; charge each active turn a
+            // fixed cost so the overall budget still terminates busy pages.
+            if clock.is_standing() {
+                clock.sleep(VIRTUAL_TURN_COST);
             }
-            // V8 drains microtasks at the end of each task, so this is implicit.
-            EventLoopPhase::MicrotaskCheckpoint => false,
-            EventLoopPhase::MutationObserverDelivery => runtime.deliver_mutation_records(),
-            EventLoopPhase::ResizeObserverDelivery => false,
-            EventLoopPhase::RequestAnimationFrame => {
-                raf_due && runtime.drain_animation_frame_callbacks(now)
-            }
-            EventLoopPhase::StyleAndLayout => runtime.perform_style_and_layout(),
-            EventLoopPhase::Paint => runtime.perform_paint(),
-            EventLoopPhase::IdleCallbacks => false,
-        });
-        if raf_due || (now >= next_frame && runtime.has_active_media()) {
-            next_frame = now + FRAME;
-        }
-        // On a standing virtual clock running a task takes no time, so a
-        // setTimeout(0) chain would spin forever; charge each turn that ran
-        // one a fixed cost so the budget still runs out.
-        if crate::clock::is_standing() && !fired_phases.is_empty() {
-            crate::clock::sleep(VIRTUAL_TURN_COST);
-        }
-        // Paint reports work on every turn. On a standing virtual clock a
-        // paint-only turn must count as idle, or time never advances.
-        let idle = fired_phases.is_empty()
-            || (crate::clock::is_standing() && fired_phases == [EventLoopPhase::Paint]);
-        if !idle {
             continue;
         }
 
         let next_timer = runtime.next_deadline();
         let next_raf = (runtime.has_animation_frame_callbacks() || runtime.has_active_media())
-            .then_some(next_frame);
-        let next = match (next_timer, next_raf) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (Some(a), None) | (None, Some(a)) => Some(a),
-            (None, None) => None,
-        };
-        match next {
+            .then_some(scheduler.next_frame());
+        let scheduled = [next_timer, next_raf].into_iter().flatten().min();
+
+        if scheduled.is_none() && runtime.has_pending_loads() {
+            let remaining = active_budget.saturating_sub(now.duration_since(start));
+            if remaining.is_zero() {
+                break;
+            }
+            if clock.is_standing() {
+                if standing_load_polls >= STANDING_LOAD_POLL_CAP {
+                    break;
+                }
+                standing_load_polls += 1;
+                clock.wait_for_background_io();
+            } else {
+                clock.sleep(remaining.min(SLEEP_SLICE));
+            }
+            continue;
+        }
+
+        match scheduled {
             Some(deadline) if deadline > now => {
-                let remaining = active_budget.saturating_sub(now.duration_since(real_start));
+                let remaining = active_budget.saturating_sub(now.duration_since(start));
                 let sleep_for = deadline
                     .duration_since(now)
                     .min(remaining)
-                    .min(Duration::from_millis(4));
+                    .min(SLEEP_SLICE);
                 if sleep_for.is_zero() {
                     break;
                 }
-                crate::clock::sleep(sleep_for);
+                clock.sleep(sleep_for);
             }
-            Some(_) => std::thread::yield_now(),
+            Some(_) => {
+                if clock.is_standing() {
+                    clock.sleep(VIRTUAL_TURN_COST);
+                } else {
+                    std::thread::yield_now();
+                }
+            }
             None => break,
         }
     }
+
+    stats.elapsed = clock.now().duration_since(start);
+    stats
 }
