@@ -15,7 +15,7 @@ use crate::media::mse::DecodedVideoFrame;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::panic::{self, AssertUnwindSafe};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 type NetCallback = Box<dyn FnOnce(Bytes, bool) + Send>;
@@ -354,6 +354,9 @@ pub struct BlitzDocument {
     net_state: Arc<NetResourceState>,
     /// Counts successful layouts, so others can tell when geometry may have changed.
     layout_generation: u64,
+    /// Unique generation identifying this render projection; rejects stale
+    /// `RenderNodeId`s across snapshot replacements.
+    snapshot_generation: u64,
     /// Last applied viewport dimensions in CSS pixels, to skip redundant updates.
     viewport_size: (u32, u32),
     /// Whether DOM, attribute, or viewport changes happened since the last resolve.
@@ -414,6 +417,7 @@ impl BlitzDocument {
                 base_url: base_url.and_then(|url| url::Url::parse(url).ok()),
                 net_state,
                 layout_generation: 0,
+                snapshot_generation: next_snapshot_generation(),
                 viewport_size: (width, height),
                 needs_resolve: false,
                 healthy: true,
@@ -461,6 +465,7 @@ impl BlitzDocument {
                 base_url: base_url.and_then(|url| url::Url::parse(url).ok()),
                 net_state,
                 layout_generation: 0,
+                snapshot_generation: next_snapshot_generation(),
                 viewport_size: (width, height),
                 needs_resolve: false,
                 healthy: true,
@@ -521,6 +526,77 @@ impl BlitzDocument {
 
     pub fn blitz_node_id_for_dom(&self, node: &NodePtr) -> Option<NodeId> {
         self.legacy_to_blitz.get(&legacy_node_key(node)).copied()
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn render_node_id(
+        &self,
+        node: &NodePtr,
+    ) -> Option<crate::dom::change::RenderNodeId<NodeId>> {
+        let raw = self.blitz_node_id_for_dom(node)?;
+        Some(crate::dom::change::RenderNodeId::new(
+            self.snapshot_generation,
+            raw,
+        ))
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn resolve_render_node_id(
+        &self,
+        id: crate::dom::change::RenderNodeId<NodeId>,
+    ) -> Result<NodeId, crate::dom::change::MirrorError> {
+        id.raw_if_current(self.snapshot_generation)
+            .ok_or(crate::dom::change::MirrorError::StaleRenderHandle)
+    }
+
+    /// Serializes this Blitz render tree into a normalized structural snapshot
+    /// (tag names, sorted attributes, text content) independent of internal
+    /// slab `NodeId`s so incremental mirrors can be proven equivalent to fresh
+    /// projections.
+    #[cfg(test)]
+    pub(crate) fn normalized_structure_snapshot(&self) -> String {
+        let mut out = String::new();
+        self.write_normalized_node(self.inner.root_node().id, &mut out);
+        out
+    }
+
+    #[cfg(test)]
+    fn write_normalized_node(&self, node_id: NodeId, out: &mut String) {
+        let Some(node) = self.inner.get_node(node_id) else {
+            return;
+        };
+        if let Some(el) = node.data.downcast_element() {
+            out.push('<');
+            out.push_str(&el.name.local);
+            let mut attrs: Vec<(&str, &str)> = el
+                .attrs()
+                .iter()
+                .map(|a| (a.name.local.as_ref(), a.value.as_str()))
+                .collect();
+            attrs.sort_unstable();
+            for (k, v) in attrs {
+                out.push(' ');
+                out.push_str(k);
+                out.push_str("=\"");
+                out.push_str(v);
+                out.push('"');
+            }
+            out.push('>');
+            for &child_id in &node.children {
+                self.write_normalized_node(child_id, out);
+            }
+            out.push_str("</");
+            out.push_str(&el.name.local);
+            out.push('>');
+        } else if let Some(text) = node.text_data() {
+            out.push_str("#text(");
+            out.push_str(&text.content);
+            out.push(')');
+        } else {
+            for &child_id in &node.children {
+                self.write_normalized_node(child_id, out);
+            }
+        }
     }
 
     pub fn perform_layout(&mut self) -> bool {
@@ -2186,6 +2262,53 @@ impl BlitzDocument {
             }
         }
         resolved
+    }
+}
+
+fn next_snapshot_generation() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+impl crate::dom::change::RenderSink for BlitzDocument {
+    fn apply_change(
+        &mut self,
+        change: &crate::dom::change::DomChange,
+    ) -> Result<(), crate::dom::change::MirrorError> {
+        use crate::dom::change::{DomChange, MirrorError};
+        let ok = match change {
+            DomChange::ChildInserted {
+                parent,
+                child,
+                reference_child: Some(reference),
+                ..
+            } => self.sync_insert_before(parent, child, Some(reference)),
+            DomChange::ChildInserted {
+                parent,
+                child,
+                reference_child: None,
+                ..
+            } => self.sync_append_child(parent, child),
+            DomChange::ChildRemoved { child, .. } => self.sync_remove_child(child),
+            DomChange::ChildrenReplaced { parent, .. } => self.sync_replace_children(parent),
+            DomChange::AttributeSet {
+                node,
+                name,
+                new_value,
+                ..
+            } => self.sync_set_attribute(node, name, new_value),
+            DomChange::AttributeRemoved { node, name, .. } => {
+                self.sync_remove_attribute(node, name)
+            }
+            DomChange::TextChanged {
+                node, new_value, ..
+            } => self.sync_text_node(node, new_value),
+        };
+        if ok {
+            Ok(())
+        } else {
+            Err(MirrorError::SyncFailed)
+        }
     }
 }
 

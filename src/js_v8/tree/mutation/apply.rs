@@ -20,6 +20,23 @@ use crate::js_v8::script_load;
 use crate::render::SnapshotRebuildReason;
 use std::rc::Rc;
 
+fn slot_reassignment_host(node: &NodePtr, attr_name: &str) -> Option<NodePtr> {
+    use crate::dom::ShadowTreeBackend;
+    if attr_name == "slot" {
+        let parent = crate::dom::parent_ptr(node)?;
+        let is_shadow_host =
+            matches!(&*parent.borrow(), Node::Element(el) if el.shadow_root.is_some());
+        return is_shadow_host.then_some(parent);
+    }
+    if attr_name == "name"
+        && matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "slot")
+    {
+        let sr = crate::dom::SyntheticShadowTreeBackend.nearest_shadow_root(node)?;
+        return crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(&sr);
+    }
+    None
+}
+
 fn schedule_sync_failure(registry: &Rc<NodeRegistry>) {
     registry.schedule_snapshot_rebuild_reason(SnapshotRebuildReason::SyncOperationFailed);
 }
@@ -209,7 +226,13 @@ pub(crate) fn apply_dom_mutation(
                     old_value.as_deref(),
                 );
                 registry.mark_style_dirty(node);
-                let render_synced = registry.sync_attribute_to_render_document(node, name, value);
+                let render_synced = if let Some(host) = slot_reassignment_host(node, name) {
+                    let attr_ok = !registry.has_render_mapping(node)
+                        || registry.sync_attribute_to_render_document(node, name, value);
+                    attr_ok && registry.sync_children_to_render_document(&host)
+                } else {
+                    registry.sync_attribute_to_render_document(node, name, value)
+                };
                 if !render_synced {
                     schedule_sync_failure(registry);
                 }
@@ -251,8 +274,13 @@ pub(crate) fn apply_dom_mutation(
                     old_value.as_deref(),
                 );
                 registry.mark_style_dirty(node);
-                let render_synced =
-                    registry.sync_remove_attribute_from_render_document(node, name);
+                let render_synced = if let Some(host) = slot_reassignment_host(node, name) {
+                    let attr_ok = !registry.has_render_mapping(node)
+                        || registry.sync_remove_attribute_from_render_document(node, name);
+                    attr_ok && registry.sync_children_to_render_document(&host)
+                } else {
+                    registry.sync_remove_attribute_from_render_document(node, name)
+                };
                 if !render_synced {
                     schedule_sync_failure(registry);
                 }

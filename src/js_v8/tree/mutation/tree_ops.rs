@@ -241,49 +241,55 @@ pub(crate) fn replace_child_ptr(parent: &NodePtr, new_child: &NodePtr, old_child
     crate::dom::set_parent(new_child, parent);
 }
 
+/// Clone `node` (optionally deep), linking each newly created parent-child edge
+/// once during construction instead of re-walking subtrees at every recursion level.
 pub(crate) fn clone_node(node: &NodePtr, deep: bool) -> NodePtr {
-    let cloned = {
-        let b = node.borrow();
-        match &*b {
-            Node::Text(t) => Node::text(t.content.clone()),
-            Node::Comment(t) => Node::comment(t.content.clone()),
-            Node::Element(el) => {
-                let children = if deep {
-                    el.children.iter().map(|c| clone_node(c, true)).collect()
-                } else {
-                    vec![]
-                };
-                let cloned = Node::element_with_attributes(
-                    el.tag_name.clone(),
-                    el.attributes.clone(),
-                    children,
-                );
-                // Template children live in a separate inert content fragment,
-                // not in the element's regular child list. A deep clone must
-                // clone that fragment as well; otherwise Polymer stamps an empty
-                // template even though the source template is populated.
-                if deep
-                    && let Some(template_contents) = &el.template_contents
-                    && let Node::Element(cloned_el) = &mut *cloned.borrow_mut()
-                {
-                    cloned_el.template_contents = Some(clone_node(template_contents, true));
+    let b = node.borrow();
+    match &*b {
+        Node::Text(t) => Node::text(t.content.clone()),
+        Node::Comment(t) => Node::comment(t.content.clone()),
+        Node::Element(el) => {
+            let children: Vec<NodePtr> = if deep {
+                el.children.iter().map(|c| clone_node(c, true)).collect()
+            } else {
+                Vec::new()
+            };
+            let cloned = Node::element_with_attributes(
+                el.tag_name.clone(),
+                el.attributes.clone(),
+                children.clone(),
+            );
+            for child in &children {
+                crate::dom::set_parent(child, &cloned);
+            }
+            // Template children live in a separate inert content fragment,
+            // not in the element's regular child list. A deep clone must
+            // clone that fragment as well; otherwise Polymer stamps an empty
+            // template even though the source template is populated.
+            if deep
+                && let Some(template_contents) = &el.template_contents
+            {
+                let cloned_tc = clone_node(template_contents, true);
+                crate::dom::set_parent(&cloned_tc, &cloned);
+                if let Node::Element(cloned_el) = &mut *cloned.borrow_mut() {
+                    cloned_el.template_contents = Some(cloned_tc);
                 }
-                cloned
             }
-            Node::Document { children, mode } => {
-                let children = if deep {
-                    children.iter().map(|c| clone_node(c, true)).collect()
-                } else {
-                    vec![]
-                };
-                Node::document_with_mode(children, *mode)
-            }
+            cloned
         }
-    };
-    if deep {
-        crate::dom::reparent_subtree(&cloned);
+        Node::Document { children, mode } => {
+            let cloned_children: Vec<NodePtr> = if deep {
+                children.iter().map(|c| clone_node(c, true)).collect()
+            } else {
+                Vec::new()
+            };
+            let cloned = Node::document_with_mode(cloned_children.clone(), *mode);
+            for child in &cloned_children {
+                crate::dom::set_parent(child, &cloned);
+            }
+            cloned
+        }
     }
-    cloned
 }
 
 /// True when `child` is the `<template>` content fragment (or an extracted

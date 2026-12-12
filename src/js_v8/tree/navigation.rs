@@ -1,29 +1,26 @@
 use super::*;
 
 pub(crate) fn first_child(node: &NodePtr, elements_only: bool) -> Option<NodePtr> {
-    let kids: Vec<NodePtr> = match &*node.borrow() {
-        Node::Element(el) => el.children.clone(),
-        Node::Document { children, .. } => children.clone(),
+    let borrowed = node.borrow();
+    let kids: &[NodePtr] = match &*borrowed {
+        Node::Element(el) => &el.children,
+        Node::Document { children, .. } => children,
         _ => return None,
     };
-    for kid in kids {
-        if !elements_only || matches!(&*kid.borrow(), Node::Element(_)) {
-            return Some(kid);
-        }
-    }
-    None
+    kids.iter()
+        .find(|kid| !elements_only || matches!(&*kid.borrow(), Node::Element(_)))
+        .cloned()
 }
 
 pub(crate) fn last_child(node: &NodePtr, elements_only: bool) -> Option<NodePtr> {
-    let kids: Vec<NodePtr> = match &*node.borrow() {
-        Node::Element(el) => el.children.clone(),
-        Node::Document { children, .. } => children.clone(),
+    let borrowed = node.borrow();
+    let kids: &[NodePtr] = match &*borrowed {
+        Node::Element(el) => &el.children,
+        Node::Document { children, .. } => children,
         _ => return None,
     };
-    for kid in kids.into_iter().rev() {
-        if !elements_only || matches!(&*kid.borrow(), Node::Element(_)) {
-            return Some(kid);
-        }
-    }
-    None
+    kids.iter()
+        .rev()
+        .find(|kid| !elements_only || matches!(&*kid.borrow(), Node::Element(_)))
+        .cloned()
 }

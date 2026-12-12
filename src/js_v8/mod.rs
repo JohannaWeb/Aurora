@@ -36,6 +36,8 @@ mod style_class;
 #[cfg(test)]
 mod teardown_tests;
 mod templates;
+#[cfg(test)]
+mod tests_mirror_equivalence;
 mod text_encoding;
 mod tree;
 
