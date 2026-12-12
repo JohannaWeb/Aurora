@@ -3206,6 +3206,42 @@ impl crate::js_engine::JsRuntime for V8Runtime {
             .then(|| self.registry.scroll.get())
     }
 
+    fn take_fullscreen_request(&mut self) -> Option<bool> {
+        self.registry.pending_fullscreen.take()
+    }
+
+    fn exit_fullscreen(&mut self) {
+        let _entered = self.entered();
+        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+        v8::tc_scope!(let scope, scope);
+        let global = scope.get_current_context().global(scope);
+        let name = v8_str(scope, "__aurora_exit_fullscreen_from_window__");
+        if let Some(val) = global.get(scope, name.into())
+            && let Ok(func) = v8::Local::<v8::Function>::try_from(val)
+        {
+            let _ = func.call(scope, global.into(), &[]);
+            scope.perform_microtask_checkpoint();
+        }
+    }
+
+    fn trigger_media_action(&mut self, action: &str) -> bool {
+        let _entered = self.entered();
+        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+        v8::tc_scope!(let scope, scope);
+        let global = scope.get_current_context().global(scope);
+        let name = v8_str(scope, "__aurora_trigger_media_action__");
+        let Some(val) = global.get(scope, name.into()) else {
+            return false;
+        };
+        let Ok(func) = v8::Local::<v8::Function>::try_from(val) else {
+            return false;
+        };
+        let arg = v8_str(scope, action);
+        let res = func.call(scope, global.into(), &[arg.into()]);
+        scope.perform_microtask_checkpoint();
+        res.is_some_and(|v| v.boolean_value(scope))
+    }
+
     fn has_pending_loads(&self) -> bool {
         super::image_load::has_pending(&self.registry)
             || super::script_load::has_pending(&self.registry)

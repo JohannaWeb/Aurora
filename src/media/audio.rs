@@ -350,6 +350,15 @@ impl AudioSink {
                 q.clock_updated_at = None;
             }
         }
+        #[cfg(feature = "media-ffmpeg")]
+        if let Some(stream) = self._stream.as_ref() {
+            use cpal::traits::StreamTrait;
+            if playing {
+                let _ = stream.play();
+            } else {
+                let _ = stream.pause();
+            }
+        }
     }
 
     pub(crate) fn set_volume(&self, volume: f64) {
@@ -473,7 +482,13 @@ where
                 }
             },
             |err| {
-                log::warn!(target: "aurora::media", "[MEDIA] audio stream error: {err}");
+                // Transient ALSA/PipeWire xruns on long sessions are expected and recover automatically.
+                let msg = err.to_string();
+                if msg.contains("underrun") || msg.contains("overrun") {
+                    log::debug!(target: "aurora::media", "[MEDIA] audio stream xrun: {msg}");
+                } else {
+                    log::warn!(target: "aurora::media", "[MEDIA] audio stream error: {msg}");
+                }
             },
             None,
         )

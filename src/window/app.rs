@@ -69,6 +69,8 @@ pub(super) struct AuroraApp {
     pub(super) url_edit: Option<String>,
     /// Active tab index, DOM node, and client coordinates where a primary press landed.
     pub(super) pressed_page_target: Option<(usize, crate::dom::NodePtr, f32, f32)>,
+    /// True while the window is in borderless fullscreen (via Fullscreen API or F11).
+    pub(super) fullscreen: bool,
 }
 
 impl AuroraApp {
@@ -89,7 +91,58 @@ impl AuroraApp {
             chrome: ChromeRenderer::default(),
             url_edit: None,
             pressed_page_target: None,
+            fullscreen: false,
         }
+    }
+
+    pub(super) fn chrome_height(&self) -> f32 {
+        if self.fullscreen {
+            0.0
+        } else {
+            BROWSER_CHROME_HEIGHT
+        }
+    }
+
+    pub(super) fn set_fullscreen(&mut self, enter: bool) {
+        if self.fullscreen == enter {
+            return;
+        }
+        self.fullscreen = enter;
+        if enter {
+            self.url_edit = None;
+        }
+        if let Some(window) = &self.window {
+            let mode = enter.then_some(winit::window::Fullscreen::Borderless(None));
+            window.set_fullscreen(mode);
+        }
+        self.tab_mut().cached_content_key = None;
+        self.tab_mut().chrome_dirty = true;
+        if let Some(surface) = self.surface.as_ref() {
+            let (w, h) = (surface.config.width, surface.config.height);
+            self.reflow(w, h);
+        }
+        self.request_redraw();
+    }
+
+    pub(super) fn sync_fullscreen(&mut self) {
+        let req = self
+            .input_mut()
+            .runtime
+            .as_mut()
+            .and_then(|rt| rt.take_fullscreen_request());
+        if let Some(enter) = req {
+            self.set_fullscreen(enter);
+        }
+    }
+
+    pub(super) fn exit_fullscreen_for_navigation_or_tab_switch(&mut self) {
+        if !self.fullscreen {
+            return;
+        }
+        if let Some(rt) = self.input_mut().runtime.as_mut() {
+            rt.exit_fullscreen();
+        }
+        self.set_fullscreen(false);
     }
 
     pub(super) fn tab(&self) -> &Tab {
@@ -146,6 +199,7 @@ impl AuroraApp {
     }
 
     pub(super) fn activate_tab(&mut self, index: usize) {
+        self.exit_fullscreen_for_navigation_or_tab_switch();
         self.url_edit = None;
         self.pressed_page_target = None;
         self.active = index.min(self.tabs.len() - 1);
@@ -171,8 +225,9 @@ impl AuroraApp {
     }
 
     pub(super) fn reflow(&mut self, width: u32, height: u32) {
+        let chrome_height = self.chrome_height();
         self.tab_mut().chrome_dirty = true;
-        self.input_mut().reflow(width, height);
+        self.input_mut().reflow_with_chrome(width, height, chrome_height);
     }
 
     pub(super) fn run_frame_tasks(&mut self) -> bool {
@@ -220,7 +275,9 @@ impl AuroraApp {
         if needs_reflow || blitz_delivered {
             self.perform_sync_reflow();
         }
-        needs_reflow || needs_redraw
+        let prev_fs = self.fullscreen;
+        self.sync_fullscreen();
+        needs_reflow || needs_redraw || self.fullscreen != prev_fs
     }
 
     /// Forces a synchronous reflow of both supported workflows.
@@ -281,10 +338,12 @@ impl AuroraApp {
 
         let mut scene = Scene::new();
         paint_content_layer(self, &mut scene, width, height);
-        let chrome_props = self.chrome_props();
-        let identity = self.input().identity.clone();
-        self.chrome
-            .paint(&mut scene, width, chrome_props, &identity);
+        if !self.fullscreen {
+            let chrome_props = self.chrome_props();
+            let identity = self.input().identity.clone();
+            self.chrome
+                .paint(&mut scene, width, chrome_props, &identity);
+        }
 
         let (pending_video, active_video_ids) = self
             .input()
@@ -479,8 +538,9 @@ fn renderer_for_surface<'a>(
 }
 
 fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, height: u32) {
-    let content_top = BROWSER_CHROME_HEIGHT as f64;
-    let content_height = (height as f32 - BROWSER_CHROME_HEIGHT).max(1.0) as u32;
+    let chrome_h = app.chrome_height();
+    let content_top = chrome_h as f64;
+    let content_height = (height as f32 - chrome_h).max(1.0) as u32;
     // The clip only needs to keep content from painting up into the chrome, so
     // it matters vertically (top = content_top). Pulling the left/right edges a
     // hair outside the viewport keeps the content's x=0 column off the clip's

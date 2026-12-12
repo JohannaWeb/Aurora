@@ -86,6 +86,9 @@ pub(super) struct NodeRegistry {
     pub(super) text_decoders: RefCell<Vec<super::text_encoding::DecoderState>>,
     /// Active MSE playback engines keyed by `<video>`/`<audio>` DOM node id.
     pub(super) media_players: RefCell<BTreeMap<u32, crate::media::mse::MseMediaPlayer>>,
+    /// Pending window fullscreen state transition requested by page script
+    /// (`Element.requestFullscreen` / `Document.exitFullscreen`).
+    pub(super) pending_fullscreen: std::cell::Cell<Option<bool>>,
     /// When set, the native insertion path enqueues custom-element lifecycle
     /// reactions (connected/disconnected/attributeChanged) and the JS shim's
     /// upgrade path defers connectedCallback to the native trampoline. Default
@@ -138,6 +141,7 @@ impl NodeRegistry {
             all_collection: RefCell::new(None),
             text_decoders: RefCell::new(Vec::new()),
             media_players: RefCell::new(BTreeMap::new()),
+            pending_fullscreen: std::cell::Cell::new(None),
             native_ce_reactions: std::cell::Cell::new(native_ce_reactions_default(
                 std::env::var("AURORA_NATIVE_CE_REACTIONS").ok().as_deref(),
             )),

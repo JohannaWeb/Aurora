@@ -5504,3 +5504,117 @@ fn v8_media_playback_clock_seeking_and_ended_events() {
         assert!(evs.contains(expected), "missing {expected} in events: {evs}");
     }
 }
+
+#[test]
+fn v8_fullscreen_api_lifecycle_and_window_sync() {
+    let dom = Parser::new(
+        "<html><body><div id='player' style='color: red;'><video id='v'></video></div></body></html>",
+    )
+    .parse_document();
+    let mut runtime = V8Runtime::new(dom);
+
+    runtime
+        .execute(
+            r#"
+            globalThis.__fsLog = [];
+            document.addEventListener('fullscreenchange', function() {
+                __fsLog.push('change:' + (document.fullscreenElement ? document.fullscreenElement.id : 'null'));
+            });
+            var player = document.getElementById('player');
+            __fsLog.push('enabled:' + document.fullscreenEnabled);
+            __fsLog.push('initial:' + document.fullscreenElement);
+            var detached = document.createElement('div');
+            detached.requestFullscreen().catch(function(e) {
+                __fsLog.push('detachedErr:' + e.name);
+            });
+            player.requestFullscreen().then(function() {
+                __fsLog.push('entered:' + (document.fullscreenElement === player) + ':' + (document.webkitFullscreenElement === player) + ':' + player.getAttribute('data-aurora-fullscreen'));
+            });
+            "#,
+        )
+        .unwrap();
+
+    // Rust window should see the pending enter-fullscreen request.
+    assert_eq!(runtime.take_fullscreen_request(), Some(true));
+    assert_eq!(runtime.take_fullscreen_request(), None);
+
+    // Exiting from the window (e.g. Escape / F11) clears fullscreenElement,
+    // restores the original inline style, and fires fullscreenchange.
+    runtime.exit_fullscreen();
+    assert_eq!(runtime.take_fullscreen_request(), None);
+    assert_eq!(
+        runtime.eval_to_string(
+            "[String(document.fullscreenElement), document.fullscreen, document.getElementById('player').getAttribute('style'), String(document.getElementById('player').getAttribute('data-aurora-fullscreen'))].join('|')"
+        ),
+        Ok("null|false|color: red;|null".into())
+    );
+    let log = runtime.eval_to_string("__fsLog.join('|')").unwrap();
+    for part in [
+        "enabled:true",
+        "initial:null",
+        "detachedErr:TypeError",
+        "change:player",
+        "entered:true:true:1",
+        "change:null",
+    ] {
+        assert!(log.contains(part), "missing {part} in fullscreen log: {log}");
+    }
+}
+
+#[test]
+fn v8_media_session_and_player_shortcuts() {
+    let dom = Parser::new(
+        "<html><body><div class='html5-video-player'><video id='v' src='clip.mp4'></video></div></body></html>",
+    )
+    .parse_document();
+    let mut runtime = V8Runtime::new(dom);
+
+    runtime
+        .execute(
+            r#"
+            globalThis.__msLog = [];
+            var v = document.getElementById('v');
+            v.duration = 120;
+            v.currentTime = 30;
+            v.volume = 0.5;
+            navigator.mediaSession.metadata = new MediaMetadata({
+                title: 'Stone In Focus',
+                artist: 'Aphex Twin',
+                artwork: [{ src: 'cover.jpg', sizes: '512x512', type: 'image/jpeg' }]
+            });
+            navigator.mediaSession.playbackState = 'playing';
+            navigator.mediaSession.playbackState = 'invalid-ignored';
+            navigator.mediaSession.setPositionState({ duration: 120, playbackRate: 1, position: 30 });
+            navigator.mediaSession.setActionHandler('nexttrack', function(d) {
+                __msLog.push('session:' + d.action);
+            });
+            var badAction = '';
+            try { navigator.mediaSession.setActionHandler('bogus', function() {}); } catch (e) { badAction = e.name; }
+            var badPos = '';
+            try { navigator.mediaSession.setPositionState({ duration: 10, position: 20 }); } catch (e) { badPos = e.name; }
+            __msLog.push('meta:' + navigator.mediaSession.metadata.title + ':' + navigator.mediaSession.playbackState + ':' + badAction + ':' + badPos);
+            "#,
+        )
+        .unwrap();
+
+    // Hardware nexttrack goes to the Media Session action handler.
+    assert!(runtime.trigger_media_action("nexttrack"));
+    // Unregistered actions fall back directly to the active <video> element.
+    assert!(runtime.trigger_media_action("playpause"));
+    assert!(runtime.trigger_media_action("mute"));
+    assert!(runtime.trigger_media_action("seekforward10"));
+    assert!(runtime.trigger_media_action("seekbackward"));
+    assert!(runtime.trigger_media_action("volumeup"));
+    assert!(runtime.trigger_media_action("fullscreen"));
+    assert_eq!(runtime.take_fullscreen_request(), Some(true));
+
+    assert_eq!(
+        runtime.eval_to_string(
+            "var v = document.getElementById('v'); [v.paused, v.muted, v.currentTime, v.volume, document.fullscreenElement.className].join('|')"
+        ),
+        Ok("false|false|35|0.55|html5-video-player".into())
+    );
+    let log = runtime.eval_to_string("__msLog.join('|')").unwrap();
+    assert!(log.contains("meta:Stone In Focus:playing:TypeError:TypeError"), "log={log}");
+    assert!(log.contains("session:nexttrack"), "log={log}");
+}

@@ -561,6 +561,18 @@ fn media_quality_cb(
     rv.set(obj.into());
 }
 
+fn fullscreen_change_cb(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _rv: v8::ReturnValue,
+) {
+    let Some(registry) = scope.get_current_context().get_slot::<NodeRegistry>() else {
+        return;
+    };
+    let enter = args.get(0).boolean_value(scope);
+    registry.pending_fullscreen.set(Some(enter));
+}
+
 /// True if any `<video>`/`<audio>` element is currently playing or decoding frames.
 pub(super) fn has_active_players(registry: &NodeRegistry) -> bool {
     registry
@@ -687,6 +699,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
     bind_fn!("__aurora_mse_highest_buffered__", mse_highest_buffered_cb);
     bind_fn!("__aurora_media_control__", media_control_cb);
     bind_fn!("__aurora_media_quality__", media_quality_cb);
+    bind_fn!("__aurora_fullscreen_change__", fullscreen_change_cb);
 
     v8::tc_scope!(let scope, scope);
     let source = r#"
