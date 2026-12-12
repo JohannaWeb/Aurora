@@ -54,6 +54,28 @@ impl AudioQueue {
         if incoming.is_empty() {
             return;
         }
+        // O(1) fast path for monotonic streaming appends (AudioProducer feeding 20ms chunks).
+        let is_monotonic = incoming.windows(2).all(|w| w[1].pts_secs > w[0].pts_secs + 1e-4)
+            && self.chunks.back().is_none_or(|back| {
+                incoming[0].pts_secs > back.pts_secs + 1e-4
+                    && chunk_end_secs(&incoming[0]) > chunk_end_secs(back) - 0.005
+            });
+        if is_monotonic {
+            for chunk in incoming {
+                if chunk.samples.is_empty() || chunk.sample_rate == 0 || chunk.channels == 0 {
+                    continue;
+                }
+                self.queued_samples += chunk.samples.len();
+                self.chunks.push_back(chunk);
+            }
+            while self.queued_samples > MAX_QUEUED_SAMPLES && self.chunks.len() > 2 {
+                if let Some(dropped) = self.chunks.pop_back() {
+                    self.queued_samples = self.queued_samples.saturating_sub(dropped.samples.len());
+                }
+            }
+            return;
+        }
+
         // Preserve the currently playing head chunk if we are mid-chunk.
         let active_head = if self.frame_cursor > 0.0 {
             self.chunks.pop_front()

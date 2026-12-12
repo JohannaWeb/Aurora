@@ -81,9 +81,7 @@ impl winit::application::ApplicationHandler for AuroraApp {
             } => self.handle_mouse_release(),
             WindowEvent::RedrawRequested => {
                 if self.surface.is_some() {
-                    if self.run_frame_tasks() {
-                        self.request_redraw();
-                    }
+                    let _ = self.run_frame_tasks();
                     self.render();
                     self.schedule_next_frame(event_loop);
                 }
@@ -114,12 +112,13 @@ impl winit::application::ApplicationHandler for AuroraApp {
             .blitz_doc
             .as_ref()
             .is_some_and(|doc| doc.borrow().has_delivered_resources());
-        if self.has_animation_frame_callbacks()
+        if (self.has_animation_frame_callbacks()
             || self.timer_is_due()
             || self.has_active_media()
             || self.input().needs_reflow
             || runtime_dirty
-            || blitz_delivered
+            || blitz_delivered)
+            && self.run_frame_tasks()
         {
             self.request_redraw();
         }
@@ -593,6 +592,7 @@ impl AuroraApp {
             runtime.set_session_history_around(before, after);
         }
         self.tab_mut().scroll_y = scroll_y;
+        self.tab_mut().chrome_dirty = true;
         self.sync_blitz_scroll();
         self.request_redraw();
     }
@@ -610,12 +610,21 @@ impl AuroraApp {
     }
 
     fn schedule_next_frame(&self, event_loop: &winit::event_loop::ActiveEventLoop) {
-        if self.has_animation_frame_callbacks() || self.has_active_media() {
+        if self.has_animation_frame_callbacks() {
             event_loop.set_control_flow(ControlFlow::Poll);
-        } else if let Some(deadline) = self.next_runtime_deadline() {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(crate::clock::to_real(deadline)));
         } else {
-            event_loop.set_control_flow(ControlFlow::Wait);
+            let media_deadline = self
+                .has_active_media()
+                .then(|| crate::clock::now() + std::time::Duration::from_millis(8));
+            let next_deadline = [self.next_runtime_deadline(), media_deadline]
+                .into_iter()
+                .flatten()
+                .min();
+            if let Some(deadline) = next_deadline {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(crate::clock::to_real(deadline)));
+            } else {
+                event_loop.set_control_flow(ControlFlow::Wait);
+            }
         }
     }
 

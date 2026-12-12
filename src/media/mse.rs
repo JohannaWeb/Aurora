@@ -382,6 +382,14 @@ impl MseMediaPlayer {
         let prev_ended = self.ended;
         self.advance_clock_only(now);
 
+        let cur_us = secs_to_us(self.current_time);
+        if let Some(ref vp) = self.video_producer {
+            vp.notify_playback_position(cur_us);
+        }
+        if let Some(ref ap) = self.audio_producer {
+            ap.notify_playback_position(cur_us);
+        }
+
         let mut frame_to_present: Option<DecodedVideoFrame> = None;
         let mut dimensions_changed = false;
 

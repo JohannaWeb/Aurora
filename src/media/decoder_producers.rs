@@ -100,7 +100,12 @@ impl DirectVideoDecoder {
                 .map(|n| n.get().min(4) as std::ffi::c_int)
                 .unwrap_or(2);
             (*ctx).thread_count = threads;
-            (*ctx).thread_type = ffmpeg::ffi::FF_THREAD_SLICE as std::ffi::c_int;
+            // Use slice-only threading for VP8 and tiny clips (<128px) so 1-2 frame
+            // streams emit immediately without frame-threading delay; allow full
+            // frame+slice multithreading for normal AV1/VP9/H.264 video playback.
+            if config.codec_id == CodecId::Vp8 || (config.width > 0 && config.width < 128) {
+                (*ctx).thread_type = ffmpeg::ffi::FF_THREAD_SLICE as std::ffi::c_int;
+            }
             if config.width > 0 && config.height > 0 {
                 (*ctx).width = config.width as std::ffi::c_int;
                 (*ctx).height = config.height as std::ffi::c_int;
@@ -176,7 +181,13 @@ impl DirectVideoDecoder {
                 (*self.packet).flags |= ffmpeg::ffi::AV_PKT_FLAG_KEY;
             }
 
-            let send_rc = ffmpeg::ffi::avcodec_send_packet(self.codec_ctx, self.packet);
+            // Retry once if FFmpeg signals EAGAIN (output buffer full): drain pending
+            // frames first so reference packets are never silently dropped.
+            let mut send_rc = ffmpeg::ffi::avcodec_send_packet(self.codec_ctx, self.packet);
+            if send_rc == ffmpeg::ffi::AVERROR(ffmpeg::ffi::EAGAIN) {
+                self.drain_frames(coded.duration_us, out)?;
+                send_rc = ffmpeg::ffi::avcodec_send_packet(self.codec_ctx, self.packet);
+            }
             ffmpeg::ffi::av_packet_unref(self.packet);
             if send_rc < 0 && send_rc != ffmpeg::ffi::AVERROR(ffmpeg::ffi::EAGAIN) {
                 return Err(format!("avcodec_send_packet video failed: {send_rc}"));
@@ -419,7 +430,11 @@ impl DirectAudioDecoder {
             (*self.packet).dts = coded.dts_us;
             (*self.packet).duration = coded.duration_us;
 
-            let send_rc = ffmpeg::ffi::avcodec_send_packet(self.codec_ctx, self.packet);
+            let mut send_rc = ffmpeg::ffi::avcodec_send_packet(self.codec_ctx, self.packet);
+            if send_rc == ffmpeg::ffi::AVERROR(ffmpeg::ffi::EAGAIN) {
+                self.drain_frames(out)?;
+                send_rc = ffmpeg::ffi::avcodec_send_packet(self.codec_ctx, self.packet);
+            }
             ffmpeg::ffi::av_packet_unref(self.packet);
             if send_rc < 0 && send_rc != ffmpeg::ffi::AVERROR(ffmpeg::ffi::EAGAIN) {
                 return Err(format!("avcodec_send_packet audio failed: {send_rc}"));
@@ -601,6 +616,13 @@ impl VideoProducer {
         let st = self.state.0.lock().unwrap();
         st.in_flight_first_frame && st.total_decoded == 0 && self.demuxer.frame_count() > 0
     }
+
+    pub(crate) fn notify_playback_position(&self, current_time_us: i64) {
+        #[cfg(feature = "media-ffmpeg")]
+        self.demuxer.bridge_gap_if_reached(current_time_us);
+        #[cfg(not(feature = "media-ffmpeg"))]
+        let _ = current_time_us;
+    }
 }
 
 impl Drop for VideoProducer {
@@ -661,6 +683,9 @@ fn video_producer_loop(
                 if let Some(dec) = decoder.as_mut() {
                     decoded_batch.clear();
                     dec.send_eof_and_drain(&mut decoded_batch);
+                    // Flush FFmpeg out of permanent AVERROR_EOF state so subsequent
+                    // appends (after MediaSource reopen) or seeks decode cleanly.
+                    dec.flush();
                     enqueue_video_batch(&state, &mut decoded_batch, &mut skip_before_secs);
                 }
                 // Wait for a seek or new data or exit.
@@ -774,6 +799,13 @@ impl AudioProducer {
         }
         self.demuxer.abort_blocking_reads();
         self.state.1.notify_all();
+    }
+
+    pub(crate) fn notify_playback_position(&self, current_time_us: i64) {
+        #[cfg(feature = "media-ffmpeg")]
+        self.demuxer.bridge_gap_if_reached(current_time_us);
+        #[cfg(not(feature = "media-ffmpeg"))]
+        let _ = current_time_us;
     }
 }
 

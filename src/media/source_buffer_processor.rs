@@ -454,14 +454,27 @@ impl SourceBufferProcessor {
             }
             // Step 3.3: Set need random access point flag on all track buffers to true.
             self.set_all_need_rap(true);
-            // If a single-track init segment changed track ID after changeType, map it cleanly.
+            // W3C MSE §3.5.7: When a subsequent init segment (e.g. ABR quality switch or
+            // changeType()) changes track IDs on a single-track-per-type SourceBuffer,
+            // remap the new track ID onto the EXISTING TrackBuffer (and its live
+            // TrackBufferDemuxer / decoder producer) instead of creating an orphan buffer.
             for track in info.tracks {
-                if let std::collections::btree_map::Entry::Vacant(e) =
-                    self.track_buffers.entry(track.id)
+                if self.track_buffers.contains_key(&track.id) {
+                    continue;
+                }
+                let matching_old_id = self
+                    .track_buffers
+                    .iter()
+                    .find(|(_, tb)| tb.demuxer.track_type() == track.track_type)
+                    .map(|(&old_id, _)| old_id);
+                if let Some(old_id) = matching_old_id
+                    && let Some(tb) = self.track_buffers.remove(&old_id)
                 {
+                    self.track_buffers.insert(track.id, tb);
+                } else {
                     let tb = TrackBuffer::new(&track);
                     let demux = tb.demuxer.clone();
-                    e.insert(tb);
+                    self.track_buffers.insert(track.id, tb);
                     out.new_tracks.push((track, demux));
                 }
             }
@@ -536,13 +549,10 @@ impl SourceBufferProcessor {
                 let last_dts = tb.last_decode_timestamp_us;
                 let last_dur = tb.last_frame_duration_us.unwrap_or(0);
 
-                // Step 1.6: Discontinuity check.
+                // Step 1.6: Discontinuity check (floor at 100ms per W3C MSE §3.5.8 so
+                // minor 20ms Opus/AAC or VFR jitter never triggers a spurious RAP drop).
                 let is_discontinuous = if let Some(ldts) = last_dts {
-                    let max_step = if last_dur > 0 {
-                        last_dur.saturating_mul(2)
-                    } else {
-                        100_000
-                    };
+                    let max_step = last_dur.saturating_mul(2).max(100_000);
                     dts < ldts || dts.saturating_sub(ldts) > max_step
                 } else {
                     false
@@ -816,5 +826,75 @@ mod tests {
         // Random garbage -> append error!
         let r = proc.append_and_parse(&[0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01]);
         assert!(r.append_error.is_some());
+    }
+
+    #[test]
+    fn quality_switch_remaps_track_id_to_existing_demuxer() {
+        use crate::media::coded_frame::{CodecConfig, CodecId};
+        use std::sync::Arc;
+
+        let mut proc = SourceBufferProcessor::new(r#"video/mp4; codecs="avc1.4d401f""#).unwrap();
+        let make_info = |track_id: u64, width: u32, height: u32| InitSegmentInfo {
+            duration_us: Some(10_000_000),
+            tracks: vec![TrackInfo {
+                id: track_id,
+                track_type: TrackType::Video,
+                codec_config: Arc::new(CodecConfig {
+                    codec_id: CodecId::H264,
+                    extradata: vec![1, 0x4d, 0x40, 0x1f],
+                    width,
+                    height,
+                    sample_rate: 0,
+                    channels: 0,
+                    timescale: 90_000,
+                }),
+                default_duration_us: 33_333,
+            }],
+        };
+
+        let mut out1 = AppendResult {
+            append_error: None,
+            init_segment_received: false,
+            init_duration_secs: None,
+            highest_end_secs: None,
+            new_tracks: Vec::new(),
+            timestamp_offset_secs: 0.0,
+            has_buffered_frames: false,
+        };
+        proc.initialization_segment_received(make_info(1, 320, 240), &mut out1)
+            .unwrap();
+        assert_eq!(out1.new_tracks.len(), 1);
+        let live_demuxer = out1.new_tracks[0].1.clone();
+
+        // Simulate ABR quality switch where the new init segment uses track_id = 2!
+        let mut out2 = AppendResult {
+            append_error: None,
+            init_segment_received: false,
+            init_duration_secs: None,
+            highest_end_secs: None,
+            new_tracks: Vec::new(),
+            timestamp_offset_secs: 0.0,
+            has_buffered_frames: false,
+        };
+        proc.initialization_segment_received(make_info(2, 1280, 720), &mut out2)
+            .unwrap();
+        // Must reuse the existing TrackBufferDemuxer (no orphaned track buffer).
+        assert!(out2.new_tracks.is_empty());
+        assert_eq!(proc.track_buffers.len(), 1);
+        assert!(proc.track_buffers.contains_key(&2));
+
+        // Frames arriving under track_id = 2 MUST land in `live_demuxer`!
+        proc.run_coded_frame_processing(vec![DemuxedCodedFrame {
+            track_id: 2,
+            frame: crate::media::coded_frame::CodedFrame {
+                pts_us: 5_000_000,
+                dts_us: 5_000_000,
+                duration_us: 33_333,
+                is_keyframe: true,
+                data: vec![0xAA; 16],
+                codec_config: make_info(2, 1280, 720).tracks[0].codec_config.clone(),
+            },
+        }]);
+        assert_eq!(live_demuxer.frame_count(), 1);
     }
 }

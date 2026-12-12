@@ -23,8 +23,11 @@ struct TrackBufferStorage {
     frames: Vec<CodedFrame>,
     /// Next frame index to hand to the decoder producer.
     read_position: usize,
-    /// Presentation time of the most recently returned sample (for gap detection & eviction protection).
+    /// Presentation time of the most recently returned sample (for eviction protection).
     last_returned_pts_us: Option<i64>,
+    /// Decode-time end (`dts_us + duration_us`) of the most recently returned sample
+    /// (monotonic even with deep B-frame / AV1 ARF pyramids, used for gap detection).
+    last_returned_dts_end_us: Option<i64>,
     /// Exact uncoalesced buffered presentation intervals of `frames`.
     ranges: TimeRanges,
     /// Maximum frame duration observed so far (used for MSE §3.5 `2 * max_frame_duration` coalescing).
@@ -41,6 +44,7 @@ impl TrackBufferStorage {
             frames: Vec::new(),
             read_position: 0,
             last_returned_pts_us: None,
+            last_returned_dts_end_us: None,
             ranges: TimeRanges::new(),
             max_frame_duration_us: default_duration_us.max(0),
             total_bytes: 0,
@@ -64,15 +68,17 @@ impl TrackBufferStorage {
 
     #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
     fn next_frame_is_in_gap(&self) -> bool {
-        let max_gap = self.max_gap_us();
-        let Some(last_pts) = self.last_returned_pts_us else {
-            return false;
-        };
-        if max_gap <= 0 || self.read_position >= self.frames.len() {
+        if self.reached_eos || self.read_position >= self.frames.len() {
             return false;
         }
-        let next_pts = self.frames[self.read_position].pts_us;
-        next_pts.saturating_sub(last_pts) > max_gap
+        let Some(last_dts_end) = self.last_returned_dts_end_us else {
+            return false;
+        };
+        // Only pause for a genuine unbuffered decode-time hole (>= 250ms or 4 frames).
+        // Checking DTS (not PTS) guarantees B-frame / AV1 ARF pyramids never deadlock.
+        let threshold = self.max_frame_duration_us.saturating_mul(4).max(250_000);
+        let next_dts = self.frames[self.read_position].dts_us;
+        next_dts.saturating_sub(last_dts_end) > threshold
     }
 
     fn is_frame_evictable(&self, frame: &CodedFrame, current_time_us: i64) -> bool {
@@ -166,13 +172,17 @@ impl TrackBufferDemuxer {
         let insert_idx = storage
             .frames
             .partition_point(|existing| (existing.dts_us, existing.pts_us) <= key);
-        let frame_pts = frame.pts_us;
+        let frame_dts = frame.dts_us;
         storage.frames.insert(insert_idx, frame);
 
-        if insert_idx <= storage.read_position
-            && storage
-                .last_returned_pts_us
-                .is_some_and(|last| frame_pts < last)
+        if insert_idx < storage.read_position
+            || (insert_idx == storage.read_position
+                && storage.read_position > 0
+                && storage
+                    .last_returned_dts_end_us
+                    .is_some_and(|last_end| {
+                        frame_dts < last_end.saturating_sub(storage.max_frame_duration_us.max(1))
+                    }))
         {
             storage.read_position += 1;
         }
@@ -348,6 +358,8 @@ impl TrackBufferDemuxer {
                 let idx = storage.read_position;
                 let frame = storage.frames[idx].clone();
                 storage.last_returned_pts_us = Some(frame.pts_us);
+                storage.last_returned_dts_end_us =
+                    Some(frame.dts_us.saturating_add(frame.duration_us.max(0)));
                 storage.read_position = idx + 1;
                 return Ok(frame);
             }
@@ -355,6 +367,25 @@ impl TrackBufferDemuxer {
                 return Err(DemuxError::EndOfStream);
             }
             storage = self.inner.1.wait(storage).unwrap();
+        }
+    }
+
+    /// If the demuxer is paused at an unbuffered gap and playback has reached
+    /// the start of the next buffered frame, bridge across the gap to the next
+    /// keyframe so playback never freezes permanently on a DASH/SABR hole.
+    #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
+    pub(crate) fn bridge_gap_if_reached(&self, current_time_us: i64) {
+        let mut storage = self.inner.0.lock().unwrap();
+        if storage.read_position < storage.frames.len()
+            && storage.next_frame_is_in_gap()
+            && current_time_us.saturating_add(50_000) >= storage.frames[storage.read_position].pts_us
+        {
+            let start = storage.read_position;
+            if let Some(rel) = storage.frames[start..].iter().position(|f| f.is_keyframe) {
+                storage.read_position = start + rel;
+            }
+            storage.last_returned_dts_end_us = None;
+            self.inner.1.notify_all();
         }
     }
 
@@ -367,6 +398,7 @@ impl TrackBufferDemuxer {
         if storage.frames.is_empty() {
             storage.read_position = 0;
             storage.last_returned_pts_us = None;
+            storage.last_returned_dts_end_us = None;
             return false;
         }
         let mut best_idx: Option<usize> = None;
@@ -382,6 +414,7 @@ impl TrackBufferDemuxer {
         if let Some(idx) = chosen {
             storage.read_position = idx;
             storage.last_returned_pts_us = None;
+            storage.last_returned_dts_end_us = None;
             self.inner.1.notify_all();
             true
         } else {
@@ -474,5 +507,62 @@ mod tests {
             demux.track_buffer_ranges().as_slice(),
             &[(0, 100_000), (300_000, 500_000)]
         );
+    }
+
+    #[test]
+    fn bframe_pyramid_does_not_deadlock_demuxer() {
+        let info = TrackInfo {
+            id: 1,
+            track_type: TrackType::Video,
+            codec_config: dummy_config(),
+            default_duration_us: 33_333,
+        };
+        let demux = TrackBufferDemuxer::new(&info);
+        // 4-frame B-frame / AV1 ARF pyramid: monotonic DTS, PTS jumps +133ms (> 2 * 33ms).
+        let samples = [
+            (0, 0, true, 1),
+            (33_333, 133_332, false, 2),
+            (66_666, 66_666, false, 3),
+            (99_999, 33_333, false, 4),
+            (133_332, 99_999, false, 5),
+        ];
+        for (dts_us, pts_us, is_keyframe, tag) in samples {
+            demux.add_coded_frame(CodedFrame {
+                pts_us,
+                dts_us,
+                duration_us: 33_333,
+                is_keyframe,
+                data: vec![tag; 8],
+                codec_config: dummy_config(),
+            });
+        }
+
+        let mut tags = Vec::new();
+        for _ in 0..samples.len() {
+            let f = demux.get_next_sample().expect("B-frame pyramid must not stall");
+            tags.push(f.data[0]);
+        }
+        assert_eq!(tags, vec![1, 2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn gap_recovery_bridges_unbuffered_hole() {
+        let info = TrackInfo {
+            id: 1,
+            track_type: TrackType::Video,
+            codec_config: dummy_config(),
+            default_duration_us: 33_333,
+        };
+        let demux = TrackBufferDemuxer::new(&info);
+        demux.add_coded_frame(frame(0, 33, true, 1));
+        // 1-second unbuffered hole, then a new GOP starting at 1000ms.
+        demux.add_coded_frame(frame(1000, 33, true, 2));
+
+        let f0 = demux.get_next_sample().unwrap();
+        assert_eq!(f0.data[0], 1);
+        // Demuxer pauses at the 1s hole until playback reaches 1.0s, then bridges cleanly.
+        demux.bridge_gap_if_reached(1_000_000);
+        let f1 = demux.get_next_sample().unwrap();
+        assert_eq!(f1.data[0], 2);
     }
 }

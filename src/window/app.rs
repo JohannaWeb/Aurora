@@ -19,6 +19,11 @@ pub(super) struct Tab {
     pub(super) scroll_y: f64,
     pub(super) history: super::session_history::SessionHistory,
     frame_cache: LastGoodSceneState,
+    /// Cached chrome tab label and DOM telemetry so 30/60fps video playback
+    /// does not walk thousands of DOM nodes on every frame.
+    chrome_label: String,
+    chrome_diagnostics: String,
+    pub(super) chrome_dirty: bool,
 }
 
 impl Tab {
@@ -28,6 +33,9 @@ impl Tab {
             input,
             scroll_y: 0.0,
             frame_cache: LastGoodSceneState::default(),
+            chrome_label: String::new(),
+            chrome_diagnostics: String::new(),
+            chrome_dirty: true,
         }
     }
 }
@@ -154,6 +162,7 @@ impl AuroraApp {
     }
 
     pub(super) fn reflow(&mut self, width: u32, height: u32) {
+        self.tab_mut().chrome_dirty = true;
         self.input_mut().reflow(width, height);
     }
 
@@ -279,7 +288,8 @@ impl AuroraApp {
         };
         let render_params = vello::RenderParams {
             base_color: Color::WHITE,
-            antialiasing_method: vello::AaConfig::Msaa16,
+            // Analytical area AA is 2-4x faster on GPU than Msaa16 during video playback.
+            antialiasing_method: vello::AaConfig::Area,
             width,
             height,
         };
@@ -313,19 +323,24 @@ impl AuroraApp {
     }
 
     /// Chrome props for the live window: every tab's label plus the active
-    /// tab's URL, telemetry, and identity.
-    fn chrome_props(&self) -> ChromeProps {
-        let url = |input: &WindowInput| input.display_url();
-        let labels = self
-            .tabs
-            .iter()
-            .map(|tab| super::chrome::tab_label(&url(&tab.input), &tab.input.dom))
-            .collect();
-        let active_input = self.input();
-        let mut props = ChromeProps::from_tabs(
-            &url(active_input),
-            &active_input.dom,
-            &active_input.identity,
+    /// tab's URL, telemetry, and identity. Refreshes DOM-walked labels and
+    /// node counters only for tabs marked `chrome_dirty`.
+    fn chrome_props(&mut self) -> ChromeProps {
+        for tab in &mut self.tabs {
+            if tab.chrome_dirty {
+                let url = tab.input.display_url();
+                tab.chrome_label = super::chrome::tab_label(&url, &tab.input.dom);
+                tab.chrome_diagnostics = ChromeProps::diagnostics_for_dom(&tab.input.dom);
+                tab.chrome_dirty = false;
+            }
+        }
+        let labels = self.tabs.iter().map(|tab| tab.chrome_label.clone()).collect();
+        let active_tab = &self.tabs[self.active];
+        let url = active_tab.input.display_url();
+        let mut props = ChromeProps::from_cached_tabs(
+            &url,
+            active_tab.chrome_diagnostics.clone(),
+            &active_tab.input.identity,
             labels,
             self.active,
         );
@@ -374,9 +389,16 @@ impl LastGoodSceneState {
         height: u32,
         painted_at: Instant,
     ) {
-        self.last_good_scene = Some(scene.clone());
-        self.last_good_scene_size = Some((width, height));
-        self.last_successful_paint_time = Some(painted_at);
+        let needs_snapshot = self.last_good_scene.is_none()
+            || self.last_good_scene_size != Some((width, height))
+            || self
+                .last_successful_paint_time
+                .is_none_or(|t| painted_at.saturating_duration_since(t) >= Duration::from_secs(1));
+        if needs_snapshot {
+            self.last_good_scene = Some(scene.clone());
+            self.last_good_scene_size = Some((width, height));
+            self.last_successful_paint_time = Some(painted_at);
+        }
         self.consecutive_paint_failures = 0;
     }
 
