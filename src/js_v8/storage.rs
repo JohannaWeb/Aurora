@@ -193,6 +193,21 @@ impl StorageStore {
             .write_count
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn get_item_pub(&self, origin: &str, key: &str) -> Option<String> {
+        self.get_item(origin, key)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn set_item_pub(
+        &self,
+        origin: &str,
+        key: String,
+        value: String,
+    ) -> Result<(), StorageError> {
+        self.set_item(origin, key, value)
+    }
+
     fn get_item(&self, origin: &str, key: &str) -> Option<String> {
         let origins = self.origins.read().unwrap_or_else(PoisonError::into_inner);
         origins.get(origin).and_then(|map| map.get(key)).cloned()

@@ -3,12 +3,20 @@
 //! Public API: string/byte fetching and relative URL resolution.
 
 mod api;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod broker;
 mod cache;
 mod capability;
 pub(crate) mod cookies;
 mod data_url;
 mod errors;
 pub mod http;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod origin_policy;
+#[cfg(test)]
+mod origin_policy_tests;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod profile;
 mod recording;
 pub mod replay;
 mod resolve;

@@ -7,6 +7,7 @@ use url::Url;
 
 use super::ResponseHead;
 use super::transport::{CLIENT, pace_async, ua_for};
+use crate::fetch::origin_policy::{FetchDestination, check_mixed_content};
 use crate::fetch::{FetchError, authorize_http_url};
 use crate::identity::Capabilities;
 
@@ -25,6 +26,9 @@ pub(super) async fn send_with_redirects(
     let mut current_url =
         Url::parse(initial_url).map_err(|_| FetchError::InvalidUrl(initial_url.to_string()))?;
     authorize_http_url(&current_url, capabilities)?;
+    let parsed_doc_url = document_url.and_then(|u| Url::parse(u).ok());
+    check_mixed_content(parsed_doc_url.as_ref(), &current_url, FetchDestination::Connect)
+        .map_err(|_| FetchError::CapabilityDenied("mixed content blocked"))?;
 
     let mut current_method = method.to_string();
     let mut current_body: Option<Vec<u8>> = body.map(|b| b.to_vec());
@@ -60,6 +64,8 @@ pub(super) async fn send_with_redirects(
             .join(location)
             .map_err(|_| FetchError::InvalidUrl(location.to_string()))?;
         authorize_http_url(&next_url, capabilities)?;
+        check_mixed_content(parsed_doc_url.as_ref(), &next_url, FetchDestination::Connect)
+            .map_err(|_| FetchError::CapabilityDenied("mixed content blocked"))?;
 
         if current_url.origin() != next_url.origin() {
             current_headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));

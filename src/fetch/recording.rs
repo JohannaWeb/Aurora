@@ -78,7 +78,14 @@ struct RecorderState {
 
 impl Recorder {
     pub(super) fn open(dir: &Path) -> io::Result<Self> {
-        fs::create_dir_all(dir.join("bodies"))?;
+        let bodies_dir = dir.join("bodies");
+        fs::create_dir_all(&bodies_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+            let _ = fs::set_permissions(&bodies_dir, fs::Permissions::from_mode(0o700));
+        }
         let index_path = dir.join("index.jsonl");
         // Appending to an existing recording continues its sequence numbers.
         let next_seq = match fs::read_to_string(&index_path) {
@@ -86,10 +93,11 @@ impl Recorder {
             Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
             Err(error) => return Err(error),
         };
-        let index = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(index_path)?;
+        let mut index_opts = OpenOptions::new();
+        index_opts.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut index_opts, 0o600);
+        let index = index_opts.open(index_path)?;
         Ok(Self {
             dir: dir.to_path_buf(),
             state: Mutex::new(RecorderState { index, next_seq }),

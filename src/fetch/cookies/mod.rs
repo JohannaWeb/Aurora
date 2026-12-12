@@ -44,7 +44,7 @@ pub(crate) struct CookieJar {
 }
 
 impl CookieJar {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             store: RwLock::new(CookieStore::new()),
             file: OnceLock::new(),
@@ -116,6 +116,19 @@ impl CookieJar {
         let mut store = self.store.write().unwrap_or_else(PoisonError::into_inner);
         store.store_response_cookies(cookies.into_iter(), url);
         self.save(&store);
+    }
+
+    /// Stores the `Set-Cookie` headers of a response directly into this jar.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn store_response_headers(&self, url: &str, headers: &[(String, String)]) {
+        let Ok(url) = Url::parse(url) else { return };
+        self.store(
+            &url,
+            headers
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+                .map(|(_, value)| value.as_str()),
+        );
     }
 
     /// The `Cookie` request header value for `url`, if any cookie matches.
