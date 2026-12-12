@@ -51,6 +51,7 @@ impl CookieJar {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn with_consent_cookies() -> Self {
         let jar = Self::new();
         jar.seed_consent_cookies();
@@ -67,8 +68,8 @@ impl CookieJar {
     }
 
     /// Replaces the jar with the persistent cookies saved at `path` (if the
-    /// file exists), keeps the consent cookies, and saves every later change
-    /// there. Only the first call takes effect.
+    /// file exists), and saves every later change there. Only the first call
+    /// takes effect.
     pub(super) fn persist_to(&self, path: PathBuf) {
         if self.file.get().is_some() {
             return;
@@ -76,7 +77,6 @@ impl CookieJar {
         match storage::load_file(&path) {
             Ok(Some(saved)) => {
                 *self.store.write().unwrap_or_else(PoisonError::into_inner) = saved;
-                self.seed_consent_cookies();
             }
             Ok(None) => {}
             Err(error) => log::warn!(
@@ -188,8 +188,16 @@ impl reqwest::cookie::CookieStore for CookieJar {
     }
 }
 
-pub(crate) static JAR: LazyLock<Arc<CookieJar>> =
-    LazyLock::new(|| Arc::new(CookieJar::with_consent_cookies()));
+pub(crate) static JAR: LazyLock<Arc<CookieJar>> = LazyLock::new(|| {
+    let jar = CookieJar::new();
+    if matches!(
+        std::env::var("AURORA_COMPAT_YOUTUBE_CONSENT").as_deref(),
+        Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
+    ) {
+        jar.seed_consent_cookies();
+    }
+    Arc::new(jar)
+});
 
 /// Stores the `Set-Cookie` headers of a response that did not come through
 /// reqwest (a replayed one).

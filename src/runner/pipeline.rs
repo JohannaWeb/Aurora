@@ -186,6 +186,7 @@ pub(crate) fn run_scripts(
         crate::js_engine::EngineKind::from_env(),
         dom,
         render_document,
+        identity.capabilities.clone(),
     )
     .expect("V8 backend is required for JavaScript execution");
     if let Some(url) = base_url {
@@ -558,10 +559,7 @@ mod tests {
             "did:headless:test",
             "Headless",
             crate::identity::IdentityKind::Agent,
-            [
-                crate::identity::Capability::ReadWorkspace,
-                crate::identity::Capability::NetworkAccess,
-            ],
+            crate::identity::Capabilities::all(),
         )
     }
 }

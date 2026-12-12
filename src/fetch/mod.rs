@@ -12,11 +12,13 @@ pub mod http;
 mod recording;
 pub mod replay;
 mod resolve;
-mod url;
 
+#[cfg(test)]
+mod policy_tests;
 #[cfg(test)]
 mod tests;
 
 pub use api::{fetch_bytes, fetch_html, fetch_string};
+pub(crate) use capability::{authorize_http_url, authorize_url};
 pub use errors::FetchError;
 pub use resolve::resolve_relative_url;

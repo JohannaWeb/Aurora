@@ -3,10 +3,12 @@ use std::sync::mpsc;
 
 use tokio::task::AbortHandle;
 
-use super::headers::{build_request, extract_response_head};
-use super::transport::{RUNTIME, pace_async};
+use super::headers::{extract_response_head, send_with_redirects};
+use super::transport::RUNTIME;
 use super::{HttpResponse, PollHead, ResponseHead, StreamChunk};
-use crate::fetch::FetchError;
+use crate::fetch::{FetchError, authorize_http_url};
+use crate::identity::Capabilities;
+use url::Url;
 
 enum StreamEvent {
     Headers(ResponseHead),
@@ -130,18 +132,29 @@ impl Drop for StreamingRequest {
 }
 
 /// Starts an asynchronous HTTP request on the shared `"aurora-net"` runtime
-/// thread, delivering response headers and body chunks incrementally as they
-/// arrive off the wire.
+/// thread, authorizing `url` (and every redirect target) against `capabilities`
+/// before checking replay, cache, or live transport.
 ///
 /// Under `AURORA_REPLAY`, the recorded response resolves immediately with no
 /// async thread scheduling so replays stay deterministic.
-pub fn start_streaming_request(
+pub fn start_streaming_request_with_capabilities(
     url: String,
     method: String,
     body: Option<Vec<u8>>,
     headers: Vec<(String, String)>,
     document_url: Option<String>,
+    capabilities: Capabilities,
 ) -> StreamingRequest {
+    let parsed = match Url::parse(&url) {
+        Ok(parsed) => parsed,
+        Err(_) => {
+            return StreamingRequest::from_ready(Err(FetchError::InvalidUrl(url).to_string()));
+        }
+    };
+    if let Err(err) = authorize_http_url(&parsed, &capabilities) {
+        return StreamingRequest::from_ready(Err(err.to_string()));
+    }
+
     if let Some(replayed) = crate::fetch::replay::serve(&method, &url, body.as_deref()) {
         if let Ok(response) = &replayed {
             crate::fetch::cookies::store_response_headers(&url, &response.headers);
@@ -164,7 +177,6 @@ pub fn start_streaming_request(
 
     let (tx, rx) = mpsc::channel();
     let join = RUNTIME.spawn(async move {
-        pace_async(&url).await;
         let outgoing_headers = match &stale {
             Some(revalidate) => {
                 let mut merged = headers.clone();
@@ -173,18 +185,17 @@ pub fn start_streaming_request(
             }
             None => headers.clone(),
         };
-        let sent = build_request(
+        let sent = send_with_redirects(
             &url,
             &method,
             body.as_deref(),
             &outgoing_headers,
             document_url.as_deref(),
+            &capabilities,
         )
-        .send()
-        .await
-        .map_err(|e| FetchError::Network(e.to_string()));
-        let mut response = match sent {
-            Ok(resp) => resp,
+        .await;
+        let (mut response, _final_url) = match sent {
+            Ok(pair) => pair,
             Err(error) => {
                 let msg = error.to_string();
                 if recording {

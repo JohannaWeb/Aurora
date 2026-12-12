@@ -44,6 +44,7 @@ pub(super) static RUNTIME: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| {
 pub(super) static CLIENT: LazyLock<Client> = LazyLock::new(|| {
     Client::builder()
         .use_rustls_tls()
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(AURORA_UA)
         .cookie_provider(crate::fetch::cookies::JAR.clone())
         .connect_timeout(Duration::from_secs(10))

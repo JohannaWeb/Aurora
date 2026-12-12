@@ -37,8 +37,14 @@ fn net_cache() -> std::sync::MutexGuard<'static, BTreeMap<String, NetEntry>> {
 }
 
 /// Calls `done` with `(bytes, ok)` (empty bytes and `false` if it failed),
-/// right away if cached. Concurrent requests for one URL share a single fetch.
+/// right away if cached. Capability checks always run before cache lookup,
+/// request coalescing, or transport I/O so a warm cache never bypasses policy.
 fn request_bytes(url: String, identity: &Identity, done: NetCallback) {
+    if let Err(err) = crate::fetch::authorize_url(&url, &identity.capabilities) {
+        eprintln!("blitz fetch denied: {url}: {err}");
+        done(Bytes::new(), false);
+        return;
+    }
     {
         let mut cache = net_cache();
         match cache.get_mut(&url) {
@@ -2642,14 +2648,14 @@ fn has_disallowed_media_tokens(query: &str) -> bool {
 mod tests {
     use super::*;
     use crate::dom::{Node, set_parent};
-    use crate::identity::{Capability, IdentityKind};
+    use crate::identity::{Capabilities, IdentityKind};
 
     fn test_identity() -> Identity {
         Identity::new(
             "did:aurora:test",
             "Aurora Test",
             IdentityKind::Agent,
-            [Capability::ReadWorkspace, Capability::NetworkAccess],
+            Capabilities::all(),
         )
     }
 

@@ -4,7 +4,7 @@
 use crate::blitz_document::BlitzDocument;
 use crate::css::Stylesheet;
 use crate::html::Parser;
-use crate::identity::{Capability, Identity, IdentityKind};
+use crate::identity::{Capabilities, Identity};
 use crate::layout::{LayoutTree, ViewportSize};
 use crate::render::ImageBackend;
 use crate::style::StyleTree;
@@ -12,10 +12,17 @@ use anyrender::ImageRenderer;
 use anyrender_vello::VelloImageRenderer;
 use image::RgbaImage;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::Path;
 
-/// Fetch a URL and render it to an RGBA image using the software backend.
-pub fn render_url_to_image(url: &str, width: u32, height: u32) -> RgbaImage {
-    let identity = headless_identity();
+/// Fetch a URL and render it to an RGBA image using the software backend under
+/// an explicit capability policy.
+pub fn render_url_to_image_with_capabilities(
+    url: &str,
+    capabilities: &Capabilities,
+    width: u32,
+    height: u32,
+) -> RgbaImage {
+    let identity = Identity::from_capabilities(capabilities.clone());
     let html = match crate::fetch::fetch_html(url, &identity) {
         Ok(html) => html,
         Err(e) => {
@@ -26,18 +33,48 @@ pub fn render_url_to_image(url: &str, width: u32, height: u32) -> RgbaImage {
     render_to_image_with_base(&html, Some(url), &identity, width, height)
 }
 
-/// Render an HTML string to an RGBA image at the given viewport size.
-/// Used by visual regression tests.
-pub fn render_to_image(html: &str, width: u32, height: u32) -> RgbaImage {
-    let identity = headless_identity();
+/// Fetch a URL and render it to an RGBA image under a sandboxed policy (no
+/// network or local file access).
+pub fn render_url_to_image(url: &str, width: u32, height: u32) -> RgbaImage {
+    render_url_to_image_with_capabilities(url, &Capabilities::sandboxed(), width, height)
+}
+
+/// Render an HTML string to an RGBA image at the given viewport size under an
+/// explicit capability policy.
+pub fn render_to_image_with_capabilities(
+    html: &str,
+    capabilities: &Capabilities,
+    width: u32,
+    height: u32,
+) -> RgbaImage {
+    let identity = Identity::from_capabilities(capabilities.clone());
     render_to_image_with_base(html, None, &identity, width, height)
 }
 
-/// Render an HTML fixture file to an RGBA image.
+/// Render an HTML string to an RGBA image at the given viewport size under a
+/// sandboxed policy (no network or local file access).
+/// Used by visual regression tests.
+pub fn render_to_image(html: &str, width: u32, height: u32) -> RgbaImage {
+    render_to_image_with_capabilities(html, &Capabilities::sandboxed(), width, height)
+}
+
+/// Render an HTML fixture file to an RGBA image with workspace access scoped
+/// strictly to the fixture's parent directory and no network access.
 pub fn render_fixture_to_image(fixture_html_path: &str, width: u32, height: u32) -> RgbaImage {
-    let html = std::fs::read_to_string(fixture_html_path)
-        .unwrap_or_else(|_| panic!("Failed to read fixture: {}", fixture_html_path));
-    render_to_image(&html, width, height)
+    let path = Path::new(fixture_html_path);
+    let canonical = std::fs::canonicalize(path)
+        .unwrap_or_else(|e| panic!("Failed to locate fixture {fixture_html_path}: {e}"));
+    let fixture_dir = canonical
+        .parent()
+        .unwrap_or_else(|| Path::new("/"))
+        .to_path_buf();
+    let capabilities = Capabilities::sandboxed().workspace_root(fixture_dir);
+    let identity = Identity::from_capabilities(capabilities);
+    let fixture_url = url::Url::from_file_path(&canonical)
+        .unwrap_or_else(|_| panic!("Invalid fixture path: {}", canonical.display()));
+    let html = crate::fetch::fetch_html(fixture_url.as_str(), &identity)
+        .unwrap_or_else(|e| panic!("Failed to read fixture {fixture_html_path}: {e}"));
+    render_to_image_with_base(&html, None, &identity, width, height)
 }
 
 fn render_to_image_with_base(
@@ -202,13 +239,4 @@ fn parse_color_str(s: &str) -> Option<crate::render::commands::Rgba> {
         "transparent" => None,
         _ => Some(Rgba::new(64, 64, 64, 255)),
     }
-}
-
-fn headless_identity() -> Identity {
-    Identity::new(
-        "did:headless:test",
-        "Headless",
-        IdentityKind::Agent,
-        [Capability::ReadWorkspace, Capability::NetworkAccess],
-    )
 }

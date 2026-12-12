@@ -45,7 +45,20 @@ fn later_cookies_replace_and_expired_ones_delete() {
 }
 
 #[test]
-fn consent_cookies_are_seeded_for_google_hosts_only() {
+fn fresh_cookie_jar_starts_without_fixture_cookies() {
+    let jar = CookieJar::new();
+    for host in [
+        "https://www.youtube.com/",
+        "https://i.ytimg.com/vi/x.jpg",
+        "https://accounts.google.com/",
+        "https://example.com/",
+    ] {
+        assert_eq!(jar.header_for(&url(host)), None, "{host}");
+    }
+}
+
+#[test]
+fn consent_cookies_are_seeded_only_when_explicitly_requested() {
     let jar = CookieJar::with_consent_cookies();
     for host in [
         "https://www.youtube.com/",
@@ -95,7 +108,7 @@ fn persistent_cookies_survive_a_restart_and_session_ones_do_not() {
     let _ = fs::remove_dir_all(&dir);
     let page = url("https://www.youtube.com/");
 
-    let first = CookieJar::with_consent_cookies();
+    let first = CookieJar::new();
     first.persist_to(path.clone());
     first.store(
         &page,
@@ -107,23 +120,20 @@ fn persistent_cookies_survive_a_restart_and_session_ones_do_not() {
     );
     first.set_script_cookie(&page, "PREF=f2; Max-Age=3600");
 
-    let second = CookieJar::with_consent_cookies();
+    let second = CookieJar::new();
     second.persist_to(path.clone());
     let sent = second.header_for(&page).unwrap_or_default();
-    for expected in ["VISITOR=v1", "PREF=f2", "CONSENT=YES+1", "SOCS=CAI"] {
+    for expected in ["VISITOR=v1", "PREF=f2"] {
         assert!(sent.contains(expected), "{expected} missing from {sent}");
     }
     assert!(!sent.contains("YSC"), "{sent}");
+    assert!(!sent.contains("CONSENT"), "{sent}");
     assert!(!dir.join("profile/cookies.json.tmp").exists());
 
     fs::write(&path, "not json").expect("write");
-    let third = CookieJar::with_consent_cookies();
+    let third = CookieJar::new();
     third.persist_to(path);
-    let sent = third.header_for(&page).unwrap_or_default();
-    assert!(
-        sent.contains("CONSENT=YES+1") && !sent.contains("VISITOR"),
-        "{sent}"
-    );
+    assert_eq!(third.header_for(&page), None);
     let _ = fs::remove_dir_all(&dir);
 }
 

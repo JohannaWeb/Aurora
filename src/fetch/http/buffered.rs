@@ -1,7 +1,9 @@
 use super::HttpResponse;
-use super::headers::{build_request, extract_response_head};
-use super::transport::{RUNTIME, pace_async};
-use crate::fetch::FetchError;
+use super::headers::{extract_response_head, send_with_redirects};
+use super::transport::RUNTIME;
+use crate::fetch::{FetchError, authorize_http_url};
+use crate::identity::Capabilities;
+use url::Url;
 
 async fn send_buffered(
     url: &str,
@@ -9,13 +11,10 @@ async fn send_buffered(
     body: Option<&[u8]>,
     headers: &[(String, String)],
     document_url: Option<&str>,
+    capabilities: &Capabilities,
 ) -> Result<HttpResponse, FetchError> {
-    pace_async(url).await;
-    let response = build_request(url, method, body, headers, document_url)
-        .send()
-        .await
-        .map_err(|e| FetchError::Network(e.to_string()))?;
-
+    let (response, _final_url) =
+        send_with_redirects(url, method, body, headers, document_url, capabilities).await?;
     let head = extract_response_head(&response);
     let body = response
         .bytes()
@@ -31,18 +30,13 @@ async fn send_buffered(
     })
 }
 
-/// Fetch a URL and return the body as bytes.
-/// Follows redirects automatically (reqwest handles this natively).
-pub fn fetch_bytes(url: &str) -> Result<Vec<u8>, FetchError> {
-    fetch_bytes_with_method(url, "GET", None)
-}
-
-pub fn fetch_bytes_with_method(
+/// Fetch a URL and return the body as bytes, enforcing `capabilities` before
+/// replay, cache lookup, or transport I/O and on every redirect hop.
+pub fn fetch_bytes_with_capabilities(
     url: &str,
-    method: &str,
-    body: Option<&[u8]>,
+    capabilities: &Capabilities,
 ) -> Result<Vec<u8>, FetchError> {
-    let response = fetch_response_with_method(url, method, body, &[])?;
+    let response = fetch_response_with_capabilities(url, "GET", None, &[], None, capabilities)?;
     if !(200..300).contains(&response.status) {
         return Err(FetchError::HttpStatus(
             response.status,
@@ -52,26 +46,39 @@ pub fn fetch_bytes_with_method(
     Ok(response.body)
 }
 
-/// Fetch a URL without converting HTTP error statuses into transport errors.
-/// Request headers are restricted to names JavaScript is allowed to control;
-/// transport-owned headers such as Host, Content-Length, Cookie, and User-Agent
-/// remain under Aurora/reqwest control.
+/// Fetch a URL and return the body as a UTF-8 string under `capabilities`.
+pub fn fetch_string_with_capabilities(
+    url: &str,
+    capabilities: &Capabilities,
+) -> Result<String, FetchError> {
+    let bytes = fetch_bytes_with_capabilities(url, capabilities)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[cfg(test)]
 pub fn fetch_response_with_method(
     url: &str,
     method: &str,
     body: Option<&[u8]>,
     headers: &[(String, String)],
 ) -> Result<HttpResponse, FetchError> {
-    fetch_response_with_context(url, method, body, headers, None)
+    fetch_response_with_capabilities(url, method, body, headers, None, &Capabilities::all())
 }
 
-pub fn fetch_response_with_context(
+/// Fetch a URL without converting HTTP error statuses into transport errors,
+/// authorizing `url` (and every redirect target) against `capabilities` before
+/// touching replay, cache, recording, or live transport.
+pub fn fetch_response_with_capabilities(
     url: &str,
     method: &str,
     body: Option<&[u8]>,
     headers: &[(String, String)],
     document_url: Option<&str>,
+    capabilities: &Capabilities,
 ) -> Result<HttpResponse, FetchError> {
+    let parsed = Url::parse(url).map_err(|_| FetchError::InvalidUrl(url.to_string()))?;
+    authorize_http_url(&parsed, capabilities)?;
+
     if let Some(replayed) = crate::fetch::replay::serve(method, url, body) {
         if let Ok(response) = &replayed {
             crate::fetch::cookies::store_response_headers(url, &response.headers);
@@ -79,7 +86,14 @@ pub fn fetch_response_with_context(
         return replayed;
     }
     if crate::fetch::recording::is_active() {
-        let result = RUNTIME.block_on(send_buffered(url, method, body, headers, document_url));
+        let result = RUNTIME.block_on(send_buffered(
+            url,
+            method,
+            body,
+            headers,
+            document_url,
+            capabilities,
+        ));
         crate::fetch::recording::record(method, url, body, headers, &result);
         return result;
     }
@@ -98,9 +112,17 @@ pub fn fetch_response_with_context(
                 body,
                 &merged_headers,
                 document_url,
+                capabilities,
             ))
         }
-        None => RUNTIME.block_on(send_buffered(url, method, body, headers, document_url)),
+        None => RUNTIME.block_on(send_buffered(
+            url,
+            method,
+            body,
+            headers,
+            document_url,
+            capabilities,
+        )),
     };
     match (result, stale) {
         (Ok(response), Some(revalidate)) if response.status == 304 => {
@@ -117,20 +139,4 @@ pub fn fetch_response_with_context(
         }
         (Err(error), _) => Err(error),
     }
-}
-
-/// Fetch a URL and return the body as a UTF-8 string.
-pub fn fetch_string(url: &str) -> Result<String, FetchError> {
-    let bytes = fetch_bytes(url)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-#[allow(dead_code)]
-pub fn fetch_string_with_method(
-    url: &str,
-    method: &str,
-    body: Option<&[u8]>,
-) -> Result<String, FetchError> {
-    let bytes = fetch_bytes_with_method(url, method, body)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }

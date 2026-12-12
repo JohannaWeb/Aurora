@@ -41,18 +41,21 @@ pub(crate) fn create_runtime(
     kind: EngineKind,
     dom: &NodePtr,
     render_document: Option<Rc<RefCell<crate::blitz_document::BlitzDocument>>>,
+    capabilities: crate::identity::Capabilities,
 ) -> Result<Box<dyn JsRuntime>, String> {
     match kind {
         EngineKind::V8 => {
             #[cfg(feature = "v8")]
             {
-                Ok(Box::new(crate::js_v8::V8Runtime::with_render_document(
+                Ok(Box::new(crate::js_v8::V8Runtime::with_capabilities(
                     dom.clone(),
                     render_document,
+                    capabilities,
                 )))
             }
             #[cfg(not(feature = "v8"))]
             {
+                let _ = capabilities;
                 Err("V8 backend not compiled in (build with --features v8)".to_string())
             }
         }

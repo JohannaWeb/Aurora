@@ -1,32 +1,17 @@
 use super::FetchError;
+use super::authorize_url;
 use super::fetch_string;
 use super::resolve_relative_url;
-use super::url::{ParsedUrl, Scheme};
-use crate::identity::{Capability, Identity, IdentityKind};
+use crate::identity::{Capabilities, Identity, IdentityKind};
 
 #[test]
-fn parses_http_urls() {
-    let parsed = ParsedUrl::parse("http://example.com:8080/cats?name=loaf").unwrap();
-    assert_eq!(parsed.scheme, Scheme::Http);
-    assert_eq!(parsed.host, "example.com");
-    assert_eq!(parsed.port, 8080);
-    assert_eq!(parsed.path_and_query, "/cats?name=loaf");
-}
-
-#[test]
-fn parses_https_urls() {
-    let parsed = ParsedUrl::parse("https://example.com/cats").unwrap();
-    assert_eq!(parsed.scheme, Scheme::Https);
-    assert_eq!(parsed.host, "example.com");
-    assert_eq!(parsed.port, 443);
-    assert_eq!(parsed.path_and_query, "/cats");
-}
-
-#[test]
-fn rejects_non_http_urls() {
-    match ParsedUrl::parse("ftp://example.com") {
+fn authorizes_http_and_https_urls_and_rejects_unsupported_schemes() {
+    let all = Capabilities::all();
+    assert!(authorize_url("http://example.com:8080/cats?name=loaf", &all).is_ok());
+    assert!(authorize_url("https://example.com/cats", &all).is_ok());
+    match authorize_url("ftp://example.com", &all) {
         Err(FetchError::UnsupportedScheme(scheme)) => assert_eq!(scheme, "ftp"),
-        other => panic!("unexpected parse result: {other:?}"),
+        other => panic!("unexpected result: {other:?}"),
     }
 }
 
@@ -72,7 +57,7 @@ fn fetches_data_url_strings_without_network() {
         "did:test:fetch",
         "Fetch Test",
         IdentityKind::Human,
-        [Capability::ReadWorkspace],
+        Capabilities::sandboxed(),
     );
 
     assert_eq!(

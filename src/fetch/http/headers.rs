@@ -1,11 +1,81 @@
 use reqwest::Method;
 use reqwest::header::{
-    ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, ORIGIN, REFERER, USER_AGENT,
+    ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, ORIGIN, REFERER,
+    USER_AGENT,
 };
 use url::Url;
 
 use super::ResponseHead;
-use super::transport::{CLIENT, ua_for};
+use super::transport::{CLIENT, pace_async, ua_for};
+use crate::fetch::{FetchError, authorize_http_url};
+use crate::identity::Capabilities;
+
+const MAX_REDIRECTS: usize = 20;
+
+/// Send an HTTP request while following redirects per WHATWG Fetch, re-checking
+/// capability policy on every redirect hop before touching the network.
+pub(super) async fn send_with_redirects(
+    initial_url: &str,
+    method: &str,
+    body: Option<&[u8]>,
+    headers: &[(String, String)],
+    document_url: Option<&str>,
+    capabilities: &Capabilities,
+) -> Result<(reqwest::Response, Url), FetchError> {
+    let mut current_url =
+        Url::parse(initial_url).map_err(|_| FetchError::InvalidUrl(initial_url.to_string()))?;
+    authorize_http_url(&current_url, capabilities)?;
+
+    let mut current_method = method.to_string();
+    let mut current_body: Option<Vec<u8>> = body.map(|b| b.to_vec());
+    let mut current_headers = headers.to_vec();
+
+    for hops in 0..=MAX_REDIRECTS {
+        pace_async(current_url.as_str()).await;
+        let response = build_request(
+            current_url.as_str(),
+            &current_method,
+            current_body.as_deref(),
+            &current_headers,
+            document_url,
+        )
+        .send()
+        .await
+        .map_err(|e| FetchError::Network(e.to_string()))?;
+
+        let status = response.status().as_u16();
+        let is_redirect = matches!(status, 301 | 302 | 303 | 307 | 308);
+        let location = response
+            .headers()
+            .get(LOCATION)
+            .and_then(|value| value.to_str().ok());
+        let Some(location) = location.filter(|_| is_redirect) else {
+            return Ok((response, current_url));
+        };
+        if hops == MAX_REDIRECTS {
+            return Err(FetchError::TooManyRedirects);
+        }
+
+        let next_url = current_url
+            .join(location)
+            .map_err(|_| FetchError::InvalidUrl(location.to_string()))?;
+        authorize_http_url(&next_url, capabilities)?;
+
+        if current_url.origin() != next_url.origin() {
+            current_headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
+        }
+        let drop_body_for_get = status == 303
+            || (matches!(status, 301 | 302) && current_method.eq_ignore_ascii_case("POST"));
+        if drop_body_for_get {
+            current_method = "GET".to_string();
+            current_body = None;
+            current_headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
+        }
+        current_url = next_url;
+    }
+
+    Err(FetchError::TooManyRedirects)
+}
 
 /// Computes browser-owned `Origin` and `Referer` headers per WHATWG Fetch and
 /// the default `strict-origin-when-cross-origin` referrer policy.

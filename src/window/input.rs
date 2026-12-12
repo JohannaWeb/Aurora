@@ -460,7 +460,7 @@ fn parse_snapshot_rebuild_threshold(raw: Option<String>) -> Option<SnapshotRebui
 mod tests {
     use super::*;
     use crate::dom::Node;
-    use crate::identity::{Capability, IdentityKind};
+    use crate::identity::{Capabilities, IdentityKind};
     use std::sync::{Mutex, PoisonError};
 
     static WINDOW_INPUT_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -470,7 +470,7 @@ mod tests {
             "did:aurora:test",
             "Aurora Test",
             IdentityKind::Agent,
-            [Capability::ReadWorkspace, Capability::NetworkAccess],
+            Capabilities::all(),
         )
     }
 

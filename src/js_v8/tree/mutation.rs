@@ -1027,7 +1027,7 @@ pub(crate) fn clone_node(node: &NodePtr, deep: bool) -> NodePtr {
 mod tests {
     use super::*;
     use crate::blitz_document::{BlitzDocument, MirrorMutationResult};
-    use crate::identity::{Capability, Identity, IdentityKind};
+    use crate::identity::{Capabilities, Identity, IdentityKind};
     use crate::{dom::Node, html::Parser};
     use std::cell::RefCell;
 
@@ -1040,7 +1040,7 @@ mod tests {
             "did:aurora:test",
             "Aurora Test",
             IdentityKind::Agent,
-            [Capability::ReadWorkspace, Capability::NetworkAccess],
+            Capabilities::all(),
         )
     }
 

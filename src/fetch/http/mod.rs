@@ -15,10 +15,12 @@ mod transport;
 #[cfg(test)]
 mod tests;
 
-pub use buffered::{fetch_bytes, fetch_response_with_context, fetch_string};
+pub use buffered::{
+    fetch_bytes_with_capabilities, fetch_response_with_capabilities, fetch_string_with_capabilities,
+};
 #[cfg(test)]
 pub use buffered::fetch_response_with_method;
-pub use stream::{StreamingRequest, start_streaming_request};
+pub use stream::{StreamingRequest, start_streaming_request_with_capabilities};
 
 /// Spoofed Chrome UA: sites gate their modern bundles on UA sniffing —
 /// YouTube serves an ES5 + custom-elements-adapter build to unknown browsers.

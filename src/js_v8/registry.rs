@@ -97,6 +97,8 @@ pub(super) struct NodeRegistry {
     /// ON since the Polymer orchestration migrated into the trampoline
     /// (validated at parity on real YouTube); set env
     /// `AURORA_NATIVE_CE_REACTIONS=0` to fall back to the JS-shim-driven path.
+    /// Active capability policy enforced for script network and resource loads.
+    pub(super) capabilities: RefCell<crate::identity::Capabilities>,
     /// `Cell` so it can be toggled deterministically (tests).
     pub(super) native_ce_reactions: std::cell::Cell<bool>,
 }
@@ -145,6 +147,7 @@ impl NodeRegistry {
             text_decoders: RefCell::new(Vec::new()),
             media_players: RefCell::new(BTreeMap::new()),
             pending_fullscreen: std::cell::Cell::new(None),
+            capabilities: RefCell::new(crate::identity::Capabilities::all()),
             native_ce_reactions: std::cell::Cell::new(native_ce_reactions_default(
                 std::env::var("AURORA_NATIVE_CE_REACTIONS").ok().as_deref(),
             )),

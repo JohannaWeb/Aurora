@@ -102,8 +102,15 @@ impl NetworkTasks {
             );
         }
         let doc_url = self.document_url();
-        let stream =
-            crate::fetch::http::start_streaming_request(url, method, body, headers, doc_url);
+        let capabilities = self.registry.capabilities.borrow().clone();
+        let stream = crate::fetch::http::start_streaming_request_with_capabilities(
+            url,
+            method,
+            body,
+            headers,
+            doc_url,
+            capabilities,
+        );
         self.tasks.insert(id, stream);
         id
     }
@@ -154,6 +161,14 @@ impl V8Runtime {
         document: NodePtr,
         render_document: Option<Rc<RefCell<crate::blitz_document::BlitzDocument>>>,
     ) -> Self {
+        Self::with_capabilities(document, render_document, crate::identity::Capabilities::all())
+    }
+
+    pub(crate) fn with_capabilities(
+        document: NodePtr,
+        render_document: Option<Rc<RefCell<crate::blitz_document::BlitzDocument>>>,
+        capabilities: crate::identity::Capabilities,
+    ) -> Self {
         ensure_platform();
         // Establish the parent back-pointer invariant for the initial tree so
         // connectivity/ancestor queries are O(depth); the parent pointer is then
@@ -162,6 +177,7 @@ impl V8Runtime {
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
         let window = Rc::new(RefCell::new(WindowCapture::new()));
         let registry = Rc::new(NodeRegistry::new());
+        *registry.capabilities.borrow_mut() = capabilities;
         let network_tasks = Rc::new(RefCell::new(NetworkTasks::new(registry.clone())));
         // Make the document reachable from the registry (used by e.g.
         // MutationObserver record construction, which only has the registry).
@@ -680,14 +696,20 @@ impl V8Runtime {
                             raw = input.url;
                         }
                         raw = String(raw || '');
+                        var base = globalThis.location && globalThis.location.href;
                         try {
-                            return new URL(raw, (globalThis.location && globalThis.location.href) || 'https://www.youtube.com/').href;
-                        } catch (e) {
-                            if (raw.indexOf('//') === 0) {
-                                return ((globalThis.location && globalThis.location.protocol) || 'https:') + raw;
+                            if (base && /^https?:/i.test(base)) {
+                                return new URL(raw, base).href;
                             }
-                            if (raw.charAt(0) === '/') {
-                                return ((globalThis.location && globalThis.location.origin) || 'https://www.youtube.com') + raw;
+                            return new URL(raw).href;
+                        } catch (e) {
+                            if (raw.indexOf('//') === 0 && globalThis.location && globalThis.location.protocol &&
+                                /^https?:$/i.test(globalThis.location.protocol)) {
+                                return globalThis.location.protocol + raw;
+                            }
+                            if (raw.charAt(0) === '/' && globalThis.location && globalThis.location.origin &&
+                                globalThis.location.origin !== 'null') {
+                                return globalThis.location.origin + raw;
                             }
                             return raw;
                         }
@@ -2849,18 +2871,24 @@ fn aurora_fetch_sync(
             request_headers.len()
         );
     }
-    let doc_url = v8::Local::<v8::External>::try_from(args.data())
+    let (doc_url, capabilities) = v8::Local::<v8::External>::try_from(args.data())
         .ok()
-        .and_then(|external| {
+        .map(|external| {
             let tasks = unsafe { &*(external.value() as *const Rc<RefCell<NetworkTasks>>) };
-            tasks.borrow().document_url()
-        });
-    let result = crate::fetch::http::fetch_response_with_context(
+            let tasks = tasks.borrow();
+            (
+                tasks.document_url(),
+                tasks.registry.capabilities.borrow().clone(),
+            )
+        })
+        .unwrap_or_else(|| (None, crate::identity::Capabilities::sandboxed()));
+    let result = crate::fetch::http::fetch_response_with_capabilities(
         &url,
         &method,
         body_arg,
         &request_headers,
         doc_url.as_deref(),
+        &capabilities,
     )
     .map_err(|error| error.to_string());
     if debug_net {

@@ -430,7 +430,7 @@ pub struct ChromeRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity::{Capability, Identity, IdentityKind};
+    use crate::identity::{Capabilities, Identity, IdentityKind};
 
     const WIN_W: f64 = 1000.0;
 
@@ -514,7 +514,7 @@ mod tests {
             "did:aurora:test",
             "Aurora Test",
             IdentityKind::Agent,
-            [Capability::ReadWorkspace],
+            Capabilities::sandboxed().unrestricted_local_files(true),
         );
         let dom =
             crate::html::Parser::new("<html><head><title>Alpha</title></head><body></body></html>")
@@ -545,7 +545,7 @@ mod tests {
             "did:aurora:test",
             "Aurora Test",
             IdentityKind::Agent,
-            [Capability::ReadWorkspace],
+            Capabilities::sandboxed().unrestricted_local_files(true),
         );
         let dom = crate::html::Parser::new("<html><body></body></html>").parse_document();
         let mut props = ChromeProps::from_render_state("https://example.com/", &dom, &identity);

@@ -617,7 +617,7 @@ fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, heigh
 mod tests {
     use super::*;
     use crate::css::Stylesheet;
-    use crate::identity::{Capability, Identity, IdentityKind};
+    use crate::identity::{Capabilities, Identity, IdentityKind};
     use crate::layout::{LayoutTree, ViewportSize};
     use crate::media::MediaCache;
     use crate::style::StyleTree;
@@ -642,7 +642,7 @@ mod tests {
             "did:aurora:test",
             "Aurora Test",
             IdentityKind::Agent,
-            [Capability::ReadWorkspace, Capability::NetworkAccess],
+            Capabilities::all(),
         )
     }
 

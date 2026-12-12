@@ -1,5 +1,8 @@
 use super::FetchError;
 
+/// Cap decoded inline `data:` payloads so a single URI cannot exhaust memory.
+const MAX_DATA_URL_BYTES: usize = 16 * 1024 * 1024;
+
 pub(super) fn decode(url: &str) -> Result<Vec<u8>, FetchError> {
     let Some(payload) = url.strip_prefix("data:") else {
         return Err(FetchError::InvalidUrl(url.to_string()));
@@ -7,15 +10,26 @@ pub(super) fn decode(url: &str) -> Result<Vec<u8>, FetchError> {
     let Some((metadata, data)) = payload.split_once(',') else {
         return Err(FetchError::InvalidUrl(url.to_string()));
     };
+    if data.len() > MAX_DATA_URL_BYTES.saturating_mul(3) {
+        return Err(FetchError::InvalidResponse(
+            "data URL exceeds maximum size".to_string(),
+        ));
+    }
 
-    if metadata
+    let bytes = if metadata
         .split(';')
         .any(|part| part.eq_ignore_ascii_case("base64"))
     {
-        decode_base64(data)
+        decode_base64(data)?
     } else {
-        percent_decode(data)
+        percent_decode(data)?
+    };
+    if bytes.len() > MAX_DATA_URL_BYTES {
+        return Err(FetchError::InvalidResponse(
+            "data URL exceeds maximum size".to_string(),
+        ));
     }
+    Ok(bytes)
 }
 
 fn percent_decode(value: &str) -> Result<Vec<u8>, FetchError> {

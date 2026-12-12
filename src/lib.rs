@@ -7,7 +7,7 @@
 #![allow(clippy::too_many_arguments)]
 
 pub mod api;
-pub use api::{Browser, BrowserBuilder, Capabilities, Error, Page};
+pub use api::{Browser, BrowserBuilder, Capabilities, Error, FileAccess, Page};
 
 pub(crate) mod blitz_document;
 pub(crate) mod clock;

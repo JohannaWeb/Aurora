@@ -48,14 +48,17 @@ fn install_crypto_provider() {
 }
 
 fn default_identity(cli: &runner::CliOptions) -> identity::Identity {
-    let mut capabilities = vec![identity::Capability::NetworkAccess];
-    if cli.allow_workspace_read {
-        capabilities.push(identity::Capability::ReadWorkspace);
-    }
+    let profile = std::env::var("AURORA_PROFILE")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "default".to_string());
+    let capabilities = identity::Capabilities::sandboxed()
+        .network(true)
+        .unrestricted_local_files(cli.allow_workspace_read);
 
     identity::Identity::new(
-        "did:human:johanna",
-        "Johanna",
+        format!("did:aurora:{profile}"),
+        profile,
         identity::IdentityKind::Human,
         capabilities,
     )

@@ -1,7 +1,7 @@
 use super::V8Runtime;
 use crate::blitz_document::BlitzDocument;
 use crate::html::Parser;
-use crate::identity::{Capability, Identity, IdentityKind};
+use crate::identity::{Capabilities, Identity, IdentityKind};
 use crate::js_engine::{EngineKind, JsRuntime, create_runtime};
 use crate::window::SnapshotRebuildReason;
 use std::cell::RefCell;
@@ -19,7 +19,7 @@ fn test_identity() -> Identity {
         "did:aurora:test",
         "Aurora Test",
         IdentityKind::Agent,
-        [Capability::ReadWorkspace, Capability::NetworkAccess],
+        Capabilities::all(),
     )
 }
 
@@ -3354,7 +3354,8 @@ fn v8_exposes_iframe_document_surface() {
 #[test]
 fn engines_hot_swap_behind_the_js_runtime_trait() {
     let dom = blank_dom();
-    let mut runtime: Box<dyn JsRuntime> = create_runtime(EngineKind::V8, &dom, None).unwrap();
+    let mut runtime: Box<dyn JsRuntime> =
+        create_runtime(EngineKind::V8, &dom, None, Capabilities::all()).unwrap();
 
     runtime
         .execute("globalThis.answer = 6 * 7;")
