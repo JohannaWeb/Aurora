@@ -14,7 +14,7 @@ use crate::media::audio::AudioQueue;
 #[cfg(feature = "media-ffmpeg")]
 use crate::media::coded_frame::{CodecConfig, CodecId, CodedFrame, us_to_secs};
 #[cfg(feature = "media-ffmpeg")]
-use crate::media::mse::DecodedAudioChunk;
+use crate::media::mse::{DecodedAudioChunk, VideoFramePixels, YuvColorSpace};
 use crate::media::mse::DecodedVideoFrame;
 #[cfg(feature = "media-ffmpeg")]
 use crate::media::track_buffer::DemuxError;
@@ -224,40 +224,6 @@ impl DirectVideoDecoder {
                 continue;
             }
 
-            let needs_scaler = match &self.scaler {
-                Some((sf, sw, sh, _)) => *sf != fmt || *sw != w || *sh != h,
-                None => true,
-            };
-            if needs_scaler {
-                let ctx = ffmpeg::software::scaling::Context::get(
-                    fmt,
-                    w,
-                    h,
-                    ffmpeg::format::Pixel::RGBA,
-                    w,
-                    h,
-                    ffmpeg::software::scaling::Flags::BILINEAR,
-                )
-                .map_err(|e| e.to_string())?;
-                self.scaler = Some((fmt, w, h, ctx));
-            }
-
-            let mut rgba = ffmpeg::util::frame::Video::empty();
-            unsafe {
-                // Borrow `self.frame` without transferring ownership using a non-owning Video wrapper,
-                // then immediately forget it so `self.frame` isn't double-freed.
-                let mut src_view = ffmpeg::util::frame::Video::empty();
-                let ref_rc = ffmpeg::ffi::av_frame_ref(src_view.as_mut_ptr(), self.frame);
-                if ref_rc == 0 {
-                    self.scaler
-                        .as_mut()
-                        .unwrap()
-                        .3
-                        .run(&src_view, &mut rgba)
-                        .map_err(|e| e.to_string())?;
-                }
-            }
-
             let pts_us = unsafe {
                 let p = (*self.frame).best_effort_timestamp;
                 if p != ffmpeg::ffi::AV_NOPTS_VALUE {
@@ -272,27 +238,120 @@ impl DirectVideoDecoder {
                 let d = (*self.frame).duration;
                 if d > 0 { d } else { fallback_dur_us.max(16_666) }
             };
-            unsafe { ffmpeg::ffi::av_frame_unref(self.frame) };
 
-            let stride = rgba.stride(0);
-            let row_len = w as usize * 4;
-            let data = rgba.data(0);
-            let mut pixels = Vec::with_capacity(row_len * h as usize);
-            for row in 0..h as usize {
-                let start = row * stride;
-                pixels.extend_from_slice(&data[start..start + row_len]);
-            }
+            let is_yuv420p = raw_fmt == ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_YUV420P as i32
+                || raw_fmt == ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_YUVJ420P as i32;
+
+            let pixels = if is_yuv420p {
+                // Zero-swscale fast path: extract tightly packed planar Y, U, V bytes
+                // directly for GPU wgpu YUV420P -> RGBA8 conversion.
+                let color_space = unsafe {
+                    use ffmpeg::ffi::AVColorSpace;
+                    match (*self.frame).colorspace {
+                        AVColorSpace::AVCOL_SPC_BT709 => YuvColorSpace::Bt709,
+                        AVColorSpace::AVCOL_SPC_BT2020_NCL | AVColorSpace::AVCOL_SPC_BT2020_CL => {
+                            YuvColorSpace::Bt2020
+                        }
+                        AVColorSpace::AVCOL_SPC_BT470BG | AVColorSpace::AVCOL_SPC_SMPTE170M => {
+                            YuvColorSpace::Bt601
+                        }
+                        _ if h >= 720 => YuvColorSpace::Bt709,
+                        _ => YuvColorSpace::Bt601,
+                    }
+                };
+                let full_range = raw_fmt == ffmpeg::ffi::AVPixelFormat::AV_PIX_FMT_YUVJ420P as i32
+                    || unsafe { (*self.frame).color_range == ffmpeg::ffi::AVColorRange::AVCOL_RANGE_JPEG };
+
+                let (y_plane, u_plane, v_plane) = unsafe {
+                    let cw = (w as usize).div_ceil(2);
+                    let ch = (h as usize).div_ceil(2);
+                    let y = copy_plane((*self.frame).data[0], (*self.frame).linesize[0], w as usize, h as usize);
+                    let u = copy_plane((*self.frame).data[1], (*self.frame).linesize[1], cw, ch);
+                    let v = copy_plane((*self.frame).data[2], (*self.frame).linesize[2], cw, ch);
+                    (y, u, v)
+                };
+                unsafe { ffmpeg::ffi::av_frame_unref(self.frame) };
+
+                VideoFramePixels::Yuv420p {
+                    y: y_plane.into(),
+                    u: u_plane.into(),
+                    v: v_plane.into(),
+                    color_space,
+                    full_range,
+                }
+            } else {
+                // Fallback for non-YUV420P formats (e.g. 10-bit, 4:4:4, RGB).
+                let needs_scaler = match &self.scaler {
+                    Some((sf, sw, sh, _)) => *sf != fmt || *sw != w || *sh != h,
+                    None => true,
+                };
+                if needs_scaler {
+                    let ctx = ffmpeg::software::scaling::Context::get(
+                        fmt,
+                        w,
+                        h,
+                        ffmpeg::format::Pixel::RGBA,
+                        w,
+                        h,
+                        ffmpeg::software::scaling::Flags::BILINEAR,
+                    )
+                    .map_err(|e| e.to_string())?;
+                    self.scaler = Some((fmt, w, h, ctx));
+                }
+
+                let mut rgba = ffmpeg::util::frame::Video::empty();
+                unsafe {
+                    let mut src_view = ffmpeg::util::frame::Video::empty();
+                    let ref_rc = ffmpeg::ffi::av_frame_ref(src_view.as_mut_ptr(), self.frame);
+                    if ref_rc == 0 {
+                        self.scaler
+                            .as_mut()
+                            .unwrap()
+                            .3
+                            .run(&src_view, &mut rgba)
+                            .map_err(|e| e.to_string())?;
+                    }
+                    ffmpeg::ffi::av_frame_unref(self.frame);
+                }
+
+                let stride = rgba.stride(0);
+                let row_len = w as usize * 4;
+                let data = rgba.data(0);
+                let mut rgba_pixels = Vec::with_capacity(row_len * h as usize);
+                for row in 0..h as usize {
+                    let start = row * stride;
+                    rgba_pixels.extend_from_slice(&data[start..start + row_len]);
+                }
+                VideoFramePixels::Rgba8(peniko::Blob::from(rgba_pixels))
+            };
 
             out.push(DecodedVideoFrame {
                 pts_secs: us_to_secs(pts_us).max(0.0),
                 duration_secs: us_to_secs(dur_us).max(0.016),
                 width: w,
                 height: h,
-                rgba: peniko::Blob::from(pixels),
+                pixels,
             });
         }
         Ok(())
     }
+}
+
+#[cfg(feature = "media-ffmpeg")]
+unsafe fn copy_plane(ptr: *const u8, linesize: std::ffi::c_int, width: usize, height: usize) -> Vec<u8> {
+    let mut out = vec![0u8; width * height];
+    if ptr.is_null() || linesize <= 0 {
+        return out;
+    }
+    let stride = linesize as usize;
+    for row in 0..height {
+        unsafe {
+            let src = ptr.add(row * stride);
+            let dst = out.as_mut_ptr().add(row * width);
+            std::ptr::copy_nonoverlapping(src, dst, width);
+        }
+    }
+    out
 }
 
 #[cfg(feature = "media-ffmpeg")]
@@ -615,6 +674,10 @@ impl VideoProducer {
     pub(crate) fn awaiting_first_frame(&self) -> bool {
         let st = self.state.0.lock().unwrap();
         st.in_flight_first_frame && st.total_decoded == 0 && self.demuxer.frame_count() > 0
+    }
+
+    pub(crate) fn has_queued_frames(&self) -> bool {
+        !self.state.0.lock().unwrap().queue.is_empty()
     }
 
     pub(crate) fn notify_playback_position(&self, current_time_us: i64) {

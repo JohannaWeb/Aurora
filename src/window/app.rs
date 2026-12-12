@@ -10,6 +10,7 @@ use super::BROWSER_CHROME_HEIGHT;
 use super::chrome::{ChromeProps, ChromeRenderer};
 use super::input::{SnapshotRebuildReason, WindowInput};
 use crate::blitz_document::PaintResult;
+use crate::media::gpu_yuv::GpuVideoCompositor;
 
 /// One browser tab: its page state plus per-tab view state. Each tab owns its
 /// own JS runtime (and thus its own V8 isolate); `V8Runtime` keeps isolates
@@ -24,6 +25,10 @@ pub(super) struct Tab {
     chrome_label: String,
     chrome_diagnostics: String,
     pub(super) chrome_dirty: bool,
+    /// Cached Blitz content scene keyed by `(blitz_doc_ptr, width, height, scroll_y_bits, layout_gen)`
+    /// so steady-state GPU video frames skip `blitz_paint::paint_scene` completely.
+    cached_content_scene: Option<Scene>,
+    cached_content_key: Option<(usize, u32, u32, u64, u64)>,
 }
 
 impl Tab {
@@ -36,6 +41,8 @@ impl Tab {
             chrome_label: String::new(),
             chrome_diagnostics: String::new(),
             chrome_dirty: true,
+            cached_content_scene: None,
+            cached_content_key: None,
         }
     }
 }
@@ -49,6 +56,7 @@ pub(super) struct AuroraApp {
     home_url: Option<String>,
     pub(super) context: RenderContext,
     pub(super) renderers: Vec<Option<Renderer>>,
+    pub(super) gpu_video: Vec<Option<GpuVideoCompositor>>,
     pub(super) surface: Option<RenderSurface<'static>>,
     pub(super) window: Option<Arc<Window>>,
     pub(super) mouse_x: f64,
@@ -72,6 +80,7 @@ impl AuroraApp {
             home_url,
             context: RenderContext::new(),
             renderers: Vec::new(),
+            gpu_video: Vec::new(),
             surface: None,
             window: None,
             mouse_x: 0.0,
@@ -277,6 +286,16 @@ impl AuroraApp {
         self.chrome
             .paint(&mut scene, width, chrome_props, &identity);
 
+        let (pending_video, active_video_ids) = self
+            .input()
+            .blitz_doc
+            .as_ref()
+            .map(|doc| {
+                let mut d = doc.borrow_mut();
+                (d.take_pending_gpu_video_frames(), d.active_video_blob_ids())
+            })
+            .unwrap_or_default();
+
         let Some(surface) = self.surface.as_ref() else {
             return;
         };
@@ -295,6 +314,18 @@ impl AuroraApp {
         };
 
         let renderer = renderer_for_surface(&mut self.renderers, dev_id, &device_handle.device);
+        if self.gpu_video.len() <= dev_id {
+            self.gpu_video.resize_with(dev_id + 1, || None);
+        }
+        let gpu_video = self.gpu_video[dev_id].get_or_insert_with(GpuVideoCompositor::default);
+        gpu_video.retain_handles(renderer, &active_video_ids);
+        gpu_video.upload_frames(
+            &device_handle.device,
+            &device_handle.queue,
+            renderer,
+            pending_video,
+        );
+
         renderer
             .render_to_texture(
                 &device_handle.device,
@@ -461,25 +492,51 @@ fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, heigh
         Affine::IDENTITY,
         &vello::kurbo::Rect::new(-2.0, content_top, width as f64 + 2.0, height as f64),
     );
-    let mut content_scene = Scene::new();
     if let Some(blitz_doc) = app.input().blitz_doc.as_ref().cloned() {
         let scroll_y = app.tab().scroll_y;
-        let paint_result = {
+        let doc_ptr = std::rc::Rc::as_ptr(&blitz_doc) as usize;
+        let (needs_repaint, layout_gen) = {
+            let d = blitz_doc.borrow();
+            (d.needs_repaint(), d.layout_generation())
+        };
+        let cache_key = (doc_ptr, width, content_height, scroll_y.to_bits(), layout_gen);
+        if !needs_repaint
+            && app.tab().cached_content_key == Some(cache_key)
+            && let Some(cached) = app.tab().cached_content_scene.as_ref()
+        {
+            scene.append(cached, Some(Affine::translate((0.0, content_top))));
+            scene.pop_layer();
+            return;
+        }
+
+        let mut content_scene = Scene::new();
+        let (paint_result, post_layout_gen) = {
             let mut blitz_doc = blitz_doc.borrow_mut();
             blitz_doc.set_scroll_y(scroll_y);
-            blitz_doc.paint_to_scene(&mut content_scene, width, content_height)
+            let res = blitz_doc.paint_to_scene(&mut content_scene, width, content_height);
+            (res, blitz_doc.layout_generation())
         };
         match paint_result {
             PaintResult::PaintedCurrentFrame => {
+                let post_key = (
+                    doc_ptr,
+                    width,
+                    content_height,
+                    scroll_y.to_bits(),
+                    post_layout_gen,
+                );
                 app.tab_mut().frame_cache.record_successful_paint(
                     &content_scene,
                     width,
                     content_height,
                     Instant::now(),
                 );
+                app.tab_mut().cached_content_key = Some(post_key);
+                app.tab_mut().cached_content_scene = Some(content_scene.clone());
             }
             PaintResult::PreservedLastGoodFrame => {}
             PaintResult::FailedRecoverable | PaintResult::FailedUnhealthy => {
+                app.tab_mut().cached_content_key = None;
                 let _effective_result = app.handle_content_paint_failure(
                     paint_result,
                     &mut content_scene,
@@ -488,11 +545,11 @@ fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, heigh
                 );
             }
         }
+        scene.append(
+            &content_scene,
+            Some(Affine::translate((0.0, content_top))),
+        );
     }
-    scene.append(
-        &content_scene,
-        Some(Affine::translate((0.0, content_top))),
-    );
     scene.pop_layer();
 }
 

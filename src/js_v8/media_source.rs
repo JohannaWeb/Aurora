@@ -581,9 +581,7 @@ pub(super) fn advance_players(
         if let Some(frame) = update.frame
             && let Some(ref doc_rc) = render_doc
             && let Some(dom_node) = registry.nodes.borrow().get(&node_id).cloned()
-            && doc_rc
-                .borrow_mut()
-                .set_element_raster_frame(&dom_node, frame.width, frame.height, frame.rgba)
+            && doc_rc.borrow_mut().queue_video_frame(&dom_node, frame)
         {
             changed = true;
         }

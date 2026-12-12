@@ -2,6 +2,7 @@ pub(crate) mod audio;
 pub(crate) mod bytestream;
 pub(crate) mod coded_frame;
 pub(crate) mod decoder_producers;
+pub(crate) mod gpu_yuv;
 pub(crate) mod mse;
 pub(crate) mod source_buffer_processor;
 pub(crate) mod track_buffer;
