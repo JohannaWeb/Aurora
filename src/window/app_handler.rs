@@ -1,6 +1,5 @@
 use super::app::AuroraApp;
 use std::sync::Arc;
-use std::time::Instant;
 use vello::wgpu::PresentMode;
 use winit::event::StartCause;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
@@ -674,17 +673,12 @@ impl AuroraApp {
     }
 
     /// Replace the tab's document with `url`, scrolled to `scroll_y`.
+    /// Network I/O runs off the window thread; `poll_pending_navigation`
+    /// commits the new DOM/isolate on the owning thread once bytes arrive.
     fn load(&mut self, url: &str, scroll_y: f64) {
         self.exit_fullscreen_for_navigation_or_tab_switch();
         self.pressed_page_target = None;
-        self.input_mut().navigate_to(url);
-        let (before, after) = self.tab().history.around();
-        if let Some(runtime) = self.input_mut().runtime.as_mut() {
-            runtime.set_session_history_around(before, after);
-        }
-        self.tab_mut().scroll_y = scroll_y;
-        self.tab_mut().chrome_dirty = true;
-        self.sync_blitz_scroll();
+        self.begin_navigation(url, scroll_y);
         self.request_redraw();
     }
 

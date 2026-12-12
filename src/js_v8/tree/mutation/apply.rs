@@ -17,7 +17,7 @@ use crate::js_v8::link_load;
 use crate::js_v8::mutation_observer;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::script_load;
-use crate::window::SnapshotRebuildReason;
+use crate::render::SnapshotRebuildReason;
 use std::rc::Rc;
 
 fn schedule_sync_failure(registry: &Rc<NodeRegistry>) {

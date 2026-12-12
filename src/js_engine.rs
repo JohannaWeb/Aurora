@@ -5,7 +5,7 @@ use std::time::Instant;
 use crate::css::Stylesheet;
 use crate::dom::NodePtr;
 use crate::layout::{LayoutTree, ViewportSize};
-use crate::window::SnapshotRebuildReason;
+use crate::render::SnapshotRebuildReason;
 
 /// Which JS engine backend to construct.
 ///

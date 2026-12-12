@@ -23,10 +23,14 @@ impl<'a> Parser<'a> {
     pub fn parse_document(&mut self) -> NodePtr {
         let sink = AuroraTreeSink::new();
         let mut bytes = Cursor::new(self.source.as_bytes());
-        parse_document(sink, ParseOpts::default())
+        let doc = parse_document(sink, ParseOpts::default())
             .from_utf8()
             .read_from(&mut bytes)
-            .expect("html5ever should parse from an in-memory buffer")
+            .expect("html5ever should parse from an in-memory buffer");
+        // Establish parent back-pointers once per parsed document so callers
+        // never need to re-walk the tree during startup, navigation, or V8 init.
+        crate::dom::reparent_subtree(&doc);
+        doc
     }
 }
 

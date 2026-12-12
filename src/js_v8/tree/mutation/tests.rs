@@ -1,7 +1,7 @@
 use super::*;
 use crate::blitz_document::{BlitzDocument, MirrorMutationResult};
 use crate::identity::{Capabilities, Identity, IdentityKind};
-use crate::window::SnapshotRebuildReason;
+use crate::render::SnapshotRebuildReason;
 use crate::{dom::Node, html::Parser};
 use std::cell::RefCell;
 

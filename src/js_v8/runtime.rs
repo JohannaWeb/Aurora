@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::css::Stylesheet;
 use crate::dom::{Node, NodePtr};
 use crate::layout::{LayoutTree, ViewportSize};
-use crate::window::SnapshotRebuildReason;
+use crate::render::SnapshotRebuildReason;
 
 use super::capture::WindowCapture;
 use super::node_create::create_js_node;
@@ -168,10 +168,21 @@ impl V8Runtime {
         capabilities: crate::identity::Capabilities,
     ) -> Self {
         ensure_platform();
-        // Establish the parent back-pointer invariant for the initial tree so
-        // connectivity/ancestor queries are O(depth); the parent pointer is then
-        // treated as authoritative (see `selectors::query::find_parent`).
-        crate::dom::reparent_subtree(&document);
+        // Parsed documents already have parent back-pointers linked once in
+        // `Parser::parse_document`; only repair hand-built trees lacking them.
+        let needs_parent_link = match &*document.borrow() {
+            Node::Document { children, .. } => children
+                .iter()
+                .any(|c| crate::dom::parent_ptr(c).is_none()),
+            Node::Element(el) => el
+                .children
+                .iter()
+                .any(|c| crate::dom::parent_ptr(c).is_none()),
+            Node::Text(_) | Node::Comment(_) => false,
+        };
+        if needs_parent_link {
+            crate::dom::reparent_subtree(&document);
+        }
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
         let window = Rc::new(RefCell::new(WindowCapture::new()));
         let registry = Rc::new(NodeRegistry::new());
@@ -2339,7 +2350,7 @@ fn ce_state_native<'s>(
     let Some(registry) = ctx_registry(scope) else {
         return;
     };
-    let state = match js_value_to_node(scope, args.get(0), &registry) {
+    let state = match super::node_create::node_from_js(scope, args.get(0), &registry) {
         Some(node) => {
             let id = registry.register(node.clone());
             let tracked = registry.ce_registry.element_state(id);
@@ -2375,7 +2386,7 @@ fn ce_upgrade_now_native<'s>(
     let Some(registry) = ctx_registry(scope) else {
         return;
     };
-    let attempted = match js_value_to_node(scope, args.get(0), &registry) {
+    let attempted = match super::node_create::node_from_js(scope, args.get(0), &registry) {
         Some(node) => super::custom_elements::upgrade_element_now(scope, &registry, &node),
         None => false,
     };
@@ -2397,14 +2408,6 @@ fn ce_is_defined_native(
     retval.set(v8::Boolean::new(scope, defined).into());
 }
 
-fn js_value_to_node<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    val: v8::Local<'s, v8::Value>,
-    registry: &NodeRegistry,
-) -> Option<NodePtr> {
-    super::node_create::node_from_js(scope, val, registry)
-}
-
 fn ce_has_pending_connected_reaction_native<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
@@ -2413,7 +2416,7 @@ fn ce_has_pending_connected_reaction_native<'s>(
     let Some(registry) = ctx_registry(scope) else {
         return;
     };
-    let pending = match js_value_to_node(scope, args.get(0), &registry) {
+    let pending = match super::node_create::node_from_js(scope, args.get(0), &registry) {
         Some(node) => {
             let id = registry.register(node);
             registry.ce_registry.has_pending_connected_reaction(id)
@@ -2431,7 +2434,7 @@ fn ce_upgrade_candidates_native<'s>(
     let Some((registry, document)) = ctx_registry_and_document(scope) else {
         return;
     };
-    let Some(root) = js_value_to_node(scope, args.get(0), &registry) else {
+    let Some(root) = super::node_create::node_from_js(scope, args.get(0), &registry) else {
         retval.set(v8::Array::new(scope, 0).into());
         return;
     };

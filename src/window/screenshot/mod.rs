@@ -6,7 +6,8 @@ mod scrollbar;
 mod text;
 
 use super::BROWSER_CHROME_HEIGHT;
-use super::input::{SnapshotRebuildReason, WindowInput};
+use super::input::WindowInput;
+use crate::render::SnapshotRebuildReason;
 use crate::blitz_document::PaintResult;
 use crate::layout::{LayoutTree, ViewportSize};
 use crate::style::StyleTree;

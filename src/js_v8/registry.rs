@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::dom::{Node, NodePtr, ShadowTreeBackend};
-use crate::window::SnapshotRebuildReason;
+use crate::render::SnapshotRebuildReason;
 
 type EventListeners = BTreeMap<u32, BTreeMap<String, Vec<v8::Global<v8::Function>>>>;
 type ComputedStyleKey = (usize, Option<crate::blitz_document::ComputedPseudo>, bool);
@@ -273,55 +273,11 @@ impl NodeRegistry {
             .and_then(|doc| doc.borrow().dom_node_for_blitz_id(node_id))
     }
 
-    #[allow(dead_code)]
-    pub(super) fn query_selector_dom(&self, selector: &str, start: &NodePtr) -> Option<NodePtr> {
-        self.render_document
-            .borrow()
-            .as_ref()
-            .and_then(|doc| doc.borrow().query_selector_dom(selector, start))
-    }
-
-    #[allow(dead_code)]
-    pub(super) fn query_selector_all_dom(
-        &self,
-        selector: &str,
-        start: &NodePtr,
-    ) -> Option<Vec<NodePtr>> {
-        self.render_document
-            .borrow()
-            .as_ref()
-            .and_then(|doc| doc.borrow().query_selector_all_dom(selector, start))
-    }
-
-    #[allow(dead_code)]
-    pub(super) fn get_element_by_id_dom(&self, id: &str) -> Option<NodePtr> {
-        self.render_document
-            .borrow()
-            .as_ref()
-            .and_then(|doc| doc.borrow().get_element_by_id_dom(id))
-    }
-
     pub(super) fn collect_by_tag_dom(&self, tag: &str, start: &NodePtr) -> Option<Vec<NodePtr>> {
         self.render_document
             .borrow()
             .as_ref()
             .and_then(|doc| doc.borrow().collect_by_tag_dom(tag, start))
-    }
-
-    #[allow(dead_code)]
-    pub(super) fn selector_matches_dom(&self, node: &NodePtr, selector: &str) -> Option<bool> {
-        self.render_document
-            .borrow()
-            .as_ref()
-            .and_then(|doc| doc.borrow().selector_matches_dom(node, selector))
-    }
-
-    #[allow(dead_code)]
-    pub(super) fn closest_dom(&self, node: &NodePtr, selector: &str) -> Option<Option<NodePtr>> {
-        self.render_document
-            .borrow()
-            .as_ref()
-            .and_then(|doc| doc.borrow().closest_dom(node, selector))
     }
 
     #[allow(dead_code)]

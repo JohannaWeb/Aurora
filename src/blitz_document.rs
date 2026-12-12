@@ -354,6 +354,8 @@ pub struct BlitzDocument {
     net_state: Arc<NetResourceState>,
     /// Counts successful layouts, so others can tell when geometry may have changed.
     layout_generation: u64,
+    /// Last applied viewport dimensions in CSS pixels, to skip redundant updates.
+    viewport_size: (u32, u32),
     /// Whether DOM, attribute, or viewport changes happened since the last resolve.
     needs_resolve: bool,
     healthy: bool,
@@ -412,6 +414,7 @@ impl BlitzDocument {
                 base_url: base_url.and_then(|url| url::Url::parse(url).ok()),
                 net_state,
                 layout_generation: 0,
+                viewport_size: (width, height),
                 needs_resolve: false,
                 healthy: true,
                 consecutive_panics: 0,
@@ -458,6 +461,7 @@ impl BlitzDocument {
                 base_url: base_url.and_then(|url| url::Url::parse(url).ok()),
                 net_state,
                 layout_generation: 0,
+                viewport_size: (width, height),
                 needs_resolve: false,
                 healthy: true,
                 consecutive_panics: 0,
@@ -494,12 +498,16 @@ impl BlitzDocument {
         if !self.healthy {
             return false;
         }
+        if self.viewport_size == (width, height) {
+            return true;
+        }
         let updated = catch_stylo_panic("updating Blitz viewport", || {
             self.inner
                 .set_viewport(Viewport::new(width, height, 1.0, ColorScheme::Light));
         })
         .is_some();
         if updated {
+            self.viewport_size = (width, height);
             self.consecutive_panics = 0;
             self.needs_resolve = true;
         } else {
@@ -923,77 +931,11 @@ impl BlitzDocument {
         self.blitz_to_legacy.get(&node_id).cloned()
     }
 
-    #[allow(dead_code)]
-    pub fn query_selector_dom(&self, selector: &str, start: &NodePtr) -> Option<NodePtr> {
-        let start_id = self.blitz_node_id_for_dom(start)?;
-        self.inner
-            .query_selector_all(selector)
-            .ok()?
-            .into_iter()
-            .filter(|node_id| self.blitz_is_descendant_or_self(*node_id, start_id))
-            .filter_map(|node_id| self.dom_node_for_blitz_id(node_id))
-            .find(|node| is_element_node(node) && query_can_see(start, node))
-    }
-
-    #[allow(dead_code)]
-    pub fn query_selector_all_dom(&self, selector: &str, start: &NodePtr) -> Option<Vec<NodePtr>> {
-        let start_id = self.blitz_node_id_for_dom(start)?;
-        let nodes = self
-            .inner
-            .query_selector_all(selector)
-            .ok()?
-            .into_iter()
-            .filter(|node_id| self.blitz_is_descendant_or_self(*node_id, start_id))
-            .filter_map(|node_id| self.dom_node_for_blitz_id(node_id))
-            .filter(|node| is_element_node(node) && query_can_see(start, node))
-            .collect();
-        Some(nodes)
-    }
-
-    #[allow(dead_code)]
-    pub fn get_element_by_id_dom(&self, id: &str) -> Option<NodePtr> {
-        self.inner
-            .get_element_by_id(id)
-            .and_then(|node_id| self.dom_node_for_blitz_id(node_id))
-            .filter(|node| is_element_node(node) && nearest_shadow_root(node).is_none())
-    }
-
     pub fn collect_by_tag_dom(&self, tag: &str, start: &NodePtr) -> Option<Vec<NodePtr>> {
         let start_id = self.blitz_node_id_for_dom(start)?;
         let mut out = Vec::new();
         self.collect_by_tag_from_blitz(start_id, tag, start, &mut out);
         Some(out)
-    }
-
-    #[allow(dead_code)]
-    pub fn selector_matches_dom(&self, node: &NodePtr, selector: &str) -> Option<bool> {
-        let node_id = self.blitz_node_id_for_dom(node)?;
-        Some(
-            self.inner
-                .query_selector_all(selector)
-                .ok()?
-                .into_iter()
-                .any(|id| id == node_id),
-        )
-    }
-
-    #[allow(dead_code)]
-    pub fn closest_dom(&self, node: &NodePtr, selector: &str) -> Option<Option<NodePtr>> {
-        let mut current = self.blitz_node_id_for_dom(node)?;
-        let matches = self.inner.query_selector_all(selector).ok()?;
-        loop {
-            if matches.contains(&current) {
-                return Some(self.dom_node_for_blitz_id(current).filter(is_element_node));
-            }
-            let Some(parent) = self.inner.get_node(current).and_then(|node| node.parent) else {
-                return Some(None);
-            };
-            current = parent;
-            if let Some(dom_node) = self.dom_node_for_blitz_id(current)
-                && is_shadow_root_node(&dom_node) {
-                    return Some(None);
-                }
-        }
     }
 
     pub fn hit_test_dom_node(&self, x: f32, y: f32) -> Option<NodePtr> {
@@ -1370,19 +1312,6 @@ impl BlitzDocument {
             content_box: (content_width.max(0.0), content_height.max(0.0)),
             padding_offset: (padding.left, padding.top),
         })
-    }
-
-    #[allow(dead_code)]
-    fn blitz_is_descendant_or_self(&self, mut node_id: NodeId, ancestor_id: NodeId) -> bool {
-        loop {
-            if node_id == ancestor_id {
-                return true;
-            }
-            let Some(parent) = self.inner.get_node(node_id).and_then(|node| node.parent) else {
-                return false;
-            };
-            node_id = parent;
-        }
     }
 
     fn collect_by_tag_from_blitz(
@@ -2085,7 +2014,7 @@ impl BlitzDocument {
     }
 
     pub fn paint_to_scene(&mut self, scene: &mut Scene, width: u32, height: u32) -> PaintResult {
-        if !self.resolve_inner() {
+        if !self.ensure_resolved() {
             return self.paint_failure_result("resolving before paint");
         }
         let mut painter = VelloScenePainter::new(scene);
@@ -2102,7 +2031,7 @@ impl BlitzDocument {
         width: u32,
         height: u32,
     ) -> PaintResult {
-        if !self.resolve_inner() {
+        if !self.ensure_resolved() {
             return self.paint_failure_result("resolving before paint_with");
         }
         let painted = catch_stylo_panic("painting Blitz document", || {
@@ -3448,5 +3377,36 @@ mod tests {
         }
         assert_eq!(coalesce_hits.load(Ordering::SeqCst), 2);
         server.join().expect("server done");
+    }
+
+    #[test]
+    fn idle_redraw_and_unchanged_viewport_add_no_layout_generation() {
+        let mut blitz_doc = laid_out(&styled_document("body{margin:0} div{height:20px}", vec![
+            Node::element("div", Vec::new()),
+        ]));
+        let gen_after_load = blitz_doc.layout_generation();
+        let mut scene = Scene::new();
+        assert_eq!(
+            blitz_doc.paint_to_scene(&mut scene, 800, 600),
+            PaintResult::PaintedCurrentFrame
+        );
+        assert_eq!(blitz_doc.layout_generation(), gen_after_load);
+
+        // Same viewport dimensions must be a no-op and add no layout generation.
+        assert!(blitz_doc.set_viewport(800, 600));
+        assert!(blitz_doc.ensure_resolved());
+        assert_eq!(
+            blitz_doc.paint_to_scene(&mut scene, 800, 600),
+            PaintResult::PaintedCurrentFrame
+        );
+        assert_eq!(blitz_doc.layout_generation(), gen_after_load);
+
+        // Changing viewport dimensions triggers exactly one resolve.
+        assert!(blitz_doc.set_viewport(1024, 600));
+        assert_eq!(
+            blitz_doc.paint_to_scene(&mut scene, 1024, 600),
+            PaintResult::PaintedCurrentFrame
+        );
+        assert_eq!(blitz_doc.layout_generation(), gen_after_load + 1);
     }
 }

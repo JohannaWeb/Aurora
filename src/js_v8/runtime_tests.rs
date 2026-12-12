@@ -3,7 +3,6 @@ use crate::blitz_document::BlitzDocument;
 use crate::html::Parser;
 use crate::identity::{Capabilities, Identity, IdentityKind};
 use crate::js_engine::{EngineKind, JsRuntime, create_runtime};
-use crate::window::SnapshotRebuildReason;
 use std::cell::RefCell;
 use std::rc::Rc;
 

@@ -8,10 +8,18 @@ use winit::window::Window;
 
 use super::BROWSER_CHROME_HEIGHT;
 use super::chrome::{ChromeProps, ChromeRenderer};
-use super::input::{SnapshotRebuildReason, WindowInput};
+use super::input::WindowInput;
 use crate::blitz_document::PaintResult;
+use crate::render::SnapshotRebuildReason;
 use crate::media::gpu_yuv::GpuVideoCompositor;
 use crate::runner::event_loop::FrameScheduler;
+
+pub(super) struct PendingNavigation {
+    pub(super) generation: u64,
+    pub(super) url: String,
+    pub(super) scroll_y: f64,
+    pub(super) receiver: std::sync::mpsc::Receiver<Result<String, String>>,
+}
 
 /// One browser tab: its page state plus per-tab view state. Each tab owns its
 /// own JS runtime (and thus its own V8 isolate); `V8Runtime` keeps isolates
@@ -21,6 +29,8 @@ pub(super) struct Tab {
     pub(super) scheduler: FrameScheduler,
     pub(super) scroll_y: f64,
     pub(super) history: super::session_history::SessionHistory,
+    pub(super) nav_generation: u64,
+    pub(super) pending_navigation: Option<PendingNavigation>,
     frame_cache: LastGoodSceneState,
     /// Cached chrome tab label and DOM telemetry so 30/60fps video playback
     /// does not walk thousands of DOM nodes on every frame.
@@ -40,6 +50,8 @@ impl Tab {
             scheduler: FrameScheduler::new(crate::clock::now()),
             input,
             scroll_y: 0.0,
+            nav_generation: 0,
+            pending_navigation: None,
             frame_cache: LastGoodSceneState::default(),
             chrome_label: String::new(),
             chrome_diagnostics: String::new(),
@@ -233,7 +245,82 @@ impl AuroraApp {
         self.input_mut().reflow_with_chrome(width, height, chrome_height);
     }
 
+    pub(super) fn begin_navigation(&mut self, url: &str, scroll_y: f64) {
+        let identity = self.input().identity.clone();
+        let tab = self.tab_mut();
+        tab.nav_generation = tab.nav_generation.wrapping_add(1);
+        let generation = tab.nav_generation;
+        let (tx, rx) = std::sync::mpsc::channel();
+        tab.pending_navigation = Some(PendingNavigation {
+            generation,
+            url: url.to_string(),
+            scroll_y,
+            receiver: rx,
+        });
+        let url_owned = url.to_string();
+        if crate::fetch::replay::start_time_ms().is_some() {
+            let result = crate::fetch::fetch_html(&url_owned, &identity).map_err(|e| e.to_string());
+            let _ = tx.send(result);
+            self.poll_pending_navigation();
+        } else {
+            let _ = std::thread::Builder::new()
+                .name("aurora-nav-fetch".to_string())
+                .spawn(move || {
+                    let result =
+                        crate::fetch::fetch_html(&url_owned, &identity).map_err(|e| e.to_string());
+                    let _ = tx.send(result);
+                });
+        }
+    }
+
+    /// Check whether the active tab's off-thread navigation fetch finished,
+    /// discarding stale responses whose generation no longer matches.
+    pub(super) fn poll_pending_navigation(&mut self) -> bool {
+        use std::sync::mpsc::TryRecvError;
+        let received = {
+            let Some(pending) = self.tabs[self.active].pending_navigation.as_ref() else {
+                return false;
+            };
+            match pending.receiver.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => None,
+            }
+        };
+        let Some(pending) = self.tabs[self.active].pending_navigation.take() else {
+            return false;
+        };
+        if pending.generation != self.tabs[self.active].nav_generation {
+            return false;
+        }
+        match received {
+            Some(Ok(html)) => {
+                let chrome_height = self.chrome_height();
+                self.input_mut()
+                    .commit_html(&pending.url, &html, chrome_height);
+                let (before, after) = self.tab().history.around();
+                if let Some(runtime) = self.input_mut().runtime.as_mut() {
+                    runtime.set_session_history_around(before, after);
+                }
+                let tab = self.tab_mut();
+                tab.scroll_y = pending.scroll_y;
+                tab.chrome_dirty = true;
+                tab.cached_content_key = None;
+                if let Some(doc) = self.input().blitz_doc.as_ref() {
+                    doc.borrow_mut().set_scroll_y(pending.scroll_y);
+                }
+                true
+            }
+            Some(Err(error)) => {
+                eprintln!("Failed to navigate to {}: {}", pending.url, error);
+                false
+            }
+            None => false,
+        }
+    }
+
     pub(super) fn run_frame_tasks(&mut self) -> bool {
+        let nav_committed = self.poll_pending_navigation();
         let now = crate::clock::now();
         let scroll_y = self.tab().scroll_y;
         let input = self.input_mut();
@@ -285,7 +372,7 @@ impl AuroraApp {
         }
         let prev_fs = self.fullscreen;
         self.sync_fullscreen();
-        needs_reflow || needs_redraw || self.fullscreen != prev_fs
+        needs_reflow || needs_redraw || nav_committed || self.fullscreen != prev_fs
     }
 
     /// Forces a synchronous reflow of both supported workflows.
@@ -318,18 +405,14 @@ impl AuroraApp {
                 .next_deadline(now, runtime.as_ref(), Duration::from_millis(16))
         });
         let blitz_deadline = blitz_pending.then(|| now + Duration::from_millis(16));
-        [runtime_deadline, blitz_deadline]
+        let nav_deadline = tab
+            .pending_navigation
+            .is_some()
+            .then(|| now + Duration::from_millis(8));
+        [runtime_deadline, blitz_deadline, nav_deadline]
             .into_iter()
             .flatten()
             .min()
-    }
-
-    pub(super) fn has_animation_frame_callbacks(&self) -> bool {
-        self.input()
-            .runtime
-            .as_ref()
-            .map(|runtime| runtime.has_animation_frame_callbacks())
-            .unwrap_or(false)
     }
 
     pub(super) fn render(&mut self) {
@@ -851,5 +934,72 @@ mod tests {
             app.input().pending_snapshot_rebuild_reason,
             Some(SnapshotRebuildReason::PaintFailure)
         );
+    }
+
+    #[test]
+    fn async_navigation_discards_stale_response_and_preserves_document_on_failure() {
+        let mut app = AuroraApp::new(test_input());
+        let original_url = app.input().base_url.clone();
+
+        // 1. Navigation failure preserves the previous document.
+        let (tx_err, rx_err) = std::sync::mpsc::channel();
+        app.tab_mut().nav_generation = 1;
+        app.tab_mut().pending_navigation = Some(PendingNavigation {
+            generation: 1,
+            url: "https://broken.test/".to_string(),
+            scroll_y: 42.0,
+            receiver: rx_err,
+        });
+        tx_err.send(Err("connection refused".to_string())).unwrap();
+        assert!(!app.poll_pending_navigation());
+        assert_eq!(app.input().base_url, original_url);
+        assert!(app.tab().pending_navigation.is_none());
+
+        // 2. Stale response whose generation lags behind nav_generation is ignored.
+        let (tx_stale, rx_stale) = std::sync::mpsc::channel();
+        app.tab_mut().nav_generation = 3;
+        app.tab_mut().pending_navigation = Some(PendingNavigation {
+            generation: 2,
+            url: "https://stale.test/".to_string(),
+            scroll_y: 10.0,
+            receiver: rx_stale,
+        });
+        tx_stale
+            .send(Ok("<html><body>stale</body></html>".to_string()))
+            .unwrap();
+        assert!(!app.poll_pending_navigation());
+        assert_eq!(app.input().base_url, original_url);
+
+        // 3. Matching generation commits on the owning thread and restores scroll_y.
+        let (tx_ok, rx_ok) = std::sync::mpsc::channel();
+        app.tab_mut().nav_generation = 4;
+        app.tab_mut().pending_navigation = Some(PendingNavigation {
+            generation: 4,
+            url: "https://fresh.test/page".to_string(),
+            scroll_y: 120.0,
+            receiver: rx_ok,
+        });
+        tx_ok
+            .send(Ok("<html><head><title>Fresh</title></head><body>ok</body></html>".to_string()))
+            .unwrap();
+        assert!(app.poll_pending_navigation());
+        assert_eq!(
+            app.input().base_url.as_deref(),
+            Some("https://fresh.test/page")
+        );
+        assert_eq!(app.tab().scroll_y, 120.0);
+
+        // 4. Closing a tab while a background navigation is still in flight drops cleanly.
+        app.open_new_tab();
+        let (tx_live, rx_live) = std::sync::mpsc::channel();
+        app.tab_mut().nav_generation = 1;
+        app.tab_mut().pending_navigation = Some(PendingNavigation {
+            generation: 1,
+            url: "https://slow.test/".to_string(),
+            scroll_y: 0.0,
+            receiver: rx_live,
+        });
+        assert!(app.close_tab(1));
+        assert!(tx_live.send(Ok("<html></html>".to_string())).is_err());
     }
 }

@@ -6,6 +6,7 @@ use crate::identity::Identity;
 use crate::js_engine::JsRuntime;
 use crate::layout::{LayoutTree, ViewportSize};
 use crate::media::MediaCache;
+use crate::render::SnapshotRebuildReason;
 use crate::style::StyleTree;
 use std::cell::RefCell;
 #[cfg(debug_assertions)]
@@ -13,16 +14,6 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 #[cfg(debug_assertions)]
 use std::time::{Duration, Instant};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SnapshotRebuildReason {
-    ExplicitDirty,
-    MissingMapping,
-    PaintFailure,
-    SyncOperationFailed,
-    DebugValidationFailed,
-    InitialLoad,
-}
 
 #[cfg(debug_assertions)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +78,6 @@ impl WindowInput {
              <body><h1>Aurora</h1><p>New tab.</p>{home_link}</body></html>"
         );
         let dom = crate::html::Parser::new(&html).parse_document();
-        crate::dom::reparent_subtree(&dom);
         let mut stylesheet = Stylesheet::from_dom(&dom, None, &identity);
         stylesheet.merge(Stylesheet::user_agent_stylesheet());
         let content_viewport = ViewportSize {
@@ -154,8 +144,9 @@ impl WindowInput {
         let content_w = content_viewport.width as u32;
         let content_h = content_viewport.height as u32;
         if let Some(blitz_doc) = self.blitz_doc.as_ref() {
-            blitz_doc.borrow_mut().set_viewport(content_w, content_h);
-            blitz_doc.borrow_mut().perform_layout();
+            let mut doc = blitz_doc.borrow_mut();
+            doc.set_viewport(content_w, content_h);
+            doc.ensure_resolved();
         }
         if let Some(runtime) = self.runtime.as_mut()
             && let Some(reason) = runtime.take_snapshot_rebuild_reason()
@@ -276,6 +267,7 @@ impl WindowInput {
 
     /// Marks the document as needing a reflow. This should be called by the JS bridge
     /// after any DOM or style mutation that affects the visual state.
+    #[cfg(test)]
     pub fn mark_dirty(&mut self) {
         self.needs_reflow = true;
         self.mark_blitz_snapshot_dirty(SnapshotRebuildReason::ExplicitDirty);
@@ -347,12 +339,13 @@ impl WindowInput {
             .unwrap_or_else(|| "aurora://local".to_string())
     }
 
-    /// Navigates to a new URL by fetching HTML, parsing the DOM, extracting styles,
-    /// executing script tags, resetting caches, and performing a full viewport reflow.
+    /// Navigates synchronously to `url` by fetching HTML and committing it on
+    /// the owning thread. Interactive window navigation uses the non-blocking
+    /// fetch path in `AuroraApp::load` and calls [`Self::commit_html`] once bytes
+    /// arrive.
+    #[allow(dead_code)]
     pub fn navigate_to(&mut self, url: &str) {
         println!("Navigating to URL: {}", url);
-
-        // 1. Fetch new HTML
         let html = match crate::fetch::fetch_html(url, &self.identity) {
             Ok(h) => h,
             Err(e) => {
@@ -360,68 +353,26 @@ impl WindowInput {
                 return;
             }
         };
+        self.commit_html(url, &html, crate::window::BROWSER_CHROME_HEIGHT);
+    }
 
-        // 2. Parse DOM
-        let new_dom = crate::html::Parser::new(&html).parse_document();
-        crate::dom::reparent_subtree(&new_dom);
-
-        // 3. Extract and compile Stylesheet
-        let mut new_stylesheet = Stylesheet::from_dom(&new_dom, Some(url), &self.identity);
-        new_stylesheet.merge(Stylesheet::user_agent_stylesheet());
+    /// Commit already-fetched HTML on the DOM/isolate thread using the shared
+    /// document builder so startup and navigation follow one exact pipeline.
+    pub(crate) fn commit_html(&mut self, url: &str, html: &str, chrome_height: f32) {
         let viewport = *self.viewport.borrow();
-        let content_w = viewport.width as u32;
-        let content_h = (viewport.height - crate::window::BROWSER_CHROME_HEIGHT).max(1.0) as u32;
-        let new_blitz_doc =
-            BlitzDocument::try_from_dom(&new_dom, Some(url), &self.identity, content_w, content_h)
-                .map(|doc| Rc::new(RefCell::new(doc)));
-
-        // 4. Initialize scripts/runtime and fetch externals in parallel.
-        //
-        // Drop the previous runtime *before* creating the new one. A V8
-        // `OwnedIsolate` is entered on creation and exited on drop, so isolates
-        // must be dropped in reverse order of creation. Building the new isolate
-        // while the old one is still alive and then replacing the field would
-        // drop them oldest-first and panic ("must be dropped in the reverse
-        // order of creation"). Tearing down the old isolate first keeps exactly
-        // one live at a time.
+        let identity = self.identity.clone();
+        // Drop the previous V8 isolate before building the new one.
         self.runtime = None;
-
-        let new_runtime = crate::runner::pipeline::run_scripts(
-            &new_dom,
-            Some(url),
-            &self.identity,
-            new_blitz_doc.clone(),
+        let built = crate::runner::pipeline::build_document(
+            html,
+            Some(url.to_string()),
+            identity,
+            viewport,
+            chrome_height,
+            false,
         );
-
-        // 5. Update self fields
-        self.dom = new_dom;
-        self.base_url = Some(url.to_string());
-        *self.stylesheet.borrow_mut() = new_stylesheet;
-        self.runtime = new_runtime;
-        self.blitz_doc = new_blitz_doc;
-
-        // Clear caches
-        self.images.clear();
-        self.svgs.clear();
-        self.media = crate::media::MediaCache::default();
-
-        // 6. Reset viewport & trigger full reflow
-        if self.blitz_doc.is_none() {
-            self.mark_blitz_snapshot_dirty(SnapshotRebuildReason::InitialLoad);
-        }
-
-        // Re-bind runtime shared state if runtime exists
-        if let Some(runtime) = self.runtime.as_mut() {
-            runtime.set_shared_state(
-                self.layout.clone(),
-                self.stylesheet.clone(),
-                self.viewport.clone(),
-            );
-            runtime.set_render_document(self.blitz_doc.clone());
-            runtime.clear_dirty_bits();
-        }
-
-        self.reflow(viewport.width as u32, viewport.height as u32);
+        *self = built.window_input;
+        self.reflow_with_chrome(viewport.width as u32, viewport.height as u32, chrome_height);
         self.needs_reflow = true;
     }
 }

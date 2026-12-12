@@ -96,14 +96,6 @@ pub(in crate::window) fn tab_label(url: &str, dom: &NodePtr) -> String {
         .unwrap_or_else(|| truncate(&url_host(url), TAB_LABEL_MAX_CHARS))
 }
 
-/// Resident set size in MB, read live from `/proc/self/statm` (Linux).
-fn rss_mb() -> Option<u64> {
-    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
-    let resident_pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
-    let page_size = 4096u64;
-    Some(resident_pages * page_size / (1024 * 1024))
-}
-
 fn truncate(s: &str, max: usize) -> String {
     let mut out: String = s.chars().take(max).collect();
     if s.chars().count() > max {
