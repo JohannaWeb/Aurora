@@ -1342,7 +1342,26 @@
     globalThis.blur = function() {};
     globalThis.confirm = function() { return false; };
     globalThis.prompt = function() { return null; };
-    globalThis.postMessage = function() {};
+    globalThis.postMessage = function(message, targetOrigin, transfer) {
+        var opts = (targetOrigin && typeof targetOrigin === 'object') ? targetOrigin : null;
+        var originArg = opts ? (opts.targetOrigin != null ? String(opts.targetOrigin) : '/') : (targetOrigin != null ? String(targetOrigin) : '*');
+        var ports = (opts && Array.isArray(opts.transfer)) ? opts.transfer.slice()
+            : (Array.isArray(transfer) ? transfer.slice() : []);
+        var curOrigin = (globalThis.location && globalThis.location.origin) ? String(globalThis.location.origin) : 'null';
+        if (originArg !== '*' && originArg !== '/' && originArg !== curOrigin) {
+            return;
+        }
+        setTimeout(function() {
+            var ev = typeof MessageEvent === 'function'
+                ? new MessageEvent('message', { data: message, origin: curOrigin, source: globalThis, ports: ports })
+                : { type: 'message', data: message, origin: curOrigin, source: globalThis, ports: ports };
+            if (typeof globalThis.dispatchEvent === 'function') {
+                globalThis.dispatchEvent(ev);
+            } else if (typeof globalThis.onmessage === 'function') {
+                globalThis.onmessage(ev);
+            }
+        }, 0);
+    };
     globalThis.getSelection = function() { return null; };
     globalThis.reportError = function() {};
 
@@ -1367,7 +1386,9 @@
         }
     };
     navigator.appName = 'Netscape';
-    navigator.appVersion = '5.0';
+    navigator.appVersion = (typeof navigator.userAgent === 'string' && navigator.userAgent.indexOf('Mozilla/') === 0)
+        ? navigator.userAgent.slice('Mozilla/'.length)
+        : '5.0';
     navigator.product = 'Gecko';
     navigator.cookieEnabled = true;
     navigator.onLine = true;
@@ -1376,7 +1397,17 @@
     navigator.maxTouchPoints = 0;
     navigator.webdriver = false;
     navigator.deviceMemory = 8;
-    navigator.sendBeacon = function() { return true; };
+    navigator.sendBeacon = function(url, data) {
+        if (!url) return false;
+        try {
+            if (typeof fetch === 'function') {
+                fetch(String(url), { method: 'POST', body: data == null ? '' : data }).catch(function() {});
+            }
+            return true;
+        } catch (e) {
+            return false;
+        }
+    };
     navigator.plugins = []; navigator.mimeTypes = [];
     navigator.connection = { effectiveType: '4g', downlink: 10, rtt: 50, saveData: false, addEventListener: function() {}, removeEventListener: function() {} };
     navigator.mediaCapabilities = {

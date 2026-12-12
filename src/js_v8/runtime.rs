@@ -67,14 +67,21 @@ type NetworkTaskResult = Result<crate::fetch::http::HttpResponse, String>;
 struct NetworkTasks {
     next_id: u32,
     tasks: HashMap<u32, crate::fetch::http::StreamingRequest>,
+    registry: Rc<NodeRegistry>,
 }
 
 impl NetworkTasks {
-    fn new() -> Self {
+    fn new(registry: Rc<NodeRegistry>) -> Self {
         Self {
             next_id: 1,
             tasks: HashMap::new(),
+            registry,
         }
+    }
+
+    fn document_url(&self) -> Option<String> {
+        let url = self.registry.url.borrow();
+        matches!(url.scheme(), "http" | "https").then(|| url.as_str().to_string())
     }
 
     fn start(
@@ -94,7 +101,9 @@ impl NetworkTasks {
                 headers.len()
             );
         }
-        let stream = crate::fetch::http::start_streaming_request(url, method, body, headers);
+        let doc_url = self.document_url();
+        let stream =
+            crate::fetch::http::start_streaming_request(url, method, body, headers, doc_url);
         self.tasks.insert(id, stream);
         id
     }
@@ -152,8 +161,8 @@ impl V8Runtime {
         crate::dom::reparent_subtree(&document);
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
         let window = Rc::new(RefCell::new(WindowCapture::new()));
-        let network_tasks = Rc::new(RefCell::new(NetworkTasks::new()));
         let registry = Rc::new(NodeRegistry::new());
+        let network_tasks = Rc::new(RefCell::new(NetworkTasks::new(registry.clone())));
         // Make the document reachable from the registry (used by e.g.
         // MutationObserver record construction, which only has the registry).
         *registry.document.borrow_mut() = Some(document.clone());
@@ -500,17 +509,19 @@ impl V8Runtime {
             super::mutation_observer::install(scope, global, registry_data);
 
             // --- Browser APIs ---
-            global.set(
-                scope,
-                v8_str(scope, "__aurora_fetch_sync__").into(),
-                v8::FunctionTemplate::new(scope, aurora_fetch_sync)
-                    .get_function(scope)
-                    .expect("function template yields a function outside of a pending exception")
-                    .into(),
-            );
             let network_data = v8::External::new(
                 scope,
                 Box::into_raw(Box::new(network_tasks.clone())) as *mut _,
+            );
+            global.set(
+                scope,
+                v8_str(scope, "__aurora_fetch_sync__").into(),
+                v8::FunctionTemplate::builder(aurora_fetch_sync)
+                    .data(network_data.into())
+                    .build(scope)
+                    .get_function(scope)
+                    .expect("function template yields a function outside of a pending exception")
+                    .into(),
             );
             global.set(
                 scope,
@@ -1217,72 +1228,81 @@ impl V8Runtime {
                             ? options.method.toUpperCase()
                             : (url && typeof url === 'object' && url.method ? String(url.method).toUpperCase() : 'GET');
                         var requestUrl = __aurora_request_url__(url);
-                        var requestBody = __aurora_request_body__(options && options.body != null
+                        var rawBody = options && options.body != null
                             ? options.body
-                            : (url && typeof url === 'object' ? url.body : null));
+                            : (url && typeof url === 'object' ? url.body : null);
                         var requestHeaders = new Headers(url && typeof url === 'object' ? url.headers : null);
                         __aurora_copy_headers__(requestHeaders, options && options.headers);
                         var signal = (options && options.signal) || (url && typeof url === 'object' ? url.signal : null);
-                        if (globalThis.__aurora_debug_youtube__) {
-                            console.log('[yt-net] fetch ' + method + ' ' + requestUrl);
-                        }
-                        return __aurora_request_async__(
-                            requestUrl,
-                            method,
-                            requestBody,
-                            __aurora_serialize_headers__(requestHeaders),
-                            signal
-                        ).then(function(result) {
-                            if (result.ok) {
-                                var status = result.status;
-                                var headers = __aurora_deserialize_headers__(result.headers);
-                                if (result.streaming) {
-                                    if (status === 204 || status === 304) {
-                                        if (typeof globalThis.__aurora_fetch_abort__ === 'function') {
-                                            try { globalThis.__aurora_fetch_abort__(result.id); } catch (e) {}
+                        function sendWithBody(bodyValue) {
+                            var requestBody = __aurora_request_body__(bodyValue);
+                            if (globalThis.__aurora_debug_youtube__) {
+                                console.log('[yt-net] fetch ' + method + ' ' + requestUrl);
+                            }
+                            return __aurora_request_async__(
+                                requestUrl,
+                                method,
+                                requestBody,
+                                __aurora_serialize_headers__(requestHeaders),
+                                signal
+                            ).then(function(result) {
+                                if (result.ok) {
+                                    var status = result.status;
+                                    var headers = __aurora_deserialize_headers__(result.headers);
+                                    if (result.streaming) {
+                                        if (status === 204 || status === 304) {
+                                            if (typeof globalThis.__aurora_fetch_abort__ === 'function') {
+                                                try { globalThis.__aurora_fetch_abort__(result.id); } catch (e) {}
+                                            }
+                                            return new Response(null, {
+                                                status: status,
+                                                statusText: result.statusText || String(status),
+                                                headers: headers,
+                                                url: requestUrl
+                                            });
                                         }
-                                        return new Response(null, {
+                                        var wireStream = __aurora_create_wire_stream__(result.id, signal);
+                                        return new Response(wireStream, {
                                             status: status,
                                             statusText: result.statusText || String(status),
                                             headers: headers,
                                             url: requestUrl
                                         });
                                     }
-                                    var wireStream = __aurora_create_wire_stream__(result.id, signal);
-                                    return new Response(wireStream, {
+                                    var bytes = __aurora_result_bytes__(result);
+                                    if (globalThis.__aurora_debug_youtube__) {
+                                        console.log('[yt-net] fetch-done status=' + status +
+                                            ' bytes=' + bytes.byteLength + ' ' + requestUrl);
+                                    }
+                                    var resp = new Response(null, {
                                         status: status,
                                         statusText: result.statusText || String(status),
                                         headers: headers,
-                                        url: requestUrl
+                                        url: requestUrl,
+                                        _ownedBytes: bytes,
+                                        _hasBody: status !== 204 && status !== 304
                                     });
+                                    return resp;
+                                } else {
+                                    if (globalThis.__aurora_debug_youtube__) {
+                                        console.log('[yt-net] fetch-fail status=' + result.status +
+                                            ' error=' + (result.error || '') + ' ' + requestUrl);
+                                    }
+                                    throw new Error(result.error || ("Network error " + result.status));
                                 }
-                                var bytes = __aurora_result_bytes__(result);
+                            }, function(e) {
                                 if (globalThis.__aurora_debug_youtube__) {
-                                    console.log('[yt-net] fetch-done status=' + status +
-                                        ' bytes=' + bytes.byteLength + ' ' + requestUrl);
+                                    console.log('[yt-net] fetch-throw ' + requestUrl + ' ' + e);
                                 }
-                                var resp = new Response(null, {
-                                    status: status,
-                                    statusText: result.statusText || String(status),
-                                    headers: headers,
-                                    url: requestUrl,
-                                    _ownedBytes: bytes,
-                                    _hasBody: status !== 204 && status !== 304
-                                });
-                                return resp;
-                            } else {
-                                if (globalThis.__aurora_debug_youtube__) {
-                                    console.log('[yt-net] fetch-fail status=' + result.status +
-                                        ' error=' + (result.error || '') + ' ' + requestUrl);
-                                }
-                                throw new Error(result.error || ("Network error " + result.status));
-                            }
-                        }, function(e) {
-                            if (globalThis.__aurora_debug_youtube__) {
-                                console.log('[yt-net] fetch-throw ' + requestUrl + ' ' + e);
-                            }
-                            throw e;
-                        });
+                                throw e;
+                            });
+                        }
+                        if (typeof ReadableStream === 'function' && rawBody instanceof ReadableStream) {
+                            return __aurora_read_stream_bytes__(rawBody).then(function(buf) {
+                                return sendWithBody(new Uint8Array(buf));
+                            });
+                        }
+                        return sendWithBody(rawBody);
                     };
 
                     globalThis.Headers = function(init) {
@@ -2689,9 +2709,22 @@ fn atob(
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let s = args.get(0).to_rust_string_lossy(scope);
-    if let Some(decoded) = base64_decode(&s) {
-        retval.set(v8_str(scope, &decoded).into());
+    let Some(str_val) = args.get(0).to_string(scope) else {
+        return;
+    };
+    let s = str_val.to_rust_string_lossy(scope);
+    let Some(decoded) = base64_decode_bytes(&s) else {
+        super::dom_exception::throw_dom_exception(
+            scope,
+            "InvalidCharacterError",
+            "Failed to execute 'atob': The string to be decoded is not correctly encoded.",
+        );
+        return;
+    };
+    if let Some(js_str) =
+        v8::String::new_from_one_byte(scope, &decoded, v8::NewStringType::Normal)
+    {
+        retval.set(js_str.into());
     }
 }
 
@@ -2700,8 +2733,24 @@ fn btoa(
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let s = args.get(0).to_rust_string_lossy(scope);
-    let encoded = base64_encode(s.as_bytes());
+    let Some(str_val) = args.get(0).to_string(scope) else {
+        return;
+    };
+    let s = str_val.to_rust_string_lossy(scope);
+    let mut raw = Vec::with_capacity(s.len());
+    for ch in s.chars() {
+        let code = ch as u32;
+        if code > 0xFF {
+            super::dom_exception::throw_dom_exception(
+                scope,
+                "InvalidCharacterError",
+                "Failed to execute 'btoa': The string to be encoded contains characters outside of the Latin1 range.",
+            );
+            return;
+        }
+        raw.push(code as u8);
+    }
+    let encoded = base64_encode(&raw);
     retval.set(v8_str(scope, &encoded).into());
 }
 
@@ -2800,9 +2849,20 @@ fn aurora_fetch_sync(
             request_headers.len()
         );
     }
-    let result =
-        crate::fetch::http::fetch_response_with_method(&url, &method, body_arg, &request_headers)
-            .map_err(|error| error.to_string());
+    let doc_url = v8::Local::<v8::External>::try_from(args.data())
+        .ok()
+        .and_then(|external| {
+            let tasks = unsafe { &*(external.value() as *const Rc<RefCell<NetworkTasks>>) };
+            tasks.borrow().document_url()
+        });
+    let result = crate::fetch::http::fetch_response_with_context(
+        &url,
+        &method,
+        body_arg,
+        &request_headers,
+        doc_url.as_deref(),
+    )
+    .map_err(|error| error.to_string());
     if debug_net {
         match &result {
             Ok(response) => log::info!(
@@ -3027,7 +3087,9 @@ fn base64_encode(input: &[u8]) -> String {
     out
 }
 
-fn base64_decode(input: &str) -> Option<String> {
+/// WHATWG Infra forgiving-base64 decode returning raw Latin-1 bytes (`0x00..=0xFF`).
+/// <https://infra.spec.whatwg.org/#forgiving-base64-decode>
+fn base64_decode_bytes(input: &str) -> Option<Vec<u8>> {
     fn val(c: u8) -> Option<u8> {
         match c {
             b'A'..=b'Z' => Some(c - b'A'),
@@ -3038,32 +3100,58 @@ fn base64_decode(input: &str) -> Option<String> {
             _ => None,
         }
     }
-    let bytes: Vec<u8> = input
-        .bytes()
-        .filter(|&c| c != b'\n' && c != b'\r' && c != b' ')
-        .collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i + 4 <= bytes.len() {
-        let a = val(bytes[i])?;
-        let b = val(bytes[i + 1])?;
-        let c = bytes[i + 2];
-        let d = bytes[i + 3];
-        let n = ((a as u32) << 18) | ((b as u32) << 12);
-        out.push(((n >> 16) & 0xff) as u8);
-        if c != b'=' {
-            let cv = val(c)?;
-            let n = n | ((cv as u32) << 6);
-            out.push(((n >> 8) & 0xff) as u8);
-            if d != b'=' {
-                let dv = val(d)?;
-                let n = n | (dv as u32);
-                out.push((n & 0xff) as u8);
-            }
+    let mut bytes: Vec<u8> = Vec::with_capacity(input.len());
+    for ch in input.chars() {
+        if matches!(ch, '\t' | '\n' | '\x0c' | '\r' | ' ') {
+            continue;
         }
-        i += 4;
+        let code = ch as u32;
+        if code > 0x7F {
+            return None;
+        }
+        bytes.push(code as u8);
     }
-    String::from_utf8(out).ok()
+    if bytes.len() % 4 == 0 {
+        if bytes.ends_with(b"==") {
+            bytes.truncate(bytes.len() - 2);
+        } else if bytes.ends_with(b"=") {
+            bytes.truncate(bytes.len() - 1);
+        }
+    }
+    if bytes.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity((bytes.len() * 3) / 4);
+    let (chunks, remainder) = bytes.as_chunks::<4>();
+    for chunk in chunks {
+        let a = val(chunk[0])? as u32;
+        let b = val(chunk[1])? as u32;
+        let c = val(chunk[2])? as u32;
+        let d = val(chunk[3])? as u32;
+        let n = (a << 18) | (b << 12) | (c << 6) | d;
+        out.push(((n >> 16) & 0xff) as u8);
+        out.push(((n >> 8) & 0xff) as u8);
+        out.push((n & 0xff) as u8);
+    }
+    match remainder {
+        [] => {}
+        [c0, c1] => {
+            let a = val(*c0)? as u32;
+            let b = val(*c1)? as u32;
+            let n = (a << 18) | (b << 12);
+            out.push(((n >> 16) & 0xff) as u8);
+        }
+        [c0, c1, c2] => {
+            let a = val(*c0)? as u32;
+            let b = val(*c1)? as u32;
+            let c = val(*c2)? as u32;
+            let n = (a << 18) | (b << 12) | (c << 6);
+            out.push(((n >> 16) & 0xff) as u8);
+            out.push(((n >> 8) & 0xff) as u8);
+        }
+        _ => return None,
+    }
+    Some(out)
 }
 
 /// Compile and run a script, returning its completion value stringified.
