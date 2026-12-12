@@ -44,9 +44,13 @@ fn main() {
     js_v8::storage::persist_for_identity(&identity.did);
     if let Err(error) = runner::run_browser(cli, identity) {
         eprintln!("{error}");
+        #[cfg(feature = "v8")]
+        js_v8::storage::flush_local_storage();
         logging::print_compat_summary();
         std::process::exit(1);
     }
+    #[cfg(feature = "v8")]
+    js_v8::storage::flush_local_storage();
     logging::print_compat_summary();
 }
 

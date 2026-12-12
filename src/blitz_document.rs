@@ -18,71 +18,90 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-/// A requested resource: either on its way, with the callbacks waiting for
-/// it, or here. A failed request is kept as empty bytes with `ok = false`.
-enum NetEntry {
-    InFlight(Vec<NetCallback>),
-    Done { bytes: Bytes, ok: bool },
-}
-
 type NetCallback = Box<dyn FnOnce(Bytes, bool) + Send>;
 
-static NET_CACHE: OnceLock<Mutex<BTreeMap<String, NetEntry>>> = OnceLock::new();
+type InFlightKey = (String, String);
 
-fn net_cache() -> std::sync::MutexGuard<'static, BTreeMap<String, NetEntry>> {
-    NET_CACHE
+/// Profile-scoped in-flight request coalescing for Blitz subresources.
+///
+/// Only active requests live here; completed bodies and freshness policy are
+/// owned exclusively by `crate::fetch::cache` so `no-store`, expiry, 304
+/// revalidation, and retry-after-failure all behave consistently.
+static IN_FLIGHT: OnceLock<Mutex<BTreeMap<InFlightKey, Vec<NetCallback>>>> = OnceLock::new();
+
+fn in_flight() -> std::sync::MutexGuard<'static, BTreeMap<InFlightKey, Vec<NetCallback>>> {
+    IN_FLIGHT
         .get_or_init(|| Mutex::new(BTreeMap::new()))
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Calls `done` with `(bytes, ok)` (empty bytes and `false` if it failed),
-/// right away if cached. Capability checks always run before cache lookup,
-/// request coalescing, or transport I/O so a warm cache never bypasses policy.
+const BLITZ_FETCH_WORKERS: usize = 6;
+
+type FetchJob = Box<dyn FnOnce() + Send + 'static>;
+
+/// Bounded worker pool for off-thread Blitz subresource fetches so a document
+/// with hundreds of images/stylesheets never spawns unbounded OS threads.
+fn dispatch_blitz_fetch(job: FetchJob) {
+    static TX: OnceLock<std::sync::mpsc::Sender<FetchJob>> = OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<FetchJob>();
+        let rx = Arc::new(Mutex::new(rx));
+        for idx in 0..BLITZ_FETCH_WORKERS {
+            let rx = Arc::clone(&rx);
+            let _ = std::thread::Builder::new()
+                .name(format!("aurora-blitz-fetch-{idx}"))
+                .spawn(move || {
+                    loop {
+                        let job = {
+                            let guard = rx.lock().unwrap_or_else(PoisonError::into_inner);
+                            guard.recv()
+                        };
+                        match job {
+                            Ok(job) => job(),
+                            Err(_) => break,
+                        }
+                    }
+                });
+        }
+        tx
+    });
+    if let Err(err) = tx.send(job) {
+        (err.0)();
+    }
+}
+
+/// Calls `done` with `(bytes, ok)` (empty bytes and `false` if it failed).
+/// Capability checks always run before coalescing or transport I/O so an active
+/// peer request never bypasses policy, and completed results/failures are never
+/// pinned outside `crate::fetch::cache`.
 fn request_bytes(url: String, identity: &Identity, done: NetCallback) {
     if let Err(err) = crate::fetch::authorize_url(&url, &identity.capabilities) {
         eprintln!("blitz fetch denied: {url}: {err}");
         done(Bytes::new(), false);
         return;
     }
+    let key = (identity.did.clone(), url.clone());
     {
-        let mut cache = net_cache();
-        match cache.get_mut(&url) {
-            Some(NetEntry::Done { bytes, ok }) => {
-                let (bytes, ok) = (bytes.clone(), *ok);
-                drop(cache);
-                done(bytes, ok);
-                return;
-            }
-            Some(NetEntry::InFlight(waiting)) => {
-                waiting.push(done);
-                return;
-            }
-            None => {
-                cache.insert(url.clone(), NetEntry::InFlight(vec![done]));
-            }
+        let mut active = in_flight();
+        if let Some(waiting) = active.get_mut(&key) {
+            waiting.push(done);
+            return;
         }
+        active.insert(key.clone(), vec![done]);
     }
     let identity = identity.clone();
     let fetch = move || {
-        let (bytes, ok) = match crate::fetch::fetch_bytes(&url, &identity) {
-            Ok(vec) => (Bytes::from(vec), true),
+        let (bytes, ok) = match crate::fetch::fetch_shared_bytes(&url, &identity) {
+            Ok(shared) => (Bytes::from_owner(shared), true),
             Err(e) => {
                 eprintln!("blitz fetch: {url}: {e}");
                 (Bytes::new(), false)
             }
         };
-        let previous = net_cache().insert(
-            url,
-            NetEntry::Done {
-                bytes: bytes.clone(),
-                ok,
-            },
-        );
-        if let Some(NetEntry::InFlight(waiting)) = previous {
-            for done in waiting {
-                done(bytes.clone(), ok);
-            }
+        let waiting = in_flight().remove(&key).unwrap_or_default();
+        for done in waiting {
+            done(bytes.clone(), ok);
         }
     };
     // Script can observe when resources arrive, so a replay must not depend
@@ -90,7 +109,7 @@ fn request_bytes(url: String, identity: &Identity, done: NetCallback) {
     if crate::fetch::replay::start_time_ms().is_some() {
         fetch();
     } else {
-        std::thread::spawn(fetch);
+        dispatch_blitz_fetch(Box::new(fetch));
     }
 }
 
@@ -3325,5 +3344,109 @@ mod tests {
         });
 
         assert!(blitz_doc.perform_layout());
+    }
+
+    #[test]
+    fn request_bytes_retries_after_failure_and_coalesces_in_flight_per_profile() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let retry_hits = Arc::new(AtomicUsize::new(0));
+        let coalesce_hits = Arc::new(AtomicUsize::new(0));
+        let retry_hits_srv = Arc::clone(&retry_hits);
+        let coalesce_hits_srv = Arc::clone(&coalesce_hits);
+
+        let server = std::thread::spawn(move || {
+            let mut workers = Vec::new();
+            // Expect: 2 requests to /flaky + 2 requests to /coalesce (1 per profile).
+            for stream in listener.incoming().take(4) {
+                let mut stream = stream.expect("accept");
+                let retry_hits_srv = Arc::clone(&retry_hits_srv);
+                let coalesce_hits_srv = Arc::clone(&coalesce_hits_srv);
+                workers.push(std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line);
+                    loop {
+                        let mut hdr = String::new();
+                        if reader.read_line(&mut hdr).unwrap_or(0) == 0 || hdr == "\r\n" {
+                            break;
+                        }
+                    }
+                    if line.contains("/flaky") {
+                        let n = retry_hits_srv.fetch_add(1, Ordering::SeqCst);
+                        if n == 0 {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 500 Internal Server Error\r\ncontent-length: 3\r\ncache-control: no-store\r\nconnection: close\r\n\r\nerr",
+                            );
+                        } else {
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\ncache-control: no-store\r\nconnection: close\r\n\r\nok",
+                            );
+                        }
+                    } else {
+                        coalesce_hits_srv.fetch_add(1, Ordering::SeqCst);
+                        std::thread::sleep(Duration::from_millis(80));
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\ncontent-length: 6\r\ncache-control: no-store\r\nconnection: close\r\n\r\nshared",
+                        );
+                    }
+                }));
+            }
+            for w in workers {
+                let _ = w.join();
+            }
+        });
+
+        let caps = crate::identity::Capabilities::all();
+        let id_a = Identity::new(
+            "did:aurora:profile-a".to_string(),
+            "a".to_string(),
+            crate::identity::IdentityKind::Human,
+            caps.clone(),
+        );
+        let id_b = Identity::new(
+            "did:aurora:profile-b".to_string(),
+            "b".to_string(),
+            crate::identity::IdentityKind::Human,
+            caps,
+        );
+
+        // 1. First request fails (500), second request retries and succeeds (200).
+        let flaky_url = format!("http://127.0.0.1:{port}/flaky");
+        let (tx1, rx1) = mpsc::channel();
+        request_bytes(flaky_url.clone(), &id_a, Box::new(move |b, ok| { let _ = tx1.send((b, ok)); }));
+        let (b1, ok1) = rx1.recv_timeout(Duration::from_secs(5)).expect("first");
+        assert!(!ok1);
+        assert!(b1.is_empty());
+
+        let (tx2, rx2) = mpsc::channel();
+        request_bytes(flaky_url, &id_a, Box::new(move |b, ok| { let _ = tx2.send((b, ok)); }));
+        let (b2, ok2) = rx2.recv_timeout(Duration::from_secs(5)).expect("retry");
+        assert!(ok2);
+        assert_eq!(b2.as_ref(), b"ok");
+        assert_eq!(retry_hits.load(Ordering::SeqCst), 2);
+
+        // 2. Two simultaneous requests for profile A coalesce into 1 upstream hit,
+        //    while profile B gets its own upstream hit (no cross-profile coalescing).
+        let coalesce_url = format!("http://127.0.0.1:{port}/coalesce");
+        let (txa1, rxa1) = mpsc::channel();
+        let (txa2, rxa2) = mpsc::channel();
+        let (txb, rxb) = mpsc::channel();
+        request_bytes(coalesce_url.clone(), &id_a, Box::new(move |b, ok| { let _ = txa1.send((b, ok)); }));
+        request_bytes(coalesce_url.clone(), &id_a, Box::new(move |b, ok| { let _ = txa2.send((b, ok)); }));
+        request_bytes(coalesce_url, &id_b, Box::new(move |b, ok| { let _ = txb.send((b, ok)); }));
+
+        for rx in [rxa1, rxa2, rxb] {
+            let (bytes, ok) = rx.recv_timeout(Duration::from_secs(5)).expect("coalesced");
+            assert!(ok);
+            assert_eq!(bytes.as_ref(), b"shared");
+        }
+        assert_eq!(coalesce_hits.load(Ordering::SeqCst), 2);
+        server.join().expect("server done");
     }
 }

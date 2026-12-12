@@ -18,7 +18,7 @@ mod policy_tests;
 #[cfg(test)]
 mod tests;
 
-pub use api::{fetch_bytes, fetch_html, fetch_string};
+pub use api::{fetch_bytes, fetch_html, fetch_shared_bytes, fetch_string, fetch_string_capped};
 pub(crate) use capability::{authorize_http_url, authorize_url};
 pub use errors::FetchError;
 pub use resolve::resolve_relative_url;

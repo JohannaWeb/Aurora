@@ -7,6 +7,8 @@
 //! use [`start_streaming_request`] to receive headers and body chunks as they
 //! arrive off the wire and cancel the underlying Tokio task on `abort()`.
 
+use std::sync::Arc;
+
 mod buffered;
 mod headers;
 mod stream;
@@ -16,7 +18,9 @@ mod transport;
 mod tests;
 
 pub use buffered::{
-    fetch_bytes_with_capabilities, fetch_response_with_capabilities, fetch_string_with_capabilities,
+    fetch_bytes_capped_with_capabilities, fetch_bytes_with_capabilities,
+    fetch_response_with_capabilities, fetch_shared_bytes_with_capabilities,
+    fetch_string_with_capabilities,
 };
 #[cfg(test)]
 pub use buffered::fetch_response_with_method;
@@ -38,7 +42,7 @@ pub struct HttpResponse {
     pub status: u16,
     pub status_text: String,
     pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
+    pub body: Arc<[u8]>,
 }
 
 /// Response status and headers delivered as soon as the server sends them,

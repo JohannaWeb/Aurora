@@ -170,7 +170,7 @@ impl Replayer {
             status,
             status_text: entry["status_text"].as_str().unwrap_or_default().to_string(),
             headers,
-            body,
+            body: std::sync::Arc::from(body),
         })
     }
 }
@@ -195,7 +195,7 @@ mod tests {
             status,
             status_text: "OK".to_string(),
             headers: vec![("content-type".to_string(), "text/css".to_string())],
-            body: body.as_bytes().to_vec(),
+            body: std::sync::Arc::from(body.as_bytes()),
         }
     }
 
@@ -219,7 +219,7 @@ mod tests {
 
         let replayer = Replayer::load(&dir).unwrap();
         let get = replayer.serve("get", "https://a.test/x", None).unwrap();
-        assert_eq!((get.status, get.body.as_slice()), (200, b"get".as_slice()));
+        assert_eq!((get.status, get.body.as_ref()), (200, b"get".as_slice()));
         assert_eq!(get.headers, vec![("content-type".to_string(), "text/css".to_string())]);
         assert_eq!(replayer.serve("POST", "https://a.test/x", Some(b"q=2".as_slice())).unwrap().status, 202);
         assert_eq!(replayer.serve("POST", "https://a.test/x", Some(b"q=1".as_slice())).unwrap().status, 201);
@@ -242,7 +242,7 @@ mod tests {
 
         let replayer = Replayer::load(&dir).unwrap();
         let bodies: Vec<Vec<u8>> = (0..3)
-            .map(|_| replayer.serve("GET", "https://a.test/poll", None).unwrap().body)
+            .map(|_| replayer.serve("GET", "https://a.test/poll", None).unwrap().body.to_vec())
             .collect();
         assert_eq!(bodies, [b"first".to_vec(), b"second".to_vec(), b"second".to_vec()]);
         let _ = fs::remove_dir_all(&dir);

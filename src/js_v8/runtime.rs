@@ -2778,7 +2778,8 @@ fn set_fetch_result(
     let obj = v8::Object::new(scope);
     match result {
         Ok(response) => {
-            let store = v8::ArrayBuffer::new_backing_store_from_vec(response.body).make_shared();
+            let store =
+                v8::ArrayBuffer::new_backing_store_from_vec(response.body.to_vec()).make_shared();
             let body_bytes = v8::ArrayBuffer::with_backing_store(scope, &store);
             let mut headers = url::form_urlencoded::Serializer::new(String::new());
             for (name, value) in &response.headers {

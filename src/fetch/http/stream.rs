@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
-use std::sync::mpsc;
+use std::sync::Arc;
 
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::AbortHandle;
 
 use super::headers::{extract_response_head, send_with_redirects};
@@ -10,42 +11,59 @@ use crate::fetch::{FetchError, authorize_http_url};
 use crate::identity::Capabilities;
 use url::Url;
 
+/// Bounded number of in-flight events queued between the network runtime and
+/// the consumer.
+const STREAM_CHANNEL_CAPACITY: usize = 32;
+
+/// Maximum unread body bytes buffered per stream before backpressure pauses
+/// socket reads on the network runtime (4 MiB).
+pub(super) const STREAM_BUFFER_BUDGET_BYTES: usize = 4 * 1024 * 1024;
+
+/// Maximum bytes accumulated for HTTP cache / recording capture (16 MiB).
+const MAX_ACCUMULATE_BYTES: usize = 16 * 1024 * 1024;
+
 enum StreamEvent {
     Headers(ResponseHead),
-    Chunk(Vec<u8>),
+    Chunk(Vec<u8>, Option<OwnedSemaphorePermit>),
     Done,
     Error(String),
 }
 
+struct QueuedChunk {
+    bytes: Vec<u8>,
+    _permit: Option<OwnedSemaphorePermit>,
+}
+
 /// Handle to an in-flight asynchronous HTTP request on the shared `"aurora-net"`
-/// runtime. Dropping or calling [`StreamingRequest::abort`] cancels the Tokio
-/// task immediately, dropping the underlying socket mid-transfer.
+/// runtime with bounded channel + byte-permit backpressure. Dropping or calling
+/// [`StreamingRequest::abort`] cancels the Tokio task immediately, including
+/// while waiting for backpressure capacity.
 pub struct StreamingRequest {
     receiver: mpsc::Receiver<StreamEvent>,
     abort_handle: Option<AbortHandle>,
     head: Option<ResponseHead>,
-    buffered_chunks: VecDeque<Vec<u8>>,
+    buffered_chunks: VecDeque<QueuedChunk>,
     finished: bool,
     error: Option<String>,
 }
 
 impl StreamingRequest {
     pub(crate) fn from_ready(result: Result<HttpResponse, String>) -> Self {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::channel(4);
         match result {
             Ok(response) => {
-                let _ = tx.send(StreamEvent::Headers(ResponseHead {
+                let _ = tx.try_send(StreamEvent::Headers(ResponseHead {
                     status: response.status,
                     status_text: response.status_text,
                     headers: response.headers,
                 }));
                 if !response.body.is_empty() {
-                    let _ = tx.send(StreamEvent::Chunk(response.body));
+                    let _ = tx.try_send(StreamEvent::Chunk(response.body.to_vec(), None));
                 }
-                let _ = tx.send(StreamEvent::Done);
+                let _ = tx.try_send(StreamEvent::Done);
             }
             Err(error) => {
-                let _ = tx.send(StreamEvent::Error(error));
+                let _ = tx.try_send(StreamEvent::Error(error));
             }
         }
         Self {
@@ -62,9 +80,12 @@ impl StreamingRequest {
         while let Ok(event) = self.receiver.try_recv() {
             match event {
                 StreamEvent::Headers(head) => self.head = Some(head),
-                StreamEvent::Chunk(chunk) => {
-                    if !chunk.is_empty() {
-                        self.buffered_chunks.push_back(chunk);
+                StreamEvent::Chunk(bytes, permit) => {
+                    if !bytes.is_empty() {
+                        self.buffered_chunks.push_back(QueuedChunk {
+                            bytes,
+                            _permit: permit,
+                        });
                     }
                 }
                 StreamEvent::Done => self.finished = true,
@@ -76,22 +97,27 @@ impl StreamingRequest {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn buffered_bytes(&self) -> usize {
+        self.buffered_chunks.iter().map(|c| c.bytes.len()).sum()
+    }
+
     /// Non-blocking check for response headers (or full completion when the
     /// whole body is already queued).
     pub fn try_poll_head(&mut self) -> Option<PollHead> {
         self.drain_events();
         if let Some(head) = self.head.take() {
             if self.finished && self.error.is_none() {
-                let total_len: usize = self.buffered_chunks.iter().map(Vec::len).sum();
+                let total_len: usize = self.buffered_chunks.iter().map(|c| c.bytes.len()).sum();
                 let mut body = Vec::with_capacity(total_len);
                 while let Some(chunk) = self.buffered_chunks.pop_front() {
-                    body.extend_from_slice(&chunk);
+                    body.extend_from_slice(&chunk.bytes);
                 }
                 return Some(PollHead::Complete(Ok(HttpResponse {
                     status: head.status,
                     status_text: head.status_text,
                     headers: head.headers,
-                    body,
+                    body: Arc::from(body),
                 })));
             }
             return Some(PollHead::Streaming(head));
@@ -103,10 +129,11 @@ impl StreamingRequest {
     }
 
     /// Non-blocking read of the next body chunk after [`PollHead::Streaming`].
+    /// Dropping the returned chunk's permit releases backpressure capacity.
     pub fn try_read_chunk(&mut self) -> Option<StreamChunk> {
         self.drain_events();
         if let Some(chunk) = self.buffered_chunks.pop_front() {
-            return Some(StreamChunk::Bytes(chunk));
+            return Some(StreamChunk::Bytes(chunk.bytes));
         }
         if let Some(error) = self.error.take() {
             return Some(StreamChunk::Error(error));
@@ -122,6 +149,7 @@ impl StreamingRequest {
         if let Some(handle) = self.abort_handle.take() {
             handle.abort();
         }
+        self.buffered_chunks.clear();
     }
 }
 
@@ -144,6 +172,26 @@ pub fn start_streaming_request_with_capabilities(
     headers: Vec<(String, String)>,
     document_url: Option<String>,
     capabilities: Capabilities,
+) -> StreamingRequest {
+    start_streaming_request_with_budget(
+        url,
+        method,
+        body,
+        headers,
+        document_url,
+        capabilities,
+        STREAM_BUFFER_BUDGET_BYTES,
+    )
+}
+
+pub(super) fn start_streaming_request_with_budget(
+    url: String,
+    method: String,
+    body: Option<Vec<u8>>,
+    headers: Vec<(String, String)>,
+    document_url: Option<String>,
+    capabilities: Capabilities,
+    byte_budget: usize,
 ) -> StreamingRequest {
     let parsed = match Url::parse(&url) {
         Ok(parsed) => parsed,
@@ -175,7 +223,9 @@ pub fn start_streaming_request_with_capabilities(
         }
     };
 
-    let (tx, rx) = mpsc::channel();
+    let budget = byte_budget.max(64 * 1024);
+    let permits = Arc::new(Semaphore::new(budget));
+    let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let join = RUNTIME.spawn(async move {
         let outgoing_headers = match &stale {
             Some(revalidate) => {
@@ -207,7 +257,7 @@ pub fn start_streaming_request_with_capabilities(
                         &Err(error),
                     );
                 }
-                let _ = tx.send(StreamEvent::Error(msg));
+                let _ = tx.send(StreamEvent::Error(msg)).await;
                 return;
             }
         };
@@ -220,7 +270,7 @@ pub fn start_streaming_request_with_capabilities(
                 status: head.status,
                 status_text: head.status_text,
                 headers: head.headers,
-                body: Vec::new(),
+                body: Arc::from([]),
             };
             let refreshed = crate::fetch::cache::apply_not_modified(
                 &url,
@@ -228,49 +278,68 @@ pub fn start_streaming_request_with_capabilities(
                 revalidate.entry,
                 &not_modified,
             );
-            let _ = tx.send(StreamEvent::Headers(ResponseHead {
-                status: refreshed.status,
-                status_text: refreshed.status_text,
-                headers: refreshed.headers,
-            }));
+            let _ = tx
+                .send(StreamEvent::Headers(ResponseHead {
+                    status: refreshed.status,
+                    status_text: refreshed.status_text,
+                    headers: refreshed.headers,
+                }))
+                .await;
             if !refreshed.body.is_empty() {
-                let _ = tx.send(StreamEvent::Chunk(refreshed.body));
+                let _ = tx
+                    .send(StreamEvent::Chunk(refreshed.body.to_vec(), None))
+                    .await;
             }
-            let _ = tx.send(StreamEvent::Done);
+            let _ = tx.send(StreamEvent::Done).await;
             return;
         }
 
-        if tx.send(StreamEvent::Headers(head.clone())).is_err() {
+        if tx.send(StreamEvent::Headers(head.clone())).await.is_err() {
             return;
         }
 
         let collect_for_store = recording || method.eq_ignore_ascii_case("GET");
         let mut accumulated = Vec::new();
         let mut overflowed = false;
-        const MAX_ACCUMULATE_BYTES: usize = 16 * 1024 * 1024;
 
         loop {
             match response.chunk().await {
                 Ok(Some(chunk)) => {
                     if collect_for_store && !overflowed {
-                        if accumulated.len() + chunk.len() <= MAX_ACCUMULATE_BYTES || recording {
+                        if accumulated
+                            .len()
+                            .checked_add(chunk.len())
+                            .is_some_and(|n| n <= MAX_ACCUMULATE_BYTES)
+                        {
                             accumulated.extend_from_slice(&chunk);
                         } else {
                             accumulated.clear();
                             overflowed = true;
                         }
                     }
-                    if tx.send(StreamEvent::Chunk(chunk.to_vec())).is_err() {
-                        return;
+                    let slice = chunk.as_ref();
+                    // Split oversized network chunks so permit requests never exceed `budget`.
+                    for piece in slice.chunks(budget) {
+                        let cost = u32::try_from(piece.len().max(1)).unwrap_or(u32::MAX);
+                        let Ok(permit) = Arc::clone(&permits).acquire_many_owned(cost).await else {
+                            return;
+                        };
+                        if tx
+                            .send(StreamEvent::Chunk(piece.to_vec(), Some(permit)))
+                            .await
+                            .is_err()
+                        {
+                            return;
+                        }
                     }
                 }
                 Ok(None) => {
-                    if recording {
+                    if recording && !overflowed {
                         let full = HttpResponse {
                             status: head.status,
                             status_text: head.status_text,
                             headers: head.headers,
-                            body: accumulated,
+                            body: Arc::from(accumulated),
                         };
                         crate::fetch::recording::record(
                             &method,
@@ -284,11 +353,11 @@ pub fn start_streaming_request_with_capabilities(
                             status: head.status,
                             status_text: head.status_text,
                             headers: head.headers,
-                            body: accumulated,
+                            body: Arc::from(accumulated),
                         };
                         crate::fetch::cache::store(&method, &url, &headers, &full);
                     }
-                    let _ = tx.send(StreamEvent::Done);
+                    let _ = tx.send(StreamEvent::Done).await;
                     return;
                 }
                 Err(error) => {
@@ -303,7 +372,7 @@ pub fn start_streaming_request_with_capabilities(
                             &Err(fetch_err),
                         );
                     }
-                    let _ = tx.send(StreamEvent::Error(msg));
+                    let _ = tx.send(StreamEvent::Error(msg)).await;
                     return;
                 }
             }

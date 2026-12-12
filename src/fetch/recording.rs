@@ -196,7 +196,7 @@ mod tests {
             status,
             status_text: "OK".to_string(),
             headers: vec![("content-type".to_string(), "text/html".to_string())],
-            body: body.as_bytes().to_vec(),
+            body: std::sync::Arc::from(body.as_bytes()),
         }
     }
 

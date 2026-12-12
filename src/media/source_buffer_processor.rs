@@ -223,48 +223,104 @@ impl SourceBufferProcessor {
         let bytes_to_evict = projected - cap;
         let mut evicted = 0usize;
 
-        // Pass 1: Evict oldest frames strictly before current_time across all tracks.
-        while evicted < bytes_to_evict {
-            let mut oldest: Option<(u64, i64)> = None;
-            for (&tid, tb) in &self.track_buffers {
-                if let Some(ts) = tb.demuxer.earliest_evictable_frame_ts(current_time_us)
+        // Pass 1: Plan cross-track earliest-first eviction without holding locks,
+        // then drain and recompute ranges once per affected track.
+        struct PrefixPlan {
+            track_id: u64,
+            summary: Vec<(i64, usize)>,
+            count: usize,
+        }
+        let mut prefix_plans: Vec<PrefixPlan> = self
+            .track_buffers
+            .iter()
+            .map(|(&track_id, tb)| PrefixPlan {
+                track_id,
+                summary: tb.demuxer.evictable_prefix_summary(current_time_us),
+                count: 0,
+            })
+            .collect();
+        let mut planned_bytes = 0usize;
+        while planned_bytes < bytes_to_evict {
+            let mut oldest: Option<(usize, i64)> = None;
+            for (idx, plan) in prefix_plans.iter().enumerate() {
+                if let Some(&(ts, _)) = plan.summary.get(plan.count)
                     && oldest.is_none_or(|(_, best)| ts < best)
                 {
-                    oldest = Some((tid, ts));
+                    oldest = Some((idx, ts));
                 }
             }
-            let Some((tid, _)) = oldest else {
+            let Some((best_idx, _)) = oldest else {
                 break;
             };
-            let n = self.track_buffers[&tid].demuxer.take_earliest_frame();
-            if n == 0 {
-                break;
+            let plan = &mut prefix_plans[best_idx];
+            let bytes = plan.summary[plan.count].1;
+            plan.count += 1;
+            planned_bytes = planned_bytes.saturating_add(bytes);
+        }
+        for plan in prefix_plans {
+            if plan.count > 0 {
+                evicted += self.track_buffers[&plan.track_id]
+                    .demuxer
+                    .evict_earliest_batch(plan.count, current_time_us);
             }
-            evicted += n;
         }
 
-        // Pass 2: If still over budget, evict latest frames strictly after current_time.
-        while evicted < bytes_to_evict {
-            let mut latest: Option<(u64, i64)> = None;
-            for (&tid, tb) in &self.track_buffers {
-                if let Some(ts) = tb.demuxer.latest_evictable_frame_ts(current_time_us)
-                    && latest.is_none_or(|(_, best)| ts > best)
+        // Pass 2: If still over budget, plan cross-track latest-first eviction,
+        // then truncate and recompute ranges once per affected track.
+        if evicted < bytes_to_evict {
+            struct SuffixPlan {
+                track_id: u64,
+                summary: Vec<(i64, i64, usize)>,
+                count: usize,
+            }
+            let mut suffix_plans: Vec<SuffixPlan> = self
+                .track_buffers
+                .iter()
+                .map(|(&track_id, tb)| SuffixPlan {
+                    track_id,
+                    summary: tb.demuxer.evictable_suffix_summary(current_time_us),
+                    count: 0,
+                })
+                .collect();
+            let mut planned_suffix_bytes = evicted;
+            let mut first_matched_last_dts: Option<(u64, i64)> = None;
+            while planned_suffix_bytes < bytes_to_evict {
+                let mut latest: Option<(usize, i64)> = None;
+                for (idx, plan) in suffix_plans.iter().enumerate() {
+                    if let Some(&(ts, _, _)) = plan.summary.get(plan.count)
+                        && latest.is_none_or(|(_, best)| ts > best)
+                    {
+                        latest = Some((idx, ts));
+                    }
+                }
+                let Some((best_idx, _)) = latest else {
+                    break;
+                };
+                let plan = &mut suffix_plans[best_idx];
+                let (_, dts, bytes) = plan.summary[plan.count];
+                if first_matched_last_dts.is_none()
+                    && self.track_buffers[&plan.track_id].last_decode_timestamp_us == Some(dts)
                 {
-                    latest = Some((tid, ts));
+                    first_matched_last_dts = Some((plan.track_id, dts));
+                }
+                plan.count += 1;
+                planned_suffix_bytes = planned_suffix_bytes.saturating_add(bytes);
+            }
+            let mut matched_reset_dts: Option<i64> = None;
+            for plan in suffix_plans {
+                if plan.count > 0 {
+                    let (_n, removed_dts) = self.track_buffers[&plan.track_id]
+                        .demuxer
+                        .evict_latest_batch(plan.count, current_time_us);
+                    if let Some((match_tid, match_dts)) = first_matched_last_dts
+                        && match_tid == plan.track_id
+                        && removed_dts.contains(&match_dts)
+                    {
+                        matched_reset_dts = Some(match_dts);
+                    }
                 }
             }
-            let Some((tid, _)) = latest else {
-                break;
-            };
-            let last_dts = self.track_buffers[&tid].last_decode_timestamp_us;
-            let (n, removed_dts) = self.track_buffers[&tid].demuxer.take_latest_frame();
-            if n == 0 {
-                break;
-            }
-            evicted += n;
-            if let (Some(ldts), Some(rdts)) = (last_dts, removed_dts)
-                && ldts == rdts
-            {
+            if let Some(rdts) = matched_reset_dts {
                 if self.mode == AppendMode::Segments {
                     self.group_end_timestamp_us = rdts;
                 } else {

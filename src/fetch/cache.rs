@@ -420,7 +420,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
                 .collect(),
-            body: body.to_vec(),
+            body: Arc::from(body),
         }
     }
 
@@ -457,12 +457,12 @@ mod tests {
             t0,
         );
         match cache.lookup("GET", url, &[], t0 + Duration::from_secs(39)) {
-            CacheLookup::Fresh(r) => assert_eq!(r.body, b"body-v1"),
+            CacheLookup::Fresh(r) => assert_eq!(r.body.as_ref(), b"body-v1"),
             _ => panic!("expected fresh hit"),
         }
         match cache.lookup("GET", url, &[], t0 + Duration::from_secs(41)) {
             CacheLookup::Stale(reval) => {
-                assert_eq!(reval.entry.body, b"body-v1");
+                assert_eq!(reval.entry.body.as_ref(), b"body-v1");
                 assert_eq!(
                     reval.validators,
                     vec![("if-none-match".to_string(), "\"v1\"".to_string())]
@@ -532,7 +532,7 @@ mod tests {
             t0 + Duration::from_secs(5),
         );
         assert_eq!(refreshed.status, 200);
-        assert_eq!(refreshed.body, b"payload");
+        assert_eq!(refreshed.body.as_ref(), b"payload");
         assert_eq!(first_header(&refreshed.headers, "x-keep"), Some("yes"));
         assert!(matches!(
             cache.lookup("GET", url, &req_a, t0 + Duration::from_secs(60)),
@@ -598,19 +598,19 @@ mod tests {
         let r1 = super::super::http::fetch_response_with_method(&url, "GET", None, &[])
             .expect("first fetch");
         assert_eq!(r1.status, 200);
-        assert_eq!(r1.body, b"payload-v1");
+        assert_eq!(r1.body.as_ref(), b"payload-v1");
 
         // Second request revalidates with If-None-Match and receives 304 -> cached 200 body.
         let r2 = super::super::http::fetch_response_with_method(&url, "GET", None, &[])
             .expect("revalidated fetch");
         assert_eq!(r2.status, 200);
-        assert_eq!(r2.body, b"payload-v1");
+        assert_eq!(r2.body.as_ref(), b"payload-v1");
 
         // Third request is served directly from cache (no third network hit).
         let r3 = super::super::http::fetch_response_with_method(&url, "GET", None, &[])
             .expect("cached fetch");
         assert_eq!(r3.status, 200);
-        assert_eq!(r3.body, b"payload-v1");
+        assert_eq!(r3.body.as_ref(), b"payload-v1");
         assert_eq!(hits.load(Ordering::SeqCst), 2);
     }
 }
