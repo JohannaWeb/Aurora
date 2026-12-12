@@ -229,6 +229,7 @@ impl MseMediaPlayer {
                 highest_end_secs: None,
                 new_tracks: Vec::new(),
                 timestamp_offset_secs: 0.0,
+                timestamp_offset_updated: false,
                 has_buffered_frames: false,
             };
         };

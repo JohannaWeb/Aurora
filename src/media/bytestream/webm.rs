@@ -27,6 +27,7 @@ const TRACK_ENTRY_ID: u32 = 0xAE;
 const TRACK_NUMBER_ID: u32 = 0xD7;
 const TRACK_TYPE_ID: u32 = 0x83;
 const DEFAULT_DURATION_ID: u32 = 0x23_E383;
+const LANGUAGE_ID: u32 = 0x22_B59C;
 const CODEC_ID_ID: u32 = 0x86;
 const CODEC_PRIVATE_ID: u32 = 0x63A2;
 const VIDEO_ID: u32 = 0xE0;
@@ -57,6 +58,7 @@ struct WebmTrackState {
     track_number: u64,
     track_type: TrackType,
     default_duration_ns: u64,
+    language: String,
     codec_config: Arc<CodecConfig>,
 }
 
@@ -284,6 +286,7 @@ impl ByteStreamParser for WebMByteStreamParser {
                 track_type: t.track_type,
                 codec_config: Arc::clone(&t.codec_config),
                 default_duration_us: (t.default_duration_ns / 1000) as i64,
+                language: t.language.clone(),
             })
             .collect();
 
@@ -666,6 +669,8 @@ fn parse_track_entry(slice: &[u8]) -> Result<Option<WebmTrackState>, ParseError>
     let mut track_number: Option<u64> = None;
     let mut track_type: Option<TrackType> = None;
     let mut default_duration_ns: u64 = 0;
+    // Matroska spec: TrackEntry Language defaults to "eng" when omitted.
+    let mut language = String::from("eng");
     let mut codec_id_str = String::new();
     let mut codec_private = Vec::new();
     let mut width: u32 = 0;
@@ -686,6 +691,10 @@ fn parse_track_entry(slice: &[u8]) -> Result<Option<WebmTrackState>, ParseError>
             }
             DEFAULT_DURATION_ID => {
                 default_duration_ns = read_ebml_uint(p).unwrap_or(0);
+            }
+            LANGUAGE_ID => {
+                let s = String::from_utf8_lossy(p).trim_end_matches('\0').to_string();
+                language = if s == "und" { String::new() } else { s };
             }
             CODEC_ID_ID => {
                 codec_id_str = String::from_utf8_lossy(p).into_owned();
@@ -745,6 +754,7 @@ fn parse_track_entry(slice: &[u8]) -> Result<Option<WebmTrackState>, ParseError>
         track_number,
         track_type,
         default_duration_ns,
+        language,
         codec_config: Arc::new(CodecConfig {
             codec_id,
             extradata: codec_private,
@@ -820,7 +830,9 @@ fn parse_block(
     let body = &payload[after_track + 3..];
 
     let Some(track) = tracks.get(&track_num) else {
-        return Ok(());
+        return Err(ParseError::Corrupted(format!(
+            "WebM block references unknown track number {track_num}"
+        )));
     };
 
     let pts_us = base_time_us.saturating_add(ticks_to_us(rel_ticks, timestamp_scale_ns));

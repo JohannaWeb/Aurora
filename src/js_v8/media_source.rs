@@ -12,6 +12,7 @@
 use super::node_create::v8_str;
 use super::registry::NodeRegistry;
 use super::text_encoding::buffer_source_bytes;
+use crate::media::coded_frame::TrackType;
 use crate::media::source_buffer_processor::AppendMode;
 use std::rc::Rc;
 use std::time::Instant;
@@ -265,9 +266,43 @@ fn sb_append_cb(
     let to_k = v8_str(scope, "timestampOffset");
     let to_v = v8::Number::new(scope, result.timestamp_offset_secs);
     obj.set(scope, to_k.into(), to_v.into());
+    let tou_k = v8_str(scope, "timestampOffsetUpdated");
+    let tou_v = v8::Boolean::new(scope, result.timestamp_offset_updated);
+    obj.set(scope, tou_k.into(), tou_v.into());
     let hb_k = v8_str(scope, "hasBuffered");
     let hb_v = v8::Boolean::new(scope, result.has_buffered_frames);
     obj.set(scope, hb_k.into(), hb_v.into());
+    if !result.new_tracks.is_empty() {
+        let tracks_arr = v8::Array::new(scope, result.new_tracks.len() as i32);
+        for (idx, (info, _)) in result.new_tracks.iter().enumerate() {
+            let t_obj = v8::Object::new(scope);
+            let id_k = v8_str(scope, "id");
+            let id_v = v8_str(scope, &info.id.to_string());
+            t_obj.set(scope, id_k.into(), id_v.into());
+            let ty_k = v8_str(scope, "type");
+            let ty_str = match info.track_type {
+                TrackType::Audio => "audio",
+                TrackType::Video => "video",
+                TrackType::Text => "text",
+            };
+            let ty_v = v8_str(scope, ty_str);
+            t_obj.set(scope, ty_k.into(), ty_v.into());
+            let lg_k = v8_str(scope, "language");
+            let lg_v = v8_str(scope, &info.language);
+            t_obj.set(scope, lg_k.into(), lg_v.into());
+            if info.codec_config.width > 0 && info.codec_config.height > 0 {
+                let w_k = v8_str(scope, "width");
+                let w_v = v8::Number::new(scope, info.codec_config.width as f64);
+                t_obj.set(scope, w_k.into(), w_v.into());
+                let h_k = v8_str(scope, "height");
+                let h_v = v8::Number::new(scope, info.codec_config.height as f64);
+                t_obj.set(scope, h_k.into(), h_v.into());
+            }
+            tracks_arr.set_index(scope, idx as u32, t_obj.into());
+        }
+        let nt_k = v8_str(scope, "newTracks");
+        obj.set(scope, nt_k.into(), tracks_arr.into());
+    }
     rv.set(obj.into());
 }
 
@@ -795,9 +830,174 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
             };
 
             // ---------------------------------------------------------------
+            // TrackEvent, AudioTrack, VideoTrack, AudioTrackList, VideoTrackList
+            // ---------------------------------------------------------------
+            function TrackEvent(type, init) {
+                var ev = new Event(type, init);
+                ev.track = (init && init.track !== undefined) ? init.track : null;
+                Object.setPrototypeOf(ev, TrackEvent.prototype);
+                return ev;
+            }
+            TrackEvent.prototype = Object.create(Event.prototype);
+            TrackEvent.prototype.constructor = TrackEvent;
+            defineToStringTag(TrackEvent.prototype, 'TrackEvent');
+
+            function queueTrackEvent(target, name, track) {
+                queueTask(function() {
+                    var ev = new TrackEvent(name, { track: track });
+                    target.dispatchEvent(ev);
+                }, 0);
+            }
+
+            function AudioTrack(id, kind, label, language, sourceBuffer) {
+                this.id = String(id);
+                this.kind = kind || 'main';
+                this.label = label || '';
+                this.language = language || '';
+                this.sourceBuffer = sourceBuffer || null;
+                this._enabled = false;
+                this._mediaTrackList = null;
+            }
+            defineToStringTag(AudioTrack.prototype, 'AudioTrack');
+            Object.defineProperty(AudioTrack.prototype, 'enabled', {
+                get: function() { return this._enabled; },
+                set: function(v) {
+                    var next = !!v;
+                    if (next === this._enabled) return;
+                    this._enabled = next;
+                    if (this._mediaTrackList) {
+                        queueEvent(this._mediaTrackList, 'change');
+                    }
+                    if (this.sourceBuffer && this.sourceBuffer.audioTracks) {
+                        queueEvent(this.sourceBuffer.audioTracks, 'change');
+                    }
+                    if (this.sourceBuffer && this.sourceBuffer._mediaSource) {
+                        this.sourceBuffer._mediaSource._syncActiveSourceBuffers();
+                    }
+                },
+                enumerable: true,
+                configurable: true
+            });
+
+            function VideoTrack(id, kind, label, language, sourceBuffer) {
+                this.id = String(id);
+                this.kind = kind || 'main';
+                this.label = label || '';
+                this.language = language || '';
+                this.sourceBuffer = sourceBuffer || null;
+                this._selected = false;
+                this._mediaTrackList = null;
+            }
+            defineToStringTag(VideoTrack.prototype, 'VideoTrack');
+            Object.defineProperty(VideoTrack.prototype, 'selected', {
+                get: function() { return this._selected; },
+                set: function(v) {
+                    var next = !!v;
+                    if (next === this._selected) return;
+                    if (next && this._mediaTrackList) {
+                        var list = this._mediaTrackList._items;
+                        for (var i = 0; i < list.length; i++) {
+                            if (list[i] !== this && list[i]._selected) {
+                                list[i]._selected = false;
+                            }
+                        }
+                    }
+                    this._selected = next;
+                    if (this._mediaTrackList) {
+                        queueEvent(this._mediaTrackList, 'change');
+                    }
+                    if (this.sourceBuffer && this.sourceBuffer.videoTracks) {
+                        queueEvent(this.sourceBuffer.videoTracks, 'change');
+                    }
+                    if (this.sourceBuffer && this.sourceBuffer._mediaSource) {
+                        this.sourceBuffer._mediaSource._syncActiveSourceBuffers();
+                    }
+                },
+                enumerable: true,
+                configurable: true
+            });
+
+            function installTrackListProto(Ctor, tag, isVideo) {
+                Ctor.prototype = Object.create(EventTarget.prototype);
+                Ctor.prototype.constructor = Ctor;
+                defineToStringTag(Ctor.prototype, tag);
+                Object.defineProperty(Ctor.prototype, 'length', {
+                    get: function() { return this._items.length; },
+                    enumerable: true,
+                    configurable: true
+                });
+                if (isVideo) {
+                    Object.defineProperty(Ctor.prototype, 'selectedIndex', {
+                        get: function() {
+                            for (var i = 0; i < this._items.length; i++) {
+                                if (this._items[i]._selected) return i;
+                            }
+                            return -1;
+                        },
+                        enumerable: true,
+                        configurable: true
+                    });
+                }
+                Ctor.prototype._syncIndices = function(prevLen) {
+                    var len = this._items.length;
+                    for (var i = 0; i < len; i++) this[i] = this._items[i];
+                    for (var j = len; j < prevLen; j++) delete this[j];
+                };
+                Ctor.prototype.getTrackById = function(id) {
+                    var key = String(id);
+                    for (var i = 0; i < this._items.length; i++) {
+                        if (this._items[i].id === key) return this._items[i];
+                    }
+                    return null;
+                };
+                Ctor.prototype._addTrack = function(track) {
+                    var prev = this._items.length;
+                    this._items.push(track);
+                    this._syncIndices(prev);
+                    queueTrackEvent(this, 'addtrack', track);
+                };
+                Ctor.prototype._removeTrack = function(track) {
+                    var idx = this._items.indexOf(track);
+                    if (idx < 0) return false;
+                    var prev = this._items.length;
+                    this._items.splice(idx, 1);
+                    this._syncIndices(prev);
+                    queueTrackEvent(this, 'removetrack', track);
+                    return true;
+                };
+                Ctor.prototype[Symbol.iterator] = function() {
+                    var items = this._items.slice();
+                    var idx = 0;
+                    return {
+                        next: function() {
+                            if (idx < items.length) return { value: items[idx++], done: false };
+                            return { value: undefined, done: true };
+                        }
+                    };
+                };
+            }
+
+            function AudioTrackList() {
+                this._items = [];
+                this.onchange = null;
+                this.onaddtrack = null;
+                this.onremovetrack = null;
+            }
+            installTrackListProto(AudioTrackList, 'AudioTrackList', false);
+
+            function VideoTrackList() {
+                this._items = [];
+                this.onchange = null;
+                this.onaddtrack = null;
+                this.onremovetrack = null;
+            }
+            installTrackListProto(VideoTrackList, 'VideoTrackList', true);
+
+            // ---------------------------------------------------------------
             // SourceBuffer (backed 1:1 by Rust SourceBufferProcessor)
             // ---------------------------------------------------------------
             var nextSourceBufferId = 1;
+            var nextUniqueTrackId = 1;
             function SourceBuffer(mediaSource, mimeType) {
                 this._id = nextSourceBufferId++;
                 this._mediaSource = mediaSource;
@@ -810,8 +1010,8 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
                 this._hasInit = false;
                 this._pendingOp = null;
                 this._cachedBuffered = null;
-                this.audioTracks = [];
-                this.videoTracks = [];
+                this.audioTracks = new AudioTrackList();
+                this.videoTracks = new VideoTrackList();
                 this.textTracks = [];
                 this.onupdatestart = null;
                 this.onupdate = null;
@@ -842,7 +1042,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
                 set: function(v) {
                     var s = String(v);
                     if (s !== 'segments' && s !== 'sequence') {
-                        throw new TypeError('Failed to set \'mode\' on \'SourceBuffer\': invalid mode \'' + s + '\'.');
+                        return;
                     }
                     requireAttachedNotUpdating(this, 'mode');
                     if (this._mediaSource._readyState === 'ended') {
@@ -944,11 +1144,18 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
 
             SourceBuffer.prototype.appendBuffer = function(data) {
                 requireAttachedNotUpdating(this, 'appendBuffer');
+                if (typeof SharedArrayBuffer === 'function'
+                    && (data instanceof SharedArrayBuffer
+                        || (ArrayBuffer.isView(data) && data.buffer instanceof SharedArrayBuffer))) {
+                    throw new TypeError('Failed to execute \'appendBuffer\' on \'SourceBuffer\': SharedArrayBuffer is not allowed.');
+                }
                 var bytes;
                 if (data instanceof ArrayBuffer) {
-                    bytes = new Uint8Array(data.slice(0));
+                    bytes = data.byteLength === 0 ? new Uint8Array(0) : new Uint8Array(data.slice(0));
                 } else if (ArrayBuffer.isView(data)) {
-                    bytes = new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+                    bytes = data.byteLength === 0
+                        ? new Uint8Array(0)
+                        : new Uint8Array(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
                 } else {
                     throw new TypeError('Failed to execute \'appendBuffer\' on \'SourceBuffer\': parameter 1 is not of type \'(ArrayBuffer or ArrayBufferView)\'.');
                 }
@@ -989,13 +1196,59 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
                     }
 
                     if (res) {
-                        if (typeof res.timestampOffset === 'number' && isFinite(res.timestampOffset)) {
+                        if (res.timestampOffsetUpdated && typeof res.timestampOffset === 'number' && isFinite(res.timestampOffset)) {
                             self._timestampOffset = res.timestampOffset;
                         }
                         if (res.initReceived) {
+                            var el = ms._mediaElement;
                             if (!self._hasInit) {
                                 self._hasInit = true;
-                                ms.activeSourceBuffers._add(self);
+                                var newTracks = res.newTracks || [];
+                                var audioCount = 0;
+                                var videoCount = 0;
+                                for (var t = 0; t < newTracks.length; t++) {
+                                    if (newTracks[t].type === 'audio') audioCount++;
+                                    else if (newTracks[t].type === 'video') videoCount++;
+                                }
+                                for (var ti = 0; ti < newTracks.length; ti++) {
+                                    var info = newTracks[ti];
+                                    var tid = String(info.id);
+                                    if (el && el.audioTracks && el.audioTracks.getTrackById(tid)) {
+                                        tid = String(nextUniqueTrackId++) + '-' + tid;
+                                    } else if (el && el.videoTracks && el.videoTracks.getTrackById(tid)) {
+                                        tid = String(nextUniqueTrackId++) + '-' + tid;
+                                    }
+                                    if (info.type === 'audio') {
+                                        var kindA = audioCount === 1 ? 'main' : '';
+                                        var at = new AudioTrack(tid, kindA, '', info.language || '', self);
+                                        if (el && el.audioTracks) {
+                                            at._mediaTrackList = el.audioTracks;
+                                            if (el.audioTracks.length === 0) at._enabled = true;
+                                            self.audioTracks._addTrack(at);
+                                            el.audioTracks._addTrack(at);
+                                        } else {
+                                            at._enabled = self.audioTracks.length === 0;
+                                            self.audioTracks._addTrack(at);
+                                        }
+                                    } else if (info.type === 'video') {
+                                        var kindV = videoCount === 1 ? 'main' : '';
+                                        var vt = new VideoTrack(tid, kindV, '', info.language || '', self);
+                                        if (el && info.width > 0 && info.height > 0 && el.videoWidth === 0) {
+                                            el.videoWidth = info.width;
+                                            el.videoHeight = info.height;
+                                        }
+                                        if (el && el.videoTracks) {
+                                            vt._mediaTrackList = el.videoTracks;
+                                            if (el.videoTracks.length === 0) vt._selected = true;
+                                            self.videoTracks._addTrack(vt);
+                                            el.videoTracks._addTrack(vt);
+                                        } else {
+                                            vt._selected = self.videoTracks.length === 0;
+                                            self.videoTracks._addTrack(vt);
+                                        }
+                                    }
+                                }
+                                ms._syncActiveSourceBuffers();
                             }
                             if (isNaN(ms._duration)) {
                                 ms._duration = (typeof res.initDuration === 'number' && res.initDuration > 0)
@@ -1196,8 +1449,66 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
                 return sb;
             };
 
+            SourceBuffer.prototype._removeAllTracks = function(el) {
+                var removedEnabledAudio = false;
+                var removedSelectedVideo = false;
+                var aItems = this.audioTracks._items.slice();
+                for (var i = 0; i < aItems.length; i++) {
+                    var at = aItems[i];
+                    if (at._enabled) removedEnabledAudio = true;
+                    at._enabled = false;
+                    at.sourceBuffer = null;
+                    at._mediaTrackList = null;
+                    this.audioTracks._removeTrack(at);
+                    if (el && el.audioTracks) el.audioTracks._removeTrack(at);
+                }
+                var vItems = this.videoTracks._items.slice();
+                for (var j = 0; j < vItems.length; j++) {
+                    var vt = vItems[j];
+                    if (vt._selected) removedSelectedVideo = true;
+                    vt._selected = false;
+                    vt.sourceBuffer = null;
+                    vt._mediaTrackList = null;
+                    this.videoTracks._removeTrack(vt);
+                    if (el && el.videoTracks) el.videoTracks._removeTrack(vt);
+                }
+                if (removedEnabledAudio && el && el.audioTracks) {
+                    queueEvent(el.audioTracks, 'change');
+                }
+                if (removedSelectedVideo && el && el.videoTracks) {
+                    queueEvent(el.videoTracks, 'change');
+                }
+            };
+
+            SourceBuffer.prototype._hasActiveTrack = function() {
+                for (var i = 0; i < this.audioTracks._items.length; i++) {
+                    if (this.audioTracks._items[i]._enabled) return true;
+                }
+                for (var j = 0; j < this.videoTracks._items.length; j++) {
+                    if (this.videoTracks._items[j]._selected) return true;
+                }
+                return false;
+            };
+
+            MediaSource.prototype._syncActiveSourceBuffers = function() {
+                var all = this.sourceBuffers._items;
+                for (var i = 0; i < all.length; i++) {
+                    var sb = all[i];
+                    var shouldBeActive = sb._hasInit && sb._hasActiveTrack();
+                    var isActive = this.activeSourceBuffers._items.indexOf(sb) >= 0;
+                    if (shouldBeActive && !isActive) {
+                        this.activeSourceBuffers._add(sb);
+                    } else if (!shouldBeActive && isActive) {
+                        this.activeSourceBuffers._remove(sb);
+                    }
+                }
+            };
+
             MediaSource.prototype.removeSourceBuffer = function(sb) {
-                if (!(sb instanceof SourceBuffer) || this.sourceBuffers._items.indexOf(sb) < 0) {
+                if (!(sb instanceof SourceBuffer)) {
+                    throw new TypeError('Failed to execute \'removeSourceBuffer\' on \'MediaSource\': parameter 1 is not of type \'SourceBuffer\'.');
+                }
+                if (this.sourceBuffers._items.indexOf(sb) < 0) {
                     throw new DOMException('Failed to execute \'removeSourceBuffer\' on \'MediaSource\': The SourceBuffer provided is not contained in this MediaSource.', 'NotFoundError');
                 }
                 if (sb._updating) {
@@ -1207,6 +1518,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
                     queueEvent(sb, 'abort');
                     queueEvent(sb, 'updateend');
                 }
+                sb._removeAllTracks(this._mediaElement);
                 if (this._mediaElement) {
                     globalThis.__aurora_mse_sb_remove__(this._mediaElement, sb._id);
                 }
@@ -1318,19 +1630,21 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
                 if (this._readyState !== 'closed' || this._mediaElement) return false;
                 this._mediaElement = el;
                 this._readyState = 'open';
-                queueEvent(this, 'sourceopen');
+                var ev = new Event('sourceopen');
+                this.dispatchEvent(ev);
                 return true;
             };
 
             MediaSource.prototype._detach = function() {
+                var prevEl = this._mediaElement;
                 var items = this.sourceBuffers._items.slice();
                 for (var i = 0; i < items.length; i++) {
                     if (items[i]._pendingOp) items[i]._pendingOp.aborted = true;
                     items[i]._pendingOp = null;
                     items[i]._updating = false;
+                    items[i]._removeAllTracks(prevEl);
                     items[i]._mediaSource = null;
                 }
-                var prevEl = this._mediaElement;
                 this.activeSourceBuffers._clear();
                 this.sourceBuffers._clear();
                 this._mediaElement = null;
@@ -1346,6 +1660,11 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
             };
 
             globalThis.TimeRanges = TimeRanges;
+            globalThis.TrackEvent = TrackEvent;
+            globalThis.AudioTrack = AudioTrack;
+            globalThis.VideoTrack = VideoTrack;
+            globalThis.AudioTrackList = AudioTrackList;
+            globalThis.VideoTrackList = VideoTrackList;
             globalThis.SourceBufferList = SourceBufferList;
             globalThis.SourceBuffer = SourceBuffer;
             globalThis.MediaSource = MediaSource;

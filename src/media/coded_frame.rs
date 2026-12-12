@@ -55,6 +55,7 @@ pub(crate) struct TrackInfo {
     #[allow(dead_code)]
     pub(crate) codec_config: Arc<CodecConfig>,
     pub(crate) default_duration_us: i64,
+    pub(crate) language: String,
 }
 
 /// One compressed elementary-stream sample stored in a MSE Track Buffer.

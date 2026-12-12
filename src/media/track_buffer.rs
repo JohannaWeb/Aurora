@@ -30,8 +30,13 @@ struct TrackBufferStorage {
     last_returned_dts_end_us: Option<i64>,
     /// Exact uncoalesced buffered presentation intervals of `frames`.
     ranges: TimeRanges,
-    /// Maximum frame duration observed so far (used for MSE §3.5 `2 * max_frame_duration` coalescing).
+    /// Maximum frame duration observed so far (for decoder gap detection).
     max_frame_duration_us: i64,
+    /// Default frame duration from container metadata (fallback for coalescing).
+    default_duration_us: i64,
+    /// Running sum and count of positive frame durations (for nominal 2x coalescing).
+    total_duration_us: i128,
+    duration_count: u64,
     /// Total compressed payload bytes held in `frames`.
     total_bytes: usize,
     reached_eos: bool,
@@ -47,6 +52,9 @@ impl TrackBufferStorage {
             last_returned_dts_end_us: None,
             ranges: TimeRanges::new(),
             max_frame_duration_us: default_duration_us.max(0),
+            default_duration_us: default_duration_us.max(0),
+            total_duration_us: 0,
+            duration_count: 0,
             total_bytes: 0,
             reached_eos: false,
             aborted: false,
@@ -54,16 +62,29 @@ impl TrackBufferStorage {
     }
 
     fn max_gap_us(&self) -> i64 {
-        self.max_frame_duration_us.saturating_mul(2)
+        let nominal = if self.duration_count > 0 {
+            (self.total_duration_us / self.duration_count as i128).clamp(0, i64::MAX as i128) as i64
+        } else {
+            self.default_duration_us
+        };
+        nominal.saturating_mul(2)
     }
 
     fn recompute_ranges(&mut self) {
         let mut r = TimeRanges::new();
+        let mut dur_sum: i128 = 0;
+        let mut dur_cnt: u64 = 0;
         for f in &self.frames {
             let dur = f.duration_us.max(1);
             r.add_range(f.pts_us, f.pts_us.saturating_add(dur));
+            if f.duration_us > 0 {
+                dur_sum += f.duration_us as i128;
+                dur_cnt += 1;
+            }
         }
         self.ranges = r;
+        self.total_duration_us = dur_sum;
+        self.duration_count = dur_cnt;
     }
 
     #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
@@ -161,6 +182,10 @@ impl TrackBufferDemuxer {
         let mut storage = self.inner.0.lock().unwrap();
         if frame.duration_us > storage.max_frame_duration_us {
             storage.max_frame_duration_us = frame.duration_us;
+        }
+        if frame.duration_us > 0 {
+            storage.total_duration_us += frame.duration_us as i128;
+            storage.duration_count += 1;
         }
         let dur = frame.duration_us.max(1);
         storage
@@ -489,6 +514,7 @@ mod tests {
             track_type: TrackType::Video,
             codec_config: dummy_config(),
             default_duration_us: 100_000,
+            language: String::new(),
         };
         let demux = TrackBufferDemuxer::new(&info);
         // GOP 1: key@0ms, P@100ms, P@200ms. GOP 2: key@300ms, P@400ms.
@@ -516,6 +542,7 @@ mod tests {
             track_type: TrackType::Video,
             codec_config: dummy_config(),
             default_duration_us: 33_333,
+            language: String::new(),
         };
         let demux = TrackBufferDemuxer::new(&info);
         // 4-frame B-frame / AV1 ARF pyramid: monotonic DTS, PTS jumps +133ms (> 2 * 33ms).
@@ -552,6 +579,7 @@ mod tests {
             track_type: TrackType::Video,
             codec_config: dummy_config(),
             default_duration_us: 33_333,
+            language: String::new(),
         };
         let demux = TrackBufferDemuxer::new(&info);
         demux.add_coded_frame(frame(0, 33, true, 1));

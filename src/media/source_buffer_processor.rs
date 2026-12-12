@@ -50,6 +50,8 @@ pub(crate) struct AppendResult {
     pub(crate) new_tracks: Vec<(TrackInfo, TrackBufferDemuxer)>,
     /// Updated `timestampOffset` (seconds) in case `sequence` mode adjusted it.
     pub(crate) timestamp_offset_secs: f64,
+    /// True if coded frame processing actually modified `timestampOffset`.
+    pub(crate) timestamp_offset_updated: bool,
     /// True if any coded frames exist in this SourceBuffer after processing.
     pub(crate) has_buffered_frames: bool,
 }
@@ -70,6 +72,8 @@ pub(crate) struct SourceBufferProcessor {
     timestamp_offset_us: i64,
     append_window_start_us: i64,
     append_window_end_us: i64,
+    append_window_start_secs: f64,
+    append_window_end_secs: f64,
     generate_timestamps_flag: bool,
     first_init_received: bool,
     pending_init_for_change_type: bool,
@@ -94,6 +98,8 @@ impl SourceBufferProcessor {
             timestamp_offset_us: 0,
             append_window_start_us: 0,
             append_window_end_us: i64::MAX,
+            append_window_start_secs: 0.0,
+            append_window_end_secs: f64::INFINITY,
             generate_timestamps_flag: false,
             first_init_received: false,
             pending_init_for_change_type: false,
@@ -131,10 +137,12 @@ impl SourceBufferProcessor {
     }
 
     pub(crate) fn set_append_window_start_secs(&mut self, secs: f64) {
-        self.append_window_start_us = secs_to_us(secs.max(0.0));
+        self.append_window_start_secs = secs.max(0.0);
+        self.append_window_start_us = secs_to_us(self.append_window_start_secs);
     }
 
     pub(crate) fn set_append_window_end_secs(&mut self, secs: f64) {
+        self.append_window_end_secs = secs;
         self.append_window_end_us = if secs.is_infinite() && secs.is_sign_positive() {
             i64::MAX
         } else {
@@ -283,6 +291,7 @@ impl SourceBufferProcessor {
             highest_end_secs: None,
             new_tracks: Vec::new(),
             timestamp_offset_secs: self.timestamp_offset_secs(),
+            timestamp_offset_updated: false,
             has_buffered_frames: false,
         };
 
@@ -371,8 +380,10 @@ impl SourceBufferProcessor {
 
                 match self.parser.parse_media_segment(&self.input_buffer) {
                     Ok(parsed) => {
-                        if !parsed.coded_frames.is_empty() {
-                            self.run_coded_frame_processing(parsed.coded_frames);
+                        if !parsed.coded_frames.is_empty()
+                            && self.run_coded_frame_processing(parsed.coded_frames)
+                        {
+                            res.timestamp_offset_updated = true;
                         }
                         if parsed.consumed > 0 {
                             self.input_buffer.drain(..parsed.consumed);
@@ -500,14 +511,16 @@ impl SourceBufferProcessor {
     }
 
     /// W3C MSE §3.5.8 Coded Frame Processing Algorithm.
-    fn run_coded_frame_processing(&mut self, mut frames: Vec<DemuxedCodedFrame>) {
-        // When a muxed media segment contains frames from multiple tracks, process them
-        // in timestamp order so `sequence` mode's `group_start_timestamp` aligns to the
-        // earliest frame across all tracks in the segment.
-        if frames.len() > 1 {
-            frames.sort_by_key(|f| (f.frame.dts_us, f.frame.pts_us));
-        }
-        for DemuxedCodedFrame { track_id, frame } in frames {
+    /// Returns `true` if `timestamp_offset_us` was modified (e.g. `sequence` mode).
+    fn run_coded_frame_processing(&mut self, frames: Vec<DemuxedCodedFrame>) -> bool {
+        let mut timestamp_offset_updated = false;
+        // When a muxed media segment contains frames from multiple tracks, merge
+        // per-track decode-order queues by earliest presentation timestamp so
+        // each track stays in strict decode order (no false B-frame DTS
+        // discontinuities) while `sequence` mode aligns to the earliest PTS
+        // across all tracks in the segment.
+        let ordered = order_multitrack_frames(frames);
+        for DemuxedCodedFrame { track_id, frame } in ordered {
             let mut frame = frame;
             // Ensure non-negative frame duration.
             if frame.duration_us < 0 {
@@ -531,6 +544,7 @@ impl SourceBufferProcessor {
                     && let Some(group_start) = self.group_start_timestamp_us.take()
                 {
                     self.timestamp_offset_us = group_start.saturating_sub(pts);
+                    timestamp_offset_updated = true;
                     self.group_end_timestamp_us = group_start;
                     self.unset_all_track_timestamps();
                     self.set_all_need_rap(true);
@@ -576,8 +590,17 @@ impl SourceBufferProcessor {
                 // Step 1.7: Compute frame end timestamp.
                 let frame_end = pts.saturating_add(frame_duration);
 
-                // Step 1.8 & 1.9: Enforce [appendWindowStart, appendWindowEnd].
-                if pts < self.append_window_start_us || frame_end > self.append_window_end_us {
+                // Step 1.8 & 1.9: Enforce [appendWindowStart, appendWindowEnd] in
+                // double-precision seconds (allowing 1us tolerance for separate
+                // microsecond rounding of pts and frame_duration).
+                let pts_secs = us_to_secs(pts);
+                let end_secs = us_to_secs(frame_end);
+                let outside_start = pts < self.append_window_start_us
+                    && pts_secs < self.append_window_start_secs - 1e-6;
+                let outside_end = self.append_window_end_secs.is_finite()
+                    && frame_end > self.append_window_end_us
+                    && end_secs > self.append_window_end_secs + 1e-6;
+                if outside_start || outside_end {
                     if let Some(tb) = self.track_buffers.get_mut(&track_id) {
                         tb.need_random_access_point_flag = true;
                     }
@@ -595,15 +618,29 @@ impl SourceBufferProcessor {
                     tb.need_random_access_point_flag = false;
                 }
 
-                // Step 1.14 & 1.15: Remove overlapping frames in [pts, frame_end) and
-                // their decoding dependants up to the next RAP.
+                // Step 1.14 & 1.15: Remove existing overlapping coded frames and their
+                // decoding dependants up to the next RAP:
+                // - If highest end timestamp is unset: remove frames in [pts, frame_end).
+                // - If highest end timestamp is set and <= pts: remove frames in
+                //   [highest_end_timestamp, frame_end).
+                // - Otherwise (highest_end_timestamp > pts, e.g. a B-frame within the
+                //   same coded frame group): do NOT remove earlier-decoded reference frames.
                 let overlap_end = if frame_duration > 0 {
                     frame_end
                 } else {
                     pts.saturating_add(1)
                 };
-                tb.demuxer
-                    .remove_coded_frames_and_dependants_in_range(pts, overlap_end);
+                match tb.highest_end_timestamp_us {
+                    None => {
+                        tb.demuxer
+                            .remove_coded_frames_and_dependants_in_range(pts, overlap_end);
+                    }
+                    Some(het) if het <= pts => {
+                        tb.demuxer
+                            .remove_coded_frames_and_dependants_in_range(het, overlap_end);
+                    }
+                    Some(_) => {}
+                }
 
                 // Step 1.16: Store coded frame with adjusted timestamps in track buffer.
                 frame.pts_us = pts;
@@ -627,10 +664,12 @@ impl SourceBufferProcessor {
                 // Step 1.21: If generate timestamps flag is true, set timestampOffset = frame_end.
                 if self.generate_timestamps_flag {
                     self.timestamp_offset_us = frame_end;
+                    timestamp_offset_updated = true;
                 }
                 break;
             }
         }
+        timestamp_offset_updated
     }
 
     /// W3C MSE §3.5.9 Coded Frame Removal Algorithm (`SourceBuffer.remove(start, end)`).
@@ -774,6 +813,36 @@ impl SourceBufferProcessor {
     }
 }
 
+fn order_multitrack_frames(frames: Vec<DemuxedCodedFrame>) -> Vec<DemuxedCodedFrame> {
+    if frames.len() <= 1 {
+        return frames;
+    }
+    let first_id = frames[0].track_id;
+    if frames.iter().all(|f| f.track_id == first_id) {
+        return frames;
+    }
+    let total = frames.len();
+    let mut queues: BTreeMap<u64, std::collections::VecDeque<DemuxedCodedFrame>> = BTreeMap::new();
+    for f in frames {
+        queues.entry(f.track_id).or_default().push_back(f);
+    }
+    let mut out = Vec::with_capacity(total);
+    while out.len() < total {
+        let next_tid = queues
+            .iter()
+            .filter_map(|(&tid, q)| q.front().map(|f| (f.frame.pts_us, f.frame.dts_us, tid)))
+            .min()
+            .map(|(_, _, tid)| tid);
+        let Some(tid) = next_tid else { break };
+        if let Some(q) = queues.get_mut(&tid)
+            && let Some(item) = q.pop_front()
+        {
+            out.push(item);
+        }
+    }
+    out
+}
+
 fn count_tracks(tracks: &[TrackInfo]) -> (usize, usize, usize) {
     let mut audio = 0;
     let mut video = 0;
@@ -849,6 +918,7 @@ mod tests {
                     timescale: 90_000,
                 }),
                 default_duration_us: 33_333,
+                language: String::from("eng"),
             }],
         };
 
@@ -859,6 +929,7 @@ mod tests {
             highest_end_secs: None,
             new_tracks: Vec::new(),
             timestamp_offset_secs: 0.0,
+            timestamp_offset_updated: false,
             has_buffered_frames: false,
         };
         proc.initialization_segment_received(make_info(1, 320, 240), &mut out1)
@@ -874,6 +945,7 @@ mod tests {
             highest_end_secs: None,
             new_tracks: Vec::new(),
             timestamp_offset_secs: 0.0,
+            timestamp_offset_updated: false,
             has_buffered_frames: false,
         };
         proc.initialization_segment_received(make_info(2, 1280, 720), &mut out2)
@@ -896,5 +968,114 @@ mod tests {
             },
         }]);
         assert_eq!(live_demuxer.frame_count(), 1);
+    }
+
+    #[test]
+    fn bframe_step_1_14_and_multitrack_sequence_pts_order() {
+        let mut proc = SourceBufferProcessor::new(r#"video/mp4; codecs="avc1.4d401e, mp4a.40.2""#).unwrap();
+        let v_cfg = std::sync::Arc::new(crate::media::coded_frame::CodecConfig {
+            codec_id: crate::media::coded_frame::CodecId::H264,
+            extradata: vec![1, 2, 3],
+            width: 320,
+            height: 240,
+            sample_rate: 0,
+            channels: 0,
+            timescale: 90_000,
+        });
+        let a_cfg = std::sync::Arc::new(crate::media::coded_frame::CodecConfig {
+            codec_id: crate::media::coded_frame::CodecId::Aac,
+            extradata: vec![0x12, 0x10],
+            width: 0,
+            height: 0,
+            sample_rate: 44_100,
+            channels: 1,
+            timescale: 44_100,
+        });
+        let init = InitSegmentInfo {
+            duration_us: Some(6_500_000),
+            tracks: vec![
+                TrackInfo {
+                    id: 1,
+                    track_type: TrackType::Video,
+                    codec_config: v_cfg.clone(),
+                    default_duration_us: 33_333,
+                    language: String::new(),
+                },
+                TrackInfo {
+                    id: 2,
+                    track_type: TrackType::Audio,
+                    codec_config: a_cfg.clone(),
+                    default_duration_us: 46_440,
+                    language: String::new(),
+                },
+            ],
+        };
+        let mut out = AppendResult {
+            append_error: None,
+            init_segment_received: false,
+            init_duration_secs: None,
+            highest_end_secs: None,
+            new_tracks: Vec::new(),
+            timestamp_offset_secs: 0.0,
+            timestamp_offset_updated: false,
+            has_buffered_frames: false,
+        };
+        proc.initialization_segment_received(init, &mut out).unwrap();
+
+        // Video P-frame followed in decode order by an earlier-PTS B-frame whose
+        // (pts + duration) spans past P-frame's PTS: Step 1.14 must keep BOTH.
+        proc.set_mode(AppendMode::Sequence);
+        let updated = proc.run_coded_frame_processing(vec![
+            // Video frame 0 has earlier DTS (863ms) than audio (882ms), but LATER PTS (897ms).
+            DemuxedCodedFrame {
+                track_id: 1,
+                frame: crate::media::coded_frame::CodedFrame {
+                    pts_us: 896_667,
+                    dts_us: 863_333,
+                    duration_us: 66_667,
+                    is_keyframe: true,
+                    data: vec![1; 8],
+                    codec_config: v_cfg.clone(),
+                },
+            },
+            DemuxedCodedFrame {
+                track_id: 1,
+                frame: crate::media::coded_frame::CodedFrame {
+                    pts_us: 1_030_000,
+                    dts_us: 996_667,
+                    duration_us: 11,
+                    is_keyframe: false,
+                    data: vec![2; 8],
+                    codec_config: v_cfg.clone(),
+                },
+            },
+            DemuxedCodedFrame {
+                track_id: 1,
+                frame: crate::media::coded_frame::CodedFrame {
+                    pts_us: 996_678,
+                    dts_us: 996_678,
+                    duration_us: 66_656,
+                    is_keyframe: false,
+                    data: vec![3; 8],
+                    codec_config: v_cfg,
+                },
+            },
+            // Audio frame 0 has earlier PTS (882_358) -> sequence mode must align to audio PTS!
+            DemuxedCodedFrame {
+                track_id: 2,
+                frame: crate::media::coded_frame::CodedFrame {
+                    pts_us: 882_358,
+                    dts_us: 882_358,
+                    duration_us: 46_440,
+                    is_keyframe: true,
+                    data: vec![4; 8],
+                    codec_config: a_cfg,
+                },
+            },
+        ]);
+        assert!(updated);
+        assert!((proc.timestamp_offset_secs() - (-0.882358)).abs() < 1e-6);
+        // All 3 video frames must survive (B-frame did not delete its reference P-frame).
+        assert_eq!(proc.track_buffers[&1].demuxer.frame_count(), 3);
     }
 }

@@ -607,6 +607,7 @@
         var metadataFired = false;
         var loadedDataFired = false;
         var canPlayFired = false;
+        var canPlayThroughFired = false;
 
         function queueMediaEvent(type) {
             var source = attachedMediaSource;
@@ -615,26 +616,57 @@
             }, 0);
         }
 
+        var attachGen = 0;
+        var pendingPlayResolvers = [];
+
+        function resolvePendingPlays() {
+            if (!pendingPlayResolvers.length) return;
+            var list = pendingPlayResolvers.slice();
+            pendingPlayResolvers.length = 0;
+            for (var i = 0; i < list.length; i++) {
+                try { list[i](); } catch (e) {}
+            }
+        }
+
         function detachMediaSource() {
+            attachGen++;
             if (attachedMediaSource) {
                 var prev = attachedMediaSource;
                 attachedMediaSource = null;
                 try { prev._detach(); } catch (e) {}
+                state.videoWidth = 0;
+                state.videoHeight = 0;
             }
             metadataFired = false;
             loadedDataFired = false;
             canPlayFired = false;
+            canPlayThroughFired = false;
+            state.ended = false;
+            state.seeking = false;
+            resolvePendingPlays();
         }
 
         function attachMediaSource(ms) {
             detachMediaSource();
-            attachedMediaSource = ms;
+            state.videoWidth = 0;
+            state.videoHeight = 0;
             state.readyState = 0;
             state.networkState = 2;
             state.duration = NaN;
             state.error = null;
             fire('loadstart');
-            ms._attachToElement(el);
+            var myGen = attachGen;
+            scheduleMediaTask(function() {
+                if (myGen !== attachGen) return;
+                attachedMediaSource = ms;
+                var ok = ms._attachToElement(el);
+                if (!ok) {
+                    attachedMediaSource = null;
+                    state.error = new globalThis.MediaError(4, 'MediaSource is already attached to another media element');
+                    state.networkState = 3;
+                    fire('error');
+                }
+            }, 0);
         }
 
         function mediaControl(cmd, arg) {
@@ -646,7 +678,7 @@
         Object.defineProperty(el, '__aurora_media_sync__', {
             value: function(info) {
                 if (!info) return;
-                if (typeof info.currentTime === 'number' && isFinite(info.currentTime)) {
+                if (!state.seeking && typeof info.currentTime === 'number' && isFinite(info.currentTime)) {
                     state.currentTime = info.currentTime;
                 }
                 if (info.dimensionsChanged && info.videoWidth > 0 && info.videoHeight > 0) {
@@ -666,6 +698,102 @@
             configurable: true
         });
 
+        var seekGen = 0;
+        var audioTracks = typeof globalThis.AudioTrackList === 'function' ? new globalThis.AudioTrackList() : [];
+        var videoTracks = typeof globalThis.VideoTrackList === 'function' ? new globalThis.VideoTrackList() : [];
+        Object.defineProperty(el, 'audioTracks', {
+            get: function() { return audioTracks; },
+            enumerable: true,
+            configurable: true
+        });
+        Object.defineProperty(el, 'videoTracks', {
+            get: function() { return videoTracks; },
+            enumerable: true,
+            configurable: true
+        });
+
+        function isTimeBuffered(t) {
+            if (!attachedMediaSource) return true;
+            var buf = attachedMediaSource._computeBuffered();
+            var isEnded = attachedMediaSource.readyState === 'ended';
+            if (t <= 0.001 && buf.length > 0 && buf.start(0) < 0.25 && buf.end(0) > buf.start(0)) {
+                return true;
+            }
+            for (var i = 0; i < buf.length; i++) {
+                var start = buf.start(i);
+                var end = buf.end(i);
+                if (isEnded) {
+                    if (t >= start - 0.05 && t <= end + 0.05) return true;
+                } else {
+                    if (t >= start - 0.05 && t < end - 1e-4) return true;
+                }
+            }
+            if (isEnded && buf.length > 0) {
+                var lastEnd = buf.end(buf.length - 1);
+                if (t >= lastEnd - 0.05) return true;
+            }
+            return false;
+        }
+
+        function completeSeekIfReady(gen, fromEndOfStream) {
+            if (!state.seeking || gen !== seekGen) return;
+            if (!fromEndOfStream && !isTimeBuffered(state.currentTime)) return;
+            var myGen = gen;
+            queueMediaTask(function() {
+                if (!state.seeking || myGen !== seekGen) return;
+                if (isFinite(state.duration) && state.currentTime > state.duration) {
+                    state.currentTime = state.duration;
+                }
+                mediaControl('seek', state.currentTime);
+                state.seeking = false;
+                var targetReady = (attachedMediaSource && attachedMediaSource.readyState === 'ended') ? 4 : 3;
+                if (state.readyState < targetReady) state.readyState = targetReady;
+                fire('timeupdate');
+                fire('seeked');
+                if (attachedMediaSource && attachedMediaSource.readyState === 'ended'
+                    && isFinite(state.duration) && state.currentTime >= state.duration - 1e-4
+                    && !state.ended) {
+                    state.ended = true;
+                    state.paused = true;
+                    fire('ended');
+                } else if (!state.paused) {
+                    resolvePendingPlays();
+                }
+            });
+        }
+
+        function performSeek(target) {
+            var t = Number(target);
+            if (isNaN(t)) return;
+            if (t < 0) t = 0;
+            if (isFinite(state.duration) && state.duration >= 0 && t > state.duration) {
+                t = state.duration;
+            }
+            if (!isFinite(t)) return;
+            state.currentTime = t;
+            state.ended = false;
+            state.seeking = true;
+            seekGen++;
+            var gen = seekGen;
+            mediaControl('seek', t);
+            var bufferedNow = isTimeBuffered(t);
+            if (attachedMediaSource && !bufferedNow && state.readyState > 1) {
+                state.readyState = 1;
+                canPlayFired = false;
+            }
+            queueMediaEvent('seeking');
+            if (attachedMediaSource && !bufferedNow && !state.paused) {
+                queueMediaEvent('waiting');
+            }
+            if (bufferedNow) {
+                completeSeekIfReady(gen, false);
+            }
+        }
+
+        function queueMediaTask(fn) {
+            scheduleMediaTask(fn, 0);
+        }
+
         Object.defineProperty(el, '__aurora_mse_update__', {
             value: function(info) {
                 if (!attachedMediaSource || !info) return;
@@ -678,20 +806,39 @@
                     if (state.readyState < 1) state.readyState = 1;
                     queueMediaEvent('loadedmetadata');
                 }
-                if (info.hasBuffered) {
-                    if (state.readyState < 4) state.readyState = 4;
-                    if (!loadedDataFired) {
-                        loadedDataFired = true;
-                        queueMediaEvent('loadeddata');
+                var bufferedAtPos = isTimeBuffered(state.currentTime);
+                if (metadataFired && !info.ended && !state.seeking && !bufferedAtPos && state.readyState > 1) {
+                    state.readyState = 1;
+                    canPlayFired = false;
+                    if (!state.paused) {
+                        queueMediaEvent('waiting');
                     }
-                    if (!canPlayFired) {
-                        canPlayFired = true;
-                        queueMediaEvent('canplay');
-                        queueMediaEvent('canplaythrough');
-                        if (!state.paused) {
-                            queueMediaEvent('playing');
-                        } else if (state.autoplay) {
-                            el.play();
+                }
+                var seekReady = state.seeking && (bufferedAtPos || info.ended);
+                if (seekReady) {
+                    completeSeekIfReady(seekGen, !!info.ended);
+                }
+                if (info.hasBuffered && (bufferedAtPos || info.ended)) {
+                    if (!state.seeking || seekReady) {
+                        var targetReady = info.ended ? 4 : 3;
+                        if (state.readyState < targetReady) state.readyState = targetReady;
+                        if (!loadedDataFired) {
+                            loadedDataFired = true;
+                            queueMediaEvent('loadeddata');
+                        }
+                        if (!canPlayFired) {
+                            canPlayFired = true;
+                            queueMediaEvent('canplay');
+                            if (!state.paused) {
+                                queueMediaEvent('playing');
+                                queueMediaTask(resolvePendingPlays);
+                            } else if (state.autoplay) {
+                                el.play();
+                            }
+                        }
+                        if (info.ended && !canPlayThroughFired) {
+                            canPlayThroughFired = true;
+                            queueMediaEvent('canplaythrough');
                         }
                     }
                 }
@@ -707,7 +854,7 @@
                 if (state.readyState === 0) {
                     state.error = new globalThis.MediaError(4, 'MSE ' + kind + ' error before HAVE_METADATA');
                     state.networkState = 3;
-                    queueMediaEvent('error');
+                    scheduleMediaTask(function() { fire('error'); }, 0);
                     if (attachedMediaSource) {
                         var ms = attachedMediaSource;
                         attachedMediaSource = null;
@@ -740,20 +887,7 @@
         Object.defineProperty(el, 'currentTime', {
             get: function() { return state.currentTime; },
             set: function(v) {
-                var t = Number(v);
-                if (!isFinite(t)) return;
-                if (t < 0) t = 0;
-                if (isFinite(state.duration) && state.duration > 0 && t > state.duration) t = state.duration;
-                state.currentTime = t;
-                state.ended = false;
-                state.seeking = true;
-                mediaControl('seek', t);
-                fire('seeking');
-                queueMicrotask(function() {
-                    state.seeking = false;
-                    fire('seeked');
-                    fire('timeupdate');
-                });
+                performSeek(v);
             },
             configurable: true,
             enumerable: true
@@ -866,6 +1000,20 @@
                 attachMediaSource(resolved);
                 return;
             }
+            if (/^blob:/i.test(state.currentSrc) && !resolved) {
+                state.readyState = 0;
+                state.networkState = 2;
+                state.error = null;
+                fire('loadstart');
+                var errSrc = state.currentSrc;
+                scheduleMediaTask(function() {
+                    if (state.currentSrc !== errSrc || attachedMediaSource) return;
+                    state.error = new globalThis.MediaError(4, 'Failed to resolve blob URL');
+                    state.networkState = 3;
+                    fire('error');
+                }, 0);
+                return;
+            }
             state.networkState = 2;
             fire('loadstart');
             queueMicrotask(function() {
@@ -915,6 +1063,20 @@
                 attachMediaSource(resolved);
                 return;
             }
+            if (/^blob:/i.test(state.currentSrc) && !resolved) {
+                state.readyState = 0;
+                state.networkState = 2;
+                state.error = null;
+                fire('loadstart');
+                var errSrc = state.currentSrc;
+                scheduleMediaTask(function() {
+                    if (state.currentSrc !== errSrc || attachedMediaSource) return;
+                    state.error = new globalThis.MediaError(4, 'Failed to resolve blob URL');
+                    state.networkState = 3;
+                    fire('error');
+                }, 0);
+                return;
+            }
             state.networkState = state.currentSrc ? 2 : 0;
             fire('emptied');
             if (state.currentSrc) fire('loadstart');
@@ -941,12 +1103,23 @@
             };
         };
         el.play = function() {
+            if (state.ended) {
+                performSeek(0);
+            }
             state.paused = false;
             state.ended = false;
             mediaControl('play', 0);
             if (!attachedMediaSource) state.readyState = Math.max(state.readyState, 4);
-            fire('play');
-            if (state.readyState >= 3) fire('playing');
+            queueMediaEvent('play');
+            if (attachedMediaSource && (state.readyState < 3 || (state.seeking && !isTimeBuffered(state.currentTime)))) {
+                if (state.readyState >= 1) {
+                    queueMediaEvent('waiting');
+                }
+                return new Promise(function(resolve) {
+                    pendingPlayResolvers.push(resolve);
+                });
+            }
+            if (state.readyState >= 3) queueMediaEvent('playing');
             return Promise.resolve();
         };
         el.pause = function() {

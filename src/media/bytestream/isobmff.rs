@@ -123,6 +123,7 @@ impl ByteStreamParser for IsoBmffByteStreamParser {
         let mut duration_us: Option<i64> = None;
         let mut seen_mvhd = false;
         let mut seen_mvex = false;
+        let mut mehd_duration_ticks: Option<u64> = None;
         let mut trak_spans: Vec<BoxSpan> = Vec::new();
         let mut trex_map: BTreeMap<u32, TrexDefaults> = BTreeMap::new();
 
@@ -143,15 +144,27 @@ impl ByteStreamParser for IsoBmffByteStreamParser {
                 b"mvex" => {
                     seen_mvex = true;
                     for mvex_child in iter_complete_boxes(p)? {
-                        if &mvex_child.fourcc == b"trex" {
-                            let tp = &p[mvex_child.payload_start..mvex_child.end];
-                            let trex = parse_trex(tp)?;
-                            trex_map.insert(trex.track_id, trex);
+                        let mp = &p[mvex_child.payload_start..mvex_child.end];
+                        match &mvex_child.fourcc {
+                            b"trex" => {
+                                let trex = parse_trex(mp)?;
+                                trex_map.insert(trex.track_id, trex);
+                            }
+                            b"mehd" => {
+                                mehd_duration_ticks = parse_mehd_ticks(mp);
+                            }
+                            _ => {}
                         }
                     }
                 }
                 _ => {}
             }
+        }
+        if duration_us.is_none()
+            && let Some(ticks) = mehd_duration_ticks
+            && movie_timescale > 0
+        {
+            duration_us = Some(scale_to_us(ticks, movie_timescale));
         }
 
         if !seen_mvhd {
@@ -211,6 +224,7 @@ impl ByteStreamParser for IsoBmffByteStreamParser {
                 track_type: trak.track_type,
                 codec_config: config,
                 default_duration_us: default_dur_us,
+                language: trak.language,
             });
         }
 
@@ -552,11 +566,37 @@ fn parse_trex(p: &[u8]) -> Result<TrexDefaults, ParseError> {
     })
 }
 
+fn parse_mehd_ticks(p: &[u8]) -> Option<u64> {
+    if p.len() < 8 {
+        return None;
+    }
+    let version = p[0];
+    let ticks = if version == 1 {
+        read_u64_be(p, 4)?
+    } else {
+        read_u32_be(p, 4)? as u64
+    };
+    (ticks > 0 && ticks != u64::MAX && !(version == 0 && ticks == u32::MAX as u64)).then_some(ticks)
+}
+
+fn decode_iso639_language(packed: u16) -> String {
+    let c0 = (((packed >> 10) & 0x1F) as u8).saturating_add(0x60);
+    let c1 = (((packed >> 5) & 0x1F) as u8).saturating_add(0x60);
+    let c2 = ((packed & 0x1F) as u8).saturating_add(0x60);
+    if c0.is_ascii_lowercase() && c1.is_ascii_lowercase() && c2.is_ascii_lowercase() {
+        let s = String::from_utf8(vec![c0, c1, c2]).unwrap_or_default();
+        if s == "und" { String::new() } else { s }
+    } else {
+        String::new()
+    }
+}
+
 struct ParsedTrak {
     track_id: u32,
     track_type: TrackType,
     timescale: u32,
     edit_offset_us: i64,
+    language: String,
     codec_config: CodecConfig,
 }
 
@@ -637,6 +677,7 @@ fn parse_trak(p: &[u8], movie_timescale: u32) -> Result<Option<ParsedTrak>, Pars
     let mp = &p[mdia.payload_start..mdia.end];
 
     let mut timescale: u32 = 0;
+    let mut language = String::new();
     let mut track_type: Option<TrackType> = None;
     let mut minf_span: Option<BoxSpan> = None;
 
@@ -647,11 +688,17 @@ fn parse_trak(p: &[u8], movie_timescale: u32) -> Result<Option<ParsedTrak>, Pars
                 if cp.len() < 4 {
                     return Err(ParseError::Corrupted("truncated 'mdhd'".into()));
                 }
-                timescale = if cp[0] == 0 {
-                    read_u32_be(cp, 12).unwrap_or(0)
+                if cp[0] == 0 {
+                    timescale = read_u32_be(cp, 12).unwrap_or(0);
+                    if let Some(lang) = read_u16_be(cp, 20) {
+                        language = decode_iso639_language(lang);
+                    }
                 } else {
-                    read_u32_be(cp, 20).unwrap_or(0)
-                };
+                    timescale = read_u32_be(cp, 20).unwrap_or(0);
+                    if let Some(lang) = read_u16_be(cp, 32) {
+                        language = decode_iso639_language(lang);
+                    }
+                }
             }
             b"hdlr" => {
                 if cp.len() >= 12 {
@@ -735,6 +782,7 @@ fn parse_trak(p: &[u8], movie_timescale: u32) -> Result<Option<ParsedTrak>, Pars
         track_type,
         timescale,
         edit_offset_us,
+        language,
         codec_config,
     }))
 }

@@ -208,14 +208,14 @@ pub(crate) fn run_scripts(
             crate::logging::track_js_exception(&e);
         }
         runtime.set_current_script(None);
-        pump_ready_work(runtime.as_mut());
+        pump_ready_work(runtime.as_mut(), false);
     }
     log_youtube_debug_state(runtime.as_mut(), "after-scripts");
     runtime.fire_dom_content_loaded();
-    pump_ready_work(runtime.as_mut());
+    pump_ready_work(runtime.as_mut(), false);
     log_youtube_debug_state(runtime.as_mut(), "after-domcontentloaded");
     runtime.fire_load();
-    pump_ready_work(runtime.as_mut());
+    pump_ready_work(runtime.as_mut(), true);
     log_youtube_debug_state(runtime.as_mut(), "after-load");
     run_env_probe_script(runtime.as_mut());
     Some(runtime)
@@ -244,22 +244,35 @@ fn run_env_probe_script(runtime: &mut dyn crate::js_engine::JsRuntime) {
 /// virtual clock to each scheduled deadline. Timers and rAF callbacks therefore
 /// run only when real time has advanced far enough, which keeps ordering closer
 /// to a browser event loop and avoids simulating an SPA to quiescence in a burst.
-fn pump_ready_work(runtime: &mut dyn crate::js_engine::JsRuntime) {
+fn pump_ready_work(runtime: &mut dyn crate::js_engine::JsRuntime, allow_media_playback: bool) {
     const FRAME: Duration = Duration::from_millis(16);
     const VIRTUAL_TURN_COST: Duration = Duration::from_millis(1);
-    let real_budget = Duration::from_millis(
-        env::var("AURORA_BOOT_REAL_MS")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(500),
-    );
+    const ACTIVE_MEDIA_GRACE: Duration = Duration::from_millis(200);
+    let explicit_boot_ms = env::var("AURORA_BOOT_REAL_MS")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok());
+    let real_budget = Duration::from_millis(explicit_boot_ms.unwrap_or(500));
+    let media_budget = if allow_media_playback && explicit_boot_ms.is_none() {
+        real_budget.max(Duration::from_millis(10_000))
+    } else {
+        real_budget
+    };
 
     let real_start = crate::clock::now();
     let mut next_frame = real_start;
+    let mut media_grace_until = real_start;
 
     loop {
         let now = crate::clock::now();
-        if now.duration_since(real_start) >= real_budget {
+        if allow_media_playback && runtime.has_active_media() {
+            media_grace_until = now + ACTIVE_MEDIA_GRACE;
+        }
+        let active_budget = if allow_media_playback && now < media_grace_until {
+            media_budget
+        } else {
+            real_budget
+        };
+        if now.duration_since(real_start) >= active_budget {
             break;
         }
 
@@ -313,7 +326,7 @@ fn pump_ready_work(runtime: &mut dyn crate::js_engine::JsRuntime) {
         };
         match next {
             Some(deadline) if deadline > now => {
-                let remaining = real_budget.saturating_sub(now.duration_since(real_start));
+                let remaining = active_budget.saturating_sub(now.duration_since(real_start));
                 let sleep_for = deadline
                     .duration_since(now)
                     .min(remaining)
