@@ -18,12 +18,18 @@ use ffmpeg_next as ffmpeg;
 
 #[cfg(feature = "media-ffmpeg")]
 mod audio_decoder;
-mod producers;
+mod audio_producer;
+#[cfg(feature = "media-ffmpeg")]
+mod ffmpeg_raii;
+#[cfg(test)]
+mod tests;
 #[cfg(feature = "media-ffmpeg")]
 mod video_decoder;
+mod video_producer;
 mod video_sink;
 
-pub(crate) use producers::{AudioProducer, VideoProducer};
+pub(crate) use audio_producer::AudioProducer;
+pub(crate) use video_producer::VideoProducer;
 pub(crate) use video_sink::DisplayingVideoSink;
 
 /// Bounded decoded video frame queue size (backpressures decoder thread).

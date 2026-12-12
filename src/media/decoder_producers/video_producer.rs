@@ -1,11 +1,6 @@
-#[cfg(feature = "media-ffmpeg")]
-use super::AUDIO_PREBUFFER_SECS;
 use super::VIDEO_FRAME_QUEUE_CAPACITY;
 #[cfg(feature = "media-ffmpeg")]
-use super::audio_decoder::DirectAudioDecoder;
-#[cfg(feature = "media-ffmpeg")]
 use super::video_decoder::DirectVideoDecoder;
-use crate::media::audio::AudioQueue;
 #[cfg(feature = "media-ffmpeg")]
 use crate::media::coded_frame::us_to_secs;
 use crate::media::mse::DecodedVideoFrame;
@@ -13,7 +8,12 @@ use crate::media::mse::DecodedVideoFrame;
 use crate::media::track_buffer::DemuxError;
 use crate::media::track_buffer::TrackBufferDemuxer;
 use std::collections::VecDeque;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+
+fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 struct VideoProducerState {
     queue: VecDeque<DecodedVideoFrame>,
@@ -26,10 +26,11 @@ struct VideoProducerState {
 pub(crate) struct VideoProducer {
     demuxer: TrackBufferDemuxer,
     state: Arc<(Mutex<VideoProducerState>, Condvar)>,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl VideoProducer {
-    pub(crate) fn spawn(demuxer: TrackBufferDemuxer) -> Self {
+    pub(crate) fn spawn(demuxer: TrackBufferDemuxer) -> std::io::Result<Self> {
         let state = Arc::new((
             Mutex::new(VideoProducerState {
                 queue: VecDeque::with_capacity(VIDEO_FRAME_QUEUE_CAPACITY),
@@ -42,19 +43,27 @@ impl VideoProducer {
         ));
 
         #[cfg(feature = "media-ffmpeg")]
-        {
+        let worker = {
             let worker_state = Arc::clone(&state);
             let worker_demux = demuxer.clone();
-            let _ = std::thread::Builder::new()
-                .name("aurora-vid-dec".into())
-                .spawn(move || video_producer_loop(worker_demux, worker_state));
-        }
+            Some(
+                std::thread::Builder::new()
+                    .name("aurora-vid-dec".into())
+                    .spawn(move || video_producer_loop(worker_demux, worker_state))?,
+            )
+        };
+        #[cfg(not(feature = "media-ffmpeg"))]
+        let worker = None;
 
-        Self { demuxer, state }
+        Ok(Self {
+            demuxer,
+            state,
+            worker,
+        })
     }
 
     pub(crate) fn pull(&self) -> Option<DecodedVideoFrame> {
-        let mut st = self.state.0.lock().unwrap();
+        let mut st = lock_unpoisoned(&self.state.0);
         let frame = st.queue.pop_front();
         if frame.is_some() {
             self.state.1.notify_all();
@@ -64,7 +73,7 @@ impl VideoProducer {
 
     pub(crate) fn seek(&self, target_us: i64) {
         {
-            let mut st = self.state.0.lock().unwrap();
+            let mut st = lock_unpoisoned(&self.state.0);
             st.pending_seek_us = Some(target_us);
             st.queue.clear();
         }
@@ -73,16 +82,16 @@ impl VideoProducer {
     }
 
     pub(crate) fn total_decoded(&self) -> u64 {
-        self.state.0.lock().unwrap().total_decoded
+        lock_unpoisoned(&self.state.0).total_decoded
     }
 
     pub(crate) fn awaiting_first_frame(&self) -> bool {
-        let st = self.state.0.lock().unwrap();
+        let st = lock_unpoisoned(&self.state.0);
         st.in_flight_first_frame && st.total_decoded == 0 && self.demuxer.frame_count() > 0
     }
 
     pub(crate) fn has_queued_frames(&self) -> bool {
-        !self.state.0.lock().unwrap().queue.is_empty()
+        !lock_unpoisoned(&self.state.0).queue.is_empty()
     }
 
     pub(crate) fn notify_playback_position(&self, current_time_us: i64) {
@@ -96,11 +105,14 @@ impl VideoProducer {
 impl Drop for VideoProducer {
     fn drop(&mut self) {
         {
-            let mut st = self.state.0.lock().unwrap();
+            let mut st = lock_unpoisoned(&self.state.0);
             st.exit = true;
         }
         self.demuxer.abort_blocking_reads();
         self.state.1.notify_all();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -115,7 +127,7 @@ fn video_producer_loop(
 
     loop {
         let seek_target = {
-            let mut st = state.0.lock().unwrap();
+            let mut st = lock_unpoisoned(&state.0);
             loop {
                 if st.exit {
                     return;
@@ -126,7 +138,7 @@ fn video_producer_loop(
                 if st.queue.len() < VIDEO_FRAME_QUEUE_CAPACITY {
                     break None;
                 }
-                st = state.1.wait(st).unwrap();
+                st = state.1.wait(st).unwrap_or_else(PoisonError::into_inner);
             }
         };
 
@@ -142,6 +154,9 @@ fn video_producer_loop(
         let coded = match demuxer.get_next_sample() {
             Ok(f) => f,
             Err(DemuxError::Aborted) => {
+                if lock_unpoisoned(&state.0).exit {
+                    return;
+                }
                 demuxer.reset_abort();
                 continue;
             }
@@ -152,9 +167,12 @@ fn video_producer_loop(
                     dec.flush();
                     enqueue_video_batch(&state, &mut decoded_batch, &mut skip_before_secs);
                 }
-                let mut st = state.0.lock().unwrap();
+                let mut st = lock_unpoisoned(&state.0);
                 st.in_flight_first_frame = false;
-                if !st.exit && st.pending_seek_us.is_none() {
+                if st.exit {
+                    return;
+                }
+                if st.pending_seek_us.is_none() {
                     let _ = state
                         .1
                         .wait_timeout(st, std::time::Duration::from_millis(50));
@@ -164,7 +182,9 @@ fn video_producer_loop(
         };
 
         let need_reopen = match &decoder {
-            Some(d) => !Arc::ptr_eq(&d.config, &coded.codec_config) && *d.config != *coded.codec_config,
+            Some(d) => {
+                !Arc::ptr_eq(&d.config, &coded.codec_config) && *d.config != *coded.codec_config
+            }
             None => true,
         };
         if need_reopen {
@@ -177,7 +197,7 @@ fn video_producer_loop(
                 Ok(d) => decoder = Some(d),
                 Err(err) => {
                     log::warn!(target: "aurora::media", "[MEDIA] video decoder open failed: {err}");
-                    let mut st = state.0.lock().unwrap();
+                    let mut st = lock_unpoisoned(&state.0);
                     st.in_flight_first_frame = false;
                     continue;
                 }
@@ -203,7 +223,7 @@ fn enqueue_video_batch(
     if batch.is_empty() {
         return;
     }
-    let mut st = state.0.lock().unwrap();
+    let mut st = lock_unpoisoned(&state.0);
     for frame in batch.drain(..) {
         if let Some(cutoff) = *skip_before_secs {
             if frame.pts_secs + frame.duration_secs <= cutoff {
@@ -214,155 +234,5 @@ fn enqueue_video_batch(
         st.total_decoded += 1;
         st.in_flight_first_frame = false;
         st.queue.push_back(frame);
-    }
-}
-
-struct AudioProducerState {
-    pending_seek_us: Option<i64>,
-    exit: bool,
-}
-
-pub(crate) struct AudioProducer {
-    demuxer: TrackBufferDemuxer,
-    state: Arc<(Mutex<AudioProducerState>, Condvar)>,
-}
-
-impl AudioProducer {
-    pub(crate) fn spawn(demuxer: TrackBufferDemuxer, audio_queue: Arc<Mutex<AudioQueue>>) -> Self {
-        let state = Arc::new((
-            Mutex::new(AudioProducerState {
-                pending_seek_us: None,
-                exit: false,
-            }),
-            Condvar::new(),
-        ));
-
-        #[cfg(feature = "media-ffmpeg")]
-        {
-            let worker_state = Arc::clone(&state);
-            let worker_demux = demuxer.clone();
-            let _ = std::thread::Builder::new()
-                .name("aurora-aud-dec".into())
-                .spawn(move || audio_producer_loop(worker_demux, audio_queue, worker_state));
-        }
-        #[cfg(not(feature = "media-ffmpeg"))]
-        let _ = audio_queue;
-
-        Self { demuxer, state }
-    }
-
-    pub(crate) fn seek(&self, target_us: i64) {
-        {
-            let mut st = self.state.0.lock().unwrap();
-            st.pending_seek_us = Some(target_us);
-        }
-        self.demuxer.abort_blocking_reads();
-        self.state.1.notify_all();
-    }
-
-    pub(crate) fn notify_playback_position(&self, current_time_us: i64) {
-        #[cfg(feature = "media-ffmpeg")]
-        self.demuxer.bridge_gap_if_reached(current_time_us);
-        #[cfg(not(feature = "media-ffmpeg"))]
-        let _ = current_time_us;
-    }
-}
-
-impl Drop for AudioProducer {
-    fn drop(&mut self) {
-        {
-            let mut st = self.state.0.lock().unwrap();
-            st.exit = true;
-        }
-        self.demuxer.abort_blocking_reads();
-        self.state.1.notify_all();
-    }
-}
-
-#[cfg(feature = "media-ffmpeg")]
-fn audio_producer_loop(
-    demuxer: TrackBufferDemuxer,
-    audio_queue: Arc<Mutex<AudioQueue>>,
-    state: Arc<(Mutex<AudioProducerState>, Condvar)>,
-) {
-    let mut decoder: Option<DirectAudioDecoder> = None;
-    let mut chunks = Vec::new();
-
-    loop {
-        let seek_target = {
-            let mut st = state.0.lock().unwrap();
-            if st.exit {
-                return;
-            }
-            st.pending_seek_us.take()
-        };
-
-        if let Some(target_us) = seek_target {
-            demuxer.reset_abort();
-            let _ = demuxer.seek_to_most_recent_keyframe(target_us);
-            if let Some(dec) = decoder.as_mut() {
-                dec.flush();
-            }
-        }
-
-        let buffered = audio_queue.lock().map(|q| q.queued_secs()).unwrap_or(0.0);
-        if buffered >= AUDIO_PREBUFFER_SECS {
-            let st = state.0.lock().unwrap();
-            if st.exit {
-                return;
-            }
-            if st.pending_seek_us.is_none() {
-                let _ = state
-                    .1
-                    .wait_timeout(st, std::time::Duration::from_millis(25));
-            }
-            continue;
-        }
-
-        let coded = match demuxer.get_next_sample() {
-            Ok(f) => f,
-            Err(DemuxError::Aborted) => {
-                demuxer.reset_abort();
-                continue;
-            }
-            Err(DemuxError::EndOfStream) => {
-                let st = state.0.lock().unwrap();
-                if st.exit {
-                    return;
-                }
-                if st.pending_seek_us.is_none() {
-                    let _ = state
-                        .1
-                        .wait_timeout(st, std::time::Duration::from_millis(50));
-                }
-                continue;
-            }
-        };
-
-        let need_reopen = match &decoder {
-            Some(d) => !Arc::ptr_eq(&d.config, &coded.codec_config) && *d.config != *coded.codec_config,
-            None => true,
-        };
-        if need_reopen {
-            match DirectAudioDecoder::open(Arc::clone(&coded.codec_config)) {
-                Ok(d) => decoder = Some(d),
-                Err(err) => {
-                    log::warn!(target: "aurora::media", "[MEDIA] audio decoder open failed: {err}");
-                    continue;
-                }
-            }
-        }
-
-        chunks.clear();
-        if let Some(dec) = decoder.as_mut()
-            && let Err(err) = dec.decode_packet(&coded, &mut chunks)
-        {
-            log::debug!(target: "aurora::media", "[MEDIA] audio packet skipped: {err}");
-        }
-        if !chunks.is_empty()
-            && let Ok(mut q) = audio_queue.lock()
-        {
-            q.push_chunks(std::mem::take(&mut chunks));
-        }
     }
 }

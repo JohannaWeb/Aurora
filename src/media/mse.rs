@@ -238,21 +238,41 @@ impl MseMediaPlayer {
             };
         };
 
-        let result = sb.append_and_parse(bytes);
+        let mut result = sb.append_and_parse(bytes);
 
         if result.append_error.is_none() {
             for (info, demuxer) in &result.new_tracks {
                 match info.track_type {
                     TrackType::Video => {
                         if self.video_producer.is_none() {
-                            self.video_producer = Some(VideoProducer::spawn(demuxer.clone()));
+                            match VideoProducer::spawn(demuxer.clone()) {
+                                Ok(producer) => self.video_producer = Some(producer),
+                                Err(err) => {
+                                    log::error!(
+                                        target: "aurora::media",
+                                        "[MEDIA] failed to spawn video decoder thread: {err}"
+                                    );
+                                    result.append_error =
+                                        Some(format!("failed to start video decoder: {err}"));
+                                }
+                            }
                         }
                     }
                     TrackType::Audio => {
                         if self.audio_producer.is_none() {
                             self.audio_sink.ensure_hardware_stream();
                             let q = self.audio_sink.queue_handle();
-                            self.audio_producer = Some(AudioProducer::spawn(demuxer.clone(), q));
+                            match AudioProducer::spawn(demuxer.clone(), q) {
+                                Ok(producer) => self.audio_producer = Some(producer),
+                                Err(err) => {
+                                    log::error!(
+                                        target: "aurora::media",
+                                        "[MEDIA] failed to spawn audio decoder thread: {err}"
+                                    );
+                                    result.append_error =
+                                        Some(format!("failed to start audio decoder: {err}"));
+                                }
+                            }
                         }
                     }
                     TrackType::Text => {}

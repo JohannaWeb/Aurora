@@ -1,16 +1,24 @@
+#![deny(clippy::undocumented_unsafe_blocks)]
+
+use super::ffmpeg_raii::{OwnedCodecContext, OwnedFrame, OwnedPacket};
 use super::{ensure_ffmpeg_init, to_ff_codec_id};
 use crate::media::coded_frame::{CodecConfig, CodedFrame, us_to_secs};
 use crate::media::mse::DecodedAudioChunk;
 use ffmpeg_next as ffmpeg;
+use std::ffi::c_int;
 use std::sync::Arc;
 
 const AUDIO_OUT_RATE: u32 = 48_000;
 
+/// Direct FFmpeg audio decoder confined to its owning decode worker thread.
+///
+/// Intentionally `!Send` / `!Sync` — created inside `audio_producer_loop` and
+/// dropped on that same thread via RAII wrappers.
 pub(super) struct DirectAudioDecoder {
     pub(super) config: Arc<CodecConfig>,
-    codec_ctx: *mut ffmpeg::ffi::AVCodecContext,
-    packet: *mut ffmpeg::ffi::AVPacket,
-    frame: *mut ffmpeg::ffi::AVFrame,
+    codec_ctx: OwnedCodecContext,
+    packet: OwnedPacket,
+    frame: OwnedFrame,
     resampler: Option<(
         ffmpeg::format::Sample,
         ffmpeg::ChannelLayout,
@@ -20,84 +28,57 @@ pub(super) struct DirectAudioDecoder {
     fallback_pts_secs: f64,
 }
 
-unsafe impl Send for DirectAudioDecoder {}
-
 impl DirectAudioDecoder {
     pub(super) fn open(config: Arc<CodecConfig>) -> Result<Self, String> {
         if !ensure_ffmpeg_init() {
             return Err("ffmpeg init failed".into());
         }
-        unsafe {
-            let ff_id = to_ff_codec_id(config.codec_id);
-            let codec = ffmpeg::ffi::avcodec_find_decoder(ff_id);
-            if codec.is_null() {
-                return Err(format!("no FFmpeg audio decoder for {:?}", config.codec_id));
-            }
-            let ctx = ffmpeg::ffi::avcodec_alloc_context3(codec);
-            if ctx.is_null() {
-                return Err("avcodec_alloc_context3 audio failed".into());
-            }
-            (*ctx).time_base = ffmpeg::ffi::AVRational {
+        let ff_id = to_ff_codec_id(config.codec_id);
+        // SAFETY: `avcodec_find_decoder` returns a static immutable codec descriptor or null.
+        let codec = unsafe { ffmpeg::ffi::avcodec_find_decoder(ff_id) };
+        if codec.is_null() {
+            return Err(format!("no FFmpeg audio decoder for {:?}", config.codec_id));
+        }
+
+        let mut codec_ctx = OwnedCodecContext::alloc(codec)?;
+        {
+            let ctx = codec_ctx.as_mut_ref();
+            ctx.time_base = ffmpeg::ffi::AVRational {
                 num: 1,
                 den: 1_000_000,
             };
             if config.sample_rate > 0 {
-                (*ctx).sample_rate = config.sample_rate as std::ffi::c_int;
+                ctx.sample_rate = c_int::try_from(config.sample_rate)
+                    .map_err(|_| format!("invalid sample rate: {}", config.sample_rate))?;
             }
             if config.channels > 0 {
-                ffmpeg::ffi::av_channel_layout_default(
-                    &mut (*ctx).ch_layout,
-                    config.channels as std::ffi::c_int,
-                );
-            }
-            if !config.extradata.is_empty() {
-                let sz = config.extradata.len();
-                let pad = ffmpeg::ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize;
-                let buf = ffmpeg::ffi::av_mallocz(sz + pad) as *mut u8;
-                if buf.is_null() {
-                    let mut ctx_mut = ctx;
-                    ffmpeg::ffi::avcodec_free_context(&mut ctx_mut);
-                    return Err("av_mallocz audio extradata failed".into());
+                let channels = c_int::from(config.channels);
+                // SAFETY: `ctx.ch_layout` is an exclusively owned `AVChannelLayout` field
+                // inside `codec_ctx`; `av_channel_layout_default` initializes it in place.
+                unsafe {
+                    ffmpeg::ffi::av_channel_layout_default(&mut ctx.ch_layout, channels);
                 }
-                std::ptr::copy_nonoverlapping(config.extradata.as_ptr(), buf, sz);
-                (*ctx).extradata = buf;
-                (*ctx).extradata_size = sz as std::ffi::c_int;
             }
-            let rc = ffmpeg::ffi::avcodec_open2(ctx, codec, std::ptr::null_mut());
-            if rc < 0 {
-                let mut ctx_mut = ctx;
-                ffmpeg::ffi::avcodec_free_context(&mut ctx_mut);
-                return Err(format!(
-                    "avcodec_open2 audio {:?} failed: {rc}",
-                    config.codec_id
-                ));
-            }
-            let packet = ffmpeg::ffi::av_packet_alloc();
-            let frame = ffmpeg::ffi::av_frame_alloc();
-            if packet.is_null() || frame.is_null() {
-                let mut p = packet;
-                let mut f = frame;
-                let mut c = ctx;
-                ffmpeg::ffi::av_packet_free(&mut p);
-                ffmpeg::ffi::av_frame_free(&mut f);
-                ffmpeg::ffi::avcodec_free_context(&mut c);
-                return Err("audio packet/frame alloc failed".into());
-            }
-            Ok(Self {
-                config,
-                codec_ctx: ctx,
-                packet,
-                frame,
-                resampler: None,
-                fallback_pts_secs: 0.0,
-            })
         }
+        codec_ctx.set_extradata(&config.extradata)?;
+        codec_ctx
+            .open(codec)
+            .map_err(|rc| format!("avcodec_open2 audio {:?} failed: {rc}", config.codec_id))?;
+
+        let packet = OwnedPacket::alloc()?;
+        let frame = OwnedFrame::alloc()?;
+        Ok(Self {
+            config,
+            codec_ctx,
+            packet,
+            frame,
+            resampler: None,
+            fallback_pts_secs: 0.0,
+        })
     }
 
     pub(super) fn flush(&mut self) {
-        unsafe {
-            ffmpeg::ffi::avcodec_flush_buffers(self.codec_ctx);
-        }
+        self.codec_ctx.flush();
         self.resampler = None;
     }
 
@@ -106,55 +87,42 @@ impl DirectAudioDecoder {
         coded: &CodedFrame,
         out: &mut Vec<DecodedAudioChunk>,
     ) -> Result<(), String> {
-        unsafe {
-            ffmpeg::ffi::av_packet_unref(self.packet);
-            let rc = ffmpeg::ffi::av_new_packet(self.packet, coded.data.len() as std::ffi::c_int);
-            if rc < 0 {
-                return Err(format!("av_new_packet audio failed: {rc}"));
-            }
-            if !coded.data.is_empty() {
-                std::ptr::copy_nonoverlapping(
-                    coded.data.as_ptr(),
-                    (*self.packet).data,
-                    coded.data.len(),
-                );
-            }
-            (*self.packet).pts = coded.pts_us;
-            (*self.packet).dts = coded.dts_us;
-            (*self.packet).duration = coded.duration_us;
+        self.packet
+            .fill(&coded.data, coded.pts_us, coded.dts_us, coded.duration_us, false)?;
 
-            let mut send_rc = ffmpeg::ffi::avcodec_send_packet(self.codec_ctx, self.packet);
-            if send_rc == ffmpeg::ffi::AVERROR(ffmpeg::ffi::EAGAIN) {
-                self.drain_frames(out)?;
-                send_rc = ffmpeg::ffi::avcodec_send_packet(self.codec_ctx, self.packet);
-            }
-            ffmpeg::ffi::av_packet_unref(self.packet);
-            if send_rc < 0 && send_rc != ffmpeg::ffi::AVERROR(ffmpeg::ffi::EAGAIN) {
-                return Err(format!("avcodec_send_packet audio failed: {send_rc}"));
-            }
-            self.drain_frames(out)
+        let mut send_rc = self.codec_ctx.send_packet(&self.packet);
+        if send_rc == ffmpeg::ffi::AVERROR(ffmpeg::ffi::EAGAIN) {
+            self.drain_frames(out)?;
+            send_rc = self.codec_ctx.send_packet(&self.packet);
         }
+        self.packet.unref();
+        if send_rc < 0 && send_rc != ffmpeg::ffi::AVERROR(ffmpeg::ffi::EAGAIN) {
+            return Err(format!("avcodec_send_packet audio failed: {send_rc}"));
+        }
+        self.drain_frames(out)
     }
 
-    unsafe fn drain_frames(&mut self, out: &mut Vec<DecodedAudioChunk>) -> Result<(), String> {
+    fn drain_frames(&mut self, out: &mut Vec<DecodedAudioChunk>) -> Result<(), String> {
         loop {
-            let rc = unsafe { ffmpeg::ffi::avcodec_receive_frame(self.codec_ctx, self.frame) };
+            let rc = self.codec_ctx.receive_frame(&mut self.frame);
             if rc < 0 {
                 break;
             }
             let mut decoded = ffmpeg::util::frame::Audio::empty();
-            let ref_rc = unsafe { ffmpeg::ffi::av_frame_ref(decoded.as_mut_ptr(), self.frame) };
-            let pts_us = unsafe {
-                let p = (*self.frame).best_effort_timestamp;
-                if p != ffmpeg::ffi::AV_NOPTS_VALUE {
-                    Some(p)
-                } else if (*self.frame).pts != ffmpeg::ffi::AV_NOPTS_VALUE {
-                    Some((*self.frame).pts)
+            // SAFETY: Both `decoded` and `self.frame` are valid `AVFrame`s on this thread.
+            let ref_rc =
+                unsafe { ffmpeg::ffi::av_frame_ref(decoded.as_mut_ptr(), self.frame.as_ptr()) };
+            let pts_us = {
+                let f = self.frame.as_ref();
+                if f.best_effort_timestamp != ffmpeg::ffi::AV_NOPTS_VALUE {
+                    Some(f.best_effort_timestamp)
+                } else if f.pts != ffmpeg::ffi::AV_NOPTS_VALUE {
+                    Some(f.pts)
                 } else {
                     None
                 }
             };
-            unsafe { ffmpeg::ffi::av_frame_unref(self.frame) };
+            self.frame.unref();
             if ref_rc != 0 {
                 continue;
             }
@@ -166,7 +134,7 @@ impl DirectAudioDecoder {
             }
             let mut layout = decoded.channel_layout();
             if layout.is_empty() {
-                layout = ffmpeg::ChannelLayout::default(decoded.channels() as i32);
+                layout = ffmpeg::ChannelLayout::default(i32::from(decoded.channels()));
                 decoded.set_channel_layout(layout);
             }
             let needs_new = match &self.resampler {
@@ -186,9 +154,14 @@ impl DirectAudioDecoder {
                 self.resampler = Some((fmt, layout, rate, ctx));
             }
 
-            let out_cap =
-                ((decoded.samples() as u64 * AUDIO_OUT_RATE as u64) / rate as u64 + 64) as usize;
+            let scaled = (decoded.samples() as u64)
+                .checked_mul(u64::from(AUDIO_OUT_RATE))
+                .ok_or_else(|| "audio resample capacity overflow".to_string())?;
+            let out_cap = usize::try_from(scaled / u64::from(rate) + 64)
+                .map_err(|_| "audio resample capacity exceeds usize".to_string())?;
             let mut resampled = ffmpeg::util::frame::Audio::empty();
+            // SAFETY: `resampled` is an empty owned `Audio` frame and `out_cap` is a
+            // checked non-overflowing sample count for packed stereo F32 output.
             unsafe {
                 resampled.alloc(
                     ffmpeg::format::Sample::F32(ffmpeg::format::sample::Type::Packed),
@@ -198,7 +171,7 @@ impl DirectAudioDecoder {
             }
             self.resampler
                 .as_mut()
-                .unwrap()
+                .ok_or_else(|| "missing swresample context".to_string())?
                 .3
                 .run(&decoded, &mut resampled)
                 .map_err(|e| e.to_string())?;
@@ -207,7 +180,9 @@ impl DirectAudioDecoder {
             if out_frames == 0 {
                 continue;
             }
-            let byte_len = out_frames * 2 * std::mem::size_of::<f32>();
+            let byte_len = out_frames
+                .checked_mul(2 * std::mem::size_of::<f32>())
+                .ok_or_else(|| "audio output byte length overflow".to_string())?;
             let raw = &resampled.data(0)[..byte_len.min(resampled.data(0).len())];
             let mut samples = Vec::with_capacity(raw.len() / 4);
             for &chunk in raw.as_chunks::<4>().0 {
@@ -216,7 +191,7 @@ impl DirectAudioDecoder {
             let pts_secs = pts_us
                 .map(|p| us_to_secs(p).max(0.0))
                 .unwrap_or(self.fallback_pts_secs);
-            self.fallback_pts_secs = pts_secs + (out_frames as f64 / AUDIO_OUT_RATE as f64);
+            self.fallback_pts_secs = pts_secs + (out_frames as f64 / f64::from(AUDIO_OUT_RATE));
 
             out.push(DecodedAudioChunk {
                 pts_secs,
@@ -226,15 +201,5 @@ impl DirectAudioDecoder {
             });
         }
         Ok(())
-    }
-}
-
-impl Drop for DirectAudioDecoder {
-    fn drop(&mut self) {
-        unsafe {
-            ffmpeg::ffi::av_packet_free(&mut self.packet);
-            ffmpeg::ffi::av_frame_free(&mut self.frame);
-            ffmpeg::ffi::avcodec_free_context(&mut self.codec_ctx);
-        }
     }
 }
