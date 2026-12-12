@@ -132,6 +132,10 @@ impl WindowInput {
     }
 
     pub(crate) fn reflow(&mut self, width: u32, height: u32) {
+        self.reflow_with_chrome(width, height, crate::window::BROWSER_CHROME_HEIGHT);
+    }
+
+    pub(crate) fn reflow_with_chrome(&mut self, width: u32, height: u32, chrome_height: f32) {
         if width == 0 || height == 0 {
             return;
         }
@@ -142,7 +146,7 @@ impl WindowInput {
         };
         let content_viewport = ViewportSize {
             width: viewport.width,
-            height: (viewport.height - crate::window::BROWSER_CHROME_HEIGHT).max(1.0),
+            height: (viewport.height - chrome_height).max(1.0),
         };
 
         *self.viewport.borrow_mut() = viewport;

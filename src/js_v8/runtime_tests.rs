@@ -5212,28 +5212,58 @@ fn v8_media_source_extensions_lifecycle_and_capabilities() {
                     for (var j = 0; j < arrs.length; j++) { out.set(arrs[j], off); off += arrs[j].length; }
                     return out;
                 }
-                // Build synthetic fMP4 moov (duration 19s, timescale 90000, default dur 3000)
+                // Build spec-valid ISO BMFF init segment (ftyp + moov with mvhd, trak, mvex/trex)
+                var ftyp = box('ftyp', new Uint8Array([0x69,0x73,0x6f,0x35,0,0,0,0,0x69,0x73,0x6f,0x35]));
                 var mvhd = new Uint8Array(20);
                 mvhd.set(u32be(1000), 12);
                 mvhd.set(u32be(19000), 16);
+                var tkhd = new Uint8Array(24);
+                tkhd.set(u32be(1), 12);
                 var mdhd = new Uint8Array(20);
                 mdhd.set(u32be(90000), 12);
-                var trak = box('trak', box('mdia', box('mdhd', mdhd)));
-                var trex = new Uint8Array(20);
+                var hdlr = new Uint8Array(20);
+                hdlr.set([0x76,0x69,0x64,0x65], 8); // 'vide'
+                var avc1Body = new Uint8Array(78);
+                avc1Body[24] = 2; avc1Body[25] = 128; // 640
+                avc1Body[26] = 1; avc1Body[27] = 104; // 360
+                var avc1 = box('avc1', concat([avc1Body, box('avcC', new Uint8Array([1, 0x4d, 0x40, 0x1f]))]));
+                var stsdHdr = new Uint8Array(8);
+                stsdHdr.set(u32be(1), 4);
+                var stsd = box('stsd', concat([stsdHdr, avc1]));
+                var stsz = box('stsz', new Uint8Array(12));
+                var minf = box('minf', box('stbl', concat([stsd, stsz])));
+                var mdia = box('mdia', concat([box('mdhd', mdhd), box('hdlr', hdlr), minf]));
+                var trak = box('trak', concat([box('tkhd', tkhd), mdia]));
+                var trex = new Uint8Array(24);
                 trex.set(u32be(1), 4);
                 trex.set(u32be(3000), 12);
-                var moov = box('moov', concat([box('mvhd', mvhd), trak, box('mvex', box('trex', trex))]));
+                var moov = concat([ftyp, box('moov', concat([box('mvhd', mvhd), trak, box('mvex', box('trex', trex))]))]);
 
                 function makeMoof(baseTime, sampleCount, sampleDur) {
+                    var mfhd = new Uint8Array(8);
+                    mfhd.set(u32be(1), 4);
                     var tfhd = new Uint8Array(8);
+                    tfhd.set([0, 2, 0, 0], 0); // default-base-is-moof
                     tfhd.set(u32be(1), 4);
                     var tfdt = new Uint8Array(8);
                     tfdt.set(u32be(baseTime), 4);
-                    var trun = new Uint8Array(8 + sampleCount * 4);
-                    trun.set([0, 0, 1, 0], 0);
+                    // trun: flags = data_offset(1) | sample_duration(0x100) | sample_size(0x200) | sample_flags(0x400)
+                    var trun = new Uint8Array(12 + sampleCount * 12);
+                    trun.set([0, 0, 7, 1], 0);
                     trun.set(u32be(sampleCount), 4);
-                    for (var i = 0; i < sampleCount; i++) trun.set(u32be(sampleDur), 8 + i * 4);
-                    return box('moof', box('traf', concat([box('tfhd', tfhd), box('tfdt', tfdt), box('trun', trun)])));
+                    for (var i = 0; i < sampleCount; i++) {
+                        trun.set(u32be(sampleDur), 12 + i * 12);
+                        trun.set(u32be(4), 16 + i * 12);
+                        // Mark every 30th frame (1s GOP) as keyframe so remove(1, 2) preserves [2, 3]
+                        trun.set(u32be((i % 30 === 0) ? 0 : 0x00010000), 20 + i * 12);
+                    }
+                    var traf = box('traf', concat([box('tfhd', tfhd), box('tfdt', tfdt), box('trun', trun)]));
+                    var moof = box('moof', concat([box('mfhd', mfhd), traf]));
+                    // Patch trun data_offset = moof.length + 8 (mdat header)
+                    var dataOffsetPos = 8 + 16 + 8 + 16 + 16 + 8 + 8;
+                    moof.set(u32be(moof.length + 8), dataOffsetPos);
+                    var mdat = box('mdat', new Uint8Array(sampleCount * 4));
+                    return concat([moof, mdat]);
                 }
 
                 globalThis.__mseLog = [];
@@ -5289,14 +5319,14 @@ fn v8_media_source_extensions_lifecycle_and_capabilities() {
         )
         .unwrap();
 
-    for _ in 0..8 {
+    for _ in 0..16 {
         runtime.tick(std::time::Instant::now());
     }
     assert_eq!(runtime.eval_to_string("String(__mseDone)"), Ok("true".into()));
     assert_eq!(
         runtime.eval_to_string("__mseLog.join('|')"),
         Ok(
-            "url:true|sup_h264:true|sup_hevc:false|closed:closed|open:open|sblen:1|updating:true|meta:19:1|buf:1:0:3:3:4|rem:2:0-1,2-3|bad:NotSupportedError|ended:ended|detached:closed"
+            "url:true|sup_h264:true|sup_hevc:false|closed:closed|open:open|sblen:1|updating:true|meta:19:1|buf:1:0:3:3:3|rem:2:0-1,2-3|bad:NotSupportedError|ended:ended|detached:closed"
                 .into()
         )
     );
@@ -5337,9 +5367,74 @@ fn v8_media_source_extensions_lifecycle_and_capabilities() {
 }
 
 #[test]
+fn v8_media_source_abort_order_and_live_seekable() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(
+            r#"
+        var video = document.createElement('video');
+        var ms = new MediaSource();
+        var events = [], sb;
+        ms.addEventListener('sourceopen', () => {
+            sb = ms.addSourceBuffer('video/webm; codecs="vp8"');
+            for (const name of ['updatestart', 'update', 'abort', 'updateend']) {
+                sb.addEventListener(name, () => events.push(name));
+            }
+            sb.appendBuffer(new Uint8Array(0));
+            sb.abort();
+            Promise.resolve().then(() => events.push('microtask'));
+        });
+        video.src = URL.createObjectURL(ms);
+    "#,
+        )
+        .unwrap();
+    for _ in 0..4 {
+        runtime.tick(std::time::Instant::now());
+    }
+    assert_eq!(
+        runtime.eval_to_string("events.join(',')").unwrap(),
+        "microtask,updatestart,abort,updateend"
+    );
+    let bytes = include_bytes!("../../tests/media/two-frames.webm");
+    runtime
+        .execute(&format!(
+            "sb.timestampOffset = 6; sb.appendBuffer(new Uint8Array({bytes:?}));"
+        ))
+        .unwrap();
+    for _ in 0..4 {
+        runtime.tick(std::time::Instant::now());
+    }
+    assert_eq!(
+        runtime
+            .eval_to_string(
+                r#"
+            function range() {
+                const r = video.seekable;
+                return r.length ? [r.start(0), r.end(0)].join('-') : 'empty';
+            }
+            ms.setLiveSeekableRange(7, 12);
+            const finite = range();
+            ms.duration = Infinity;
+            const live = range();
+            ms.clearLiveSeekableRange();
+            [finite, live, range()].join('|');
+        "#
+            )
+            .unwrap(),
+        "0-8|6-12|0-8"
+    );
+}
+
+#[test]
 fn v8_media_playback_clock_seeking_and_ended_events() {
     let dom = Parser::new("<html><body><video id='v'></video></body></html>").parse_document();
     let mut runtime = V8Runtime::new(dom);
+
+    // Two 1 fps VP8 frames. EOS derives duration from buffered media.
+    let bytes = include_bytes!("../../tests/media/two-frames.webm");
+    runtime
+        .execute(&format!("var clip = new Uint8Array({bytes:?})"))
+        .unwrap();
 
     runtime
         .execute(
@@ -5351,20 +5446,23 @@ fn v8_media_playback_clock_seeking_and_ended_events() {
             });
             var ms = new MediaSource();
             ms.addEventListener('sourceopen', function() {
-                ms.duration = 2.0;
-                ms.endOfStream();
-                v.playbackRate = 2.0;
-                v.play();
+                var sb = ms.addSourceBuffer('video/webm; codecs="vp8"');
+                sb.addEventListener('updateend', function() {
+                    ms.endOfStream();
+                    v.playbackRate = 2.0;
+                    v.play();
+                });
+                sb.appendBuffer(clip);
             });
             v.src = URL.createObjectURL(ms);
             "#,
         )
         .unwrap();
 
-    let t0 = std::time::Instant::now();
-    for _ in 0..4 {
-        runtime.tick(t0);
+    for _ in 0..6 {
+        runtime.tick(std::time::Instant::now());
     }
+    let t0 = std::time::Instant::now();
     assert!(runtime.has_active_media());
 
     // Advance clock 250ms at 2x speed -> +0.5s (clamped per-tick step 0.25s * 2.0 = 0.5s).
@@ -5389,9 +5487,441 @@ fn v8_media_playback_clock_seeking_and_ended_events() {
         ),
         Ok("true|true|2".into())
     );
+    // Real segments can finish decoding after the playback clock reaches EOS.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while runtime.has_active_media() && std::time::Instant::now() < deadline {
+        runtime.advance_media(t0 + std::time::Duration::from_millis(450));
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     assert!(!runtime.has_active_media());
+    #[cfg(feature = "media-ffmpeg")]
+    assert_eq!(
+        runtime.eval_to_string("[v.videoWidth, v.videoHeight].join('x')").unwrap(),
+        "16x16"
+    );
     let evs = runtime.eval_to_string("__events.join(',')").unwrap();
     for expected in ["ratechange", "play", "seeking", "seeked", "timeupdate", "ended"] {
         assert!(evs.contains(expected), "missing {expected} in events: {evs}");
     }
+}
+
+#[test]
+fn v8_fullscreen_api_lifecycle_and_window_sync() {
+    let dom = Parser::new(
+        "<html><body><div id='player' style='color: red;'><video id='v'></video></div></body></html>",
+    )
+    .parse_document();
+    let mut runtime = V8Runtime::new(dom);
+
+    runtime
+        .execute(
+            r#"
+            globalThis.__fsLog = [];
+            document.addEventListener('fullscreenchange', function() {
+                __fsLog.push('change:' + (document.fullscreenElement ? document.fullscreenElement.id : 'null'));
+            });
+            var player = document.getElementById('player');
+            __fsLog.push('enabled:' + document.fullscreenEnabled);
+            __fsLog.push('initial:' + document.fullscreenElement);
+            var detached = document.createElement('div');
+            detached.requestFullscreen().catch(function(e) {
+                __fsLog.push('detachedErr:' + e.name);
+            });
+            player.requestFullscreen().then(function() {
+                __fsLog.push('entered:' + (document.fullscreenElement === player) + ':' + (document.webkitFullscreenElement === player) + ':' + player.getAttribute('data-aurora-fullscreen'));
+            });
+            "#,
+        )
+        .unwrap();
+
+    // Rust window should see the pending enter-fullscreen request.
+    assert_eq!(runtime.take_fullscreen_request(), Some(true));
+    assert_eq!(runtime.take_fullscreen_request(), None);
+
+    // Exiting from the window (e.g. Escape / F11) clears fullscreenElement,
+    // restores the original inline style, and fires fullscreenchange.
+    runtime.exit_fullscreen();
+    assert_eq!(runtime.take_fullscreen_request(), None);
+    assert_eq!(
+        runtime.eval_to_string(
+            "[String(document.fullscreenElement), document.fullscreen, document.getElementById('player').getAttribute('style'), String(document.getElementById('player').getAttribute('data-aurora-fullscreen'))].join('|')"
+        ),
+        Ok("null|false|color: red;|null".into())
+    );
+    let log = runtime.eval_to_string("__fsLog.join('|')").unwrap();
+    for part in [
+        "enabled:true",
+        "initial:null",
+        "detachedErr:TypeError",
+        "change:player",
+        "entered:true:true:1",
+        "change:null",
+    ] {
+        assert!(log.contains(part), "missing {part} in fullscreen log: {log}");
+    }
+}
+
+#[test]
+fn v8_media_session_and_player_shortcuts() {
+    let dom = Parser::new(
+        "<html><body><div class='html5-video-player'><video id='v' src='clip.mp4'></video></div></body></html>",
+    )
+    .parse_document();
+    let mut runtime = V8Runtime::new(dom);
+
+    runtime
+        .execute(
+            r#"
+            globalThis.__msLog = [];
+            var v = document.getElementById('v');
+            v.duration = 120;
+            v.currentTime = 30;
+            v.volume = 0.5;
+            navigator.mediaSession.metadata = new MediaMetadata({
+                title: 'Stone In Focus',
+                artist: 'Aphex Twin',
+                artwork: [{ src: 'cover.jpg', sizes: '512x512', type: 'image/jpeg' }]
+            });
+            navigator.mediaSession.playbackState = 'playing';
+            navigator.mediaSession.playbackState = 'invalid-ignored';
+            navigator.mediaSession.setPositionState({ duration: 120, playbackRate: 1, position: 30 });
+            navigator.mediaSession.setActionHandler('nexttrack', function(d) {
+                __msLog.push('session:' + d.action);
+            });
+            var badAction = '';
+            try { navigator.mediaSession.setActionHandler('bogus', function() {}); } catch (e) { badAction = e.name; }
+            var badPos = '';
+            try { navigator.mediaSession.setPositionState({ duration: 10, position: 20 }); } catch (e) { badPos = e.name; }
+            __msLog.push('meta:' + navigator.mediaSession.metadata.title + ':' + navigator.mediaSession.playbackState + ':' + badAction + ':' + badPos);
+            "#,
+        )
+        .unwrap();
+
+    // Hardware nexttrack goes to the Media Session action handler.
+    assert!(runtime.trigger_media_action("nexttrack"));
+    // Unregistered actions fall back directly to the active <video> element.
+    assert!(runtime.trigger_media_action("playpause"));
+    assert!(runtime.trigger_media_action("mute"));
+    assert!(runtime.trigger_media_action("seekforward10"));
+    assert!(runtime.trigger_media_action("seekbackward"));
+    assert!(runtime.trigger_media_action("volumeup"));
+    assert!(runtime.trigger_media_action("fullscreen"));
+    assert_eq!(runtime.take_fullscreen_request(), Some(true));
+
+    assert_eq!(
+        runtime.eval_to_string(
+            "var v = document.getElementById('v'); [v.paused, v.muted, v.currentTime, v.volume, document.fullscreenElement.className].join('|')"
+        ),
+        Ok("false|false|35|0.55|html5-video-player".into())
+    );
+    let log = runtime.eval_to_string("__msLog.join('|')").unwrap();
+    assert!(log.contains("meta:Stone In Focus:playing:TypeError:TypeError"), "log={log}");
+    assert!(log.contains("session:nexttrack"), "log={log}");
+}
+
+#[test]
+fn v8_link_attributes_reflect() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_document_url("https://www.youtube.com/watch?v=1");
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+            const link = document.createElement('link');
+            const out = [
+                link.href,
+                link.rel,
+                link.crossOrigin === null,
+                link.disabled,
+                'href' in HTMLLinkElement.prototype,
+                Object.hasOwn(link, 'href'),
+                Object.hasOwn(link, 'type'),
+            ];
+            link.href = '/s/player/www-player.css';
+            link.rel = 'stylesheet';
+            link.as = 'style';
+            link.media = 'screen';
+            link.type = 'text/css';
+            link.crossOrigin = 'use-credentials';
+            link.integrity = 'sha256-abc';
+            link.hreflang = 'en';
+            link.referrerPolicy = 'no-referrer';
+            link.disabled = true;
+            out.push(
+                link.getAttribute('href'),
+                link.href,
+                link.getAttribute('rel'),
+                link.rel,
+                link.as,
+                link.media,
+                link.type,
+                link.crossOrigin,
+                link.integrity,
+                link.hreflang,
+                link.referrerPolicy,
+                link.disabled,
+                link.hasAttribute('disabled')
+            );
+            link.crossOrigin = 'unknown-token';
+            link.disabled = false;
+            out.push(link.crossOrigin, link.hasAttribute('disabled'));
+            link.crossOrigin = null;
+            out.push(link.crossOrigin === null, link.hasAttribute('crossorigin'));
+            return out.join('|');
+        })()"#
+        ),
+        Ok([
+            "",
+            "",
+            "true",
+            "false",
+            "true",
+            "false",
+            "false",
+            "/s/player/www-player.css",
+            "https://www.youtube.com/s/player/www-player.css",
+            "stylesheet",
+            "stylesheet",
+            "style",
+            "screen",
+            "text/css",
+            "use-credentials",
+            "sha256-abc",
+            "en",
+            "no-referrer",
+            "true",
+            "true",
+            "anonymous",
+            "false",
+            "true",
+            "false",
+        ]
+        .join("|"))
+    );
+}
+
+#[test]
+fn v8_link_stylesheet_loads_and_fires_events() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(2) {
+            let mut stream = stream.expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut request_line = String::new();
+            let _ = reader.read_line(&mut request_line);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            if request_line.contains("/ok.css") {
+                let css = "#target { width: 123px; }";
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/css\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{css}",
+                    css.len()
+                );
+            } else {
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                );
+            }
+        }
+    });
+
+    let base_url = format!("http://127.0.0.1:{port}/index.html");
+    let dom = Parser::new("<html><head></head><body><div id='target'></div></body></html>")
+        .parse_document();
+    crate::dom::reparent_subtree(&dom);
+    let render_doc = Rc::new(RefCell::new(
+        BlitzDocument::try_from_dom(&dom, Some(&base_url), &test_identity(), 800, 600).unwrap(),
+    ));
+    let mut runtime = V8Runtime::with_render_document(dom.clone(), Some(render_doc.clone()));
+    runtime.set_document_url(&base_url);
+    runtime
+        .execute(
+            r#"
+            globalThis.__events = [];
+            const ok = document.createElement('link');
+            ok.id = 'ok-css';
+            ok.addEventListener('load', e => __events.push('ok:load:' + e.isTrusted));
+            ok.addEventListener('error', () => __events.push('ok:error'));
+            ok.rel = 'stylesheet';
+            ok.href = '/ok.css';
+            document.head.appendChild(ok);
+
+            const bad = document.createElement('link');
+            bad.id = 'bad-css';
+            bad.addEventListener('load', () => __events.push('bad:load'));
+            bad.addEventListener('error', e => __events.push('bad:error:' + e.isTrusted));
+            bad.rel = 'stylesheet';
+            bad.href = '/missing.css';
+            document.head.appendChild(bad);
+            "#,
+        )
+        .unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while (runtime.has_pending_loads() || render_doc.borrow().has_pending_resources())
+        && std::time::Instant::now() < deadline
+    {
+        runtime.tick(crate::clock::now());
+        if render_doc.borrow().has_delivered_resources() {
+            render_doc.borrow_mut().perform_layout();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // Deliver any events whose fetches completed on the final iteration.
+    runtime.tick(crate::clock::now());
+    render_doc.borrow_mut().perform_layout();
+
+    let mut events: Vec<String> = runtime
+        .eval_to_string("__events.join(',')")
+        .unwrap()
+        .split(',')
+        .map(String::from)
+        .collect();
+    events.sort();
+    assert_eq!(events, vec!["bad:error:true", "ok:load:true"]);
+    assert_eq!(
+        runtime.eval_to_string("getComputedStyle(document.getElementById('target')).width"),
+        Ok("123px".into())
+    );
+}
+
+#[test]
+fn v8_atob_and_btoa_preserve_latin1_bytes_and_throw_on_invalid() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+            // Full 0x00..=0xFF binary Latin-1 roundtrip (must NOT UTF-8 encode >= 0x80).
+            let raw = '';
+            for (let i = 0; i < 256; i++) raw += String.fromCharCode(i);
+            const encoded = btoa(raw);
+            const decoded = atob(encoded);
+            let roundtripOk = decoded.length === 256;
+            for (let i = 0; i < 256 && roundtripOk; i++) {
+                if (decoded.charCodeAt(i) !== i) roundtripOk = false;
+            }
+            // High byte 0xA7 must encode as single byte 0xA7 ("pw=="), NOT UTF-8 [0xC2, 0xA7] ("wqc=").
+            const highByte = btoa(String.fromCharCode(0xA7));
+            // Forgiving-base64 decode: strips ASCII whitespace and accepts unpadded input.
+            const unpadded = atob(' \t\n\f\r aGVsbG8 ');
+            let btoaErr = '';
+            try { btoa('\u0100'); } catch (e) { btoaErr = e.name; }
+            let atobErr = '';
+            try { atob('a'); } catch (e) { atobErr = e.name; }
+            return [roundtripOk, highByte, unpadded, btoaErr, atobErr].join('|');
+        })()"#
+        ),
+        Ok("true|pw==|hello|InvalidCharacterError|InvalidCharacterError".into())
+    );
+}
+
+#[test]
+fn v8_postmessage_empty_post_length_origin_referer_and_stream_body() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen_bg = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().take(2) {
+            let mut stream = stream.expect("accept");
+            let mut reader = BufReader::new(stream.try_clone().expect("clone"));
+            let mut req_line = String::new();
+            let _ = reader.read_line(&mut req_line);
+            let mut cl = String::new();
+            let mut origin = String::new();
+            let mut referer = String::new();
+            let mut content_len = 0usize;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some((k, v)) = line.split_once(':') {
+                    let v = v.trim();
+                    if k.eq_ignore_ascii_case("content-length") {
+                        cl = v.to_string();
+                        content_len = v.parse().unwrap_or(0);
+                    } else if k.eq_ignore_ascii_case("origin") {
+                        origin = v.to_string();
+                    } else if k.eq_ignore_ascii_case("referer") {
+                        referer = v.to_string();
+                    }
+                }
+            }
+            let mut body = vec![0u8; content_len];
+            if content_len > 0 {
+                let _ = reader.read_exact(&mut body);
+            }
+            let path = req_line.split_whitespace().nth(1).unwrap_or("").to_string();
+            seen_bg.lock().unwrap().push(format!(
+                "{path}|cl={cl}|origin={origin}|referer={referer}|body={}",
+                String::from_utf8_lossy(&body)
+            ));
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"
+            );
+        }
+    });
+
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_document_url(&format!("http://127.0.0.1:{port}/watch?v=1"));
+    runtime
+        .execute(&format!(
+            r#"
+            globalThis.__msgs = [];
+            window.addEventListener('message', e => __msgs.push(e.data + '@' + e.origin + ':' + (e.source === window)));
+            window.postMessage('hi', '*');
+            window.postMessage('blocked', 'https://other.example');
+            globalThis.__done = 0;
+            fetch('http://127.0.0.1:{port}/empty', {{ method: 'POST' }}).then(() => __done++);
+            const stream = new ReadableStream({{
+                start(ctrl) {{
+                    ctrl.enqueue(new TextEncoder().encode('{{"ok":true}}'));
+                    ctrl.close();
+                }}
+            }});
+            fetch('http://127.0.0.1:{port}/stream', {{ method: 'POST', body: stream }}).then(() => __done++);
+            "#
+        ))
+        .unwrap();
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        runtime.tick(crate::clock::now());
+        if runtime.eval_to_string("__done").ok().as_deref() == Some("2")
+            && runtime.eval_to_string("__msgs.length").ok().as_deref() == Some("1")
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+
+    assert_eq!(
+        runtime.eval_to_string("__msgs.join(',')"),
+        Ok(format!("hi@http://127.0.0.1:{port}:true"))
+    );
+    assert!(
+        runtime
+            .eval_to_string("navigator.appVersion.indexOf('Chrome/') >= 0")
+            .unwrap()
+            == "true"
+    );
+    let mut records = seen.lock().unwrap().clone();
+    records.sort();
+    assert_eq!(
+        records,
+        vec![
+            format!("/empty|cl=0|origin=http://127.0.0.1:{port}|referer=http://127.0.0.1:{port}/watch?v=1|body="),
+            format!("/stream|cl=11|origin=http://127.0.0.1:{port}|referer=http://127.0.0.1:{port}/watch?v=1|body={{\"ok\":true}}"),
+        ]
+    );
 }

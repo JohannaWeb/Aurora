@@ -82,6 +82,7 @@ fn render_blitz_content(
         let content_height = height
             .saturating_sub(BROWSER_CHROME_HEIGHT.round() as u32)
             .max(1);
+        blitz_doc.borrow_mut().materialize_video_frames_to_cpu_rgba();
         let mut renderer = VelloImageRenderer::new(width, content_height);
         let mut content = Vec::new();
         renderer.render_to_vec(

@@ -10,6 +10,7 @@ use super::BROWSER_CHROME_HEIGHT;
 use super::chrome::{ChromeProps, ChromeRenderer};
 use super::input::{SnapshotRebuildReason, WindowInput};
 use crate::blitz_document::PaintResult;
+use crate::media::gpu_yuv::GpuVideoCompositor;
 
 /// One browser tab: its page state plus per-tab view state. Each tab owns its
 /// own JS runtime (and thus its own V8 isolate); `V8Runtime` keeps isolates
@@ -19,6 +20,15 @@ pub(super) struct Tab {
     pub(super) scroll_y: f64,
     pub(super) history: super::session_history::SessionHistory,
     frame_cache: LastGoodSceneState,
+    /// Cached chrome tab label and DOM telemetry so 30/60fps video playback
+    /// does not walk thousands of DOM nodes on every frame.
+    chrome_label: String,
+    chrome_diagnostics: String,
+    pub(super) chrome_dirty: bool,
+    /// Cached Blitz content scene keyed by `(blitz_doc_ptr, width, height, scroll_y_bits, layout_gen)`
+    /// so steady-state GPU video frames skip `blitz_paint::paint_scene` completely.
+    cached_content_scene: Option<Scene>,
+    cached_content_key: Option<(usize, u32, u32, u64, u64)>,
 }
 
 impl Tab {
@@ -28,6 +38,11 @@ impl Tab {
             input,
             scroll_y: 0.0,
             frame_cache: LastGoodSceneState::default(),
+            chrome_label: String::new(),
+            chrome_diagnostics: String::new(),
+            chrome_dirty: true,
+            cached_content_scene: None,
+            cached_content_key: None,
         }
     }
 }
@@ -41,6 +56,7 @@ pub(super) struct AuroraApp {
     home_url: Option<String>,
     pub(super) context: RenderContext,
     pub(super) renderers: Vec<Option<Renderer>>,
+    pub(super) gpu_video: Vec<Option<GpuVideoCompositor>>,
     pub(super) surface: Option<RenderSurface<'static>>,
     pub(super) window: Option<Arc<Window>>,
     pub(super) mouse_x: f64,
@@ -53,6 +69,8 @@ pub(super) struct AuroraApp {
     pub(super) url_edit: Option<String>,
     /// Active tab index, DOM node, and client coordinates where a primary press landed.
     pub(super) pressed_page_target: Option<(usize, crate::dom::NodePtr, f32, f32)>,
+    /// True while the window is in borderless fullscreen (via Fullscreen API or F11).
+    pub(super) fullscreen: bool,
 }
 
 impl AuroraApp {
@@ -64,6 +82,7 @@ impl AuroraApp {
             home_url,
             context: RenderContext::new(),
             renderers: Vec::new(),
+            gpu_video: Vec::new(),
             surface: None,
             window: None,
             mouse_x: 0.0,
@@ -72,7 +91,58 @@ impl AuroraApp {
             chrome: ChromeRenderer::default(),
             url_edit: None,
             pressed_page_target: None,
+            fullscreen: false,
         }
+    }
+
+    pub(super) fn chrome_height(&self) -> f32 {
+        if self.fullscreen {
+            0.0
+        } else {
+            BROWSER_CHROME_HEIGHT
+        }
+    }
+
+    pub(super) fn set_fullscreen(&mut self, enter: bool) {
+        if self.fullscreen == enter {
+            return;
+        }
+        self.fullscreen = enter;
+        if enter {
+            self.url_edit = None;
+        }
+        if let Some(window) = &self.window {
+            let mode = enter.then_some(winit::window::Fullscreen::Borderless(None));
+            window.set_fullscreen(mode);
+        }
+        self.tab_mut().cached_content_key = None;
+        self.tab_mut().chrome_dirty = true;
+        if let Some(surface) = self.surface.as_ref() {
+            let (w, h) = (surface.config.width, surface.config.height);
+            self.reflow(w, h);
+        }
+        self.request_redraw();
+    }
+
+    pub(super) fn sync_fullscreen(&mut self) {
+        let req = self
+            .input_mut()
+            .runtime
+            .as_mut()
+            .and_then(|rt| rt.take_fullscreen_request());
+        if let Some(enter) = req {
+            self.set_fullscreen(enter);
+        }
+    }
+
+    pub(super) fn exit_fullscreen_for_navigation_or_tab_switch(&mut self) {
+        if !self.fullscreen {
+            return;
+        }
+        if let Some(rt) = self.input_mut().runtime.as_mut() {
+            rt.exit_fullscreen();
+        }
+        self.set_fullscreen(false);
     }
 
     pub(super) fn tab(&self) -> &Tab {
@@ -129,6 +199,7 @@ impl AuroraApp {
     }
 
     pub(super) fn activate_tab(&mut self, index: usize) {
+        self.exit_fullscreen_for_navigation_or_tab_switch();
         self.url_edit = None;
         self.pressed_page_target = None;
         self.active = index.min(self.tabs.len() - 1);
@@ -154,7 +225,9 @@ impl AuroraApp {
     }
 
     pub(super) fn reflow(&mut self, width: u32, height: u32) {
-        self.input_mut().reflow(width, height);
+        let chrome_height = self.chrome_height();
+        self.tab_mut().chrome_dirty = true;
+        self.input_mut().reflow_with_chrome(width, height, chrome_height);
     }
 
     pub(super) fn run_frame_tasks(&mut self) -> bool {
@@ -202,7 +275,9 @@ impl AuroraApp {
         if needs_reflow || blitz_delivered {
             self.perform_sync_reflow();
         }
-        needs_reflow || needs_redraw
+        let prev_fs = self.fullscreen;
+        self.sync_fullscreen();
+        needs_reflow || needs_redraw || self.fullscreen != prev_fs
     }
 
     /// Forces a synchronous reflow of both supported workflows.
@@ -263,10 +338,22 @@ impl AuroraApp {
 
         let mut scene = Scene::new();
         paint_content_layer(self, &mut scene, width, height);
-        let chrome_props = self.chrome_props();
-        let identity = self.input().identity.clone();
-        self.chrome
-            .paint(&mut scene, width, chrome_props, &identity);
+        if !self.fullscreen {
+            let chrome_props = self.chrome_props();
+            let identity = self.input().identity.clone();
+            self.chrome
+                .paint(&mut scene, width, chrome_props, &identity);
+        }
+
+        let (pending_video, active_video_ids) = self
+            .input()
+            .blitz_doc
+            .as_ref()
+            .map(|doc| {
+                let mut d = doc.borrow_mut();
+                (d.take_pending_gpu_video_frames(), d.active_video_blob_ids())
+            })
+            .unwrap_or_default();
 
         let Some(surface) = self.surface.as_ref() else {
             return;
@@ -279,12 +366,25 @@ impl AuroraApp {
         };
         let render_params = vello::RenderParams {
             base_color: Color::WHITE,
-            antialiasing_method: vello::AaConfig::Msaa16,
+            // Analytical area AA is 2-4x faster on GPU than Msaa16 during video playback.
+            antialiasing_method: vello::AaConfig::Area,
             width,
             height,
         };
 
         let renderer = renderer_for_surface(&mut self.renderers, dev_id, &device_handle.device);
+        if self.gpu_video.len() <= dev_id {
+            self.gpu_video.resize_with(dev_id + 1, || None);
+        }
+        let gpu_video = self.gpu_video[dev_id].get_or_insert_with(GpuVideoCompositor::default);
+        gpu_video.retain_handles(renderer, &active_video_ids);
+        gpu_video.upload_frames(
+            &device_handle.device,
+            &device_handle.queue,
+            renderer,
+            pending_video,
+        );
+
         renderer
             .render_to_texture(
                 &device_handle.device,
@@ -313,19 +413,24 @@ impl AuroraApp {
     }
 
     /// Chrome props for the live window: every tab's label plus the active
-    /// tab's URL, telemetry, and identity.
-    fn chrome_props(&self) -> ChromeProps {
-        let url = |input: &WindowInput| input.display_url();
-        let labels = self
-            .tabs
-            .iter()
-            .map(|tab| super::chrome::tab_label(&url(&tab.input), &tab.input.dom))
-            .collect();
-        let active_input = self.input();
-        let mut props = ChromeProps::from_tabs(
-            &url(active_input),
-            &active_input.dom,
-            &active_input.identity,
+    /// tab's URL, telemetry, and identity. Refreshes DOM-walked labels and
+    /// node counters only for tabs marked `chrome_dirty`.
+    fn chrome_props(&mut self) -> ChromeProps {
+        for tab in &mut self.tabs {
+            if tab.chrome_dirty {
+                let url = tab.input.display_url();
+                tab.chrome_label = super::chrome::tab_label(&url, &tab.input.dom);
+                tab.chrome_diagnostics = ChromeProps::diagnostics_for_dom(&tab.input.dom);
+                tab.chrome_dirty = false;
+            }
+        }
+        let labels = self.tabs.iter().map(|tab| tab.chrome_label.clone()).collect();
+        let active_tab = &self.tabs[self.active];
+        let url = active_tab.input.display_url();
+        let mut props = ChromeProps::from_cached_tabs(
+            &url,
+            active_tab.chrome_diagnostics.clone(),
+            &active_tab.input.identity,
             labels,
             self.active,
         );
@@ -374,9 +479,16 @@ impl LastGoodSceneState {
         height: u32,
         painted_at: Instant,
     ) {
-        self.last_good_scene = Some(scene.clone());
-        self.last_good_scene_size = Some((width, height));
-        self.last_successful_paint_time = Some(painted_at);
+        let needs_snapshot = self.last_good_scene.is_none()
+            || self.last_good_scene_size != Some((width, height))
+            || self
+                .last_successful_paint_time
+                .is_none_or(|t| painted_at.saturating_duration_since(t) >= Duration::from_secs(1));
+        if needs_snapshot {
+            self.last_good_scene = Some(scene.clone());
+            self.last_good_scene_size = Some((width, height));
+            self.last_successful_paint_time = Some(painted_at);
+        }
         self.consecutive_paint_failures = 0;
     }
 
@@ -426,8 +538,9 @@ fn renderer_for_surface<'a>(
 }
 
 fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, height: u32) {
-    let content_top = BROWSER_CHROME_HEIGHT as f64;
-    let content_height = (height as f32 - BROWSER_CHROME_HEIGHT).max(1.0) as u32;
+    let chrome_h = app.chrome_height();
+    let content_top = chrome_h as f64;
+    let content_height = (height as f32 - chrome_h).max(1.0) as u32;
     // The clip only needs to keep content from painting up into the chrome, so
     // it matters vertically (top = content_top). Pulling the left/right edges a
     // hair outside the viewport keeps the content's x=0 column off the clip's
@@ -439,25 +552,51 @@ fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, heigh
         Affine::IDENTITY,
         &vello::kurbo::Rect::new(-2.0, content_top, width as f64 + 2.0, height as f64),
     );
-    let mut content_scene = Scene::new();
     if let Some(blitz_doc) = app.input().blitz_doc.as_ref().cloned() {
         let scroll_y = app.tab().scroll_y;
-        let paint_result = {
+        let doc_ptr = std::rc::Rc::as_ptr(&blitz_doc) as usize;
+        let (needs_repaint, layout_gen) = {
+            let d = blitz_doc.borrow();
+            (d.needs_repaint(), d.layout_generation())
+        };
+        let cache_key = (doc_ptr, width, content_height, scroll_y.to_bits(), layout_gen);
+        if !needs_repaint
+            && app.tab().cached_content_key == Some(cache_key)
+            && let Some(cached) = app.tab().cached_content_scene.as_ref()
+        {
+            scene.append(cached, Some(Affine::translate((0.0, content_top))));
+            scene.pop_layer();
+            return;
+        }
+
+        let mut content_scene = Scene::new();
+        let (paint_result, post_layout_gen) = {
             let mut blitz_doc = blitz_doc.borrow_mut();
             blitz_doc.set_scroll_y(scroll_y);
-            blitz_doc.paint_to_scene(&mut content_scene, width, content_height)
+            let res = blitz_doc.paint_to_scene(&mut content_scene, width, content_height);
+            (res, blitz_doc.layout_generation())
         };
         match paint_result {
             PaintResult::PaintedCurrentFrame => {
+                let post_key = (
+                    doc_ptr,
+                    width,
+                    content_height,
+                    scroll_y.to_bits(),
+                    post_layout_gen,
+                );
                 app.tab_mut().frame_cache.record_successful_paint(
                     &content_scene,
                     width,
                     content_height,
                     Instant::now(),
                 );
+                app.tab_mut().cached_content_key = Some(post_key);
+                app.tab_mut().cached_content_scene = Some(content_scene.clone());
             }
             PaintResult::PreservedLastGoodFrame => {}
             PaintResult::FailedRecoverable | PaintResult::FailedUnhealthy => {
+                app.tab_mut().cached_content_key = None;
                 let _effective_result = app.handle_content_paint_failure(
                     paint_result,
                     &mut content_scene,
@@ -466,11 +605,11 @@ fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, heigh
                 );
             }
         }
+        scene.append(
+            &content_scene,
+            Some(Affine::translate((0.0, content_top))),
+        );
     }
-    scene.append(
-        &content_scene,
-        Some(Affine::translate((0.0, content_top))),
-    );
     scene.pop_layer();
 }
 

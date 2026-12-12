@@ -18,6 +18,7 @@ mod form_associated;
 mod history;
 mod html_all_collection;
 mod image_load;
+mod link_load;
 mod location;
 mod media_source;
 mod script_load;

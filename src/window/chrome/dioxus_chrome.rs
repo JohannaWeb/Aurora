@@ -226,6 +226,33 @@ impl ChromeProps {
         Self::from_tabs(url, dom, identity, vec![tab_label(url, dom)], 0)
     }
 
+    /// Format the live DOM telemetry diagnostics string (expensive on large DOMs;
+    /// callers in the render loop should cache this across unchanged frames).
+    pub fn diagnostics_for_dom(dom: &NodePtr) -> String {
+        let t = dom_telemetry(dom);
+        format!("{} nodes · {} text", t.total, t.text)
+    }
+
+    /// Build props for a live window using pre-computed diagnostics and tab labels
+    /// so steady-state video frames do not walk the full DOM on every repaint.
+    pub fn from_cached_tabs(
+        url: &str,
+        diagnostics: String,
+        identity: &Identity,
+        tabs: Vec<String>,
+        active_tab: usize,
+    ) -> Self {
+        ChromeProps {
+            url: chrome_display_url(url),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+            tabs,
+            active_tab,
+            diagnostics,
+            identity_initials: identity_initials(&identity.name),
+            url_edit: None,
+        }
+    }
+
     /// Build props for a live window with a full tab strip. `dom` is the active
     /// tab's document (telemetry reports the page being shown); `tabs` are the
     /// pre-computed labels for every open tab.
@@ -236,20 +263,7 @@ impl ChromeProps {
         tabs: Vec<String>,
         active_tab: usize,
     ) -> Self {
-        let t = dom_telemetry(dom);
-
-        // Quiet, real engine-debug counter (no fabricated mem/gpu/tab figures).
-        let diagnostics = format!("{} nodes · {} text", t.total, t.text);
-
-        ChromeProps {
-            url: chrome_display_url(url),
-            version: env!("CARGO_PKG_VERSION").to_string(),
-            tabs,
-            active_tab,
-            diagnostics,
-            identity_initials: identity_initials(&identity.name),
-            url_edit: None,
-        }
+        Self::from_cached_tabs(url, Self::diagnostics_for_dom(dom), identity, tabs, active_tab)
     }
 }
 

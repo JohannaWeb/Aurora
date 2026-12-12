@@ -146,6 +146,26 @@ pub(crate) trait JsRuntime {
         None
     }
 
+    /// Pending fullscreen transition requested by page script (`Some(true)` to
+    /// enter borderless fullscreen, `Some(false)` to exit).
+    fn take_fullscreen_request(&mut self) -> Option<bool> {
+        None
+    }
+
+    /// Notify page script that the user exited fullscreen from the browser
+    /// window (e.g. Escape / F11 / tab switch) so `document.fullscreenElement`
+    /// clears and `fullscreenchange` fires.
+    fn exit_fullscreen(&mut self) {}
+
+    /// Dispatch a media action (`playpause`, `play`, `pause`, `stop`,
+    /// `nexttrack`, `previoustrack`, `seekbackward`, `seekforward`,
+    /// `seekbackward10`, `seekforward10`, `mute`, `volumeup`, `volumedown`,
+    /// `fullscreen`) to `navigator.mediaSession` or the active media element.
+    /// Returns `true` when handled.
+    fn trigger_media_action(&mut self, _action: &str) -> bool {
+        false
+    }
+
     /// Whether an image or script load that script can observe is still in
     /// flight; the next `tick` after it arrives fires its event.
     fn has_pending_loads(&self) -> bool {

@@ -104,14 +104,17 @@ pub(super) fn create_js_node<'s>(
             let input_or_textarea =
                 el.tag_name.eq_ignore_ascii_case("input") || el.tag_name.eq_ignore_ascii_case("textarea");
             // `<img>` gets `src` from HTMLImageElement.prototype, `<script>`
-            // `src` and `type` from HTMLScriptElement.prototype.
+            // `src` and `type` from HTMLScriptElement.prototype, and `<link>`
+            // `href` and `type` from HTMLLinkElement.prototype.
             let image = el.tag_name.eq_ignore_ascii_case("img");
             let script = el.tag_name.eq_ignore_ascii_case("script");
+            let link = el.tag_name.eq_ignore_ascii_case("link");
             for attr in ["href", "src", "type", "name", "value"] {
                 if (hyperlink && attr == "href")
                     || (input_or_textarea && attr == "value")
                     || (image && attr == "src")
                     || (script && matches!(attr, "src" | "type"))
+                    || (link && matches!(attr, "href" | "type"))
                 {
                     continue;
                 }

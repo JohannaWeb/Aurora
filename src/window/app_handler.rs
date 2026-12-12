@@ -81,9 +81,7 @@ impl winit::application::ApplicationHandler for AuroraApp {
             } => self.handle_mouse_release(),
             WindowEvent::RedrawRequested => {
                 if self.surface.is_some() {
-                    if self.run_frame_tasks() {
-                        self.request_redraw();
-                    }
+                    let _ = self.run_frame_tasks();
                     self.render();
                     self.schedule_next_frame(event_loop);
                 }
@@ -114,12 +112,13 @@ impl winit::application::ApplicationHandler for AuroraApp {
             .blitz_doc
             .as_ref()
             .is_some_and(|doc| doc.borrow().has_delivered_resources());
-        if self.has_animation_frame_callbacks()
+        if (self.has_animation_frame_callbacks()
             || self.timer_is_due()
             || self.has_active_media()
             || self.input().needs_reflow
             || runtime_dirty
-            || blitz_delivered
+            || blitz_delivered)
+            && self.run_frame_tasks()
         {
             self.request_redraw();
         }
@@ -138,7 +137,7 @@ impl AuroraApp {
 
     fn scroll_by(&mut self, amount: f32) {
         let viewport = *self.input().viewport.borrow();
-        let content_height = (viewport.height - super::BROWSER_CHROME_HEIGHT).max(1.0);
+        let content_height = (viewport.height - self.chrome_height()).max(1.0);
         let doc_height = self
             .input()
             .blitz_doc
@@ -176,6 +175,7 @@ impl AuroraApp {
             Some(runtime) => runtime.dispatch_key(&input),
             None => crate::js_engine::KeyOutcome::default(),
         };
+        self.sync_fullscreen();
         self.request_redraw();
         if self.follow_pending_navigation() {
             return;
@@ -211,6 +211,36 @@ impl AuroraApp {
                 self.cycle_tab(self.modifiers.shift_key());
                 self.request_redraw();
             }
+            // Browser-level fullscreen toggle (F11).
+            Key::Named(NamedKey::F11) => {
+                if self.fullscreen {
+                    if let Some(rt) = self.input_mut().runtime.as_mut() {
+                        rt.exit_fullscreen();
+                    }
+                    self.set_fullscreen(false);
+                } else {
+                    self.set_fullscreen(true);
+                }
+            }
+            // Hardware media keys -> Media Session API / active media element.
+            Key::Named(NamedKey::MediaPlayPause) => {
+                self.dispatch_media_action("playpause");
+            }
+            Key::Named(NamedKey::MediaPlay) => {
+                self.dispatch_media_action("play");
+            }
+            Key::Named(NamedKey::MediaPause) => {
+                self.dispatch_media_action("pause");
+            }
+            Key::Named(NamedKey::MediaStop) => {
+                self.dispatch_media_action("stop");
+            }
+            Key::Named(NamedKey::MediaTrackNext) => {
+                self.dispatch_media_action("nexttrack");
+            }
+            Key::Named(NamedKey::MediaTrackPrevious) => {
+                self.dispatch_media_action("previoustrack");
+            }
             // Session history, following the usual browser bindings.
             Key::Named(NamedKey::ArrowLeft) if self.modifiers.alt_key() => self.history_go(-1),
             Key::Named(NamedKey::ArrowRight) if self.modifiers.alt_key() => self.history_go(1),
@@ -221,29 +251,87 @@ impl AuroraApp {
         true
     }
 
+    fn dispatch_media_action(&mut self, action: &str) -> bool {
+        let handled = self
+            .input_mut()
+            .runtime
+            .as_mut()
+            .is_some_and(|rt| rt.trigger_media_action(action));
+        if handled {
+            self.sync_fullscreen();
+            self.request_redraw();
+        }
+        handled
+    }
+
     /// The browser's default for a key the page left alone.
     fn handle_page_default_key(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, key: Key) {
+        let chrome_h = self.chrome_height();
+        let no_mods = !self.modifiers.control_key()
+            && !self.modifiers.alt_key()
+            && !self.modifiers.super_key();
         match key {
-            Key::Named(NamedKey::Escape) => event_loop.exit(),
+            Key::Named(NamedKey::Escape) => {
+                if self.fullscreen {
+                    if let Some(rt) = self.input_mut().runtime.as_mut() {
+                        rt.exit_fullscreen();
+                    }
+                    self.set_fullscreen(false);
+                } else {
+                    event_loop.exit();
+                }
+            }
+            Key::Character(ref c) if no_mods && c.eq_ignore_ascii_case("k") => {
+                self.dispatch_media_action("playpause");
+            }
+            Key::Character(ref c) if no_mods && c.eq_ignore_ascii_case("m") => {
+                self.dispatch_media_action("mute");
+            }
+            Key::Character(ref c) if no_mods && c.eq_ignore_ascii_case("f") => {
+                self.dispatch_media_action("fullscreen");
+            }
+            Key::Character(ref c) if no_mods && c.eq_ignore_ascii_case("j") => {
+                self.dispatch_media_action("seekbackward10");
+            }
+            Key::Character(ref c) if no_mods && c.eq_ignore_ascii_case("l") => {
+                self.dispatch_media_action("seekforward10");
+            }
+            Key::Named(NamedKey::ArrowLeft) if no_mods && (self.fullscreen || self.has_active_media()) => {
+                self.dispatch_media_action("seekbackward");
+            }
+            Key::Named(NamedKey::ArrowRight) if no_mods && (self.fullscreen || self.has_active_media()) => {
+                self.dispatch_media_action("seekforward");
+            }
             Key::Named(NamedKey::ArrowDown) => {
+                if self.fullscreen && self.dispatch_media_action("volumedown") {
+                    return;
+                }
                 self.scroll_by(30.0);
             }
             Key::Named(NamedKey::ArrowUp) => {
+                if self.fullscreen && self.dispatch_media_action("volumeup") {
+                    return;
+                }
                 self.scroll_by(-30.0);
             }
             Key::Named(NamedKey::PageDown) => {
                 let viewport = *self.input().viewport.borrow();
-                let page = (viewport.height - super::BROWSER_CHROME_HEIGHT - 40.0).max(20.0);
+                let page = (viewport.height - chrome_h - 40.0).max(20.0);
                 self.scroll_by(page);
             }
             Key::Named(NamedKey::PageUp) => {
                 let viewport = *self.input().viewport.borrow();
-                let page = (viewport.height - super::BROWSER_CHROME_HEIGHT - 40.0).max(20.0);
+                let page = (viewport.height - chrome_h - 40.0).max(20.0);
                 self.scroll_by(-page);
             }
             Key::Named(NamedKey::Space) => {
+                if (self.fullscreen || self.has_active_media())
+                    && self.dispatch_media_action("playpause")
+                {
+                    return;
+                }
                 let viewport = *self.input().viewport.borrow();
-                let page = (viewport.height - super::BROWSER_CHROME_HEIGHT - 40.0).max(20.0);
+                let page = (viewport.height - chrome_h - 40.0).max(20.0);
                 self.scroll_by(page);
             }
             _ => {}
@@ -308,10 +396,11 @@ impl AuroraApp {
     }
 
     fn content_coords(&self) -> (f32, f32, f32, f32) {
+        let chrome_h = self.chrome_height() as f64;
         let client_x = self.mouse_x as f32;
-        let client_y = (self.mouse_y - super::BROWSER_CHROME_HEIGHT as f64) as f32;
+        let client_y = (self.mouse_y - chrome_h) as f32;
         let content_x = client_x;
-        let content_y = (self.mouse_y - super::BROWSER_CHROME_HEIGHT as f64 + self.tab().scroll_y) as f32;
+        let content_y = (self.mouse_y - chrome_h + self.tab().scroll_y) as f32;
         (client_x, client_y, content_x, content_y)
     }
 
@@ -358,7 +447,7 @@ impl AuroraApp {
     }
 
     fn update_hover_and_cursor(&mut self) {
-        if self.mouse_y < super::BROWSER_CHROME_HEIGHT as f64 {
+        if self.mouse_y < self.chrome_height() as f64 {
             self.clear_page_hover();
             let icon = match self.chrome_hit_at_cursor() {
                 Some(super::chrome::ChromeHit::UrlBar) => winit::window::CursorIcon::Text,
@@ -388,7 +477,7 @@ impl AuroraApp {
     fn handle_mouse_press(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         // Clicks in the chrome band go to the tab strip or address bar, not
         // the page. Any click that isn't on the bar drops bar focus.
-        if self.mouse_y < super::BROWSER_CHROME_HEIGHT as f64 {
+        if self.mouse_y < self.chrome_height() as f64 {
             self.pressed_page_target = None;
             let hit = self.chrome_hit_at_cursor();
             if !matches!(hit, Some(super::chrome::ChromeHit::UrlBar))
@@ -481,7 +570,7 @@ impl AuroraApp {
         let Some((tab_idx, press_node, press_x, press_y)) = pressed else {
             return;
         };
-        if tab_idx != self.active || self.mouse_y < super::BROWSER_CHROME_HEIGHT as f64 {
+        if tab_idx != self.active || self.mouse_y < self.chrome_height() as f64 {
             return;
         }
 
@@ -520,6 +609,7 @@ impl AuroraApp {
                     client_y,
                     modifiers,
                 );
+                self.sync_fullscreen();
                 self.request_redraw();
             }
             self.follow_pending_navigation();
@@ -586,6 +676,7 @@ impl AuroraApp {
 
     /// Replace the tab's document with `url`, scrolled to `scroll_y`.
     fn load(&mut self, url: &str, scroll_y: f64) {
+        self.exit_fullscreen_for_navigation_or_tab_switch();
         self.pressed_page_target = None;
         self.input_mut().navigate_to(url);
         let (before, after) = self.tab().history.around();
@@ -593,11 +684,12 @@ impl AuroraApp {
             runtime.set_session_history_around(before, after);
         }
         self.tab_mut().scroll_y = scroll_y;
+        self.tab_mut().chrome_dirty = true;
         self.sync_blitz_scroll();
         self.request_redraw();
     }
 
-    fn request_redraw(&self) {
+    pub(super) fn request_redraw(&self) {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
@@ -610,12 +702,21 @@ impl AuroraApp {
     }
 
     fn schedule_next_frame(&self, event_loop: &winit::event_loop::ActiveEventLoop) {
-        if self.has_animation_frame_callbacks() || self.has_active_media() {
+        if self.has_animation_frame_callbacks() {
             event_loop.set_control_flow(ControlFlow::Poll);
-        } else if let Some(deadline) = self.next_runtime_deadline() {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(crate::clock::to_real(deadline)));
         } else {
-            event_loop.set_control_flow(ControlFlow::Wait);
+            let media_deadline = self
+                .has_active_media()
+                .then(|| crate::clock::now() + std::time::Duration::from_millis(8));
+            let next_deadline = [self.next_runtime_deadline(), media_deadline]
+                .into_iter()
+                .flatten()
+                .min();
+            if let Some(deadline) = next_deadline {
+                event_loop.set_control_flow(ControlFlow::WaitUntil(crate::clock::to_real(deadline)));
+            } else {
+                event_loop.set_control_flow(ControlFlow::Wait);
+            }
         }
     }
 
@@ -688,6 +789,11 @@ fn legacy_key_code(key: &Key) -> u32 {
     match key {
         Key::Character(c) => match c.chars().next().map(|c| c.to_ascii_uppercase()) {
             Some(ch @ ('A'..='Z' | '0'..='9')) if c.chars().count() == 1 => ch as u32,
+            Some(',' | '<') if c.chars().count() == 1 => 188,
+            Some('.' | '>') if c.chars().count() == 1 => 190,
+            Some('/' | '?') if c.chars().count() == 1 => 191,
+            Some('-' | '_') if c.chars().count() == 1 => 189,
+            Some('=' | '+') if c.chars().count() == 1 => 187,
             _ => 0,
         },
         Key::Named(named) => match named {
@@ -708,6 +814,7 @@ fn legacy_key_code(key: &Key) -> u32 {
             NamedKey::ArrowRight => 39,
             NamedKey::ArrowDown => 40,
             NamedKey::Delete => 46,
+            NamedKey::F11 => 122,
             _ => 0,
         },
         _ => 0,

@@ -11,7 +11,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{LazyLock, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use reqwest::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, USER_AGENT};
+use reqwest::header::{
+    ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, ORIGIN, REFERER, USER_AGENT,
+};
 use reqwest::{Client, Method};
 use tokio::task::AbortHandle;
 use url::Url;
@@ -265,18 +267,69 @@ async fn pace_async(url: &str) {
     }
 }
 
+/// Computes browser-owned `Origin` and `Referer` headers per WHATWG Fetch and
+/// the default `strict-origin-when-cross-origin` referrer policy.
+fn browser_origin_and_referer(
+    target_url: &str,
+    method: &Method,
+    document_url: Option<&str>,
+) -> (Option<HeaderValue>, Option<HeaderValue>) {
+    let Some(doc_raw) = document_url else {
+        return (None, None);
+    };
+    let (Ok(doc), Ok(target)) = (Url::parse(doc_raw), Url::parse(target_url)) else {
+        return (None, None);
+    };
+    if !matches!(doc.scheme(), "http" | "https") || !matches!(target.scheme(), "http" | "https") {
+        return (None, None);
+    }
+    let origin_str = doc.origin().ascii_serialization();
+    if origin_str == "null" {
+        return (None, None);
+    }
+    let same_origin = doc.origin() == target.origin();
+    let needs_origin = !same_origin
+        || matches!(
+            *method,
+            Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+        );
+    let origin = if needs_origin {
+        HeaderValue::from_str(&origin_str).ok()
+    } else {
+        None
+    };
+    let referer = if same_origin {
+        let mut clean = doc.clone();
+        clean.set_fragment(None);
+        HeaderValue::from_str(clean.as_str()).ok()
+    } else if !(doc.scheme() == "https" && target.scheme() == "http") {
+        HeaderValue::from_str(&format!("{origin_str}/")).ok()
+    } else {
+        None
+    };
+    (origin, referer)
+}
+
 fn build_request(
     url: &str,
     method: &str,
     body: Option<&[u8]>,
     headers: &[(String, String)],
+    document_url: Option<&str>,
 ) -> reqwest::RequestBuilder {
     let method = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
+    let (origin, referer) = browser_origin_and_referer(url, &method, document_url);
     // The client's cookie provider adds the jar's `Cookie` header.
     let mut request = CLIENT
-        .request(method, url)
+        .request(method.clone(), url)
         .header(ACCEPT, "text/html, text/css, */*")
         .header(USER_AGENT, ua_for(url));
+    if let Some(origin) = origin {
+        request = request.header(ORIGIN, origin);
+    }
+    if let Some(referer) = referer {
+        request = request.header(REFERER, referer);
+    }
 
     let mut has_content_type = false;
     for (name, value) in headers {
@@ -295,10 +348,20 @@ fn build_request(
         request = request.header(name, value);
     }
     if let Some(body) = body {
-        if !has_content_type {
+        if !has_content_type
+            && matches!(body.first(), Some(b'{' | b'['))
+            && std::str::from_utf8(body).is_ok()
+        {
             request = request.header(CONTENT_TYPE, "application/json");
         }
+        if body.is_empty() && matches!(method, Method::POST | Method::PUT | Method::PATCH) {
+            request = request.header(CONTENT_LENGTH, "0");
+        }
         request = request.body(body.to_vec());
+    } else if matches!(method, Method::POST | Method::PUT | Method::PATCH) {
+        // Explicit `Content-Length: 0` so HTTP servers (like Google's ESF) do
+        // not reject empty-body POST/PUT/PATCH requests with 411 Length Required.
+        request = request.header(CONTENT_LENGTH, "0").body(Vec::new());
     }
     request
 }
@@ -332,9 +395,10 @@ async fn send_buffered(
     method: &str,
     body: Option<&[u8]>,
     headers: &[(String, String)],
+    document_url: Option<&str>,
 ) -> Result<HttpResponse, FetchError> {
     pace_async(url).await;
-    let response = build_request(url, method, body, headers)
+    let response = build_request(url, method, body, headers, document_url)
         .send()
         .await
         .map_err(|e| FetchError::Network(e.to_string()))?;
@@ -365,6 +429,7 @@ pub fn start_streaming_request(
     method: String,
     body: Option<Vec<u8>>,
     headers: Vec<(String, String)>,
+    document_url: Option<String>,
 ) -> StreamingRequest {
     if let Some(replayed) = super::replay::serve(&method, &url, body.as_deref()) {
         if let Ok(response) = &replayed {
@@ -397,7 +462,13 @@ pub fn start_streaming_request(
             }
             None => headers.clone(),
         };
-        let sent = build_request(&url, &method, body.as_deref(), &outgoing_headers)
+        let sent = build_request(
+            &url,
+            &method,
+            body.as_deref(),
+            &outgoing_headers,
+            document_url.as_deref(),
+        )
             .send()
             .await
             .map_err(|e| FetchError::Network(e.to_string()));
@@ -546,6 +617,16 @@ pub fn fetch_response_with_method(
     body: Option<&[u8]>,
     headers: &[(String, String)],
 ) -> Result<HttpResponse, FetchError> {
+    fetch_response_with_context(url, method, body, headers, None)
+}
+
+pub fn fetch_response_with_context(
+    url: &str,
+    method: &str,
+    body: Option<&[u8]>,
+    headers: &[(String, String)],
+    document_url: Option<&str>,
+) -> Result<HttpResponse, FetchError> {
     if let Some(replayed) = super::replay::serve(method, url, body) {
         if let Ok(response) = &replayed {
             super::cookies::store_response_headers(url, &response.headers);
@@ -553,7 +634,7 @@ pub fn fetch_response_with_method(
         return replayed;
     }
     if super::recording::is_active() {
-        let result = RUNTIME.block_on(send_buffered(url, method, body, headers));
+        let result = RUNTIME.block_on(send_buffered(url, method, body, headers, document_url));
         super::recording::record(method, url, body, headers, &result);
         return result;
     }
@@ -566,9 +647,9 @@ pub fn fetch_response_with_method(
         Some(revalidate) => {
             let mut merged_headers = headers.to_vec();
             merged_headers.extend(revalidate.validators.iter().cloned());
-            RUNTIME.block_on(send_buffered(url, method, body, &merged_headers))
+            RUNTIME.block_on(send_buffered(url, method, body, &merged_headers, document_url))
         }
-        None => RUNTIME.block_on(send_buffered(url, method, body, headers)),
+        None => RUNTIME.block_on(send_buffered(url, method, body, headers, document_url)),
     };
     match (result, stale) {
         (Ok(response), Some(revalidate)) if response.status == 304 => {
@@ -624,9 +705,65 @@ pub fn fetch_string_with_method(
 
 #[cfg(test)]
 mod tests {
+    use reqwest::Method;
     use reqwest::header::HeaderName;
 
-    use super::is_forbidden_request_header;
+    use super::{browser_origin_and_referer, is_forbidden_request_header};
+
+    #[test]
+    fn browser_origin_and_referer_follows_strict_origin_when_cross_origin() {
+        let (origin, referer) = browser_origin_and_referer(
+            "https://www.youtube.com/api/stats/atr",
+            &Method::POST,
+            Some("https://www.youtube.com/watch?v=9Y8OA70vmeY#frag"),
+        );
+        assert_eq!(origin.unwrap().to_str().unwrap(), "https://www.youtube.com");
+        assert_eq!(
+            referer.unwrap().to_str().unwrap(),
+            "https://www.youtube.com/watch?v=9Y8OA70vmeY"
+        );
+
+        let (origin, referer) = browser_origin_and_referer(
+            "https://rr1.googlevideo.com/videoplayback",
+            &Method::POST,
+            Some("https://www.youtube.com/watch?v=9Y8OA70vmeY"),
+        );
+        assert_eq!(origin.unwrap().to_str().unwrap(), "https://www.youtube.com");
+        assert_eq!(
+            referer.unwrap().to_str().unwrap(),
+            "https://www.youtube.com/"
+        );
+
+        // HTTPS -> HTTP downgrade strips Referer but keeps Origin on cross-origin POST.
+        let (origin, referer) = browser_origin_and_referer(
+            "http://example.com/ingest",
+            &Method::POST,
+            Some("https://www.youtube.com/watch?v=1"),
+        );
+        assert_eq!(origin.unwrap().to_str().unwrap(), "https://www.youtube.com");
+        assert!(referer.is_none());
+
+        // Same-origin GET sends Referer without Origin.
+        let (origin, referer) = browser_origin_and_referer(
+            "https://www.youtube.com/ptracking",
+            &Method::GET,
+            Some("https://www.youtube.com/watch?v=1"),
+        );
+        assert!(origin.is_none());
+        assert_eq!(
+            referer.unwrap().to_str().unwrap(),
+            "https://www.youtube.com/watch?v=1"
+        );
+
+        // Non-HTTP documents emit neither.
+        let (origin, referer) = browser_origin_and_referer(
+            "https://www.youtube.com/api",
+            &Method::POST,
+            Some("about:blank"),
+        );
+        assert!(origin.is_none());
+        assert!(referer.is_none());
+    }
 
     #[test]
     fn script_request_headers_respect_the_browser_security_boundary()

@@ -5,7 +5,19 @@ interface HTMLHtmlElement : HTMLElement {};
 interface HTMLHeadElement : HTMLElement {};
 interface HTMLTitleElement : HTMLElement {};
 interface HTMLBaseElement : HTMLElement {};
-interface HTMLLinkElement : HTMLElement {};
+// https://html.spec.whatwg.org/multipage/semantics.html#htmllinkelement
+interface HTMLLinkElement : HTMLElement {
+  [CEReactions] attribute USVString href;
+  [CEReactions] attribute DOMString? crossOrigin;
+  [CEReactions] attribute DOMString rel;
+  [CEReactions] attribute DOMString as;
+  [CEReactions] attribute DOMString media;
+  [CEReactions] attribute DOMString integrity;
+  [CEReactions] attribute DOMString hreflang;
+  [CEReactions] attribute DOMString type;
+  [CEReactions] attribute DOMString referrerPolicy;
+  attribute boolean disabled;
+};
 interface HTMLMetaElement : HTMLElement {};
 interface HTMLStyleElement : HTMLElement {};
 interface HTMLBodyElement : HTMLElement {};

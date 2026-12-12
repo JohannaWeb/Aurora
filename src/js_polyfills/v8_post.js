@@ -541,11 +541,42 @@
         el.transferControlToOffscreen = function() { return el; };
     };
 
+    // MediaError + HTMLMediaElement state constants (W3C HTML / MSE)
+    if (typeof globalThis.MediaError !== 'function') {
+        function MediaError(code, message) {
+            this.code = code || 0;
+            this.message = message || '';
+        }
+        MediaError.MEDIA_ERR_ABORTED = 1;
+        MediaError.MEDIA_ERR_NETWORK = 2;
+        MediaError.MEDIA_ERR_DECODE = 3;
+        MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+        MediaError.prototype.MEDIA_ERR_ABORTED = 1;
+        MediaError.prototype.MEDIA_ERR_NETWORK = 2;
+        MediaError.prototype.MEDIA_ERR_DECODE = 3;
+        MediaError.prototype.MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+        globalThis.MediaError = MediaError;
+    }
+    if (typeof globalThis.HTMLMediaElement === 'function') {
+        var mediaConsts = {
+            HAVE_NOTHING: 0, HAVE_METADATA: 1, HAVE_CURRENT_DATA: 2,
+            HAVE_FUTURE_DATA: 3, HAVE_ENOUGH_DATA: 4,
+            NETWORK_EMPTY: 0, NETWORK_IDLE: 1, NETWORK_LOADING: 2, NETWORK_NO_SOURCE: 3
+        };
+        Object.keys(mediaConsts).forEach(function(k) {
+            globalThis.HTMLMediaElement[k] = mediaConsts[k];
+            if (globalThis.HTMLMediaElement.prototype) {
+                globalThis.HTMLMediaElement.prototype[k] = mediaConsts[k];
+            }
+        });
+    }
+
     // Media decoration — HTMLMediaElement state wired to MediaSource
     // Extensions (via blob: URL or srcObject) and plain URL fallback.
     if (typeof globalThis.__aurora_TimeRanges__ !== 'function') {
         globalThis.__aurora_TimeRanges__ = globalThis.TimeRanges;
     }
+    var scheduleMediaTask = globalThis.setTimeout;
     globalThis.__aurora_install_media_element__ = function(el) {
         if (!el || el.__media_installed__) return;
         el.__media_installed__ = true;
@@ -576,27 +607,66 @@
         var metadataFired = false;
         var loadedDataFired = false;
         var canPlayFired = false;
+        var canPlayThroughFired = false;
+
+        function queueMediaEvent(type) {
+            var source = attachedMediaSource;
+            scheduleMediaTask(function() {
+                if (attachedMediaSource === source) fire(type);
+            }, 0);
+        }
+
+        var attachGen = 0;
+        var pendingPlayResolvers = [];
+
+        function resolvePendingPlays() {
+            if (!pendingPlayResolvers.length) return;
+            var list = pendingPlayResolvers.slice();
+            pendingPlayResolvers.length = 0;
+            for (var i = 0; i < list.length; i++) {
+                try { list[i](); } catch (e) {}
+            }
+        }
 
         function detachMediaSource() {
+            attachGen++;
             if (attachedMediaSource) {
                 var prev = attachedMediaSource;
                 attachedMediaSource = null;
                 try { prev._detach(); } catch (e) {}
+                state.videoWidth = 0;
+                state.videoHeight = 0;
             }
             metadataFired = false;
             loadedDataFired = false;
             canPlayFired = false;
+            canPlayThroughFired = false;
+            state.ended = false;
+            state.seeking = false;
+            resolvePendingPlays();
         }
 
         function attachMediaSource(ms) {
             detachMediaSource();
-            attachedMediaSource = ms;
+            state.videoWidth = 0;
+            state.videoHeight = 0;
             state.readyState = 0;
             state.networkState = 2;
             state.duration = NaN;
             state.error = null;
             fire('loadstart');
-            ms._attachToElement(el);
+            var myGen = attachGen;
+            scheduleMediaTask(function() {
+                if (myGen !== attachGen) return;
+                attachedMediaSource = ms;
+                var ok = ms._attachToElement(el);
+                if (!ok) {
+                    attachedMediaSource = null;
+                    state.error = new globalThis.MediaError(4, 'MediaSource is already attached to another media element');
+                    state.networkState = 3;
+                    fire('error');
+                }
+            }, 0);
         }
 
         function mediaControl(cmd, arg) {
@@ -608,7 +678,7 @@
         Object.defineProperty(el, '__aurora_media_sync__', {
             value: function(info) {
                 if (!info) return;
-                if (typeof info.currentTime === 'number' && isFinite(info.currentTime)) {
+                if (!state.seeking && typeof info.currentTime === 'number' && isFinite(info.currentTime)) {
                     state.currentTime = info.currentTime;
                 }
                 if (info.dimensionsChanged && info.videoWidth > 0 && info.videoHeight > 0) {
@@ -619,6 +689,17 @@
                 if (info.timeupdate) {
                     fire('timeupdate');
                 }
+                if (info.waiting && !state.ended && !state.paused) {
+                    if (state.readyState > 2) state.readyState = 2;
+                    canPlayFired = false;
+                    fire('waiting');
+                }
+                if (info.resumed && !state.ended && !state.paused) {
+                    if (state.readyState < 3) state.readyState = 3;
+                    canPlayFired = true;
+                    fire('canplay');
+                    fire('playing');
+                }
                 if (info.ended && !state.ended) {
                     state.ended = true;
                     state.paused = true;
@@ -628,37 +709,173 @@
             configurable: true
         });
 
+        var seekGen = 0;
+        var audioTracks = typeof globalThis.AudioTrackList === 'function' ? new globalThis.AudioTrackList() : [];
+        var videoTracks = typeof globalThis.VideoTrackList === 'function' ? new globalThis.VideoTrackList() : [];
+        Object.defineProperty(el, 'audioTracks', {
+            get: function() { return audioTracks; },
+            enumerable: true,
+            configurable: true
+        });
+        Object.defineProperty(el, 'videoTracks', {
+            get: function() { return videoTracks; },
+            enumerable: true,
+            configurable: true
+        });
+
+        function isTimeBuffered(t) {
+            if (!attachedMediaSource) return true;
+            var buf = attachedMediaSource._computeBuffered();
+            var isEnded = attachedMediaSource.readyState === 'ended';
+            if (t <= 0.001 && buf.length > 0 && buf.start(0) < 0.25 && buf.end(0) > buf.start(0)) {
+                return true;
+            }
+            for (var i = 0; i < buf.length; i++) {
+                var start = buf.start(i);
+                var end = buf.end(i);
+                if (isEnded) {
+                    if (t >= start - 0.05 && t <= end + 0.05) return true;
+                } else {
+                    if (t >= start - 0.05 && t < end - 1e-4) return true;
+                }
+            }
+            if (isEnded && buf.length > 0) {
+                var lastEnd = buf.end(buf.length - 1);
+                if (t >= lastEnd - 0.05) return true;
+            }
+            return false;
+        }
+
+        function completeSeekIfReady(gen, fromEndOfStream) {
+            if (!state.seeking || gen !== seekGen) return;
+            if (!fromEndOfStream && !isTimeBuffered(state.currentTime)) return;
+            var myGen = gen;
+            queueMediaTask(function() {
+                if (!state.seeking || myGen !== seekGen) return;
+                if (isFinite(state.duration) && state.currentTime > state.duration) {
+                    state.currentTime = state.duration;
+                }
+                mediaControl('seek', state.currentTime);
+                state.seeking = false;
+                var targetReady = (attachedMediaSource && attachedMediaSource.readyState === 'ended') ? 4 : 3;
+                if (state.readyState < targetReady) state.readyState = targetReady;
+                fire('timeupdate');
+                fire('seeked');
+                if (attachedMediaSource && attachedMediaSource.readyState === 'ended'
+                    && isFinite(state.duration) && state.currentTime >= state.duration - 1e-4
+                    && !state.ended) {
+                    state.ended = true;
+                    state.paused = true;
+                    fire('ended');
+                } else if (!state.paused) {
+                    resolvePendingPlays();
+                }
+            });
+        }
+
+        function performSeek(target) {
+            var t = Number(target);
+            if (isNaN(t)) return;
+            if (t < 0) t = 0;
+            if (isFinite(state.duration) && state.duration >= 0 && t > state.duration) {
+                t = state.duration;
+            }
+            if (!isFinite(t)) return;
+            state.currentTime = t;
+            state.ended = false;
+            state.seeking = true;
+            seekGen++;
+            var gen = seekGen;
+            mediaControl('seek', t);
+            var bufferedNow = isTimeBuffered(t);
+            if (attachedMediaSource && !bufferedNow && state.readyState > 1) {
+                state.readyState = 1;
+                canPlayFired = false;
+            }
+            queueMediaEvent('seeking');
+            if (attachedMediaSource && !bufferedNow && !state.paused) {
+                queueMediaEvent('waiting');
+            }
+            if (bufferedNow) {
+                completeSeekIfReady(gen, false);
+            }
+        }
+
+        function queueMediaTask(fn) {
+            scheduleMediaTask(fn, 0);
+        }
+
         Object.defineProperty(el, '__aurora_mse_update__', {
             value: function(info) {
                 if (!attachedMediaSource || !info) return;
                 if (typeof info.duration === 'number' && !isNaN(info.duration) && info.duration !== state.duration) {
                     state.duration = info.duration;
-                    fire('durationchange');
+                    queueMediaEvent('durationchange');
                 }
                 if (info.hasInit && !metadataFired) {
                     metadataFired = true;
                     if (state.readyState < 1) state.readyState = 1;
-                    fire('loadedmetadata');
+                    queueMediaEvent('loadedmetadata');
                 }
-                if (info.hasBuffered) {
-                    if (state.readyState < 4) state.readyState = 4;
-                    if (!loadedDataFired) {
-                        loadedDataFired = true;
-                        fire('loadeddata');
+                var bufferedAtPos = isTimeBuffered(state.currentTime);
+                if (metadataFired && !info.ended && !state.seeking && !bufferedAtPos && state.readyState > 1) {
+                    state.readyState = 1;
+                    canPlayFired = false;
+                    if (!state.paused) {
+                        queueMediaEvent('waiting');
                     }
-                    if (!canPlayFired) {
-                        canPlayFired = true;
-                        fire('canplay');
-                        fire('canplaythrough');
-                        if (!state.paused) {
-                            fire('playing');
-                        } else if (state.autoplay) {
-                            el.play();
+                }
+                var seekReady = state.seeking && (bufferedAtPos || info.ended);
+                if (seekReady) {
+                    completeSeekIfReady(seekGen, !!info.ended);
+                }
+                if (info.hasBuffered && (bufferedAtPos || info.ended)) {
+                    if (!state.seeking || seekReady) {
+                        var targetReady = info.ended ? 4 : 3;
+                        if (state.readyState < targetReady) state.readyState = targetReady;
+                        if (!loadedDataFired) {
+                            loadedDataFired = true;
+                            queueMediaEvent('loadeddata');
+                        }
+                        if (!canPlayFired) {
+                            canPlayFired = true;
+                            queueMediaEvent('canplay');
+                            if (!state.paused) {
+                                queueMediaEvent('playing');
+                                queueMediaTask(resolvePendingPlays);
+                            } else if (state.autoplay) {
+                                el.play();
+                            }
+                        }
+                        if (info.ended && !canPlayThroughFired) {
+                            canPlayThroughFired = true;
+                            queueMediaEvent('canplaythrough');
                         }
                     }
                 }
                 if (info.ended) {
                     state.networkState = 1;
+                }
+            },
+            configurable: true
+        });
+
+        Object.defineProperty(el, '__aurora_mse_error__', {
+            value: function(kind) {
+                if (state.readyState === 0) {
+                    state.error = new globalThis.MediaError(4, 'MSE ' + kind + ' error before HAVE_METADATA');
+                    state.networkState = 3;
+                    scheduleMediaTask(function() { fire('error'); }, 0);
+                    if (attachedMediaSource) {
+                        var ms = attachedMediaSource;
+                        attachedMediaSource = null;
+                        ms._detach();
+                    }
+                } else {
+                    var code = (kind === 'network') ? 2 : 3;
+                    state.error = new globalThis.MediaError(code, 'MSE ' + kind + ' error');
+                    state.networkState = 1;
+                    queueMediaEvent('error');
                 }
             },
             configurable: true
@@ -681,20 +898,7 @@
         Object.defineProperty(el, 'currentTime', {
             get: function() { return state.currentTime; },
             set: function(v) {
-                var t = Number(v);
-                if (!isFinite(t)) return;
-                if (t < 0) t = 0;
-                if (isFinite(state.duration) && state.duration > 0 && t > state.duration) t = state.duration;
-                state.currentTime = t;
-                state.ended = false;
-                state.seeking = true;
-                mediaControl('seek', t);
-                fire('seeking');
-                queueMicrotask(function() {
-                    state.seeking = false;
-                    fire('seeked');
-                    fire('timeupdate');
-                });
+                performSeek(v);
             },
             configurable: true,
             enumerable: true
@@ -769,8 +973,17 @@
         });
         Object.defineProperty(el, 'seekable', {
             get: function() {
-                if (attachedMediaSource && attachedMediaSource._liveSeekableRange) {
-                    return new TimeRanges([attachedMediaSource._liveSeekableRange]);
+                if (attachedMediaSource) {
+                    var duration = attachedMediaSource.duration;
+                    if (isNaN(duration)) return new TimeRanges([]);
+                    if (isFinite(duration)) return new TimeRanges([[0, duration]]);
+                    var buffered = attachedMediaSource._computeBuffered();
+                    var live = attachedMediaSource._liveSeekableRange;
+                    if (!buffered.length) return new TimeRanges(live ? [live] : []);
+                    var end = buffered.end(buffered.length - 1);
+                    return new TimeRanges([live
+                        ? [Math.min(live[0], buffered.start(0)), Math.max(live[1], end)]
+                        : [0, end]]);
                 }
                 return new TimeRanges(isFinite(state.duration) && state.duration > 0 ? [[0, state.duration]] : []);
             },
@@ -796,6 +1009,20 @@
                 : null;
             if (resolved && typeof MediaSource === 'function' && resolved instanceof MediaSource) {
                 attachMediaSource(resolved);
+                return;
+            }
+            if (/^blob:/i.test(state.currentSrc) && !resolved) {
+                state.readyState = 0;
+                state.networkState = 2;
+                state.error = null;
+                fire('loadstart');
+                var errSrc = state.currentSrc;
+                scheduleMediaTask(function() {
+                    if (state.currentSrc !== errSrc || attachedMediaSource) return;
+                    state.error = new globalThis.MediaError(4, 'Failed to resolve blob URL');
+                    state.networkState = 3;
+                    fire('error');
+                }, 0);
                 return;
             }
             state.networkState = 2;
@@ -847,6 +1074,20 @@
                 attachMediaSource(resolved);
                 return;
             }
+            if (/^blob:/i.test(state.currentSrc) && !resolved) {
+                state.readyState = 0;
+                state.networkState = 2;
+                state.error = null;
+                fire('loadstart');
+                var errSrc = state.currentSrc;
+                scheduleMediaTask(function() {
+                    if (state.currentSrc !== errSrc || attachedMediaSource) return;
+                    state.error = new globalThis.MediaError(4, 'Failed to resolve blob URL');
+                    state.networkState = 3;
+                    fire('error');
+                }, 0);
+                return;
+            }
             state.networkState = state.currentSrc ? 2 : 0;
             fire('emptied');
             if (state.currentSrc) fire('loadstart');
@@ -873,12 +1114,23 @@
             };
         };
         el.play = function() {
+            if (state.ended) {
+                performSeek(0);
+            }
             state.paused = false;
             state.ended = false;
             mediaControl('play', 0);
             if (!attachedMediaSource) state.readyState = Math.max(state.readyState, 4);
-            fire('play');
-            if (state.readyState >= 3) fire('playing');
+            queueMediaEvent('play');
+            if (attachedMediaSource && (state.readyState < 3 || (state.seeking && !isTimeBuffered(state.currentTime)))) {
+                if (state.readyState >= 1) {
+                    queueMediaEvent('waiting');
+                }
+                return new Promise(function(resolve) {
+                    pendingPlayResolvers.push(resolve);
+                });
+            }
+            if (state.readyState >= 3) queueMediaEvent('playing');
             return Promise.resolve();
         };
         el.pause = function() {
@@ -1090,7 +1342,26 @@
     globalThis.blur = function() {};
     globalThis.confirm = function() { return false; };
     globalThis.prompt = function() { return null; };
-    globalThis.postMessage = function() {};
+    globalThis.postMessage = function(message, targetOrigin, transfer) {
+        var opts = (targetOrigin && typeof targetOrigin === 'object') ? targetOrigin : null;
+        var originArg = opts ? (opts.targetOrigin != null ? String(opts.targetOrigin) : '/') : (targetOrigin != null ? String(targetOrigin) : '*');
+        var ports = (opts && Array.isArray(opts.transfer)) ? opts.transfer.slice()
+            : (Array.isArray(transfer) ? transfer.slice() : []);
+        var curOrigin = (globalThis.location && globalThis.location.origin) ? String(globalThis.location.origin) : 'null';
+        if (originArg !== '*' && originArg !== '/' && originArg !== curOrigin) {
+            return;
+        }
+        setTimeout(function() {
+            var ev = typeof MessageEvent === 'function'
+                ? new MessageEvent('message', { data: message, origin: curOrigin, source: globalThis, ports: ports })
+                : { type: 'message', data: message, origin: curOrigin, source: globalThis, ports: ports };
+            if (typeof globalThis.dispatchEvent === 'function') {
+                globalThis.dispatchEvent(ev);
+            } else if (typeof globalThis.onmessage === 'function') {
+                globalThis.onmessage(ev);
+            }
+        }, 0);
+    };
     globalThis.getSelection = function() { return null; };
     globalThis.reportError = function() {};
 
@@ -1115,7 +1386,9 @@
         }
     };
     navigator.appName = 'Netscape';
-    navigator.appVersion = '5.0';
+    navigator.appVersion = (typeof navigator.userAgent === 'string' && navigator.userAgent.indexOf('Mozilla/') === 0)
+        ? navigator.userAgent.slice('Mozilla/'.length)
+        : '5.0';
     navigator.product = 'Gecko';
     navigator.cookieEnabled = true;
     navigator.onLine = true;
@@ -1124,7 +1397,17 @@
     navigator.maxTouchPoints = 0;
     navigator.webdriver = false;
     navigator.deviceMemory = 8;
-    navigator.sendBeacon = function() { return true; };
+    navigator.sendBeacon = function(url, data) {
+        if (!url) return false;
+        try {
+            if (typeof fetch === 'function') {
+                fetch(String(url), { method: 'POST', body: data == null ? '' : data }).catch(function() {});
+            }
+            return true;
+        } catch (e) {
+            return false;
+        }
+    };
     navigator.plugins = []; navigator.mimeTypes = [];
     navigator.connection = { effectiveType: '4g', downlink: 10, rtt: 50, saveData: false, addEventListener: function() {}, removeEventListener: function() {} };
     navigator.mediaCapabilities = {
@@ -1167,6 +1450,356 @@
         writeText: function() { return Promise.resolve(); },
         readText: function() { return Promise.resolve(''); }
     };
+
+    // -----------------------------------------------------------------------
+    // W3C Fullscreen API (Element.requestFullscreen / Document.exitFullscreen)
+    // -----------------------------------------------------------------------
+    (function() {
+        var fullscreenEl = null;
+        var savedStyles = new WeakMap();
+        var FULLSCREEN_STYLE =
+            'position:fixed !important;top:0 !important;left:0 !important;' +
+            'right:0 !important;bottom:0 !important;width:100vw !important;' +
+            'height:100vh !important;max-width:none !important;max-height:none !important;' +
+            'margin:0 !important;z-index:2147483647 !important;background:#000 !important;';
+
+        function notifyNativeFullscreen(enter) {
+            if (typeof globalThis.__aurora_fullscreen_change__ === 'function') {
+                try { globalThis.__aurora_fullscreen_change__(!!enter); } catch (e) {}
+            }
+        }
+
+        function fireFullscreenEvents(target, type) {
+            var ev = new Event(type, { bubbles: true, cancelable: false, composed: true });
+            ev.isTrusted = true;
+            try { target.dispatchEvent(ev); } catch (e) {}
+            var webkitEv = new Event('webkit' + type, { bubbles: true, cancelable: false, composed: true });
+            webkitEv.isTrusted = true;
+            try { target.dispatchEvent(webkitEv); } catch (e) {}
+        }
+
+        function restoreElementStyle(el) {
+            if (!el) return;
+            try { el.removeAttribute('data-aurora-fullscreen'); } catch (e) {}
+            if (savedStyles.has(el)) {
+                var prev = savedStyles.get(el);
+                savedStyles.delete(el);
+                try {
+                    if (prev === null || prev === undefined) el.removeAttribute('style');
+                    else el.setAttribute('style', prev);
+                } catch (e) {}
+            }
+        }
+
+        function applyFullscreenStyle(el) {
+            var prev = null;
+            try { prev = el.getAttribute('style'); } catch (e) {}
+            savedStyles.set(el, prev);
+            var combined = (prev ? String(prev).replace(/;\s*$/, '') + ';' : '') + FULLSCREEN_STYLE;
+            try { el.setAttribute('style', combined); } catch (e) {}
+            try { el.setAttribute('data-aurora-fullscreen', '1'); } catch (e) {}
+        }
+
+        function currentFullscreenElement() {
+            if (fullscreenEl && fullscreenEl.isConnected === false) {
+                var stale = fullscreenEl;
+                fullscreenEl = null;
+                restoreElementStyle(stale);
+                notifyNativeFullscreen(false);
+            }
+            return fullscreenEl;
+        }
+
+        function enterFullscreen(el) {
+            if (!el || el.nodeType !== 1 || el.isConnected === false) {
+                if (el && typeof el.dispatchEvent === 'function') {
+                    fireFullscreenEvents(el, 'fullscreenerror');
+                }
+                return Promise.reject(new TypeError('Fullscreen request denied: element is not connected.'));
+            }
+            if (fullscreenEl === el) {
+                return Promise.resolve();
+            }
+            if (fullscreenEl) {
+                restoreElementStyle(fullscreenEl);
+            }
+            fullscreenEl = el;
+            applyFullscreenStyle(el);
+            notifyNativeFullscreen(true);
+            return new Promise(function(resolve) {
+                queueMicrotask(function() {
+                    fireFullscreenEvents(el, 'fullscreenchange');
+                    resolve();
+                });
+            });
+        }
+
+        function exitFullscreenInternal(fromWindow) {
+            var prev = currentFullscreenElement();
+            if (!prev) {
+                if (!fromWindow) {
+                    return Promise.reject(new TypeError('Document is not in fullscreen mode.'));
+                }
+                return Promise.resolve();
+            }
+            fullscreenEl = null;
+            restoreElementStyle(prev);
+            if (!fromWindow) {
+                notifyNativeFullscreen(false);
+            }
+            var target = prev.isConnected ? prev : document;
+            return new Promise(function(resolve) {
+                queueMicrotask(function() {
+                    fireFullscreenEvents(target, 'fullscreenchange');
+                    resolve();
+                });
+            });
+        }
+
+        document.onfullscreenchange = null;
+        document.onfullscreenerror = null;
+        document.onwebkitfullscreenchange = null;
+        document.onwebkitfullscreenerror = null;
+
+        Object.defineProperty(document, 'fullscreenEnabled', {
+            get: function() { return true; }, enumerable: true, configurable: true
+        });
+        Object.defineProperty(document, 'webkitFullscreenEnabled', {
+            get: function() { return true; }, enumerable: true, configurable: true
+        });
+        Object.defineProperty(document, 'fullscreenElement', {
+            get: currentFullscreenElement, enumerable: true, configurable: true
+        });
+        Object.defineProperty(document, 'webkitFullscreenElement', {
+            get: currentFullscreenElement, enumerable: true, configurable: true
+        });
+        Object.defineProperty(document, 'webkitCurrentFullScreenElement', {
+            get: currentFullscreenElement, enumerable: true, configurable: true
+        });
+        Object.defineProperty(document, 'fullscreen', {
+            get: function() { return currentFullscreenElement() !== null; }, enumerable: true, configurable: true
+        });
+        Object.defineProperty(document, 'webkitIsFullScreen', {
+            get: function() { return currentFullscreenElement() !== null; }, enumerable: true, configurable: true
+        });
+
+        document.exitFullscreen = function() { return exitFullscreenInternal(false); };
+        document.webkitExitFullscreen = document.exitFullscreen;
+        document.webkitCancelFullScreen = document.exitFullscreen;
+
+        if (globalThis.Element && Element.prototype) {
+            Element.prototype.requestFullscreen = function() { return enterFullscreen(this); };
+            Element.prototype.webkitRequestFullscreen = Element.prototype.requestFullscreen;
+            Element.prototype.webkitRequestFullScreen = Element.prototype.requestFullscreen;
+        }
+
+        globalThis.__aurora_exit_fullscreen_from_window__ = function() {
+            exitFullscreenInternal(true);
+        };
+    })();
+
+    // -----------------------------------------------------------------------
+    // W3C Media Session API (MediaMetadata + navigator.mediaSession)
+    // -----------------------------------------------------------------------
+    (function() {
+        var VALID_ACTIONS = {
+            play: true, pause: true, stop: true,
+            seekbackward: true, seekforward: true, seekto: true,
+            previoustrack: true, nexttrack: true, skipad: true,
+            togglemicrophone: true, togglecamera: true, hangup: true,
+            togglecapture: true, enterpictureinpicture: true
+        };
+
+        function MediaMetadata(init) {
+            init = init || {};
+            this.title = init.title !== undefined ? String(init.title) : '';
+            this.artist = init.artist !== undefined ? String(init.artist) : '';
+            this.album = init.album !== undefined ? String(init.album) : '';
+            var art = [];
+            if (Array.isArray(init.artwork)) {
+                for (var i = 0; i < init.artwork.length; i++) {
+                    var item = init.artwork[i];
+                    if (item && typeof item === 'object') {
+                        art.push({
+                            src: item.src !== undefined ? String(item.src) : '',
+                            sizes: item.sizes !== undefined ? String(item.sizes) : '',
+                            type: item.type !== undefined ? String(item.type) : ''
+                        });
+                    }
+                }
+            }
+            this.artwork = art;
+        }
+        globalThis.MediaMetadata = MediaMetadata;
+
+        function MediaSession() {
+            this._metadata = null;
+            this._playbackState = 'none';
+            this._handlers = Object.create(null);
+            this._positionState = null;
+        }
+        Object.defineProperty(MediaSession.prototype, 'metadata', {
+            get: function() { return this._metadata; },
+            set: function(v) {
+                if (v === null || v === undefined) {
+                    this._metadata = null;
+                    return;
+                }
+                if (!(v instanceof MediaMetadata)) {
+                    throw new TypeError('Failed to set \'metadata\' on \'MediaSession\': value is not a MediaMetadata.');
+                }
+                this._metadata = v;
+            },
+            enumerable: true,
+            configurable: true
+        });
+        Object.defineProperty(MediaSession.prototype, 'playbackState', {
+            get: function() { return this._playbackState; },
+            set: function(v) {
+                var s = String(v);
+                if (s === 'none' || s === 'paused' || s === 'playing') {
+                    this._playbackState = s;
+                }
+            },
+            enumerable: true,
+            configurable: true
+        });
+        MediaSession.prototype.setActionHandler = function(action, handler) {
+            var key = String(action);
+            if (!VALID_ACTIONS[key]) {
+                throw new TypeError('Failed to execute \'setActionHandler\' on \'MediaSession\': invalid action \'' + key + '\'.');
+            }
+            if (handler === null || handler === undefined) {
+                delete this._handlers[key];
+                return;
+            }
+            if (typeof handler !== 'function') {
+                throw new TypeError('Failed to execute \'setActionHandler\' on \'MediaSession\': handler is not a function.');
+            }
+            this._handlers[key] = handler;
+        };
+        MediaSession.prototype.setPositionState = function(state) {
+            if (state === undefined || state === null || (typeof state === 'object' && Object.keys(state).length === 0)) {
+                this._positionState = null;
+                return;
+            }
+            var duration = state.duration !== undefined ? Number(state.duration) : Infinity;
+            var playbackRate = state.playbackRate !== undefined ? Number(state.playbackRate) : 1.0;
+            var position = state.position !== undefined ? Number(state.position) : 0.0;
+            if (isNaN(duration) || duration < 0) {
+                throw new TypeError('Invalid MediaPositionState duration.');
+            }
+            if (!isFinite(playbackRate) || playbackRate === 0) {
+                throw new TypeError('Invalid MediaPositionState playbackRate.');
+            }
+            if (!isFinite(position) || position < 0 || position > duration) {
+                throw new TypeError('Invalid MediaPositionState position.');
+            }
+            this._positionState = {
+                duration: duration,
+                playbackRate: playbackRate,
+                position: position
+            };
+        };
+        MediaSession.prototype.setMicrophoneActive = function() {};
+        MediaSession.prototype.setCameraActive = function() {};
+        globalThis.MediaSession = MediaSession;
+
+        var session = new MediaSession();
+        navigator.mediaSession = session;
+
+        function findActiveMediaElement() {
+            var fs = document.fullscreenElement;
+            if (fs) {
+                if (fs.localName === 'video' || fs.localName === 'audio') return fs;
+                if (typeof fs.querySelector === 'function') {
+                    var inner = fs.querySelector('video, audio');
+                    if (inner) return inner;
+                }
+            }
+            var list = document.querySelectorAll ? document.querySelectorAll('video, audio') : [];
+            var candidate = null;
+            for (var i = 0; i < list.length; i++) {
+                var el = list[i];
+                if (!el.paused && !el.ended) return el;
+                if (!candidate && (el.currentSrc || el.readyState > 0)) candidate = el;
+            }
+            return candidate || (list.length ? list[0] : null);
+        }
+
+        function invokeSessionHandler(name, details) {
+            var fn = session._handlers[name];
+            if (typeof fn !== 'function') return false;
+            try { fn(details || { action: name }); } catch (e) {}
+            return true;
+        }
+
+        // Dispatches hardware media keys and fallback player shortcuts to
+        // navigator.mediaSession handlers first, then directly to the active
+        // <video>/<audio> element.
+        globalThis.__aurora_trigger_media_action__ = function(action) {
+            var media = findActiveMediaElement();
+            if (action === 'playpause') {
+                var playing = media ? (!media.paused && !media.ended) : (session._playbackState === 'playing');
+                var mapped = playing ? 'pause' : 'play';
+                if (invokeSessionHandler(mapped, { action: mapped })) return true;
+                if (!media) return false;
+                if (playing) media.pause();
+                else media.play().catch(function() {});
+                return true;
+            }
+            if (action === 'play' || action === 'pause' || action === 'stop'
+                || action === 'nexttrack' || action === 'previoustrack') {
+                if (invokeSessionHandler(action, { action: action })) return true;
+                if (!media) return false;
+                if (action === 'play') { media.play().catch(function() {}); return true; }
+                if (action === 'pause') { media.pause(); return true; }
+                if (action === 'stop') { media.pause(); media.currentTime = 0; return true; }
+                return false;
+            }
+            if (action === 'seekbackward' || action === 'seekforward'
+                || action === 'seekbackward10' || action === 'seekforward10') {
+                var offset = (action === 'seekbackward10' || action === 'seekforward10') ? 10 : 5;
+                var sessionAction = action.indexOf('backward') >= 0 ? 'seekbackward' : 'seekforward';
+                if (invokeSessionHandler(sessionAction, { action: sessionAction, seekOffset: offset })) return true;
+                if (!media) return false;
+                var delta = sessionAction === 'seekbackward' ? -offset : offset;
+                var next = Math.max(0, (media.currentTime || 0) + delta);
+                if (isFinite(media.duration) && media.duration >= 0) {
+                    next = Math.min(next, media.duration);
+                }
+                media.currentTime = next;
+                return true;
+            }
+            if (action === 'mute') {
+                if (!media) return false;
+                media.muted = !media.muted;
+                return true;
+            }
+            if (action === 'volumeup' || action === 'volumedown') {
+                if (!media) return false;
+                var step = action === 'volumeup' ? 0.05 : -0.05;
+                var vol = Math.max(0, Math.min(1, (media.volume || 0) + step));
+                media.volume = Math.round(vol * 100) / 100;
+                if (vol > 0 && media.muted) media.muted = false;
+                return true;
+            }
+            if (action === 'fullscreen') {
+                if (document.fullscreenElement) {
+                    document.exitFullscreen().catch(function() {});
+                    return true;
+                }
+                if (!media) return false;
+                var target = media.closest ? (media.closest('.html5-video-player') || media) : media;
+                if (typeof target.requestFullscreen === 'function') {
+                    target.requestFullscreen().catch(function() {});
+                    return true;
+                }
+                return false;
+            }
+            return false;
+        };
+    })();
     navigator.serviceWorker = {
         register: function() { return Promise.reject(new Error('no service worker support')); },
         getRegistration: function() { return Promise.resolve(undefined); },
