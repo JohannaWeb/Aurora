@@ -4,6 +4,7 @@ Cargo.lock
 
 # Runtime artifacts
 logs/
+scratch/*.log
 
 # Network recordings (AURORA_RECORD); can contain cookies and visitor IDs
 .captures/

@@ -3060,7 +3060,10 @@ mod tests {
         let mut draws_at = |y: f64| {
             let mut scene = Scene::new();
             blitz_doc.set_scroll_y(y);
-            blitz_doc.paint_to_scene(&mut scene, 800, 600);
+            assert_eq!(
+                blitz_doc.paint_to_scene(&mut scene, 800, 600),
+                PaintResult::PaintedCurrentFrame
+            );
             scene.encoding().draw_tags.len()
         };
 
@@ -3092,7 +3095,10 @@ mod tests {
             let mut draws_at = |y: f64| {
                 let mut scene = Scene::new();
                 blitz_doc.set_scroll_y(y);
-                blitz_doc.paint_to_scene(&mut scene, 800, 600);
+                assert_eq!(
+                    blitz_doc.paint_to_scene(&mut scene, 800, 600),
+                    PaintResult::PaintedCurrentFrame
+                );
                 scene.encoding().draw_tags.len()
             };
 

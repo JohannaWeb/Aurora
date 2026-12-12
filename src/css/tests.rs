@@ -95,7 +95,7 @@ fn child_combinator_requires_direct_parent() {
     let p = el("p");
     // Direct child: div → p — should match.
     assert_eq!(
-        styles_with_ancestors(&stylesheet, &p, &[div.clone()]).get("color"),
+        styles_with_ancestors(&stylesheet, &p, std::slice::from_ref(&div)).get("color"),
         Some("red")
     );
     // Grandchild: div → span → p — should NOT match.

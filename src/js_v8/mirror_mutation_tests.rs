@@ -325,7 +325,7 @@ fn resize_observer_reports_layout_changes_in_depth_order() {
     "#,
         )
         .unwrap();
-    let mut frame = |runtime: &mut V8Runtime, script: &str| {
+    let frame = |runtime: &mut V8Runtime, script: &str| {
         runtime.execute(script).unwrap();
         runtime.tick(crate::clock::now());
         runtime.eval_to_string("takeLog()").unwrap()

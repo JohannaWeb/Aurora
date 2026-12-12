@@ -73,7 +73,7 @@ check-snapshots:
 	cargo test --test visual_regression
 
 check-line-cap:
-	@find src -name '*.rs' -exec wc -l {} + | awk '$$1 > 200 && $$2 != "total" { print $$1, $$2; bad=1 } END { if (bad) { print "FAIL: files above 200-line cap"; exit 1 } else { print "OK: all src files within 200-line cap" } }'
+	@python3 scripts/check_line_cap.py
 
 # Record the scorecard pages from the live site into .captures/ (see
 # scripts/scorecard/pages.txt), then replay them offline. Pass
@@ -87,7 +87,7 @@ yt-scorecard: vendor
 	scripts/yt_scorecard.py $(if $(JSON),--json $(JSON)) $(if $(BASELINE),--baseline $(BASELINE))
 
 # web-platform-tests: fetch the pinned checkout once, then `make wpt` prints
-# pass counts and fails on regressions against tests/wpt/expectations.json.
+# pass counts and fails on regressions against tests/wpt/expectations/.
 # Narrow with WPT_PATHS="dom/nodes shadow-dom"; record gains with wpt-update.
 wpt-fetch:
 	scripts/wpt.py fetch

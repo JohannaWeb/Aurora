@@ -739,7 +739,7 @@ mod tests {
         };
         let rgba = white.to_rgba8_blob(2, 2);
         assert_eq!(rgba.as_ref().len(), 16);
-        for px in rgba.as_ref().chunks_exact(4) {
+        for px in rgba.as_ref().as_chunks::<4>().0 {
             assert!(px[0] >= 253 && px[1] >= 253 && px[2] >= 253 && px[3] == 255, "got {px:?}");
         }
 
@@ -752,7 +752,7 @@ mod tests {
             full_range: true,
         };
         let rgba_b = black.to_rgba8_blob(2, 2);
-        for px in rgba_b.as_ref().chunks_exact(4) {
+        for px in rgba_b.as_ref().as_chunks::<4>().0 {
             assert!(px[0] <= 2 && px[1] <= 2 && px[2] <= 2 && px[3] == 255, "got {px:?}");
         }
     }

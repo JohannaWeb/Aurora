@@ -419,6 +419,32 @@ pub struct ChromeRenderer {
     doc: Option<crate::blitz_document::BlitzDocument>,
 }
 
+impl ChromeRenderer {
+    pub fn paint(
+        &mut self,
+        scene: &mut vello::Scene,
+        width: u32,
+        props: ChromeProps,
+        identity: &Identity,
+    ) {
+        let html = chrome_html(props);
+        if self.doc.is_none() || html != self.cached_html || width != self.width {
+            self.doc = crate::blitz_document::BlitzDocument::try_from_html(
+                &html,
+                None,
+                identity,
+                width,
+                CHROME_HEIGHT,
+            );
+            self.cached_html = html;
+            self.width = width;
+        }
+        if let Some(doc) = self.doc.as_mut() {
+            let _paint_result = doc.paint_to_scene(scene, width, CHROME_HEIGHT);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,31 +590,5 @@ mod tests {
 
         let untitled = crate::html::Parser::new("<html><body>hi</body></html>").parse_document();
         assert_eq!(tab_label("https://example.com/x", &untitled), "example.com");
-    }
-}
-
-impl ChromeRenderer {
-    pub fn paint(
-        &mut self,
-        scene: &mut vello::Scene,
-        width: u32,
-        props: ChromeProps,
-        identity: &Identity,
-    ) {
-        let html = chrome_html(props);
-        if self.doc.is_none() || html != self.cached_html || width != self.width {
-            self.doc = crate::blitz_document::BlitzDocument::try_from_html(
-                &html,
-                None,
-                identity,
-                width,
-                CHROME_HEIGHT,
-            );
-            self.cached_html = html;
-            self.width = width;
-        }
-        if let Some(doc) = self.doc.as_mut() {
-            let _paint_result = doc.paint_to_scene(scene, width, CHROME_HEIGHT);
-        }
     }
 }

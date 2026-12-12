@@ -4146,7 +4146,7 @@ fn v8_window_clicks_dispatch_the_pointer_and_mouse_sequence() {
     )
     .parse_document();
     let find = |id: &str| super::selectors::query::find_by_id(&dom, id).unwrap();
-    let (button, host) = (find("button"), find("host"));
+    let (button, _host) = (find("button"), find("host"));
     let label = match &*button.borrow() {
         crate::dom::Node::Element(el) => el.children[0].clone(),
         _ => unreachable!("button is an element"),

@@ -516,9 +516,11 @@ mod tests {
 
     #[test]
     fn audio_queue_renders_stereo_volume_mute_and_master_clock() {
-        let mut q = AudioQueue::default();
-        q.playing = true;
-        q.volume = 0.5;
+        let mut q = AudioQueue {
+            playing: true,
+            volume: 0.5,
+            ..Default::default()
+        };
         q.push_chunks(vec![make_chunk(1.0, 4800, 0.8, -0.4)]); // 0.1s at 48kHz
 
         let t0 = Instant::now();
@@ -541,9 +543,11 @@ mod tests {
 
     #[test]
     fn audio_queue_seeks_and_scales_playback_rate() {
-        let mut q = AudioQueue::default();
-        q.playing = true;
-        q.playback_rate = 2.0;
+        let mut q = AudioQueue {
+            playing: true,
+            playback_rate: 2.0,
+            ..Default::default()
+        };
         q.push_chunks(vec![
             make_chunk(0.0, 48_000, 0.2, 0.2),
             make_chunk(1.0, 48_000, 0.6, 0.6),

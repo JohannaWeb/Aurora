@@ -96,13 +96,13 @@ make update-snapshots
 
 ### File size cap
 
-**Source files must not exceed 200 lines.** This is enforced by the Makefile:
+**Tracked text files must not exceed 400 physical lines** (including tests and JavaScript, excluding `Cargo.lock`). This is enforced locally and in CI via:
 
 ```bash
 make check-line-cap
 ```
 
-The cap is deliberate — it keeps modules focused. If a file is growing beyond 200 lines, split it into a module directory with logical sub-files, following the pattern used throughout `src/`.
+The cap is deliberate — it keeps modules focused. If a file is growing beyond 400 lines, split it into a module directory with logical sub-files, following the pattern used throughout `src/`.
 
 ### PR size limit
 
