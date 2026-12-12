@@ -72,6 +72,8 @@ pub(super) struct NodeRegistry {
     pub(super) observes_resizes: std::cell::Cell<bool>,
     /// Images script set `src` on or asked about, by node id.
     pub(super) images: RefCell<BTreeMap<u32, super::image_load::ImageState>>,
+    /// Connected `<link rel="stylesheet">` elements tracked for `load`/`error`.
+    pub(super) links: RefCell<BTreeMap<u32, super::link_load::LinkState>>,
     /// Scripts page script created, until they ran.
     pub(super) scripts: RefCell<super::script_load::Scripts>,
     /// A navigation requested by script (location, form submission), for the
@@ -134,6 +136,7 @@ impl NodeRegistry {
             resizes_checked: std::cell::Cell::new(None),
             observes_resizes: std::cell::Cell::new(false),
             images: RefCell::new(BTreeMap::new()),
+            links: RefCell::new(BTreeMap::new()),
             scripts: RefCell::new(super::script_load::Scripts::default()),
             pending_navigation: RefCell::new(None),
             url: RefCell::new(url::Url::parse("about:blank").expect("about:blank parses")),
@@ -506,6 +509,14 @@ impl NodeRegistry {
     pub(super) fn load_image(&self, src: &str) -> Option<crate::blitz_document::ImageLoad> {
         let render_document = self.render_document.borrow().as_ref().cloned()?;
         let load = render_document.borrow().load_image(src);
+        Some(load)
+    }
+
+    /// Starts loading a stylesheet for `<link>` `load`/`error` events; `None`
+    /// without a render document.
+    pub(super) fn load_stylesheet(&self, href: &str) -> Option<crate::blitz_document::StylesheetLoad> {
+        let render_document = self.render_document.borrow().as_ref().cloned()?;
+        let load = render_document.borrow().load_stylesheet(href);
         Some(load)
     }
 

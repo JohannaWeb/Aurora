@@ -19,13 +19,13 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// A requested resource: either on its way, with the callbacks waiting for
-/// it, or here. A failed request is kept as empty bytes.
+/// it, or here. A failed request is kept as empty bytes with `ok = false`.
 enum NetEntry {
     InFlight(Vec<NetCallback>),
-    Done(Bytes),
+    Done { bytes: Bytes, ok: bool },
 }
 
-type NetCallback = Box<dyn FnOnce(Bytes) + Send>;
+type NetCallback = Box<dyn FnOnce(Bytes, bool) + Send>;
 
 static NET_CACHE: OnceLock<Mutex<BTreeMap<String, NetEntry>>> = OnceLock::new();
 
@@ -36,16 +36,16 @@ fn net_cache() -> std::sync::MutexGuard<'static, BTreeMap<String, NetEntry>> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Calls `done` with the resource's bytes (empty if it failed), right away if
-/// they are cached. Concurrent requests for one URL share a single fetch.
+/// Calls `done` with `(bytes, ok)` (empty bytes and `false` if it failed),
+/// right away if cached. Concurrent requests for one URL share a single fetch.
 fn request_bytes(url: String, identity: &Identity, done: NetCallback) {
     {
         let mut cache = net_cache();
         match cache.get_mut(&url) {
-            Some(NetEntry::Done(bytes)) => {
-                let bytes = bytes.clone();
+            Some(NetEntry::Done { bytes, ok }) => {
+                let (bytes, ok) = (bytes.clone(), *ok);
                 drop(cache);
-                done(bytes);
+                done(bytes, ok);
                 return;
             }
             Some(NetEntry::InFlight(waiting)) => {
@@ -59,14 +59,23 @@ fn request_bytes(url: String, identity: &Identity, done: NetCallback) {
     }
     let identity = identity.clone();
     let fetch = move || {
-        let bytes = Bytes::from(crate::fetch::fetch_bytes(&url, &identity).unwrap_or_else(|e| {
-            eprintln!("blitz fetch: {url}: {e}");
-            Vec::new()
-        }));
-        let previous = net_cache().insert(url, NetEntry::Done(bytes.clone()));
+        let (bytes, ok) = match crate::fetch::fetch_bytes(&url, &identity) {
+            Ok(vec) => (Bytes::from(vec), true),
+            Err(e) => {
+                eprintln!("blitz fetch: {url}: {e}");
+                (Bytes::new(), false)
+            }
+        };
+        let previous = net_cache().insert(
+            url,
+            NetEntry::Done {
+                bytes: bytes.clone(),
+                ok,
+            },
+        );
         if let Some(NetEntry::InFlight(waiting)) = previous {
             for done in waiting {
-                done(bytes.clone());
+                done(bytes.clone(), ok);
             }
         }
     };
@@ -104,6 +113,21 @@ pub struct ImageLoad(std::sync::Arc<Mutex<Option<ImageOutcome>>>);
 impl ImageLoad {
     /// `None` while loading.
     pub fn outcome(&self) -> Option<ImageOutcome> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.outcome().is_some()
+    }
+}
+
+/// A `<link rel="stylesheet">` load script can observe (`load` vs `error`).
+#[derive(Clone)]
+pub struct StylesheetLoad(std::sync::Arc<Mutex<Option<bool>>>);
+
+impl StylesheetLoad {
+    /// `None` while loading; `Some(true)` on success, `Some(false)` on failure.
+    pub fn outcome(&self) -> Option<bool> {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -153,7 +177,7 @@ impl NetProvider for AuroraNetProvider {
         request_bytes(
             url,
             &self.identity,
-            Box::new(move |bytes| {
+            Box::new(move |bytes, _ok| {
                 handler.bytes(resolved, bytes);
                 state.delivered.store(true, Ordering::Release);
                 state.in_flight.fetch_sub(1, Ordering::AcqRel);
@@ -1196,8 +1220,31 @@ impl BlitzDocument {
         request_bytes(
             url.into(),
             &self.identity,
-            Box::new(move |bytes| {
+            Box::new(move |bytes, _ok| {
                 *result.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(encoded_image_size(&bytes));
+            }),
+        );
+        load
+    }
+
+    /// Loads the stylesheet at `href`, resolved against the document's URL,
+    /// sharing the resource cache that Blitz uses to parse linked stylesheets.
+    pub fn load_stylesheet(&self, href: &str) -> StylesheetLoad {
+        let url = match &self.base_url {
+            Some(base) => base.join(href),
+            None => url::Url::parse(href),
+        };
+        let load = StylesheetLoad(Default::default());
+        let Ok(url) = url else {
+            *load.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(false);
+            return load;
+        };
+        let result = load.clone();
+        request_bytes(
+            url.into(),
+            &self.identity,
+            Box::new(move |_bytes, ok| {
+                *result.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(ok);
             }),
         );
         load

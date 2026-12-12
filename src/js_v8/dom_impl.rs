@@ -8,9 +8,9 @@ use super::script_load;
 use super::bindings::{
     CharacterDataMembers, ChildNodeMembers, DocumentMembers, ElementMembers, Error, Fallible,
     FocusOptions, GetRootNodeOptions, HTMLHyperlinkElementUtilsMembers, HTMLImageElementMembers,
-    HTMLInputElementMembers, HTMLOrSVGElementMembers, HTMLScriptElementMembers,
-    HTMLTextAreaElementMembers, InnerHTMLMembers, NodeMembers, NodeOrString,
-    NonDocumentTypeChildNodeMembers, ParentNodeMembers,
+    HTMLInputElementMembers, HTMLLinkElementMembers, HTMLOrSVGElementMembers,
+    HTMLScriptElementMembers, HTMLTextAreaElementMembers, InnerHTMLMembers, NodeMembers,
+    NodeOrString, NonDocumentTypeChildNodeMembers, ParentNodeMembers,
 };
 use super::node_create::{
     call_global_hook, child_nodes_of, create_js_node, inner_html_target, interface_for,
@@ -1722,6 +1722,146 @@ impl HTMLImageElementMembers for Dom {
     }
 }
 
+/// <https://html.spec.whatwg.org/multipage/urls-and-fetching.html#cors-settings-attributes>:
+/// null without the attribute, else one of the two keywords, with
+/// `anonymous` for an empty or unknown value.
+fn cors_attribute(this: &NodePtr) -> Option<String> {
+    attribute(this, "crossorigin").map(|value| {
+        if value.eq_ignore_ascii_case("use-credentials") {
+            "use-credentials"
+        } else {
+            "anonymous"
+        }
+        .to_string()
+    })
+}
+
+fn set_cors_attribute(registry: &Rc<NodeRegistry>, this: &NodePtr, value: Option<String>) {
+    match value {
+        Some(value) => set_attribute(registry, this, "crossorigin", &value),
+        None => remove_attribute(registry, this, "crossorigin"),
+    }
+}
+
+// --- HTMLLinkElement -------------------------------------------------------
+
+impl HTMLLinkElementMembers for Dom {
+    fn href(scope: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(url_attribute(scope, this, "href"))
+    }
+
+    fn set_href(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr, value: String) -> Fallible<()> {
+        set_attribute(registry, this, "href", &value);
+        Ok(())
+    }
+
+    fn cross_origin(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
+        Ok(cors_attribute(this))
+    }
+
+    fn set_cross_origin(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: Option<String>,
+    ) -> Fallible<()> {
+        set_cors_attribute(registry, this, value);
+        Ok(())
+    }
+
+    fn rel(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(attribute(this, "rel").unwrap_or_default())
+    }
+
+    fn set_rel(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr, value: String) -> Fallible<()> {
+        set_attribute(registry, this, "rel", &value);
+        Ok(())
+    }
+
+    fn r#as(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(attribute(this, "as").unwrap_or_default())
+    }
+
+    fn set_as(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr, value: String) -> Fallible<()> {
+        set_attribute(registry, this, "as", &value);
+        Ok(())
+    }
+
+    fn media(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(attribute(this, "media").unwrap_or_default())
+    }
+
+    fn set_media(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr, value: String) -> Fallible<()> {
+        set_attribute(registry, this, "media", &value);
+        Ok(())
+    }
+
+    fn integrity(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(attribute(this, "integrity").unwrap_or_default())
+    }
+
+    fn set_integrity(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: String,
+    ) -> Fallible<()> {
+        set_attribute(registry, this, "integrity", &value);
+        Ok(())
+    }
+
+    fn hreflang(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(attribute(this, "hreflang").unwrap_or_default())
+    }
+
+    fn set_hreflang(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: String,
+    ) -> Fallible<()> {
+        set_attribute(registry, this, "hreflang", &value);
+        Ok(())
+    }
+
+    fn r#type(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(attribute(this, "type").unwrap_or_default())
+    }
+
+    fn set_type(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr, value: String) -> Fallible<()> {
+        set_attribute(registry, this, "type", &value);
+        Ok(())
+    }
+
+    fn referrer_policy(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(attribute(this, "referrerpolicy").unwrap_or_default())
+    }
+
+    fn set_referrer_policy(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: String,
+    ) -> Fallible<()> {
+        set_attribute(registry, this, "referrerpolicy", &value);
+        Ok(())
+    }
+
+    fn disabled(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<bool> {
+        Ok(attribute(this, "disabled").is_some())
+    }
+
+    fn set_disabled(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: bool,
+    ) -> Fallible<()> {
+        set_boolean_attribute(registry, this, "disabled", value);
+        Ok(())
+    }
+}
+
 // --- HTMLScriptElement -----------------------------------------------------
 
 impl HTMLScriptElementMembers for Dom {
@@ -1763,20 +1903,12 @@ impl HTMLScriptElementMembers for Dom {
         Ok(())
     }
 
-    /// <https://html.spec.whatwg.org/multipage/urls-and-fetching.html#cors-settings-attributes>:
-    /// null without the attribute, else one of the two keywords, with
-    /// `anonymous` for an empty or unknown value.
     fn cross_origin(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
-        Ok(attribute(this, "crossorigin").map(|value| {
-            if value.eq_ignore_ascii_case("use-credentials") { "use-credentials" } else { "anonymous" }.to_string()
-        }))
+        Ok(cors_attribute(this))
     }
 
     fn set_cross_origin(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr, value: Option<String>) -> Fallible<()> {
-        match value {
-            Some(value) => set_attribute(registry, this, "crossorigin", &value),
-            None => remove_attribute(registry, this, "crossorigin"),
-        }
+        set_cors_attribute(registry, this, value);
         Ok(())
     }
 }

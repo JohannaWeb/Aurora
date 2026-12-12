@@ -1750,6 +1750,15 @@ impl V8Runtime {
         !finished.is_empty()
     }
 
+    /// Fires `load` or `error` at `<link rel="stylesheet">` elements whose fetch finished.
+    fn deliver_link_events(&mut self) -> bool {
+        let finished = super::link_load::take_finished(&self.registry);
+        for (node, loaded) in &finished {
+            self.call_ui_hook("__aurora_fire_load_event__", node, &[f64::from(u8::from(*loaded))]);
+        }
+        !finished.is_empty()
+    }
+
     /// Runs the inserted scripts that are ready, each as `document.currentScript`,
     /// and fires `load` at it (even if it threw) or `error` if it did not load.
     fn run_inserted_scripts(&mut self) -> bool {
@@ -3150,6 +3159,7 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         let delivered = self.run_history_tasks()
             | self.run_inserted_scripts()
             | self.deliver_image_events()
+            | self.deliver_link_events()
             | self.fire_resize_event()
             | self.fire_scroll_event()
             | self.update_intersections()
@@ -3244,6 +3254,7 @@ impl crate::js_engine::JsRuntime for V8Runtime {
 
     fn has_pending_loads(&self) -> bool {
         super::image_load::has_pending(&self.registry)
+            || super::link_load::has_pending(&self.registry)
             || super::script_load::has_pending(&self.registry)
             || super::media_source::has_pending_decodes(&self.registry)
     }
@@ -3439,6 +3450,7 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         self.has_animation_frame_callbacks()
             || super::mutation_observer::has_pending(&self.registry)
             || super::image_load::has_finished(&self.registry)
+            || super::link_load::has_finished(&self.registry)
             || super::script_load::has_ready(&self.registry)
             || self.registry.history.borrow().has_tasks()
             || self.next_deadline().map(|d| d <= now).unwrap_or(false)
