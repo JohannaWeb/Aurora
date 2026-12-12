@@ -152,6 +152,18 @@ pub(crate) trait JsRuntime {
         false
     }
 
+    /// Whether any `<video>`/`<audio>` element is actively playing or decoding frames.
+    fn has_active_media(&self) -> bool {
+        false
+    }
+
+    /// Advance media playback clocks, upload newly decoded video frames into
+    /// Blitz, and deliver `timeupdate`/`resize`/`ended` events. Returns `true`
+    /// when a redraw is needed (without forcing a full DOM reflow).
+    fn advance_media(&mut self, _now: Instant) -> bool {
+        false
+    }
+
     fn dispatch_event(&mut self, node: &NodePtr, event_type: &str) -> bool;
 
     /// A primary-button click on `node` at viewport coordinates: the pointer

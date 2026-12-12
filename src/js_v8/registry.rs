@@ -84,6 +84,8 @@ pub(super) struct NodeRegistry {
     pub(super) all_collection: RefCell<Option<v8::Global<v8::Object>>>,
     /// Per-instance streaming state for `TextDecoder`.
     pub(super) text_decoders: RefCell<Vec<super::text_encoding::DecoderState>>,
+    /// Active MSE playback engines keyed by `<video>`/`<audio>` DOM node id.
+    pub(super) media_players: RefCell<BTreeMap<u32, crate::media::mse::MseMediaPlayer>>,
     /// When set, the native insertion path enqueues custom-element lifecycle
     /// reactions (connected/disconnected/attributeChanged) and the JS shim's
     /// upgrade path defers connectedCallback to the native trampoline. Default
@@ -135,6 +137,7 @@ impl NodeRegistry {
             history: RefCell::new(super::history::HistoryState::default()),
             all_collection: RefCell::new(None),
             text_decoders: RefCell::new(Vec::new()),
+            media_players: RefCell::new(BTreeMap::new()),
             native_ce_reactions: std::cell::Cell::new(native_ce_reactions_default(
                 std::env::var("AURORA_NATIVE_CE_REACTIONS").ok().as_deref(),
             )),

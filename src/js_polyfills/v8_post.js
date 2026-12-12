@@ -599,6 +599,35 @@
             ms._attachToElement(el);
         }
 
+        function mediaControl(cmd, arg) {
+            if (typeof globalThis.__aurora_media_control__ === 'function') {
+                globalThis.__aurora_media_control__(el, cmd, arg);
+            }
+        }
+
+        Object.defineProperty(el, '__aurora_media_sync__', {
+            value: function(info) {
+                if (!info) return;
+                if (typeof info.currentTime === 'number' && isFinite(info.currentTime)) {
+                    state.currentTime = info.currentTime;
+                }
+                if (info.dimensionsChanged && info.videoWidth > 0 && info.videoHeight > 0) {
+                    state.videoWidth = info.videoWidth;
+                    state.videoHeight = info.videoHeight;
+                    fire('resize');
+                }
+                if (info.timeupdate) {
+                    fire('timeupdate');
+                }
+                if (info.ended && !state.ended) {
+                    state.ended = true;
+                    state.paused = true;
+                    fire('ended');
+                }
+            },
+            configurable: true
+        });
+
         Object.defineProperty(el, '__aurora_mse_update__', {
             value: function(info) {
                 if (!attachedMediaSource || !info) return;
@@ -621,7 +650,11 @@
                         canPlayFired = true;
                         fire('canplay');
                         fire('canplaythrough');
-                        if (state.autoplay) el.play();
+                        if (!state.paused) {
+                            fire('playing');
+                        } else if (state.autoplay) {
+                            el.play();
+                        }
                     }
                 }
                 if (info.ended) {
@@ -632,8 +665,8 @@
         });
 
         [
-            'currentTime','duration','paused','ended','seeking','readyState',
-            'networkState','volume','muted','defaultMuted','playbackRate',
+            'duration','paused','ended','seeking','readyState',
+            'networkState','defaultMuted',
             'defaultPlaybackRate','autoplay','loop','controls','preload',
             'crossOrigin','currentSrc','error','videoWidth',
             'videoHeight','textTracks'
@@ -644,6 +677,63 @@
                 configurable: true,
                 enumerable: true
             });
+        });
+        Object.defineProperty(el, 'currentTime', {
+            get: function() { return state.currentTime; },
+            set: function(v) {
+                var t = Number(v);
+                if (!isFinite(t)) return;
+                if (t < 0) t = 0;
+                if (isFinite(state.duration) && state.duration > 0 && t > state.duration) t = state.duration;
+                state.currentTime = t;
+                state.ended = false;
+                state.seeking = true;
+                mediaControl('seek', t);
+                fire('seeking');
+                queueMicrotask(function() {
+                    state.seeking = false;
+                    fire('seeked');
+                    fire('timeupdate');
+                });
+            },
+            configurable: true,
+            enumerable: true
+        });
+        Object.defineProperty(el, 'playbackRate', {
+            get: function() { return state.playbackRate; },
+            set: function(v) {
+                var r = Number(v);
+                if (!isFinite(r) || r <= 0) return;
+                state.playbackRate = r;
+                mediaControl('rate', r);
+                fire('ratechange');
+            },
+            configurable: true,
+            enumerable: true
+        });
+        Object.defineProperty(el, 'volume', {
+            get: function() { return state.volume; },
+            set: function(v) {
+                var n = Number(v);
+                if (!isFinite(n) || n < 0 || n > 1) return;
+                state.volume = n;
+                mediaControl('volume', n);
+                fire('volumechange');
+            },
+            configurable: true,
+            enumerable: true
+        });
+        Object.defineProperty(el, 'muted', {
+            get: function() { return state.muted; },
+            set: function(v) {
+                var b = Boolean(v);
+                if (b === state.muted) return;
+                state.muted = b;
+                mediaControl('muted', b);
+                fire('volumechange');
+            },
+            configurable: true,
+            enumerable: true
         });
         Object.defineProperty(el, 'srcObject', {
             get: function() { return state.srcObject; },
@@ -772,16 +862,20 @@
             return /^(video|audio)\/(mp4|webm|ogg)\b/i.test(t) ? 'maybe' : '';
         };
         el.getVideoPlaybackQuality = function() {
+            var q = typeof globalThis.__aurora_media_quality__ === 'function'
+                ? globalThis.__aurora_media_quality__(el)
+                : null;
             return {
                 creationTime: typeof performance !== 'undefined' && performance.now ? performance.now() : 0,
-                totalVideoFrames: 0,
-                droppedVideoFrames: 0,
-                corruptedVideoFrames: 0
+                totalVideoFrames: q ? q.totalVideoFrames : 0,
+                droppedVideoFrames: q ? q.droppedVideoFrames : 0,
+                corruptedVideoFrames: q ? q.corruptedVideoFrames : 0
             };
         };
         el.play = function() {
             state.paused = false;
             state.ended = false;
+            mediaControl('play', 0);
             if (!attachedMediaSource) state.readyState = Math.max(state.readyState, 4);
             fire('play');
             if (state.readyState >= 3) fire('playing');
@@ -790,9 +884,10 @@
         el.pause = function() {
             if (state.paused) return;
             state.paused = true;
+            mediaControl('pause', 0);
             fire('pause');
         };
-        el.fastSeek = function(t) { state.currentTime = Number(t) || 0; fire('seeked'); };
+        el.fastSeek = function(t) { el.currentTime = Number(t) || 0; };
         el.addTextTrack = function(kind, label, lang) {
             var track = {
                 kind: kind || 'subtitles', label: label || '', language: lang || '',

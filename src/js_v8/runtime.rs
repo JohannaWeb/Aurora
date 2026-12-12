@@ -3207,7 +3207,19 @@ impl crate::js_engine::JsRuntime for V8Runtime {
     }
 
     fn has_pending_loads(&self) -> bool {
-        super::image_load::has_pending(&self.registry) || super::script_load::has_pending(&self.registry)
+        super::image_load::has_pending(&self.registry)
+            || super::script_load::has_pending(&self.registry)
+            || super::media_source::has_pending_decodes(&self.registry)
+    }
+
+    fn has_active_media(&self) -> bool {
+        super::media_source::has_active_players(&self.registry)
+    }
+
+    fn advance_media(&mut self, now: Instant) -> bool {
+        let _entered = self.entered();
+        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+        super::media_source::advance_players(scope, &self.registry, now)
     }
 
     fn deliver_mutation_records(&mut self) -> bool {

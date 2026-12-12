@@ -27,6 +27,9 @@ pub(super) fn render_to_file(mut input: WindowInput, path: &str) {
     wait_for_critical_resources(&input);
     flush_ready_frame_tasks(&mut input, width, height);
     wait_for_loads(&mut input, width, height);
+    if let Some(runtime) = input.runtime.as_mut() {
+        let _ = runtime.advance_media(crate::clock::now());
+    }
     // Paint where page script scrolled to (for example a probe's scrollTo).
     let scroll_y = input
         .runtime
@@ -185,25 +188,38 @@ fn wait_for_loads(input: &mut WindowInput, width: u32, height: u32) {
 fn flush_ready_frame_tasks(input: &mut WindowInput, width: u32, height: u32) {
     let frames = env_u32("AURORA_SCREENSHOT_FRAMES").unwrap_or(4).min(60);
     for _ in 0..frames {
-        let needs_reflow = {
+        let (needs_reflow, media_updated) = {
             let Some(runtime) = input.runtime.as_mut() else {
                 return;
             };
             let now = crate::clock::now();
-            runtime.tick(now)
+            let reflow = runtime.tick(now)
                 | runtime.drain_animation_frame_callbacks(now)
                 | runtime.deliver_mutation_records()
                 | runtime.perform_style_and_layout()
-                | runtime.take_needs_reflow()
-        } || input
-            .blitz_doc
-            .as_ref()
-            .is_some_and(|doc| doc.borrow().has_delivered_resources());
+                | runtime.take_needs_reflow();
+            let media = runtime.advance_media(now);
+            (reflow, media)
+        };
+        let needs_reflow = needs_reflow
+            || input
+                .blitz_doc
+                .as_ref()
+                .is_some_and(|doc| doc.borrow().has_delivered_resources());
         if needs_reflow {
             if input.blitz_doc.is_none() {
                 input.mark_blitz_snapshot_dirty(SnapshotRebuildReason::MissingMapping);
             }
             input.reflow(width, height);
+            // Re-upload any active video frame in case reflow rebuilt the Blitz snapshot.
+            if let Some(runtime) = input.runtime.as_mut() {
+                let _ = runtime.advance_media(crate::clock::now());
+            }
+        } else if media_updated {
+            // Dimension change on first frame may have marked Blitz dirty without a legacy reflow.
+            if let Some(doc) = input.blitz_doc.as_ref() {
+                let _ = doc.borrow_mut().perform_layout();
+            }
         }
         match input.runtime.as_ref() {
             Some(runtime) if runtime.has_ready_work(crate::clock::now()) => {}

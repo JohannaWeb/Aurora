@@ -166,6 +166,7 @@ impl AuroraApp {
         // Where page script scrolled to, between frames or during this one.
         let mut scrolled_to = None;
 
+        let mut media_advanced = false;
         if let Some(runtime) = input.runtime.as_mut() {
             scrolled_to = runtime.take_scroll_request();
             let (_, y) = scrolled_to.unwrap_or((0.0, scroll_y));
@@ -175,6 +176,7 @@ impl AuroraApp {
                 | runtime.deliver_mutation_records()
                 | runtime.perform_style_and_layout()
                 | runtime.take_needs_reflow();
+            media_advanced = runtime.advance_media(now);
             if runtime_needs_reflow {
                 runtime_dirtied_blitz = true;
                 needs_reflow = true;
@@ -193,8 +195,10 @@ impl AuroraApp {
             .blitz_doc
             .as_ref()
             .is_some_and(|doc| doc.borrow().has_delivered_resources());
-        let needs_redraw =
-            self.input_mut().media.update() || scrolled_to.is_some() || blitz_delivered;
+        let needs_redraw = self.input_mut().media.update()
+            || media_advanced
+            || scrolled_to.is_some()
+            || blitz_delivered;
         if needs_reflow || blitz_delivered {
             self.perform_sync_reflow();
         }
