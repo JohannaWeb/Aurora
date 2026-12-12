@@ -299,28 +299,61 @@ fn dispatcher_attribute_mutation_ignores_non_elements() {
 }
 
 #[test]
-fn dispatcher_schedules_rebuild_when_render_sync_fails() {
+fn dispatcher_removing_absent_attribute_reports_unchanged_and_clean() {
     let registry = registry();
+    let node = Node::element("div", Vec::new());
+
+    let result = apply_dom_mutation(
+        &registry,
+        DomMutation::RemoveAttribute {
+            node: &node,
+            name: "data-missing",
+        },
+    );
+
+    assert_eq!(result.kind, DomMutationKind::RemoveAttribute);
+    assert!(!result.changed);
+    assert!(result.render_synced);
+    assert!(!registry.has_dirty_bits());
+}
+
+#[test]
+fn dispatcher_schedules_rebuild_when_render_sync_fails_and_still_notifies_observer() {
     let identity = test_identity();
     let render_dom =
         crate::html::Parser::new("<html><body><div id='parent'></div></body></html>")
             .parse_document();
     crate::dom::reparent_subtree(&render_dom);
-    *registry.document.borrow_mut() = Some(render_dom.clone());
-    let render_doc = crate::blitz_document::BlitzDocument::try_from_dom(
-        &render_dom,
-        None,
-        &identity,
-        800,
-        600,
-    )
-    .expect("render document should build");
-    registry.set_render_document(Some(Rc::new(RefCell::new(render_doc))));
+    let render_doc = Rc::new(RefCell::new(
+        crate::blitz_document::BlitzDocument::try_from_dom(
+            &render_dom,
+            None,
+            &identity,
+            800,
+            600,
+        )
+        .expect("render document should build"),
+    ));
+    let mut runtime =
+        crate::js_v8::V8Runtime::with_render_document(render_dom.clone(), Some(render_doc));
+    let registry = runtime.registry.clone();
 
     let node = Node::element("div", Vec::new());
-    // Simulate a genuinely missing mapping on a connected node.
+    // Attach directly without syncing the mirror to simulate a missing mapping on a connected node.
     let parent = find_element_by_id(&render_dom, "parent").unwrap();
     append_child_ptr(&parent, &node);
+
+    runtime
+        .eval_to_string(
+            r#"(() => {
+                const target = document.getElementById('parent').firstChild;
+                globalThis.__mo = new MutationObserver(() => {});
+                globalThis.__mo.observe(target, { attributes: true });
+                return 'ok';
+            })()"#,
+        )
+        .unwrap();
+
     let result = apply_dom_mutation(
         &registry,
         DomMutation::SetAttribute {
@@ -331,9 +364,25 @@ fn dispatcher_schedules_rebuild_when_render_sync_fails() {
     );
 
     assert_eq!(result.kind, DomMutationKind::SetAttribute);
+    assert!(result.changed);
     assert!(!result.render_synced);
     assert_eq!(
         registry.take_snapshot_rebuild_reason(),
         Some(SnapshotRebuildReason::SyncOperationFailed)
     );
+    // Observer still receives the DOM change even though mirror sync failed.
+    assert_eq!(
+        runtime.eval_to_string("globalThis.__mo.takeRecords().map(r => r.attributeName).join(',')"),
+        Ok("data-state".into())
+    );
+    // Full rebuild recovery restores mirror integrity with the committed attribute intact.
+    let recovered = Rc::new(RefCell::new(
+        crate::blitz_document::BlitzDocument::try_from_dom(&render_dom, None, &identity, 800, 600)
+            .expect("recovered render document should build"),
+    ));
+    registry.set_render_document(Some(recovered.clone()));
+    recovered
+        .borrow()
+        .validate_mirror_integrity()
+        .expect("recovered mirror must be valid");
 }

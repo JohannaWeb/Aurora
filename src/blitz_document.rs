@@ -1614,6 +1614,7 @@ impl BlitzDocument {
         updated
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn sync_all_attributes(&mut self, node: &NodePtr) -> bool {
         let op = MirrorOp::for_node("sync_all_attributes", node);
         let Some(node_id) = self.blitz_node_id_for_dom(node) else {

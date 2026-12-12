@@ -21,8 +21,8 @@ mod tests;
 
 pub(crate) use scripts::{fetch_script, run_scripts};
 
-pub(crate) fn run_browser(cli: CliOptions, identity: Identity) {
-    let html = load_html(cli.input_url.as_deref(), &identity);
+pub(crate) fn run_browser(cli: CliOptions, identity: Identity) -> Result<(), String> {
+    let html = load_html(cli.input_url.as_deref(), &identity)?;
     let base_url = cli.input_url.clone();
     let viewport = viewport_size();
     let dom = Parser::new(&html).parse_document();
@@ -128,19 +128,14 @@ pub(crate) fn run_browser(cli: CliOptions, identity: Identity) {
         media_cache,
         runtime,
         blitz_doc,
-    );
+    )
 }
 
-fn load_html(input_url: Option<&str>, identity: &Identity) -> String {
+fn load_html(input_url: Option<&str>, identity: &Identity) -> Result<String, String> {
     match input_url {
-        Some(url) => match crate::fetch::fetch_html(url, identity) {
-            Ok(html) => html,
-            Err(error) => {
-                eprintln!("Failed to fetch {url}: {error}");
-                std::process::exit(1);
-            }
-        },
-        None => demo_html().to_string(),
+        Some(url) => crate::fetch::fetch_html(url, identity)
+            .map_err(|error| format!("Failed to fetch {url}: {error}")),
+        None => Ok(demo_html().to_string()),
     }
 }
 
@@ -183,7 +178,7 @@ fn maybe_open_window(
     media: crate::MediaCache,
     runtime: Option<Box<dyn crate::js_engine::JsRuntime>>,
     blitz_doc: Option<Rc<RefCell<BlitzDocument>>>,
-) {
+) -> Result<(), String> {
     let has_screenshot = env::var("AURORA_SCREENSHOT").is_ok();
     let is_headless = env::var("AURORA_HEADLESS").is_ok();
     let has_display = env::var("DISPLAY").is_ok() || env::var("WAYLAND_DISPLAY").is_ok();
@@ -214,6 +209,9 @@ fn maybe_open_window(
             snapshot_rebuild_events: std::collections::VecDeque::new(),
         };
         if let Err(error) = crate::window::open(window_input) {
+            if has_screenshot {
+                return Err(error);
+            }
             eprintln!("Window disabled: {error}");
             eprintln!(
                 "Set AURORA_SCREENSHOT=/path/output.png for file output or AURORA_HEADLESS=1 to skip window creation."
@@ -225,6 +223,7 @@ fn maybe_open_window(
     } else {
         eprintln!("Headless mode: skipping window");
     }
+    Ok(())
 }
 
 #[allow(dead_code)]

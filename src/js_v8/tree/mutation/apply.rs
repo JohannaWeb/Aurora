@@ -48,18 +48,20 @@ fn apply_child_insertion(
     let inserted_nodes = insertion_nodes(node);
     let added_ids = node_ids(registry, &inserted_nodes);
     let moved_from = moved_from_parent(registry, node);
+
     enqueue_reactions_for_move(registry, node);
     insert_fn();
     enqueue_connected_reactions(registry, &inserted_nodes);
     script_load::inserted(registry, &inserted_nodes);
     link_load::inserted(registry, &inserted_nodes);
+
+    if let Some((old_parent_id, moved_id)) = moved_from {
+        mutation_observer::queue_childlist(registry, old_parent_id, vec![], vec![moved_id]);
+    }
+    mutation_observer::queue_childlist(registry, target_id, added_ids, vec![]);
+
     let render_synced = sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes);
-    if render_synced {
-        if let Some((old_parent_id, moved_id)) = moved_from {
-            mutation_observer::queue_childlist(registry, old_parent_id, vec![], vec![moved_id]);
-        }
-        mutation_observer::queue_childlist(registry, target_id, added_ids, vec![]);
-    } else {
+    if !render_synced {
         schedule_sync_failure(registry);
     }
     registry.mark_layout_dirty(parent);
@@ -110,14 +112,14 @@ pub(crate) fn apply_dom_mutation(
             let child_id = registry.register(child.clone());
             enqueue_disconnected_reactions(registry, child);
             remove_child_ptr(parent, child);
+            mutation_observer::queue_childlist(registry, target_id, vec![], vec![child_id]);
+
             let render_synced = if needs_composed_sync(parent, std::slice::from_ref(child)) {
                 registry.sync_children_to_render_document(parent)
             } else {
                 sync_removed_node_from_render_document(registry, child)
             };
-            if render_synced {
-                mutation_observer::queue_childlist(registry, target_id, vec![], vec![child_id]);
-            } else {
+            if !render_synced {
                 schedule_sync_failure(registry);
             }
             registry.mark_layout_dirty(parent);
@@ -143,6 +145,7 @@ pub(crate) fn apply_dom_mutation(
             } else {
                 moved_from_parent(registry, new_child)
             };
+
             enqueue_disconnected_reactions(registry, old_child);
             if !self_replace {
                 enqueue_reactions_for_move(registry, new_child);
@@ -151,6 +154,12 @@ pub(crate) fn apply_dom_mutation(
             enqueue_connected_reactions(registry, &inserted_nodes);
             script_load::inserted(registry, &inserted_nodes);
             link_load::inserted(registry, &inserted_nodes);
+
+            if let Some((old_parent_id, moved_id)) = moved_from {
+                mutation_observer::queue_childlist(registry, old_parent_id, vec![], vec![moved_id]);
+            }
+            mutation_observer::queue_childlist(registry, target_id, added_ids, vec![old_id]);
+
             let render_synced = if needs_composed_sync(parent, std::slice::from_ref(old_child))
                 || needs_composed_sync(parent, &inserted_nodes)
             {
@@ -159,17 +168,7 @@ pub(crate) fn apply_dom_mutation(
                 sync_removed_node_from_render_document(registry, old_child)
                     && sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes)
             };
-            if render_synced {
-                if let Some((old_parent_id, moved_id)) = moved_from {
-                    mutation_observer::queue_childlist(
-                        registry,
-                        old_parent_id,
-                        vec![],
-                        vec![moved_id],
-                    );
-                }
-                mutation_observer::queue_childlist(registry, target_id, added_ids, vec![old_id]);
-            } else {
+            if !render_synced {
                 schedule_sync_failure(registry);
             }
             registry.mark_layout_dirty(parent);
@@ -203,16 +202,15 @@ pub(crate) fn apply_dom_mutation(
                 } else if matches!(name, "href" | "rel") {
                     link_load::attr_changed(registry, node);
                 }
+                mutation_observer::queue_attribute(
+                    registry,
+                    target_id,
+                    name,
+                    old_value.as_deref(),
+                );
                 registry.mark_style_dirty(node);
                 let render_synced = registry.sync_attribute_to_render_document(node, name, value);
-                if render_synced {
-                    mutation_observer::queue_attribute(
-                        registry,
-                        target_id,
-                        name,
-                        old_value.as_deref(),
-                    );
-                } else {
+                if !render_synced {
                     schedule_sync_failure(registry);
                 }
                 render_synced
@@ -228,37 +226,34 @@ pub(crate) fn apply_dom_mutation(
         }
         DomMutation::RemoveAttribute { node, name } => {
             let target_id = registry.register(node.clone());
-            let mut changed = false;
-            let mut old_value = None;
-            if let Node::Element(el) = &mut *node.borrow_mut() {
-                old_value = el.attributes.remove(name);
-                changed = true;
-            }
+            let old_value = if let Node::Element(el) = &mut *node.borrow_mut() {
+                el.attributes.remove(name)
+            } else {
+                None
+            };
+            let changed = old_value.is_some();
             let render_synced = if changed {
-                if old_value.is_some() {
-                    enqueue_attribute_changed_reaction(
-                        registry,
-                        node,
-                        name,
-                        old_value.clone(),
-                        None,
-                    );
-                    form_associated::sync_after_attribute_change(registry, node, name);
-                    if name == "src" {
-                        image_load::src_changed(registry, node);
-                    }
+                enqueue_attribute_changed_reaction(
+                    registry,
+                    node,
+                    name,
+                    old_value.clone(),
+                    None,
+                );
+                form_associated::sync_after_attribute_change(registry, node, name);
+                if name == "src" {
+                    image_load::src_changed(registry, node);
                 }
+                mutation_observer::queue_attribute(
+                    registry,
+                    target_id,
+                    name,
+                    old_value.as_deref(),
+                );
                 registry.mark_style_dirty(node);
                 let render_synced =
                     registry.sync_remove_attribute_from_render_document(node, name);
-                if render_synced {
-                    mutation_observer::queue_attribute(
-                        registry,
-                        target_id,
-                        name,
-                        old_value.as_deref(),
-                    );
-                } else {
+                if !render_synced {
                     schedule_sync_failure(registry);
                 }
                 render_synced
@@ -357,11 +352,11 @@ pub(crate) fn apply_dom_mutation(
                 enqueue_connected_reactions(registry, &new_children);
                 script_load::inserted(registry, &new_children);
                 link_load::inserted(registry, &new_children);
+                mutation_observer::queue_childlist(registry, target_id, added_ids, removed_ids);
                 render_synced = registry.sync_children_to_render_document(node);
                 if !render_synced {
                     schedule_sync_failure(registry);
                 }
-                mutation_observer::queue_childlist(registry, target_id, added_ids, removed_ids);
             }
             DomMutationResult {
                 kind: DomMutationKind::ReplaceChildren,

@@ -41,6 +41,15 @@ impl Display for FetchError {
     }
 }
 
+impl std::error::Error for FetchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            FetchError::Io(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
 impl From<std::io::Error> for FetchError {
     fn from(value: std::io::Error) -> Self {
         Self::Io(value)

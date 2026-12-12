@@ -55,14 +55,12 @@ fn assert_snapshot_named(fixture_name: &str, snapshot_name: &str, width: u32, he
         return;
     }
 
-    if !snapshot_path.exists() {
-        // First run — save the baseline.
-        rendered
-            .save(&snapshot_path)
-            .expect("Failed to save initial snapshot");
-        println!("Created initial snapshot: {}", snapshot_path.display());
-        return;
-    }
+    assert!(
+        snapshot_path.exists(),
+        "Missing visual regression baseline: {}\n\
+         Run UPDATE_SNAPSHOTS=1 cargo test --test visual_regression to create or update reviewed baselines.",
+        snapshot_path.display()
+    );
 
     let baseline = image::open(&snapshot_path)
         .unwrap_or_else(|_| panic!("Failed to load baseline: {}", snapshot_path.display()))
@@ -94,13 +92,12 @@ fn assert_html_snapshot_named(snapshot_name: &str, html: &str, width: u32, heigh
         return;
     }
 
-    if !snapshot_path.exists() {
-        rendered
-            .save(&snapshot_path)
-            .expect("Failed to save initial snapshot");
-        println!("Created initial snapshot: {}", snapshot_path.display());
-        return;
-    }
+    assert!(
+        snapshot_path.exists(),
+        "Missing visual regression baseline: {}\n\
+         Run UPDATE_SNAPSHOTS=1 cargo test --test visual_regression to create or update reviewed baselines.",
+        snapshot_path.display()
+    );
 
     let baseline = image::open(&snapshot_path)
         .unwrap_or_else(|_| panic!("Failed to load baseline: {}", snapshot_path.display()))

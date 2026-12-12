@@ -1,5 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
+#[allow(dead_code, unused_imports)]
+mod api;
 mod atlas;
 mod blitz_document;
 mod clock;
@@ -29,12 +31,22 @@ fn main() {
     install_crypto_provider();
     println!("Aurora: Crypto provider installed.");
 
-    let cli = runner::CliOptions::from_env();
+    let cli = match runner::CliOptions::from_env() {
+        Ok(cli) => cli,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(error.exit_code);
+        }
+    };
     let identity = default_identity(&cli);
     fetch::cookies::persist_for_identity(&identity.did);
     #[cfg(feature = "v8")]
     js_v8::storage::persist_for_identity(&identity.did);
-    runner::run_browser(cli, identity);
+    if let Err(error) = runner::run_browser(cli, identity) {
+        eprintln!("{error}");
+        logging::print_compat_summary();
+        std::process::exit(1);
+    }
     logging::print_compat_summary();
 }
 

@@ -67,25 +67,25 @@ fn sandboxed_page_render_makes_zero_network_requests_even_on_warm_cache() {
     let sandboxed = Browser::builder()
         .capabilities(Capabilities::sandboxed())
         .build();
-    let _ = sandboxed.load_html(&html).render_rgba(120, 80);
+    let _ = sandboxed.load_html(&html).try_render_rgba(120, 80).unwrap();
     thread::sleep(Duration::from_millis(100));
     assert_eq!(
         hits.load(Ordering::SeqCst),
         0,
-        "sandboxed Page::render_rgba must make zero network requests"
+        "sandboxed Page::try_render_rgba must make zero network requests"
     );
 
     // 2. Network-enabled browser warms Blitz's NET_CACHE for that URL.
     let net_browser = Browser::builder()
         .capabilities(Capabilities::sandboxed().network(true))
         .build();
-    let _ = net_browser.load_html(&html).render_rgba(120, 80);
+    let _ = net_browser.load_html(&html).try_render_rgba(120, 80).unwrap();
     thread::sleep(Duration::from_millis(150));
     let warm_hits = hits.load(Ordering::SeqCst);
     assert!(warm_hits >= 1, "network-enabled browser should fetch stylesheet");
 
     // 3. Sandboxed browser still makes zero requests and must not read warm cache.
-    let _ = sandboxed.load_html(&html).render_rgba(120, 80);
+    let _ = sandboxed.load_html(&html).try_render_rgba(120, 80).unwrap();
     thread::sleep(Duration::from_millis(100));
     assert_eq!(hits.load(Ordering::SeqCst), warm_hits);
 

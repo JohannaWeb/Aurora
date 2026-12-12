@@ -423,15 +423,6 @@ impl NodeRegistry {
             })
     }
 
-    pub(super) fn sync_all_attributes_to_render_document(&self, node: &NodePtr) {
-        if self.is_unmirrored_detached_node(node) {
-            return;
-        }
-        if let Some(render_document) = self.render_document.borrow().as_ref().cloned() {
-            render_document.borrow_mut().sync_all_attributes(node);
-        }
-    }
-
     pub(super) fn sync_text_to_render_document(&self, node: &NodePtr, text: &str) -> bool {
         if self.is_unmirrored_detached_node(node) {
             return true;
@@ -754,8 +745,7 @@ impl NodeRegistry {
         dirty.style || dirty.layout
     }
 
-    pub(super) fn mark_style_dirty(&self, node: &NodePtr) {
-        self.sync_all_attributes_to_render_document(node);
+    pub(super) fn mark_style_dirty(&self, _node: &NodePtr) {
         self.dirty.borrow_mut().style = true;
     }
 

@@ -7,6 +7,9 @@ mod text;
 
 use super::BROWSER_CHROME_HEIGHT;
 use super::input::{SnapshotRebuildReason, WindowInput};
+use crate::blitz_document::PaintResult;
+use crate::layout::{LayoutTree, ViewportSize};
+use crate::style::StyleTree;
 use anyrender::ImageRenderer;
 use anyrender_vello::VelloImageRenderer;
 use image::{ImageBuffer, Rgba};
@@ -15,7 +18,7 @@ use std::time::Instant;
 
 pub(super) type ScreenshotImage = ImageBuffer<Rgba<u8>, Vec<u8>>;
 
-pub(super) fn render_to_file(mut input: WindowInput, path: &str) {
+pub(super) fn render_to_file(mut input: WindowInput, path: &str) -> Result<(), String> {
     eprintln!("Rendering to PNG: {}", path);
     let width = env_u32("AURORA_SCREENSHOT_WIDTH")
         .or_else(|| env_u32("AURORA_VIEWPORT_WIDTH"))
@@ -23,6 +26,9 @@ pub(super) fn render_to_file(mut input: WindowInput, path: &str) {
     let height = env_u32("AURORA_SCREENSHOT_HEIGHT")
         .or_else(|| env_u32("AURORA_VIEWPORT_HEIGHT"))
         .unwrap_or(1024);
+    if width == 0 || height == 0 {
+        return Err(format!("invalid screenshot dimensions: {width}x{height}"));
+    }
 
     wait_for_critical_resources(&input);
     flush_ready_frame_tasks(&mut input, width, height);
@@ -52,9 +58,17 @@ pub(super) fn render_to_file(mut input: WindowInput, path: &str) {
         })
         .unwrap_or(false);
     if !rendered_with_blitz {
-        let layout = input.layout.borrow();
-        layout::render_layout_with_text(&layout, &mut img, 0, chrome_offset);
-        scrollbar::render_scrollbars(layout.root(), &mut img, 0, chrome_offset);
+        // When Blitz was enabled at startup, `input.layout` may still be a
+        // placeholder; compute a real legacy layout on demand before falling back.
+        let content_viewport = ViewportSize {
+            width: width as f32,
+            height: (height as f32 - BROWSER_CHROME_HEIGHT).max(1.0),
+        };
+        let stylesheet = input.stylesheet.borrow();
+        let style_tree = StyleTree::from_dom(&input.dom, &stylesheet);
+        let fallback_layout = LayoutTree::from_style_tree_with_viewport(&style_tree, content_viewport);
+        layout::render_layout_with_text(&fallback_layout, &mut img, 0, chrome_offset);
+        scrollbar::render_scrollbars(fallback_layout.root(), &mut img, 0, chrome_offset);
     }
     chrome::render_browser_chrome(
         &mut img,
@@ -64,11 +78,10 @@ pub(super) fn render_to_file(mut input: WindowInput, path: &str) {
         &input.identity,
     );
 
-    if let Err(e) = img.save(path) {
-        eprintln!("Failed to save screenshot: {}", e);
-    } else {
-        eprintln!("Screenshot saved to {}", path);
-    }
+    img.save(path)
+        .map_err(|e| format!("failed to save screenshot to {path}: {e}"))?;
+    eprintln!("Screenshot saved to {}", path);
+    Ok(())
 }
 
 fn render_blitz_content(
@@ -85,18 +98,31 @@ fn render_blitz_content(
         blitz_doc.borrow_mut().materialize_video_frames_to_cpu_rgba();
         let mut renderer = VelloImageRenderer::new(width, content_height);
         let mut content = Vec::new();
+        let mut paint_result = PaintResult::FailedRecoverable;
         renderer.render_to_vec(
             |painter| {
-                let _paint_result =
-                    blitz_doc
-                        .borrow_mut()
-                        .paint_with(painter, width, content_height);
+                paint_result = blitz_doc
+                    .borrow_mut()
+                    .paint_with(painter, width, content_height);
             },
             &mut content,
         );
-        blit_rgba(&content, width, content_height, img, 0, chrome_offset);
+        match paint_result {
+            PaintResult::PaintedCurrentFrame => {
+                blit_rgba(&content, width, content_height, img, 0, chrome_offset);
+                true
+            }
+            PaintResult::PreservedLastGoodFrame
+            | PaintResult::FailedRecoverable
+            | PaintResult::FailedUnhealthy => {
+                log::warn!(
+                    target: "aurora::render",
+                    "screenshot Blitz paint did not produce a current frame: {paint_result:?}"
+                );
+                false
+            }
+        }
     }))
-    .map(|_| true)
     .unwrap_or(false)
 }
 
