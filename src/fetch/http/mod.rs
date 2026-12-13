@@ -11,19 +11,21 @@ use std::sync::Arc;
 
 mod buffered;
 mod headers;
+#[cfg(any(feature = "v8", test))]
 mod stream;
 mod transport;
 
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+pub use buffered::fetch_response_with_method;
 pub use buffered::{
     fetch_bytes_capped_with_capabilities, fetch_bytes_with_capabilities,
     fetch_response_with_capabilities, fetch_shared_bytes_with_capabilities,
     fetch_string_with_capabilities,
 };
-#[cfg(test)]
-pub use buffered::fetch_response_with_method;
+#[cfg(any(feature = "v8", test))]
 pub use stream::{StreamingRequest, start_streaming_request_with_capabilities};
 
 /// Spoofed Chrome UA: sites gate their modern bundles on UA sniffing —
@@ -47,6 +49,7 @@ pub struct HttpResponse {
 
 /// Response status and headers delivered as soon as the server sends them,
 /// before the body finishes streaming.
+#[cfg_attr(not(any(feature = "v8", test)), allow(dead_code))]
 #[derive(Clone)]
 pub struct ResponseHead {
     pub status: u16,
@@ -55,6 +58,7 @@ pub struct ResponseHead {
 }
 
 /// Result of non-blocking head poll on a [`StreamingRequest`].
+#[cfg(any(feature = "v8", test))]
 pub enum PollHead {
     /// Headers and the full body are already complete (replay, cache hit,
     /// small fast response, or transport error before headers).
@@ -64,6 +68,7 @@ pub enum PollHead {
 }
 
 /// Next incremental chunk from a streaming [`StreamingRequest`].
+#[cfg(any(feature = "v8", test))]
 pub enum StreamChunk {
     Bytes(Vec<u8>),
     Done,

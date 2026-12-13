@@ -44,7 +44,9 @@ pub fn fetch_string_capped(
         }
         AuthorizedTarget::File(path) => {
             let file = std::fs::File::open(path).map_err(FetchError::Io)?;
-            let limit = u64::try_from(max_bytes).unwrap_or(u64::MAX).saturating_add(1);
+            let limit = u64::try_from(max_bytes)
+                .unwrap_or(u64::MAX)
+                .saturating_add(1);
             let mut buf = Vec::new();
             file.take(limit)
                 .read_to_end(&mut buf)

@@ -12,6 +12,7 @@ pub(crate) enum SnapshotRebuildReason {
     ExplicitDirty,
     MissingMapping,
     PaintFailure,
+    #[cfg_attr(not(any(feature = "v8", test)), allow(dead_code))]
     SyncOperationFailed,
     InitialLoad,
 }

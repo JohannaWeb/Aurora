@@ -10,7 +10,10 @@ use std::time::{Duration, Instant};
 
 use aurora::{Browser, Capabilities, Error};
 
-fn spawn_test_server(response: &'static str, max_accepts: usize) -> (String, Arc<AtomicUsize>, thread::JoinHandle<()>) {
+fn spawn_test_server(
+    response: &'static str,
+    max_accepts: usize,
+) -> (String, Arc<AtomicUsize>, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
     let addr = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -79,10 +82,16 @@ fn sandboxed_page_render_makes_zero_network_requests_even_on_warm_cache() {
     let net_browser = Browser::builder()
         .capabilities(Capabilities::sandboxed().network(true))
         .build();
-    let _ = net_browser.load_html(&html).try_render_rgba(120, 80).unwrap();
+    let _ = net_browser
+        .load_html(&html)
+        .try_render_rgba(120, 80)
+        .unwrap();
     thread::sleep(Duration::from_millis(150));
     let warm_hits = hits.load(Ordering::SeqCst);
-    assert!(warm_hits >= 1, "network-enabled browser should fetch stylesheet");
+    assert!(
+        warm_hits >= 1,
+        "network-enabled browser should fetch stylesheet"
+    );
 
     // 3. Sandboxed browser still makes zero requests and must not read warm cache.
     let _ = sandboxed.load_html(&html).try_render_rgba(120, 80).unwrap();
@@ -113,7 +122,9 @@ fn workspace_policy_allows_files_inside_root_and_denies_escapes() {
         .capabilities(Capabilities::sandboxed().workspace_root(&root))
         .build();
 
-    let ok_page = ws_browser.load_url(&inside_url).expect("inside root allowed");
+    let ok_page = ws_browser
+        .load_url(&inside_url)
+        .expect("inside root allowed");
     let png = ok_page.render_png(120, 80).expect("render png");
     assert!(!png.is_empty());
 

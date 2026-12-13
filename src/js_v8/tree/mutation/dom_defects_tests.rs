@@ -103,10 +103,7 @@ fn replace_child_self_preserves_node_order_identity_and_observer() {
                 })()"#,
             )
             .expect("script should succeed");
-        assert_eq!(
-            result,
-            "true|2|true|true|true|true|1|1|true|1|true"
-        );
+        assert_eq!(result, "true|2|true|true|true|true|1|1|true|1|true");
         check_mirror(&mut runtime, &render_doc);
     });
 }
@@ -219,10 +216,7 @@ fn style_wrapper_stays_live_across_set_and_remove_attribute() {
                 })()"#,
             )
             .expect("script should succeed");
-        assert_eq!(
-            result,
-            "true,red,red,color: red|red,16px,true,true|,,"
-        );
+        assert_eq!(result, "true,red,red,color: red|red,16px,true,true|,,");
         check_mirror(&mut runtime, &render_doc);
     });
 }
@@ -328,10 +322,27 @@ fn inner_html_emits_child_list_mutation_record_with_removed_and_added_nodes() {
                 })()"#,
             )
             .expect("script should succeed");
-        assert_eq!(
-            result,
-            "1|2|true|1|true|I|true|true|1|1|true|0|0"
-        );
+        assert_eq!(result, "1|2|true|1|true|I|true|true|1|1|true|0|0");
+        check_mirror(&mut runtime, &render_doc);
+    });
+}
+
+#[test]
+fn character_data_edit_preserves_identity_and_reports_the_old_value() {
+    run_in_all_modes(|mode| {
+        let (mut runtime, _, render_doc) = setup_runtime(mode);
+        let result = runtime.eval_to_string(r#"(() => {
+            const parent = document.getElementById('a');
+            const text = parent.firstChild;
+            const observer = new MutationObserver(() => {});
+            observer.observe(parent, { subtree: true, characterData: true,
+                                       characterDataOldValue: true });
+            text.textContent = 'edited';
+            const records = observer.takeRecords();
+            return parent.firstChild === text && parent.textContent === 'edited'
+                && records.length === 1 && records[0].target === text && records[0].oldValue === 'a';
+        })()"#).unwrap();
+        assert_eq!(result, "true");
         check_mirror(&mut runtime, &render_doc);
     });
 }

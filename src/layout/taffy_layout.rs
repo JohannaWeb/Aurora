@@ -140,9 +140,10 @@ fn should_skip_styled_node(styled_node: &StyledNode) -> bool {
         return true;
     }
     if let Some(tag) = styled_node.tag_name()
-        && (tag == "style" || tag == "script") {
-            return true;
-        }
+        && (tag == "style" || tag == "script")
+    {
+        return true;
+    }
     false
 }
 

@@ -7,9 +7,9 @@ mod text;
 
 use super::BROWSER_CHROME_HEIGHT;
 use super::input::WindowInput;
-use crate::render::SnapshotRebuildReason;
 use crate::blitz_document::PaintResult;
 use crate::layout::{LayoutTree, ViewportSize};
+use crate::render::SnapshotRebuildReason;
 use crate::style::StyleTree;
 use anyrender::ImageRenderer;
 use anyrender_vello::VelloImageRenderer;
@@ -67,7 +67,8 @@ pub(super) fn render_to_file(mut input: WindowInput, path: &str) -> Result<(), S
         };
         let stylesheet = input.stylesheet.borrow();
         let style_tree = StyleTree::from_dom(&input.dom, &stylesheet);
-        let fallback_layout = LayoutTree::from_style_tree_with_viewport(&style_tree, content_viewport);
+        let fallback_layout =
+            LayoutTree::from_style_tree_with_viewport(&style_tree, content_viewport);
         layout::render_layout_with_text(&fallback_layout, &mut img, 0, chrome_offset);
         scrollbar::render_scrollbars(fallback_layout.root(), &mut img, 0, chrome_offset);
     }
@@ -96,7 +97,9 @@ fn render_blitz_content(
         let content_height = height
             .saturating_sub(BROWSER_CHROME_HEIGHT.round() as u32)
             .max(1);
-        blitz_doc.borrow_mut().materialize_video_frames_to_cpu_rgba();
+        blitz_doc
+            .borrow_mut()
+            .materialize_video_frames_to_cpu_rgba();
         let mut renderer = VelloImageRenderer::new(width, content_height);
         let mut content = Vec::new();
         let mut paint_result = PaintResult::FailedRecoverable;

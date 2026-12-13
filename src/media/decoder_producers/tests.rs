@@ -66,7 +66,10 @@ fn copy_plane_rejects_null_zero_undersized_and_overflow() {
         assert!(copy_plane(buf.as_ptr(), 3, 4, 2).is_err());
         assert!(copy_plane(buf.as_ptr(), -3, 4, 2).is_err());
         assert!(copy_plane(buf.as_ptr(), 8, usize::MAX, 2).is_err());
-        assert_eq!(copy_plane(std::ptr::null(), 0, 0, 4).unwrap(), Vec::<u8>::new());
+        assert_eq!(
+            copy_plane(std::ptr::null(), 0, 0, 4).unwrap(),
+            Vec::<u8>::new()
+        );
     }
 }
 

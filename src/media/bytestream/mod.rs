@@ -70,7 +70,10 @@ pub(crate) trait ByteStreamParser {
     /// Parse a complete initialization segment starting at `buf[0]`, returning
     /// `(consumed_bytes, InitSegmentInfo)`. Returns `Err(ParseError::Incomplete)`
     /// without mutating state if more bytes are needed.
-    fn parse_initialization_segment(&mut self, buf: &[u8]) -> Result<(usize, InitSegmentInfo), ParseError>;
+    fn parse_initialization_segment(
+        &mut self,
+        buf: &[u8],
+    ) -> Result<(usize, InitSegmentInfo), ParseError>;
 
     /// Parse complete coded frames from the media segment starting at `buf[0]`.
     fn parse_media_segment(&mut self, buf: &[u8]) -> Result<MediaSegmentParseResult, ParseError>;

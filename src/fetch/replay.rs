@@ -29,7 +29,10 @@ static REPLAYER: LazyLock<Option<Result<Replayer, String>>> = LazyLock::new(|| {
     let dir = std::env::var_os("AURORA_REPLAY")?;
     let dir = PathBuf::from(dir);
     let replayer = Replayer::load(&dir).map_err(|error| {
-        let message = format!("AURORA_REPLAY={} could not be loaded: {error}", dir.display());
+        let message = format!(
+            "AURORA_REPLAY={} could not be loaded: {error}",
+            dir.display()
+        );
         eprintln!("Aurora: {message}; every request will fail");
         message
     });
@@ -92,9 +95,16 @@ impl Replayer {
                 .map_err(|error| format!("index.jsonl line {}: {error}", number + 1))?;
             let (Some(method), Some(url)) = (entry["method"].as_str(), entry["url"].as_str())
             else {
-                return Err(format!("index.jsonl line {}: missing method or url", number + 1));
+                return Err(format!(
+                    "index.jsonl line {}: missing method or url",
+                    number + 1
+                ));
             };
-            let key = key(method, url, entry["request_body"].as_str().map(str::to_string));
+            let key = key(
+                method,
+                url,
+                entry["request_body"].as_str().map(str::to_string),
+            );
             entries.entry(key).or_default().push(entry);
         }
         Ok(Self {
@@ -110,7 +120,11 @@ impl Replayer {
             .flatten()
             .filter_map(|entry| entry["headers"].as_array())
             .flatten()
-            .filter(|pair| pair[0].as_str().is_some_and(|n| n.eq_ignore_ascii_case("date")))
+            .filter(|pair| {
+                pair[0]
+                    .as_str()
+                    .is_some_and(|n| n.eq_ignore_ascii_case("date"))
+            })
             .filter_map(|pair| chrono::DateTime::parse_from_rfc2822(pair[1].as_str()?).ok())
             .map(|date| date.timestamp_millis() as f64)
             .reduce(f64::min)
@@ -153,7 +167,9 @@ impl Replayer {
             .as_u64()
             .and_then(|s| u16::try_from(s).ok())
             .ok_or_else(|| invalid("has no status"))?;
-        let body_path = entry["body"].as_str().ok_or_else(|| invalid("has no body"))?;
+        let body_path = entry["body"]
+            .as_str()
+            .ok_or_else(|| invalid("has no body"))?;
         let body = fs::read(self.dir.join(body_path))?;
         let headers = entry["headers"]
             .as_array()
@@ -168,7 +184,10 @@ impl Replayer {
             .unwrap_or_default();
         Ok(HttpResponse {
             status,
-            status_text: entry["status_text"].as_str().unwrap_or_default().to_string(),
+            status_text: entry["status_text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string(),
             headers,
             body: std::sync::Arc::from(body),
         })
@@ -204,9 +223,27 @@ mod tests {
         let dir = temp_dir("match");
         let recorder = Recorder::open(&dir).unwrap();
         let ok = |status, body| Ok(response(status, body));
-        recorder.record("GET", "https://a.test/x", None, &[], &ok(200, "get")).unwrap();
-        recorder.record("POST", "https://a.test/x", Some(b"q=1".as_slice()), &[], &ok(201, "one")).unwrap();
-        recorder.record("POST", "https://a.test/x", Some(b"q=2".as_slice()), &[], &ok(202, "two")).unwrap();
+        recorder
+            .record("GET", "https://a.test/x", None, &[], &ok(200, "get"))
+            .unwrap();
+        recorder
+            .record(
+                "POST",
+                "https://a.test/x",
+                Some(b"q=1".as_slice()),
+                &[],
+                &ok(201, "one"),
+            )
+            .unwrap();
+        recorder
+            .record(
+                "POST",
+                "https://a.test/x",
+                Some(b"q=2".as_slice()),
+                &[],
+                &ok(202, "two"),
+            )
+            .unwrap();
         recorder
             .record(
                 "GET",
@@ -220,12 +257,33 @@ mod tests {
         let replayer = Replayer::load(&dir).unwrap();
         let get = replayer.serve("get", "https://a.test/x", None).unwrap();
         assert_eq!((get.status, get.body.as_ref()), (200, b"get".as_slice()));
-        assert_eq!(get.headers, vec![("content-type".to_string(), "text/css".to_string())]);
-        assert_eq!(replayer.serve("POST", "https://a.test/x", Some(b"q=2".as_slice())).unwrap().status, 202);
-        assert_eq!(replayer.serve("POST", "https://a.test/x", Some(b"q=1".as_slice())).unwrap().status, 201);
-        let refused = replayer.serve("GET", "https://down.test/", None).err().unwrap();
+        assert_eq!(
+            get.headers,
+            vec![("content-type".to_string(), "text/css".to_string())]
+        );
+        assert_eq!(
+            replayer
+                .serve("POST", "https://a.test/x", Some(b"q=2".as_slice()))
+                .unwrap()
+                .status,
+            202
+        );
+        assert_eq!(
+            replayer
+                .serve("POST", "https://a.test/x", Some(b"q=1".as_slice()))
+                .unwrap()
+                .status,
+            201
+        );
+        let refused = replayer
+            .serve("GET", "https://down.test/", None)
+            .err()
+            .unwrap();
         assert!(refused.to_string().contains("refused"));
-        let miss = replayer.serve("POST", "https://a.test/x", Some(b"q=3".as_slice())).err().unwrap();
+        let miss = replayer
+            .serve("POST", "https://a.test/x", Some(b"q=3".as_slice()))
+            .err()
+            .unwrap();
         assert!(miss.to_string().contains("replay miss"));
         let _ = fs::remove_dir_all(&dir);
     }
@@ -236,15 +294,30 @@ mod tests {
         let recorder = Recorder::open(&dir).unwrap();
         for body in ["first", "second"] {
             recorder
-                .record("GET", "https://a.test/poll", None, &[], &Ok(response(200, body)))
+                .record(
+                    "GET",
+                    "https://a.test/poll",
+                    None,
+                    &[],
+                    &Ok(response(200, body)),
+                )
                 .unwrap();
         }
 
         let replayer = Replayer::load(&dir).unwrap();
         let bodies: Vec<Vec<u8>> = (0..3)
-            .map(|_| replayer.serve("GET", "https://a.test/poll", None).unwrap().body.to_vec())
+            .map(|_| {
+                replayer
+                    .serve("GET", "https://a.test/poll", None)
+                    .unwrap()
+                    .body
+                    .to_vec()
+            })
             .collect();
-        assert_eq!(bodies, [b"first".to_vec(), b"second".to_vec(), b"second".to_vec()]);
+        assert_eq!(
+            bodies,
+            [b"first".to_vec(), b"second".to_vec(), b"second".to_vec()]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -260,7 +333,15 @@ mod tests {
             res.headers.push(("Date".to_string(), date.to_string()));
             recorder.record("GET", url, None, &[], &Ok(res)).unwrap();
         }
-        recorder.record("GET", "https://a.test/none", None, &[], &Ok(response(200, ""))).unwrap();
+        recorder
+            .record(
+                "GET",
+                "https://a.test/none",
+                None,
+                &[],
+                &Ok(response(200, "")),
+            )
+            .unwrap();
 
         let replayer = Replayer::load(&dir).unwrap();
         assert_eq!(replayer.earliest_date_ms(), Some(1_794_595_964_000.0));

@@ -10,10 +10,10 @@ mod capture;
 mod crypto;
 #[cfg(test)]
 mod css_tests;
-mod dom_exception;
-mod dom_impl;
 mod custom_elements;
 mod determinism;
+mod dom_exception;
+mod dom_impl;
 mod form_associated;
 mod history;
 mod html_all_collection;
@@ -21,7 +21,6 @@ mod image_load;
 mod link_load;
 mod location;
 mod media_source;
-mod script_load;
 mod mutation_observer;
 mod node_create;
 mod performance;
@@ -29,6 +28,7 @@ mod registry;
 mod runtime;
 #[cfg(test)]
 mod runtime_tests;
+mod script_load;
 mod selectors;
 pub(crate) mod storage;
 mod streams;

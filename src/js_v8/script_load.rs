@@ -57,7 +57,13 @@ pub(super) fn created(registry: &Rc<NodeRegistry>, node: &NodePtr) {
 /// <https://html.spec.whatwg.org/multipage/scripting.html#dom-script-async>
 pub(super) fn is_async(registry: &Rc<NodeRegistry>, node: &NodePtr) -> bool {
     let id = registry.register(node.clone());
-    let non_blocking = registry.scripts.borrow().unstarted.get(&id).copied().unwrap_or(false);
+    let non_blocking = registry
+        .scripts
+        .borrow()
+        .unstarted
+        .get(&id)
+        .copied()
+        .unwrap_or(false);
     non_blocking || attribute(node, "async").is_some()
 }
 
@@ -107,9 +113,15 @@ fn prepare(registry: &Rc<NodeRegistry>, node: &NodePtr) {
         return;
     };
     registry.scripts.borrow_mut().unstarted.remove(&id);
-    let load = (!src.is_empty()).then(|| registry.load_script(&src)).flatten();
+    let load = (!src.is_empty())
+        .then(|| registry.load_script(&src))
+        .flatten();
     let in_order = !non_blocking && attribute(node, "async").is_none();
-    registry.scripts.borrow_mut().loading.push(LoadingScript { node: node.clone(), load, in_order });
+    registry.scripts.borrow_mut().loading.push(LoadingScript {
+        node: node.clone(),
+        load,
+        in_order,
+    });
 }
 
 pub(super) fn has_pending(registry: &NodeRegistry) -> bool {
@@ -119,7 +131,10 @@ pub(super) fn has_pending(registry: &NodeRegistry) -> bool {
 pub(super) fn has_ready(registry: &NodeRegistry) -> bool {
     let scripts = registry.scripts.borrow();
     let first_in_order = scripts.loading.iter().find(|script| script.in_order);
-    scripts.loading.iter().any(|script| !script.in_order && script.is_finished())
+    scripts
+        .loading
+        .iter()
+        .any(|script| !script.in_order && script.is_finished())
         || first_in_order.is_some_and(LoadingScript::is_finished)
 }
 

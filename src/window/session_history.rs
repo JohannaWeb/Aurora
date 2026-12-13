@@ -22,7 +22,10 @@ impl SessionHistory {
     pub(super) fn new(url: Option<&str>) -> Self {
         Self {
             entries: url
-                .map(|url| HistoryEntry { url: url.to_string(), scroll_y: 0.0 })
+                .map(|url| HistoryEntry {
+                    url: url.to_string(),
+                    scroll_y: 0.0,
+                })
                 .into_iter()
                 .collect(),
             index: 0,
@@ -54,7 +57,10 @@ impl SessionHistory {
             self.entries.truncate(self.index + 1);
             self.index += 1;
         }
-        self.entries.push(HistoryEntry { url: url.to_string(), scroll_y: 0.0 });
+        self.entries.push(HistoryEntry {
+            url: url.to_string(),
+            scroll_y: 0.0,
+        });
     }
 
     /// Move by `delta` documents; `None` when that leaves the history.
@@ -69,7 +75,10 @@ impl SessionHistory {
 
     /// Entries before and after the current document's.
     pub(super) fn around(&self) -> (usize, usize) {
-        (self.index, self.entries.len().saturating_sub(self.index + 1))
+        (
+            self.index,
+            self.entries.len().saturating_sub(self.index + 1),
+        )
     }
 }
 
@@ -85,19 +94,28 @@ mod tests {
         assert_eq!(history.around(), (2, 0));
 
         history.save_current(Some("https://c/pushed".into()), 40.0);
-        assert_eq!(history.traverse(-2).map(|e| e.url.as_str()), Some("https://a/"));
+        assert_eq!(
+            history.traverse(-2).map(|e| e.url.as_str()),
+            Some("https://a/")
+        );
         assert_eq!(history.around(), (0, 2));
         assert_eq!(history.traverse(-1), None);
         assert_eq!(history.traverse(3), None);
         assert_eq!(
             history.traverse(2),
-            Some(&HistoryEntry { url: "https://c/pushed".into(), scroll_y: 40.0 })
+            Some(&HistoryEntry {
+                url: "https://c/pushed".into(),
+                scroll_y: 40.0
+            })
         );
 
         history.traverse(-1);
         history.push("https://d/");
         assert_eq!(history.around(), (2, 0));
-        assert_eq!(history.traverse(-1).map(|e| e.url.as_str()), Some("https://b/"));
+        assert_eq!(
+            history.traverse(-1).map(|e| e.url.as_str()),
+            Some("https://b/")
+        );
     }
 
     #[test]

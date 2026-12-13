@@ -1,0 +1,197 @@
+mod layout;
+mod nodes;
+mod render_sync;
+
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use crate::dom::NodePtr;
+use crate::render::SnapshotRebuildReason;
+
+type EventListeners = BTreeMap<u32, BTreeMap<String, Vec<v8::Global<v8::Function>>>>;
+type ComputedStyleKey = (usize, Option<crate::blitz_document::ComputedPseudo>, bool);
+
+pub(super) struct NodeRegistry {
+    pub(super) nodes: RefCell<BTreeMap<u32, NodePtr>>,
+    /// Reverse map: Rc pointer address → node ID.
+    reverse_nodes: RefCell<BTreeMap<usize, u32>>,
+    wrappers: RefCell<BTreeMap<u32, v8::Global<v8::Object>>>,
+    /// Shared object templates, built on first use (see `templates`).
+    pub(super) templates:
+        RefCell<BTreeMap<super::templates::TemplateKind, v8::Global<v8::ObjectTemplate>>>,
+    pub(super) interface_prototypes: RefCell<BTreeMap<&'static str, v8::Global<v8::Object>>>,
+    pub(super) next_id: RefCell<u32>,
+    dirty: RefCell<DirtyState>,
+    // Outer `RefCell` (not `Rc<RefCell>`): the whole registry is already shared
+    // as `Rc<NodeRegistry>`, so a per-field `Rc` adds nothing. The *inner*
+    // `Rc<RefCell<T>>` is the genuinely shared handle (set via `set_shared_state`
+    // from the pipeline, which keeps its own clone).
+    pub(super) layout_tree: RefCell<Option<Rc<RefCell<crate::layout::LayoutTree>>>>,
+    pub(super) stylesheet: RefCell<Option<Rc<RefCell<crate::css::Stylesheet>>>>,
+    pub(super) viewport: RefCell<Option<Rc<RefCell<crate::layout::ViewportSize>>>>,
+    render_document: RefCell<Option<Rc<RefCell<crate::blitz_document::BlitzDocument>>>>,
+    pub(super) document: RefCell<Option<NodePtr>>,
+    pub(super) listeners: RefCell<EventListeners>,
+    /// `MutationObserver` instances by observer id (callback + observer object).
+    pub(super) mo_observers: RefCell<BTreeMap<u32, super::mutation_observer::MoObserver>>,
+    /// Active `observe()` registrations and their pending records.
+    pub(super) mo_entries: RefCell<Vec<super::mutation_observer::MoEntry>>,
+    /// Monotonic id source for MutationObservers (kept separate from node ids).
+    mo_next: RefCell<u32>,
+    /// `window.performance` clock origin and User Timing entries.
+    pub(super) performance: RefCell<super::performance::PerformanceState>,
+    snapshot_rebuild_reason: RefCell<Option<SnapshotRebuildReason>>,
+    /// Cached `getComputedStyle` targets keyed by `(node_ptr, pseudo, valid)`
+    /// -> table index, without holding a back-reference to `NodeRegistry`.
+    computed_style_ids: RefCell<BTreeMap<ComputedStyleKey, u32>>,
+    computed_style_targets: RefCell<Vec<super::style_class::computed_style::ComputedStyleTarget>>,
+    /// Native mirror of the JS `customElements` registry (Phase 1 of the native
+    /// custom-element-reaction plan). Populated from `customElements.define`.
+    pub(super) ce_registry: super::custom_elements::CeRegistry,
+    /// The document's focused element (`document.activeElement`), if any.
+    pub(super) focused: RefCell<Option<NodePtr>>,
+    /// Current values of `<input>` elements whose value was set or edited
+    /// (HTML's "dirty value"), by node id; others show their `value` attribute.
+    pub(super) input_values: RefCell<BTreeMap<u32, String>>,
+    /// Dirty checkedness of `<input type=checkbox|radio>` elements by node id;
+    /// others fall back to their `checked` attribute.
+    pub(super) input_checked: RefCell<BTreeMap<u32, bool>>,
+    /// How far the viewport is scrolled, in CSS pixels.
+    pub(super) scroll: std::cell::Cell<(f64, f64)>,
+    /// Script scrolled the viewport and the window has not taken it yet; until
+    /// it does, the window's own position does not overwrite `scroll`.
+    pub(super) scroll_requested: std::cell::Cell<bool>,
+    /// The viewport scrolled since `scroll` was last fired.
+    pub(super) scroll_event_pending: std::cell::Cell<bool>,
+    /// The viewport size last seen by `tick`, to detect resizes.
+    pub(super) last_viewport: std::cell::Cell<Option<(f32, f32)>>,
+    /// The layout and scroll position intersections were last checked at;
+    /// `None` after an `observe()`.
+    pub(super) intersections_checked: std::cell::Cell<Option<(u64, (f64, f64))>>,
+    /// Whether script has ever observed an intersection.
+    pub(super) observes_intersections: std::cell::Cell<bool>,
+    /// Layout generation the ResizeObserver observations were last checked
+    /// against; `None` forces a check.
+    pub(super) resizes_checked: std::cell::Cell<Option<u64>>,
+    pub(super) observes_resizes: std::cell::Cell<bool>,
+    /// Images script set `src` on or asked about, by node id.
+    pub(super) images: RefCell<BTreeMap<u32, super::image_load::ImageState>>,
+    /// Connected `<link rel="stylesheet">` elements tracked for `load`/`error`.
+    pub(super) links: RefCell<BTreeMap<u32, super::link_load::LinkState>>,
+    /// Scripts page script created, until they ran.
+    pub(super) scripts: RefCell<super::script_load::Scripts>,
+    /// A navigation requested by script (location, form submission), for the
+    /// window to perform.
+    pub(super) pending_navigation: RefCell<Option<String>>,
+    /// The document's URL (`location`, `document.URL`).
+    pub(super) url: RefCell<url::Url>,
+    pub(super) history: RefCell<super::history::HistoryState>,
+    /// Cached `[SameObject]` `document.all` collection wrapper.
+    pub(super) all_collection: RefCell<Option<v8::Global<v8::Object>>>,
+    /// Per-instance streaming state for `TextDecoder`.
+    pub(super) text_decoders: RefCell<Vec<super::text_encoding::DecoderState>>,
+    /// Active MSE playback engines keyed by `<video>`/`<audio>` DOM node id.
+    pub(super) media_players: RefCell<BTreeMap<u32, crate::media::mse::MseMediaPlayer>>,
+    /// Pending window fullscreen state transition requested by page script
+    /// (`Element.requestFullscreen` / `Document.exitFullscreen`).
+    pub(super) pending_fullscreen: std::cell::Cell<Option<bool>>,
+    /// When set, the native insertion path enqueues custom-element lifecycle
+    /// reactions (connected/disconnected/attributeChanged) and the JS shim's
+    /// upgrade path defers connectedCallback to the native trampoline. Default
+    /// ON since the Polymer orchestration migrated into the trampoline
+    /// (validated at parity on real YouTube); set env
+    /// `AURORA_NATIVE_CE_REACTIONS=0` to fall back to the JS-shim-driven path.
+    /// Active capability policy enforced for script network and resource loads.
+    pub(super) capabilities: RefCell<crate::identity::Capabilities>,
+    /// Owning profile context isolating cookies, HTTP cache, and Web Storage.
+    pub(super) profile: crate::fetch::profile::ProfileContext,
+    /// `Cell` so it can be toggled deterministically (tests).
+    pub(super) native_ce_reactions: std::cell::Cell<bool>,
+}
+
+impl NodeRegistry {
+    #[cfg(test)]
+    pub(super) fn new() -> Self {
+        Self::with_profile(crate::fetch::profile::ProfileContext::shared_default())
+    }
+
+    pub(super) fn with_profile(profile: crate::fetch::profile::ProfileContext) -> Self {
+        Self {
+            nodes: RefCell::new(BTreeMap::new()),
+            reverse_nodes: RefCell::new(BTreeMap::new()),
+            wrappers: RefCell::new(BTreeMap::new()),
+            templates: RefCell::new(BTreeMap::new()),
+            interface_prototypes: RefCell::new(BTreeMap::new()),
+            next_id: RefCell::new(1),
+            dirty: RefCell::new(DirtyState::default()),
+            layout_tree: RefCell::new(None),
+            stylesheet: RefCell::new(None),
+            viewport: RefCell::new(None),
+            render_document: RefCell::new(None),
+            document: RefCell::new(None),
+            listeners: RefCell::new(BTreeMap::new()),
+            mo_observers: RefCell::new(BTreeMap::new()),
+            mo_entries: RefCell::new(Vec::new()),
+            mo_next: RefCell::new(1),
+            performance: RefCell::new(super::performance::PerformanceState::new()),
+            snapshot_rebuild_reason: RefCell::new(None),
+            computed_style_ids: RefCell::new(BTreeMap::new()),
+            computed_style_targets: RefCell::new(Vec::new()),
+            ce_registry: super::custom_elements::CeRegistry::default(),
+            focused: RefCell::new(None),
+            input_values: RefCell::new(BTreeMap::new()),
+            input_checked: RefCell::new(BTreeMap::new()),
+            scroll: std::cell::Cell::new((0.0, 0.0)),
+            scroll_requested: std::cell::Cell::new(false),
+            scroll_event_pending: std::cell::Cell::new(false),
+            last_viewport: std::cell::Cell::new(None),
+            intersections_checked: std::cell::Cell::new(None),
+            observes_intersections: std::cell::Cell::new(false),
+            resizes_checked: std::cell::Cell::new(None),
+            observes_resizes: std::cell::Cell::new(false),
+            images: RefCell::new(BTreeMap::new()),
+            links: RefCell::new(BTreeMap::new()),
+            scripts: RefCell::new(super::script_load::Scripts::default()),
+            pending_navigation: RefCell::new(None),
+            url: RefCell::new(url::Url::parse("about:blank").expect("about:blank parses")),
+            history: RefCell::new(super::history::HistoryState::default()),
+            all_collection: RefCell::new(None),
+            text_decoders: RefCell::new(Vec::new()),
+            media_players: RefCell::new(BTreeMap::new()),
+            pending_fullscreen: std::cell::Cell::new(None),
+            capabilities: RefCell::new(crate::identity::Capabilities::all()),
+            profile,
+            native_ce_reactions: std::cell::Cell::new(native_ce_reactions_default(
+                std::env::var("AURORA_NATIVE_CE_REACTIONS").ok().as_deref(),
+            )),
+        }
+    }
+}
+
+#[derive(Default)]
+struct DirtyState {
+    style: bool,
+    layout: bool,
+}
+
+/// Resolve the `AURORA_NATIVE_CE_REACTIONS` env var to the flag's initial
+/// value: on unless explicitly opted out with `0`/`false`/`off`.
+fn native_ce_reactions_default(var: Option<&str>) -> bool {
+    !matches!(var, Some("0") | Some("false") | Some("off"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::native_ce_reactions_default;
+
+    #[test]
+    fn native_ce_reactions_default_on_with_explicit_opt_out() {
+        assert!(native_ce_reactions_default(None));
+        assert!(native_ce_reactions_default(Some("1")));
+        assert!(native_ce_reactions_default(Some("")));
+        assert!(!native_ce_reactions_default(Some("0")));
+        assert!(!native_ce_reactions_default(Some("false")));
+        assert!(!native_ce_reactions_default(Some("off")));
+    }
+}

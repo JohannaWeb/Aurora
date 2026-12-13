@@ -124,7 +124,10 @@ fn render_sink_failure_does_not_undo_committed_dom_edit() {
 fn attribute_text_edits_and_scoped_identity_newtypes() {
     let el = Node::element("div", Vec::new());
     let text = Node::text("before".to_string());
-    assert_ne!(DocumentNodeId::from_ptr(&el), DocumentNodeId::from_ptr(&text));
+    assert_ne!(
+        DocumentNodeId::from_ptr(&el),
+        DocumentNodeId::from_ptr(&text)
+    );
     assert_eq!(WrapperId::new(7).raw(), 7);
 
     let stale = RenderNodeId::new(1, 42);
@@ -134,7 +137,10 @@ fn attribute_text_edits_and_scoped_identity_newtypes() {
     let cs = edit::set_attribute(&el, "id".to_string(), "hero".to_string()).unwrap();
     assert!(matches!(
         cs.changes(),
-        [DomChange::AttributeSet { old_value: None, .. }]
+        [DomChange::AttributeSet {
+            old_value: None,
+            ..
+        }]
     ));
     let rem = edit::remove_attribute(&el, "missing").unwrap();
     assert!(rem.is_empty());

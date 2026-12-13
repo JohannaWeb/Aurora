@@ -23,6 +23,8 @@ mod resolve;
 
 #[cfg(test)]
 mod policy_tests;
+#[cfg(all(test, feature = "v8"))]
+mod runtime_origin_tests;
 #[cfg(test)]
 mod tests;
 

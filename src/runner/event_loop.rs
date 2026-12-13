@@ -5,7 +5,7 @@
 //! them in that order, and [`FrameScheduler`] owns animation-frame deadlines
 //! across every host (headless boot pump, interactive window, screenshot capture).
 
-use crate::js_engine::JsRuntime;
+use crate::js_engine::EventLoopScheduler;
 use std::time::{Duration, Instant};
 
 /// Nominal 60 Hz frame cadence used to pace `requestAnimationFrame` callbacks.
@@ -108,10 +108,10 @@ impl FrameScheduler {
     pub fn run_turn(
         &mut self,
         now: Instant,
-        runtime: &mut dyn JsRuntime,
+        runtime: &mut dyn EventLoopScheduler,
         force_frame: bool,
-        mut on_style_and_layout: impl FnMut(&mut dyn JsRuntime) -> bool,
-        mut on_paint: impl FnMut(&mut dyn JsRuntime) -> bool,
+        mut on_style_and_layout: impl FnMut(&mut dyn EventLoopScheduler) -> bool,
+        mut on_paint: impl FnMut(&mut dyn EventLoopScheduler) -> bool,
     ) -> TurnOutcome {
         let frame_due = force_frame || now >= self.next_frame;
         let mut media_advanced = false;
@@ -122,8 +122,7 @@ impl FrameScheduler {
             EventLoopPhase::RunTask => {
                 let ran_task = runtime.tick(now);
                 ran_js_or_layout |= ran_task;
-                let media =
-                    frame_due && runtime.has_active_media() && runtime.advance_media(now);
+                let media = frame_due && runtime.has_active_media() && runtime.advance_media(now);
                 if media {
                     media_advanced = true;
                     ran_frame_step = true;
@@ -174,7 +173,7 @@ impl FrameScheduler {
     pub fn next_deadline(
         &self,
         now: Instant,
-        runtime: &dyn JsRuntime,
+        runtime: &dyn EventLoopScheduler,
         pending_load_poll: Duration,
     ) -> Option<Instant> {
         let next_timer = runtime.next_deadline();

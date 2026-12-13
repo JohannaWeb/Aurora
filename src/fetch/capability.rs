@@ -64,8 +64,8 @@ fn authorize_file_path(path: &Path, access: &FileAccess) -> Result<PathBuf, Fetc
         FileAccess::Denied => Err(FetchError::CapabilityDenied("workspace")),
         FileAccess::Unrestricted => Ok(path.to_path_buf()),
         FileAccess::Workspace(root) => {
-            let canonical_root =
-                std::fs::canonicalize(root).map_err(|_| FetchError::CapabilityDenied("workspace"))?;
+            let canonical_root = std::fs::canonicalize(root)
+                .map_err(|_| FetchError::CapabilityDenied("workspace"))?;
             let resolved = canonicalize_within_root(path, &canonical_root)?;
             if resolved.starts_with(&canonical_root) {
                 Ok(resolved)

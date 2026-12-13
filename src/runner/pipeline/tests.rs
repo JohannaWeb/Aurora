@@ -16,8 +16,7 @@ fn hydrated_blitz_doc_reflects_dom_mutations_before_first_paint() {
         )
         .unwrap();
 
-    let blitz_doc =
-        build_hydrated_blitz_doc(&dom, None, &headless_identity(), 800, 600).unwrap();
+    let blitz_doc = build_hydrated_blitz_doc(&dom, None, &headless_identity(), 800, 600).unwrap();
     let summary = blitz_doc.debug_summary();
 
     assert!(summary.contains("text_len=5"), "{summary}");

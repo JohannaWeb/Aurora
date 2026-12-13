@@ -300,9 +300,10 @@ fn csp_source_matches(source: &str, target: &Url, document_url: &Url) -> bool {
             && (parsed.path() == "/" || target.path().starts_with(parsed.path()));
     }
     if let Some(suffix) = token.strip_prefix("*.") {
-        return target
-            .host_str()
-            .is_some_and(|h| h.to_ascii_lowercase().ends_with(&format!(".{}", suffix.to_ascii_lowercase())));
+        return target.host_str().is_some_and(|h| {
+            h.to_ascii_lowercase()
+                .ends_with(&format!(".{}", suffix.to_ascii_lowercase()))
+        });
     }
     target
         .host_str()

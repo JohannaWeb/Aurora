@@ -1,18 +1,16 @@
+use super::attributes::apply_attribute_edit;
 use super::mirror::{
     insertion_nodes, needs_composed_sync, node_ids, sync_inserted_nodes_to_render_document,
     sync_removed_node_from_render_document,
 };
 use super::reactions::{
-    enqueue_attribute_changed_reaction, enqueue_connected_reactions,
-    enqueue_disconnected_reactions, enqueue_reactions_for_move,
+    enqueue_connected_reactions, enqueue_disconnected_reactions, enqueue_reactions_for_move,
 };
 use super::tree_ops::{
     append_child_ptr, insert_before_ptr, prepend_child_ptr, remove_child_ptr, replace_child_ptr,
 };
 use super::{DomMutation, DomMutationKind, DomMutationResult, rejected_insertion};
-use crate::dom::{Node, NodePtr};
-use crate::js_v8::form_associated;
-use crate::js_v8::image_load;
+use crate::dom::{Node, NodePtr, change::DomChange, edit};
 use crate::js_v8::link_load;
 use crate::js_v8::mutation_observer;
 use crate::js_v8::registry::NodeRegistry;
@@ -20,24 +18,7 @@ use crate::js_v8::script_load;
 use crate::render::SnapshotRebuildReason;
 use std::rc::Rc;
 
-fn slot_reassignment_host(node: &NodePtr, attr_name: &str) -> Option<NodePtr> {
-    use crate::dom::ShadowTreeBackend;
-    if attr_name == "slot" {
-        let parent = crate::dom::parent_ptr(node)?;
-        let is_shadow_host =
-            matches!(&*parent.borrow(), Node::Element(el) if el.shadow_root.is_some());
-        return is_shadow_host.then_some(parent);
-    }
-    if attr_name == "name"
-        && matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "slot")
-    {
-        let sr = crate::dom::SyntheticShadowTreeBackend.nearest_shadow_root(node)?;
-        return crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(&sr);
-    }
-    None
-}
-
-fn schedule_sync_failure(registry: &Rc<NodeRegistry>) {
+pub(super) fn schedule_sync_failure(registry: &Rc<NodeRegistry>) {
     registry.schedule_snapshot_rebuild_reason(SnapshotRebuildReason::SyncOperationFailed);
 }
 
@@ -197,153 +178,54 @@ pub(crate) fn apply_dom_mutation(
             }
         }
         DomMutation::SetAttribute { node, name, value } => {
-            let target_id = registry.register(node.clone());
-            let mut changed = false;
-            let mut old_value = None;
-            if let Node::Element(el) = &mut *node.borrow_mut() {
-                old_value = el.attributes.insert(name.to_string(), value.to_string());
-                changed = true;
-            }
-            let render_synced = if changed {
-                enqueue_attribute_changed_reaction(
-                    registry,
-                    node,
-                    name,
-                    old_value.clone(),
-                    Some(value.to_string()),
-                );
-                form_associated::sync_after_attribute_change(registry, node, name);
-                if name == "src" {
-                    image_load::src_changed(registry, node);
-                    script_load::src_set(registry, node);
-                } else if matches!(name, "href" | "rel") {
-                    link_load::attr_changed(registry, node);
-                }
-                mutation_observer::queue_attribute(
-                    registry,
-                    target_id,
-                    name,
-                    old_value.as_deref(),
-                );
-                registry.mark_style_dirty(node);
-                let render_synced = if let Some(host) = slot_reassignment_host(node, name) {
-                    let attr_ok = !registry.has_render_mapping(node)
-                        || registry.sync_attribute_to_render_document(node, name, value);
-                    attr_ok && registry.sync_children_to_render_document(&host)
-                } else {
-                    registry.sync_attribute_to_render_document(node, name, value)
-                };
-                if !render_synced {
-                    schedule_sync_failure(registry);
-                }
-                render_synced
-            } else {
-                true
-            };
-            DomMutationResult {
-                kind: DomMutationKind::SetAttribute,
-                render_synced,
-                target_id,
-                changed,
-            }
+            apply_attribute_edit(registry, node, name, Some(value))
         }
         DomMutation::RemoveAttribute { node, name } => {
-            let target_id = registry.register(node.clone());
-            let old_value = if let Node::Element(el) = &mut *node.borrow_mut() {
-                el.attributes.remove(name)
-            } else {
-                None
-            };
-            let changed = old_value.is_some();
-            let render_synced = if changed {
-                enqueue_attribute_changed_reaction(
-                    registry,
-                    node,
-                    name,
-                    old_value.clone(),
-                    None,
-                );
-                form_associated::sync_after_attribute_change(registry, node, name);
-                if name == "src" {
-                    image_load::src_changed(registry, node);
+            apply_attribute_edit(registry, node, name, None)
+        }
+        DomMutation::SetTextContent { node, text } => {
+            let is_element = matches!(&*node.borrow(), Node::Element(_));
+            if is_element {
+                if let Node::Element(element) = &mut *node.borrow_mut() {
+                    element.children = vec![Node::text(text)];
                 }
-                mutation_observer::queue_attribute(
-                    registry,
-                    target_id,
-                    name,
-                    old_value.as_deref(),
-                );
-                registry.mark_style_dirty(node);
-                let render_synced = if let Some(host) = slot_reassignment_host(node, name) {
-                    let attr_ok = !registry.has_render_mapping(node)
-                        || registry.sync_remove_attribute_from_render_document(node, name);
-                    attr_ok && registry.sync_children_to_render_document(&host)
-                } else {
-                    registry.sync_remove_attribute_from_render_document(node, name)
-                };
+                crate::dom::reparent_subtree(node);
+                let render_synced = registry.sync_children_to_render_document(node);
                 if !render_synced {
                     schedule_sync_failure(registry);
                 }
-                render_synced
-            } else {
-                true
-            };
-            DomMutationResult {
-                kind: DomMutationKind::RemoveAttribute,
-                render_synced,
-                target_id,
-                changed,
+                return DomMutationResult {
+                    kind: DomMutationKind::SetTextContent,
+                    render_synced,
+                    target_id: registry.register(node.clone()),
+                    changed: true,
+                };
             }
-        }
-        DomMutation::SetTextContent { node, text } => {
+
             let target_id = registry.register(node.clone());
-            let mut render_synced = true;
-            enum TextTarget {
-                TextNode,
-                Element,
-                Unsupported,
-            }
-            let mut old_text = None;
-            let target = match &mut *node.borrow_mut() {
-                Node::Text(t) | Node::Comment(t) => {
-                    old_text = Some(t.content.clone());
-                    t.content = text.clone();
-                    TextTarget::TextNode
-                }
-                Node::Element(el) => {
-                    el.children = vec![Node::text(text.clone())];
-                    TextTarget::Element
-                }
-                Node::Document { .. } => TextTarget::Unsupported,
-            };
-            let changed = !matches!(target, TextTarget::Unsupported);
-            match target {
-                TextTarget::TextNode => {
-                    mutation_observer::queue_character_data(
-                        registry,
-                        target_id,
-                        old_text.as_deref().unwrap_or_default(),
-                    );
-                    render_synced = registry.sync_text_to_render_document(node, &text);
-                    if !render_synced {
-                        schedule_sync_failure(registry);
-                    }
-                }
-                TextTarget::Element => {
-                    crate::dom::reparent_subtree(node);
-                    render_synced = registry.sync_children_to_render_document(node);
-                    if !render_synced {
-                        schedule_sync_failure(registry);
-                    }
-                }
-                TextTarget::Unsupported => {}
-            }
-            DomMutationResult {
+            let mut result = DomMutationResult {
                 kind: DomMutationKind::SetTextContent,
-                render_synced,
+                render_synced: true,
                 target_id,
-                changed,
+                changed: false,
+            };
+            if let Ok(changes) = edit::set_text(node, text)
+                && let [
+                    DomChange::TextChanged {
+                        old_value,
+                        new_value,
+                        ..
+                    },
+                ] = changes.changes()
+            {
+                mutation_observer::queue_character_data(registry, target_id, old_value);
+                result.changed = true;
+                result.render_synced = registry.sync_text_to_render_document(node, new_value);
+                if !result.render_synced {
+                    schedule_sync_failure(registry);
+                }
             }
+            result
         }
         DomMutation::ReplaceChildren { node, children } => {
             let target_id = registry.register(node.clone());

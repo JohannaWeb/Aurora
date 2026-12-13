@@ -76,7 +76,9 @@ fn profiles_isolate_cookies_http_cache_and_storage_with_empty_defaults() {
             Some("alice")
         );
         assert_eq!(
-            profile_b.storage().get_item_pub("https://example.test", "k"),
+            profile_b
+                .storage()
+                .get_item_pub("https://example.test", "k"),
             None
         );
     }
@@ -144,7 +146,9 @@ fn mixed_content_csp_and_sensitive_header_redaction() {
         check_mixed_content(Some(&https_doc), &http_remote, FetchDestination::Script),
         Err(OriginPolicyError::MixedContent(_))
     ));
-    assert!(check_mixed_content(Some(&https_doc), &http_loopback, FetchDestination::Script).is_ok());
+    assert!(
+        check_mixed_content(Some(&https_doc), &http_loopback, FetchDestination::Script).is_ok()
+    );
 
     let csp = ContentSecurityPolicy::parse(
         "default-src 'self'; script-src https://cdn.example.com; connect-src 'none'",
@@ -153,10 +157,22 @@ fn mixed_content_csp_and_sensitive_header_redaction() {
     let cdn_js = Url::parse("https://cdn.example.com/app.js").unwrap();
     let evil_js = Url::parse("https://evil.example/x.js").unwrap();
 
-    assert!(csp.check(FetchDestination::Image, &self_img, &https_doc).is_ok());
-    assert!(csp.check(FetchDestination::Style, &self_img, &https_doc).is_ok());
-    assert!(csp.check(FetchDestination::Document, &self_img, &https_doc).is_ok());
-    assert!(csp.check(FetchDestination::Script, &cdn_js, &https_doc).is_ok());
+    assert!(
+        csp.check(FetchDestination::Image, &self_img, &https_doc)
+            .is_ok()
+    );
+    assert!(
+        csp.check(FetchDestination::Style, &self_img, &https_doc)
+            .is_ok()
+    );
+    assert!(
+        csp.check(FetchDestination::Document, &self_img, &https_doc)
+            .is_ok()
+    );
+    assert!(
+        csp.check(FetchDestination::Script, &cdn_js, &https_doc)
+            .is_ok()
+    );
     assert!(matches!(
         csp.check(FetchDestination::Script, &evil_js, &https_doc),
         Err(OriginPolicyError::Csp(_))
@@ -166,9 +182,15 @@ fn mixed_content_csp_and_sensitive_header_redaction() {
         Err(OriginPolicyError::Csp(_))
     ));
 
-    assert_eq!(redact_sensitive_header("Authorization", "Bearer tok"), "<redacted>");
+    assert_eq!(
+        redact_sensitive_header("Authorization", "Bearer tok"),
+        "<redacted>"
+    );
     assert_eq!(redact_sensitive_header("Cookie", "sid=1"), "<redacted>");
-    assert_eq!(redact_sensitive_header("Content-Type", "text/html"), "text/html");
+    assert_eq!(
+        redact_sensitive_header("Content-Type", "text/html"),
+        "text/html"
+    );
 }
 
 #[test]

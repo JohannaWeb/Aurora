@@ -17,7 +17,12 @@ pub(super) struct DirectVideoDecoder {
     codec_ctx: OwnedCodecContext,
     packet: OwnedPacket,
     frame: OwnedFrame,
-    scaler: Option<(ffmpeg::format::Pixel, u32, u32, ffmpeg::software::scaling::Context)>,
+    scaler: Option<(
+        ffmpeg::format::Pixel,
+        u32,
+        u32,
+        ffmpeg::software::scaling::Context,
+    )>,
 }
 
 impl DirectVideoDecoder {
@@ -222,7 +227,8 @@ impl DirectVideoDecoder {
             let mut rgba = ffmpeg::util::frame::Video::empty();
             let mut src_view = ffmpeg::util::frame::Video::empty();
             // SAFETY: Both `src_view` and `self.frame` are valid `AVFrame`s on this thread.
-            let ref_rc = unsafe { ffmpeg::ffi::av_frame_ref(src_view.as_mut_ptr(), self.frame.as_ptr()) };
+            let ref_rc =
+                unsafe { ffmpeg::ffi::av_frame_ref(src_view.as_mut_ptr(), self.frame.as_ptr()) };
             if ref_rc != 0 {
                 return Err(format!("av_frame_ref video failed: {ref_rc}"));
             }
@@ -307,8 +313,8 @@ pub(super) unsafe fn copy_plane(
         .map_err(|_| format!("plane linesize out of isize range: {linesize}"))?;
     let mut out = vec![0u8; total];
     for row in 0..height {
-        let row_isize = isize::try_from(row)
-            .map_err(|_| format!("plane row index overflow: {row}"))?;
+        let row_isize =
+            isize::try_from(row).map_err(|_| format!("plane row index overflow: {row}"))?;
         let src_offset = row_isize
             .checked_mul(stride_isize)
             .ok_or_else(|| "plane source offset overflow".to_string())?;

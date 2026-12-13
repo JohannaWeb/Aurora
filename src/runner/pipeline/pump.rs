@@ -1,4 +1,4 @@
-use crate::js_engine::JsRuntime;
+use crate::js_engine::EventLoopScheduler;
 use crate::runner::event_loop::{EventLoopPhase, FrameScheduler};
 use std::env;
 use std::time::{Duration, Instant};
@@ -50,7 +50,7 @@ pub(crate) struct PumpStats {
 /// Exits immediately when no work, timers, animation frames, active media, or
 /// pending resource loads remain; sleeps until the next deadline otherwise,
 /// bounded by an overall budget for busy pages.
-pub(super) fn pump_ready_work(runtime: &mut dyn JsRuntime, allow_media_playback: bool) {
+pub(super) fn pump_ready_work(runtime: &mut dyn EventLoopScheduler, allow_media_playback: bool) {
     let explicit_boot_ms = env::var("AURORA_BOOT_REAL_MS")
         .ok()
         .and_then(|s| s.parse::<u64>().ok());
@@ -71,7 +71,7 @@ pub(super) fn pump_ready_work(runtime: &mut dyn JsRuntime, allow_media_playback:
 }
 
 pub(crate) fn pump_ready_work_with_clock(
-    runtime: &mut dyn JsRuntime,
+    runtime: &mut dyn EventLoopScheduler,
     allow_media_playback: bool,
     real_budget: Duration,
     media_budget: Duration,
@@ -104,7 +104,7 @@ pub(crate) fn pump_ready_work_with_clock(
             runtime,
             false,
             |rt| rt.perform_style_and_layout(),
-            |rt| rt.perform_paint(),
+            |_| false,
         );
         stats.turns += 1;
         stats.fired_phases.extend_from_slice(&outcome.fired_phases);
@@ -145,10 +145,7 @@ pub(crate) fn pump_ready_work_with_clock(
         match scheduled {
             Some(deadline) if deadline > now => {
                 let remaining = active_budget.saturating_sub(now.duration_since(start));
-                let sleep_for = deadline
-                    .duration_since(now)
-                    .min(remaining)
-                    .min(SLEEP_SLICE);
+                let sleep_for = deadline.duration_since(now).min(remaining).min(SLEEP_SLICE);
                 if sleep_for.is_zero() {
                     break;
                 }

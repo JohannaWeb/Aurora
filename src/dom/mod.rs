@@ -6,6 +6,7 @@ pub(crate) mod change;
 mod display;
 pub(crate) mod edit;
 mod node;
+#[cfg(any(feature = "v8", test))]
 mod serialize_html;
 pub mod shadow;
 #[cfg(test)]
@@ -15,6 +16,7 @@ pub use node::{
     DocumentMode, ElementNode, Node, NodePtr, clear_parent, parent_ptr, reparent_subtree,
     set_parent,
 };
+#[cfg(any(feature = "v8", test))]
 pub(crate) use serialize_html::serialize_outer_html;
 pub use shadow::{ShadowTreeBackend, SyntheticShadowTreeBackend};
 

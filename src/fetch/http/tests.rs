@@ -160,7 +160,9 @@ fn streaming_backpressure_caps_queued_bytes_and_allows_concurrent_transfer() {
                 assert_eq!(head.status, 200);
                 break;
             }
-            Some(PollHead::Complete(other)) => panic!("expected streaming head, got complete: {}", other.is_ok()),
+            Some(PollHead::Complete(other)) => {
+                panic!("expected streaming head, got complete: {}", other.is_ok())
+            }
             None => {
                 assert!(Instant::now() < deadline, "timed out waiting for slow head");
                 std::thread::sleep(Duration::from_millis(5));

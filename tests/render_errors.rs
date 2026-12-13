@@ -40,8 +40,14 @@ fn try_render_rgba_surfaces_missing_file_load_error_with_source() {
     let err = page
         .try_render_rgba(200, 100)
         .expect_err("missing file must fail instead of returning a blank image");
-    assert!(matches!(err, Error::Load { .. }), "unexpected error: {err:?}");
-    assert!(err.source().is_some(), "Load error must preserve Error::source");
+    assert!(
+        matches!(err, Error::Load { .. }),
+        "unexpected error: {err:?}"
+    );
+    assert!(
+        err.source().is_some(),
+        "Load error must preserve Error::source"
+    );
 }
 
 #[test]
@@ -53,7 +59,10 @@ fn render_to_file_propagates_unwritable_output_error_with_source() {
         .render_to_file(100, 80, unwritable)
         .expect_err("saving to unwritable path must fail");
     assert!(matches!(err, Error::Io { .. }), "unexpected error: {err:?}");
-    assert!(err.source().is_some(), "Io error must preserve Error::source");
+    assert!(
+        err.source().is_some(),
+        "Io error must preserve Error::source"
+    );
 }
 
 #[test]

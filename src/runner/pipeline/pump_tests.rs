@@ -1,7 +1,6 @@
 use super::pump::{PumpClock, pump_ready_work_with_clock};
-use crate::dom::NodePtr;
 use crate::html::Parser;
-use crate::js_engine::JsRuntime;
+use crate::js_engine::{EventLoopScheduler, JsRuntime};
 use crate::js_v8::V8Runtime;
 use crate::runner::event_loop::{EventLoopPhase, FRAME_INTERVAL};
 use std::time::{Duration, Instant};
@@ -72,25 +71,7 @@ impl MockRuntime {
     }
 }
 
-impl JsRuntime for MockRuntime {
-    fn execute(&mut self, _script: &str) -> Result<(), String> {
-        Ok(())
-    }
-    fn set_current_script(&mut self, _script: Option<&NodePtr>) {}
-    fn set_shared_state(
-        &mut self,
-        _layout_tree: std::rc::Rc<std::cell::RefCell<crate::layout::LayoutTree>>,
-        _stylesheet: std::rc::Rc<std::cell::RefCell<crate::css::Stylesheet>>,
-        _viewport: std::rc::Rc<std::cell::RefCell<crate::layout::ViewportSize>>,
-    ) {
-    }
-    fn clear_dirty_bits(&mut self) {}
-    fn has_dirty_bits(&self) -> bool {
-        false
-    }
-    fn take_needs_reflow(&mut self) -> bool {
-        false
-    }
+impl EventLoopScheduler for MockRuntime {
     fn tick(&mut self, now: Instant) -> bool {
         if self.busy_zero_timers {
             self.timer_at = Some(now);
@@ -119,6 +100,15 @@ impl JsRuntime for MockRuntime {
         }
         did_work
     }
+
+    fn deliver_mutation_records(&mut self) -> bool {
+        false
+    }
+
+    fn has_animation_frame_callbacks(&self) -> bool {
+        !self.raf_queue.is_empty()
+    }
+
     fn drain_animation_frame_callbacks(&mut self, now: Instant) -> bool {
         let batch = std::mem::take(&mut self.raf_queue);
         if batch.is_empty() {
@@ -134,23 +124,29 @@ impl JsRuntime for MockRuntime {
         }
         true
     }
-    fn has_pending_loads(&self) -> bool {
-        self.pending_load_until.is_some()
-    }
-    fn dispatch_event(&mut self, _node: &NodePtr, _event_type: &str) -> bool {
+
+    fn perform_style_and_layout(&mut self) -> bool {
         false
     }
-    fn fire_dom_content_loaded(&mut self) {}
-    fn fire_load(&mut self) {}
+
+    fn take_needs_reflow(&mut self) -> bool {
+        false
+    }
+
     fn next_deadline(&self) -> Option<Instant> {
         self.timer_at
     }
-    fn has_animation_frame_callbacks(&self) -> bool {
-        !self.raf_queue.is_empty()
+
+    fn has_pending_loads(&self) -> bool {
+        self.pending_load_until.is_some()
     }
-    fn has_ready_work(&self, now: Instant) -> bool {
-        self.has_animation_frame_callbacks()
-            || self.timer_at.is_some_and(|d| d <= now)
+
+    fn has_active_media(&self) -> bool {
+        false
+    }
+
+    fn advance_media(&mut self, _now: Instant) -> bool {
+        false
     }
 }
 

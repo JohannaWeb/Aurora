@@ -33,8 +33,8 @@ impl OwnedCodecContext {
             return Ok(());
         }
         let sz = extradata.len();
-        let sz_cint = c_int::try_from(sz)
-            .map_err(|_| format!("codec extradata too large: {sz} bytes"))?;
+        let sz_cint =
+            c_int::try_from(sz).map_err(|_| format!("codec extradata too large: {sz} bytes"))?;
         let pad = usize::try_from(ffmpeg::ffi::AV_INPUT_BUFFER_PADDING_SIZE)
             .map_err(|_| "invalid AV_INPUT_BUFFER_PADDING_SIZE".to_string())?;
         let alloc_sz = sz
@@ -64,7 +64,8 @@ impl OwnedCodecContext {
     pub(super) fn open(&mut self, codec: *const ffmpeg::ffi::AVCodec) -> Result<(), c_int> {
         // SAFETY: `self.ptr` is an exclusively owned allocated context and `codec`
         // matches the decoder used to allocate it; no dictionary options are passed.
-        let rc = unsafe { ffmpeg::ffi::avcodec_open2(self.ptr.as_ptr(), codec, std::ptr::null_mut()) };
+        let rc =
+            unsafe { ffmpeg::ffi::avcodec_open2(self.ptr.as_ptr(), codec, std::ptr::null_mut()) };
         if rc < 0 { Err(rc) } else { Ok(()) }
     }
 

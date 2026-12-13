@@ -36,11 +36,12 @@ pub fn render_url_to_image_with_capabilities(
     width: u32,
     height: u32,
 ) -> RgbaImage {
-    try_render_url_to_image_with_capabilities(url, capabilities, width, height)
-        .unwrap_or_else(|e| {
+    try_render_url_to_image_with_capabilities(url, capabilities, width, height).unwrap_or_else(
+        |e| {
             eprintln!("render_url_to_image: {e}");
             RgbaImage::new(width.max(1), height.max(1))
-        })
+        },
+    )
 }
 
 /// Fetch a URL and render it to an RGBA image under a sandboxed policy (no
@@ -70,11 +71,10 @@ pub fn render_to_image_with_capabilities(
     width: u32,
     height: u32,
 ) -> RgbaImage {
-    try_render_to_image_with_capabilities(html, capabilities, width, height)
-        .unwrap_or_else(|e| {
-            eprintln!("render_to_image: {e}");
-            RgbaImage::new(width.max(1), height.max(1))
-        })
+    try_render_to_image_with_capabilities(html, capabilities, width, height).unwrap_or_else(|e| {
+        eprintln!("render_to_image: {e}");
+        RgbaImage::new(width.max(1), height.max(1))
+    })
 }
 
 /// Render an HTML string to an RGBA image at the given viewport size under a
@@ -107,8 +107,8 @@ pub fn try_render_fixture_to_image(
         message: format!("invalid fixture path: {}", canonical.display()),
         source: None,
     })?;
-    let html = crate::fetch::fetch_html(fixture_url.as_str(), &identity)
-        .map_err(Error::from_fetch)?;
+    let html =
+        crate::fetch::fetch_html(fixture_url.as_str(), &identity).map_err(Error::from_fetch)?;
     try_render_to_image_with_base(&html, None, &identity, width, height, expected_bytes)
 }
 
@@ -136,8 +136,9 @@ fn try_render_to_image_with_base(
                 target: "aurora::render",
                 "headless Blitz paint failed ({blitz_err}); falling back to legacy renderer"
             );
-            render_legacy_to_image(&dom, base_url, identity, width, height)
-                .map_err(|legacy_err| Error::Paint(format!("{blitz_err}; fallback failed: {legacy_err}")))
+            render_legacy_to_image(&dom, base_url, identity, width, height).map_err(|legacy_err| {
+                Error::Paint(format!("{blitz_err}; fallback failed: {legacy_err}"))
+            })
         }
     }
 }

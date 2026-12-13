@@ -36,9 +36,10 @@ fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
             // not children. Serialize it so Polymer component styles survive the
             // round-trip through Blitz's HTML parser.
             if el.tag_name.eq_ignore_ascii_case("template")
-                && let Some(ref content) = el.template_contents {
-                    serialize_node(content, out, false);
-                }
+                && let Some(ref content) = el.template_contents
+            {
+                serialize_node(content, out, false);
+            }
 
             for child in &el.children {
                 serialize_node(child, out, el_is_raw);

@@ -146,14 +146,12 @@ impl Page {
                 width,
                 height,
             ),
-            Source::Url(url) => {
-                crate::render::headless::try_render_url_to_image_with_capabilities(
-                    url,
-                    &self.capabilities,
-                    width,
-                    height,
-                )
-            }
+            Source::Url(url) => crate::render::headless::try_render_url_to_image_with_capabilities(
+                url,
+                &self.capabilities,
+                width,
+                height,
+            ),
         }
     }
 

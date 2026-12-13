@@ -3,10 +3,11 @@ use crate::js_v8::registry::NodeRegistry;
 use std::rc::Rc;
 
 mod apply;
-mod mirror;
-mod reactions;
+mod attributes;
 #[cfg(test)]
 mod dom_defects_tests;
+mod mirror;
+mod reactions;
 #[cfg(test)]
 mod tests;
 mod tree_ops;
@@ -134,7 +135,9 @@ pub(super) fn rejected_insertion(
         ),
         _ => return None,
     };
-    let error = nodes.iter().find_map(|node| hierarchy_error(parent, node))?;
+    let error = nodes
+        .iter()
+        .find_map(|node| hierarchy_error(parent, node))?;
     log::warn!(target: "aurora::dom", "rejected {kind:?}: {error}");
     Some(DomMutationResult {
         kind,

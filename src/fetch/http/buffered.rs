@@ -219,14 +219,9 @@ fn fetch_response_capped_with_capabilities(
         )),
     };
     match (result, stale) {
-        (Ok(response), Some(revalidate)) if response.status == 304 => {
-            Ok(crate::fetch::cache::apply_not_modified(
-                url,
-                headers,
-                revalidate.entry,
-                &response,
-            ))
-        }
+        (Ok(response), Some(revalidate)) if response.status == 304 => Ok(
+            crate::fetch::cache::apply_not_modified(url, headers, revalidate.entry, &response),
+        ),
         (Ok(response), _) => {
             crate::fetch::cache::store(method, url, headers, &response);
             Ok(response)

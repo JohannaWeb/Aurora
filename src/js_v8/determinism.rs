@@ -9,8 +9,7 @@ pub(super) const REPLAY_RANDOM_SEED: i32 = 1;
 
 /// V8 flags for this process, set once before V8 is initialized.
 pub(super) fn v8_flags() -> Option<String> {
-    crate::fetch::replay::start_time_ms()
-        .map(|_| format!("--random-seed={REPLAY_RANDOM_SEED}"))
+    crate::fetch::replay::start_time_ms().map(|_| format!("--random-seed={REPLAY_RANDOM_SEED}"))
 }
 
 /// Native `__aurora_clock_ms()`: ms the event-loop clock has run. The pin

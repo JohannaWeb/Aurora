@@ -1,0 +1,177 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::dom::{Node, NodePtr};
+
+use super::super::capture::WindowCapture;
+use super::super::registry::NodeRegistry;
+use super::globals::install_globals;
+use super::network::NetworkTasks;
+use super::polyfills;
+use super::{V8Runtime, compile_and_run, ensure_platform, v8_str};
+
+impl V8Runtime {
+    pub(crate) fn with_profile(
+        document: NodePtr,
+        render_document: Option<Rc<RefCell<crate::blitz_document::BlitzDocument>>>,
+        capabilities: crate::identity::Capabilities,
+        profile: crate::fetch::profile::ProfileContext,
+    ) -> Self {
+        ensure_platform();
+        // Parsed documents already have parent back-pointers linked once in
+        // `Parser::parse_document`; only repair hand-built trees lacking them.
+        let needs_parent_link = match &*document.borrow() {
+            Node::Document { children, .. } => {
+                children.iter().any(|c| crate::dom::parent_ptr(c).is_none())
+            }
+            Node::Element(el) => el
+                .children
+                .iter()
+                .any(|c| crate::dom::parent_ptr(c).is_none()),
+            Node::Text(_) | Node::Comment(_) => false,
+        };
+        if needs_parent_link {
+            crate::dom::reparent_subtree(&document);
+        }
+        let mut isolate = v8::Isolate::new(v8::CreateParams::default());
+        let window = Rc::new(RefCell::new(WindowCapture::new()));
+        let registry = Rc::new(NodeRegistry::with_profile(profile));
+        *registry.capabilities.borrow_mut() = capabilities;
+        let network_tasks = Rc::new(RefCell::new(NetworkTasks::new(registry.clone())));
+        // Make the document reachable from the registry (used by e.g.
+        // MutationObserver record construction, which only has the registry).
+        *registry.document.borrow_mut() = Some(document.clone());
+        registry.set_render_document(render_document);
+
+        let context = {
+            v8::scope!(let scope, &mut isolate);
+
+            // Create a global template and bind some basic globals.
+            let global_template = v8::ObjectTemplate::new(scope);
+
+            let context = v8::Context::new(
+                scope,
+                v8::ContextOptions {
+                    global_template: Some(global_template),
+                    ..Default::default()
+                },
+            );
+            let scope = &mut v8::ContextScope::new(scope, context);
+
+            // Context-owned native state: dropped automatically when the
+            // context/isolate tears down (and explicitly released in `Drop`).
+            context.set_slot(registry.clone());
+            context.set_slot(window.clone());
+            context.set_slot(network_tasks.clone());
+
+            let global = context.global(scope);
+            install_globals(scope, global, &document, &registry, &window);
+            run_bootstrap_scripts(scope, context, &registry);
+
+            v8::Global::new(scope, context)
+        };
+        // Leave the isolate un-entered at rest; every V8-touching method
+        // re-enters it via `entered()`. See `EnteredIsolate`.
+        unsafe { isolate.exit() };
+        Self {
+            isolate,
+            context,
+            window,
+            network_tasks,
+            registry,
+            document,
+        }
+    }
+}
+
+fn run_bootstrap_scripts<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    context: v8::Local<'s, v8::Context>,
+    registry: &NodeRegistry,
+) {
+    v8::tc_scope!(let scope, scope);
+
+    if let Err(e) = compile_and_run(scope, polyfills::NETWORKING_JS) {
+        log::warn!(target: "aurora::js", "[JS] bootstrap networking failed: {e}");
+    }
+
+    // V8-specific base/post shims plus shared polyfills. Order matters: v8_base adds
+    // EventTarget members/queueMicrotask that event_constructors and
+    // custom_elements build on; v8_post wires document-dependent
+    // pieces and primes the custom-element registry.
+    let bootstrap_blocks: [(&str, &str); 5] = [
+        ("v8-base", polyfills::V8_BASE_JS),
+        ("event-constructors", polyfills::EVENT_CONSTRUCTORS_JS),
+        ("trusted-types", polyfills::TRUSTED_TYPES_JS),
+        ("custom-elements", polyfills::CUSTOM_ELEMENTS_JS),
+        ("css-stub", polyfills::CSS_STUB_JS),
+    ];
+    registry.ce_registry.set_bootstrap_phase(true);
+    for (label, source) in bootstrap_blocks {
+        if let Err(e) = compile_and_run(scope, source) {
+            log::warn!(target: "aurora::js", "[JS] bootstrap {label} failed: {e}");
+        }
+    }
+    super::super::media_source::install(scope);
+    if let Err(e) = compile_and_run(scope, polyfills::V8_POST_JS) {
+        log::warn!(target: "aurora::js", "[JS] bootstrap v8-post failed: {e}");
+    }
+    registry.ce_registry.set_bootstrap_phase(false);
+
+    if crate::fetch::replay::start_time_ms().is_some() {
+        let clock_ms = v8::FunctionTemplate::new(scope, super::super::determinism::clock_ms)
+            .get_function(scope)
+            .expect("function template yields a function outside of a pending exception");
+        let global = v8::Local::new(scope, &context).global(scope);
+        global.set(
+            scope,
+            v8_str(scope, "__aurora_clock_ms").into(),
+            clock_ms.into(),
+        );
+    }
+    if let Some(start_ms) = crate::fetch::replay::start_time_ms()
+        && let Err(e) =
+            compile_and_run(scope, &super::super::determinism::pin_date_script(start_ms))
+    {
+        log::warn!(target: "aurora::js", "[JS] pinning Date for replay failed: {e}");
+    }
+
+    if matches!(
+        std::env::var("AURORA_DEBUG_YOUTUBE").as_deref(),
+        Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
+    ) {
+        let _ = compile_and_run(scope, "globalThis.__aurora_debug_youtube__ = true;");
+    }
+
+    if std::env::var("AURORA_TRACE_STAMP").is_ok() {
+        let _ = compile_and_run(scope, "globalThis.__AURORA_TRACE_STAMP__ = true;");
+    }
+    // Custom-element lifecycle tracer (see custom_elements.js). AURORA_TRACE_CE
+    // enables it; AURORA_TRACE_CE_FILTER (comma-separated name substrings) narrows
+    // output to specific elements, e.g. "ytd-app,ytd-topbar-logo-renderer".
+    if matches!(
+        std::env::var("AURORA_TRACE_CE").as_deref(),
+        Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
+    ) {
+        let _ = compile_and_run(scope, "globalThis.__aurora_ce_trace__ = true;");
+        if let Ok(filter) = std::env::var("AURORA_TRACE_CE_FILTER") {
+            let list = filter
+                .split(',')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("{s:?}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let _ = compile_and_run(
+                scope,
+                &format!("globalThis.__aurora_ce_trace_filter__ = [{list}];"),
+            );
+        }
+    }
+    if matches!(
+        std::env::var("AURORA_DEBUG_SHADYCSS").as_deref(),
+        Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
+    ) {
+        let _ = compile_and_run(scope, "globalThis.__aurora_debug_shadycss__ = true;");
+    }
+}

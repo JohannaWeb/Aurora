@@ -87,8 +87,13 @@ impl DirectAudioDecoder {
         coded: &CodedFrame,
         out: &mut Vec<DecodedAudioChunk>,
     ) -> Result<(), String> {
-        self.packet
-            .fill(&coded.data, coded.pts_us, coded.dts_us, coded.duration_us, false)?;
+        self.packet.fill(
+            &coded.data,
+            coded.pts_us,
+            coded.dts_us,
+            coded.duration_us,
+            false,
+        )?;
 
         let mut send_rc = self.codec_ctx.send_packet(&self.packet);
         if send_rc == ffmpeg::ffi::AVERROR(ffmpeg::ffi::EAGAIN) {

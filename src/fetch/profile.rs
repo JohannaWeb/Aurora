@@ -39,6 +39,19 @@ impl ProfileContext {
         Self::new("did:aurora:ephemeral")
     }
 
+    /// Return a profile view backed by the process's default CLI cookie jar and
+    /// storage store. Isolated callers should construct [`Self::new`] or
+    /// [`Self::ephemeral`] instead.
+    #[cfg(feature = "v8")]
+    pub(crate) fn shared_default() -> Self {
+        Self {
+            did: "did:aurora:default".to_string(),
+            cookies: super::cookies::JAR.clone(),
+            cache: Arc::new(Mutex::new(HttpCache::default())),
+            storage: crate::js_v8::storage::LOCAL_STORAGE.clone(),
+        }
+    }
+
     pub(crate) fn did(&self) -> &str {
         &self.did
     }

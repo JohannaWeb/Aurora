@@ -110,22 +110,25 @@ fn load_scripts_bounded(
 
         std::thread::scope(|scope| {
             for _ in 0..worker_count {
-                scope.spawn(|| loop {
-                    let job_idx = next_job.fetch_add(1, Ordering::Relaxed);
-                    let Some((_, src)) = external_jobs.get(job_idx) else {
-                        break;
-                    };
-                    let remaining =
-                        MAX_TOTAL_SCRIPT_BYTES.saturating_sub(used_bytes.load(Ordering::Acquire));
-                    if remaining == 0 {
-                        continue;
-                    }
-                    let cap = remaining.min(MAX_SCRIPT_BYTES);
-                    if let Some(content) = fetch_external_script_capped(src, base_url, identity, cap)
-                        && reserve_script_budget(&used_bytes, content.len())
-                        && let Ok(mut guard) = results.lock()
-                    {
-                        guard[job_idx] = Some(content);
+                scope.spawn(|| {
+                    loop {
+                        let job_idx = next_job.fetch_add(1, Ordering::Relaxed);
+                        let Some((_, src)) = external_jobs.get(job_idx) else {
+                            break;
+                        };
+                        let remaining = MAX_TOTAL_SCRIPT_BYTES
+                            .saturating_sub(used_bytes.load(Ordering::Acquire));
+                        if remaining == 0 {
+                            continue;
+                        }
+                        let cap = remaining.min(MAX_SCRIPT_BYTES);
+                        if let Some(content) =
+                            fetch_external_script_capped(src, base_url, identity, cap)
+                            && reserve_script_budget(&used_bytes, content.len())
+                            && let Ok(mut guard) = results.lock()
+                        {
+                            guard[job_idx] = Some(content);
+                        }
                     }
                 });
             }

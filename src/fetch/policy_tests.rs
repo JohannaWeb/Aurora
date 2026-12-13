@@ -11,10 +11,12 @@ use crate::fetch::http::{
 use crate::fetch::{FetchError, fetch_bytes, fetch_string};
 use crate::html::Parser;
 use crate::identity::{Capabilities, Identity};
-use crate::js_engine::JsRuntime;
+use crate::js_engine::{EventLoopScheduler, JsRuntime};
 use crate::js_v8::V8Runtime;
 
-fn spawn_counting_server(response: &'static str) -> (String, Arc<AtomicUsize>, thread::JoinHandle<()>) {
+fn spawn_counting_server(
+    response: &'static str,
+) -> (String, Arc<AtomicUsize>, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
     let addr = listener.local_addr().unwrap();
     listener.set_nonblocking(true).unwrap();
@@ -113,10 +115,7 @@ fn workspace_root_jails_file_reads_and_blocks_symlink_escape() {
 
     let inside_url = url::Url::from_file_path(&inside_file).unwrap().to_string();
     let secret_url = url::Url::from_file_path(&secret_file).unwrap().to_string();
-    let traversal_url = format!(
-        "file://{}/../outside/secret.txt",
-        root.display()
-    );
+    let traversal_url = format!("file://{}/../outside/secret.txt", root.display());
 
     let sandboxed = Identity::from_capabilities(Capabilities::sandboxed());
     let net_only = Identity::from_capabilities(Capabilities::sandboxed().network(true));
@@ -161,7 +160,10 @@ fn redirect_to_file_scheme_is_blocked_by_policy() {
     let err = fetch_response_with_capabilities(&url, "GET", None, &[], None, &caps)
         .err()
         .expect("redirect to file:// must fail");
-    assert!(matches!(err, FetchError::CapabilityDenied("workspace")), "{err:?}");
+    assert!(
+        matches!(err, FetchError::CapabilityDenied("workspace")),
+        "{err:?}"
+    );
     let _ = handle.join();
 }
 

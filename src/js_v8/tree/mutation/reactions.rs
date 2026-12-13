@@ -92,7 +92,9 @@ fn enqueue_lifecycle_reactions(
                         let custom =
                             matches!(registry.ce_registry.element_state(id), CeState::Custom);
                         if let Some(callback) = definition.disconnected.clone().filter(|_| custom) {
-                            registry.ce_registry.enqueue_disconnected(id, Some(callback));
+                            registry
+                                .ce_registry
+                                .enqueue_disconnected(id, Some(callback));
                         }
                     }
                 }

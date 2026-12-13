@@ -21,6 +21,7 @@ use cookie_store::{CookieStore, RawCookie};
 use reqwest::header::HeaderValue;
 use url::Url;
 
+#[cfg(any(feature = "v8", test))]
 pub(crate) use storage::{is_automated_run, profile_file};
 // Only the binary's main() calls this; the library build doesn't.
 #[allow(unused_imports)]
@@ -144,6 +145,7 @@ impl CookieJar {
     /// `document.cookie` for a document at `url`: the cookies a request to it
     /// would send, minus HttpOnly ones.
     /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-cookie>
+    #[cfg(any(feature = "v8", test))]
     pub(crate) fn script_cookies(&self, url: &Url) -> String {
         if !is_http(url) {
             return String::new();
@@ -164,6 +166,7 @@ impl CookieJar {
     /// Setting `document.cookie`: stores one cookie as if received from
     /// `url` by a non-HTTP API (RFC 6265 §5.3 steps 10-11), so it may neither
     /// be HttpOnly nor replace an HttpOnly cookie of the same name.
+    #[cfg(any(feature = "v8", test))]
     pub(crate) fn set_script_cookie(&self, url: &Url, cookie: &str) {
         if !is_http(url) {
             return;
@@ -186,6 +189,7 @@ impl CookieJar {
     }
 }
 
+#[cfg(any(feature = "v8", test))]
 fn is_http(url: &Url) -> bool {
     matches!(url.scheme(), "http" | "https")
 }

@@ -266,9 +266,7 @@ pub(crate) fn clone_node(node: &NodePtr, deep: bool) -> NodePtr {
             // not in the element's regular child list. A deep clone must
             // clone that fragment as well; otherwise Polymer stamps an empty
             // template even though the source template is populated.
-            if deep
-                && let Some(template_contents) = &el.template_contents
-            {
+            if deep && let Some(template_contents) = &el.template_contents {
                 let cloned_tc = clone_node(template_contents, true);
                 crate::dom::set_parent(&cloned_tc, &cloned);
                 if let Node::Element(cloned_el) = &mut *cloned.borrow_mut() {

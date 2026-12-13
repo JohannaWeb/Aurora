@@ -97,13 +97,15 @@ fn inset_value(
         return LengthPercentageAuto::length(0.0);
     }
     if let Some(px) = value.strip_suffix("px")
-        && let Ok(px) = px.trim().parse::<f32>() {
-            return LengthPercentageAuto::length(px);
-        }
+        && let Ok(px) = px.trim().parse::<f32>()
+    {
+        return LengthPercentageAuto::length(px);
+    }
     if let Some(percent) = value.strip_suffix('%')
-        && let Ok(p) = percent.trim().parse::<f32>() {
-            return LengthPercentageAuto::percent(p / 100.0);
-        }
+        && let Ok(p) = percent.trim().parse::<f32>()
+    {
+        return LengthPercentageAuto::percent(p / 100.0);
+    }
     parse_length_value(value)
         .map(|length: LengthValue| {
             LengthPercentageAuto::length(length.to_px(

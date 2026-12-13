@@ -38,7 +38,10 @@ fn stylesheet_href(node: &NodePtr) -> Option<String> {
     {
         return None;
     }
-    el.attributes.get("href").filter(|href| !href.is_empty()).cloned()
+    el.attributes
+        .get("href")
+        .filter(|href| !href.is_empty())
+        .cloned()
 }
 
 /// Call after inserting `roots`: starts tracking connected stylesheet links in
@@ -102,11 +105,11 @@ pub(super) fn has_pending(registry: &NodeRegistry) -> bool {
 }
 
 pub(super) fn has_finished(registry: &NodeRegistry) -> bool {
-    registry
-        .links
-        .borrow()
-        .values()
-        .any(|link| link.pending.as_ref().is_some_and(StylesheetLoad::is_finished))
+    registry.links.borrow().values().any(|link| {
+        link.pending
+            .as_ref()
+            .is_some_and(StylesheetLoad::is_finished)
+    })
 }
 
 /// Takes finished stylesheet loads as `(element, loaded)`; the caller fires

@@ -320,19 +320,12 @@ fn dispatcher_removing_absent_attribute_reports_unchanged_and_clean() {
 #[test]
 fn dispatcher_schedules_rebuild_when_render_sync_fails_and_still_notifies_observer() {
     let identity = test_identity();
-    let render_dom =
-        crate::html::Parser::new("<html><body><div id='parent'></div></body></html>")
-            .parse_document();
+    let render_dom = crate::html::Parser::new("<html><body><div id='parent'></div></body></html>")
+        .parse_document();
     crate::dom::reparent_subtree(&render_dom);
     let render_doc = Rc::new(RefCell::new(
-        crate::blitz_document::BlitzDocument::try_from_dom(
-            &render_dom,
-            None,
-            &identity,
-            800,
-            600,
-        )
-        .expect("render document should build"),
+        crate::blitz_document::BlitzDocument::try_from_dom(&render_dom, None, &identity, 800, 600)
+            .expect("render document should build"),
     ));
     let mut runtime =
         crate::js_v8::V8Runtime::with_render_document(render_dom.clone(), Some(render_doc));
