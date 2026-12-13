@@ -13,9 +13,24 @@ impl NodeRegistry {
     /// then measures the box it just moved); without this, script sees the
     /// boxes of the last frame. Resolves only when something changed, and
     /// skips the flush when the document is already borrowed further up.
+    ///
+    /// If an earlier mirror mutation failed, the render tree is missing part
+    /// of the DOM until the frame loop rebuilds it; measuring then gives
+    /// wrong boxes (YouTube's consent dialog measured 121 px of its 903), so
+    /// the rebuild happens here first and the frame loop skips it.
     pub(super) fn laid_out_render_document(&self) -> Option<Rc<RefCell<BlitzDocument>>> {
         let render_document = self.render_document.borrow().as_ref().cloned()?;
         if let Ok(mut doc) = render_document.try_borrow_mut() {
+            let dom = self.document.borrow().clone();
+            if let Some(dom) = dom
+                && self.snapshot_rebuild_reason.borrow().is_some()
+                && doc.rebuild_from_dom(&dom)
+            {
+                let reason = self.snapshot_rebuild_reason.borrow_mut().take();
+                log::warn!(
+                    "Rebuilt Blitz snapshot from legacy DOM before a geometry read: reason={reason:?}"
+                );
+            }
             doc.ensure_resolved();
         }
         Some(render_document)

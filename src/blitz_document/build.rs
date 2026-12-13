@@ -67,6 +67,26 @@ impl BlitzDocument {
         .and_then(|mut doc| if doc.resolve_inner() { Some(doc) } else { None })
     }
 
+    /// Rebuilds this document from `dom` in place, keeping its identity,
+    /// base URL, viewport and scroll, for when an incremental mirror mutation
+    /// failed and the render tree no longer matches the DOM. Layout
+    /// generations keep counting up so cached frames are not reused. Returns
+    /// false, leaving the document untouched, if the new snapshot cannot be
+    /// built.
+    pub fn rebuild_from_dom(&mut self, dom: &NodePtr) -> bool {
+        let (width, height) = self.viewport_size;
+        let base_url = self.base_url.as_ref().map(url::Url::to_string);
+        let Some(mut next) =
+            Self::try_from_dom(dom, base_url.as_deref(), &self.identity, width, height)
+        else {
+            return false;
+        };
+        next.set_scroll_y(self.viewport_scroll_y());
+        next.layout_generation += self.layout_generation;
+        *self = next;
+        true
+    }
+
     #[allow(clippy::manual_filter)] // `resolve_inner` requires mutable ownership.
     pub fn try_from_dom(
         dom: &NodePtr,
