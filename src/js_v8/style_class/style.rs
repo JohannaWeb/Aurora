@@ -1,5 +1,6 @@
 use crate::css::parse_style_text;
 use crate::dom::{Node, NodePtr};
+use crate::js_v8::custom_elements::CeReactionsGuard;
 use crate::js_v8::node_create::v8_str;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::templates::{self, TemplateKind};
@@ -45,7 +46,15 @@ fn has_style_attribute(node: &NodePtr) -> bool {
     matches!(&*node.borrow(), Node::Element(el) if el.attributes.contains_key("style"))
 }
 
-fn commit_style_map(style_data: &StyleData, style: &BTreeMap<String, String>) {
+/// Writes `style` back as the element's style attribute. Every CSSOM setter is
+/// `[CEReactions]`: an observed `style` attribute's `attributeChangedCallback`
+/// runs before the setter returns, not later with stale old/new values.
+fn commit_style_map(
+    scope: &mut v8::PinScope<'_, '_>,
+    style_data: &StyleData,
+    style: &BTreeMap<String, String>,
+) {
+    let _reactions = CeReactionsGuard::new(scope, &style_data.registry);
     let css = serialize_style(style);
     if css.is_empty() {
         if has_style_attribute(&style_data.node) {
@@ -143,7 +152,7 @@ fn set_property(
         true
     };
     if mutated {
-        commit_style_map(&style_data, &style);
+        commit_style_map(scope, &style_data, &style);
     }
 }
 
@@ -160,7 +169,7 @@ fn remove_property(
     let mut style = read_style_map(&style_data.node);
     let old = style.remove(&k);
     if old.is_some() {
-        commit_style_map(&style_data, &style);
+        commit_style_map(scope, &style_data, &style);
     }
     let s = v8_str(scope, old.as_deref().unwrap_or(""));
     retval.set(s.into());
@@ -215,7 +224,7 @@ fn set_css_text(
 
     let css = value.to_rust_string_lossy(scope);
     let style = parse_style_text(&css);
-    commit_style_map(&style_data, &style);
+    commit_style_map(scope, &style_data, &style);
 }
 
 fn serialize_style(style: &BTreeMap<String, String>) -> String {
@@ -309,7 +318,7 @@ fn style_property_setter(
             true
         };
         if mutated {
-            commit_style_map(&style_data, &style);
+            commit_style_map(scope, &style_data, &style);
         }
     }
 }

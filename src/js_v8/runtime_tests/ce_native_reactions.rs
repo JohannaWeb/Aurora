@@ -224,3 +224,53 @@ fn v8_native_reactions_fire_attribute_changed_callback() {
     );
     assert!(!runtime.drain_custom_element_reactions());
 }
+
+/// CSSOM setters are `[CEReactions]`. Polymer reflects an observed `style`
+/// attribute back through `this.style = value`; if the reactions from
+/// `el.style.*` writes are deferred, they later replay with stale old/new
+/// values, every replay writes an older value, and the element never settles
+/// (YouTube home hung this way once `transform` reached the style attribute).
+#[test]
+fn v8_cssom_style_writes_run_attribute_changed_callback_synchronously() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_native_ce_reactions(true);
+
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"
+            (() => {
+            const log = [];
+            class StyleEcho extends HTMLElement {
+                static get observedAttributes() { return ['style']; }
+                attributeChangedCallback(name, oldValue, newValue) {
+                    log.push(String(newValue));
+                    if (log.length > 20) throw new Error('reaction loop');
+                    if (oldValue !== newValue) this.style = newValue;
+                }
+            }
+            customElements.define('style-echo', StyleEcho);
+            const el = document.createElement('style-echo');
+            document.body.appendChild(el);
+            el.style.opacity = '0.3';
+            log.push('|');
+            el.style.width = '10px';
+            log.push('|');
+            el.style.opacity = '';
+            log.push('|');
+            el.style.cssText = 'height: 5px';
+            log.push('|');
+            el.style.setProperty('color', 'red');
+            log.push('|');
+            el.style.removeProperty('color');
+            return log.join(' ');
+            })()
+            "#
+        ),
+        Ok(
+            "opacity: 0.3 opacity: 0.3 | opacity: 0.3; width: 10px opacity: 0.3; width: 10px | \
+            width: 10px width: 10px | height: 5px height: 5px | color: red; height: 5px \
+            color: red; height: 5px | height: 5px height: 5px"
+                .to_string()
+        )
+    );
+}
