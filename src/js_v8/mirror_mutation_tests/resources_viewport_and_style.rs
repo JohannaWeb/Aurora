@@ -315,3 +315,57 @@ fn get_computed_style_reads_stylo_values_layout_boxes_custom_props_and_pseudos()
         Ok("33px|sticky|33px".into())
     );
 }
+
+/// iron-fit-behavior centers YouTube's consent dialog with
+/// `style.position = 'fixed'` plus `top`/`left`; those must reach layout,
+/// not land as inert expandos on the style object.
+#[test]
+fn inline_style_exposes_every_stylo_property() {
+    let html = r#"<!DOCTYPE html><html><body style="margin:0">
+<div style="height:2000px"></div><div id="dlg" style="width:100px;height:50px"></div>
+</body></html>"#;
+    let dom = Parser::new(html).parse_document();
+    crate::dom::reparent_subtree(&dom);
+    let render_doc = Rc::new(RefCell::new(
+        BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
+    ));
+    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc));
+
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const dlg = document.getElementById('dlg');
+                const s = dlg.style;
+                s.position = 'fixed';
+                s.top = '20px';
+                s.left = '30px';
+                s.zIndex = 5;
+                s.cssFloat = 'left';
+                s['box-sizing'] = 'border-box';
+                s.boxSizing = null;
+                s.notACssProperty = 'kept';
+                return [
+                    s.position,
+                    s.zIndex,
+                    s.getPropertyValue('float'),
+                    s.boxSizing === '',
+                    'position' in s,
+                    Object.keys(s).includes('notACssProperty'),
+                    getComputedStyle(dlg).position,
+                    dlg.getAttribute('style'),
+                ].join('|');
+            })()"#
+        ),
+        Ok("fixed|5|left|true|true|true|fixed|float: left; height: 50px; left: 30px; position: fixed; top: 20px; width: 100px; z-index: 5"
+            .into())
+    );
+    // Layout picks the new box position up on the next frame.
+    runtime.perform_style_and_layout();
+    assert_eq!(
+        runtime.eval_to_string(
+            "(() => { const r = document.getElementById('dlg').getBoundingClientRect(); \
+             return r.top + ',' + r.left; })()"
+        ),
+        Ok("20,30".into())
+    );
+}

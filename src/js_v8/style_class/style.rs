@@ -24,9 +24,19 @@ pub(crate) fn build_style_object<'s>(
         install_method(scope, template, "removeProperty", remove_property);
         install_method(scope, template, "item", item);
         install_accessor(scope, template, "cssText", get_css_text, set_css_text);
-        for (js_name, css_name) in STYLE_PROPERTIES {
-            install_style_property_accessor(scope, template, js_name, css_name);
-        }
+        // Every property Stylo exposes (`position`, `zIndex`, `cssFloat`,
+        // `webkitTransform`, `margin-top`, ...) reads and writes the element's
+        // style attribute. NON_MASKING keeps methods and expandos reachable.
+        template.set_named_property_handler(
+            v8::NamedPropertyHandlerConfiguration::new()
+                .getter(named_getter)
+                .setter(named_setter)
+                .query(named_query)
+                .flags(
+                    v8::PropertyHandlerFlags::NON_MASKING
+                        | v8::PropertyHandlerFlags::ONLY_INTERCEPT_STRINGS,
+                ),
+        );
     });
     templates::instantiate_style(scope, template, node_id)
 }
@@ -235,99 +245,70 @@ fn serialize_style(style: &BTreeMap<String, String>) -> String {
         .join("; ")
 }
 
-const STYLE_PROPERTIES: &[(&str, &str)] = &[
-    ("backgroundColor", "background-color"),
-    ("borderColor", "border-color"),
-    ("borderRadius", "border-radius"),
-    ("borderWidth", "border-width"),
-    ("color", "color"),
-    ("display", "display"),
-    ("fontSize", "font-size"),
-    ("fontWeight", "font-weight"),
-    ("height", "height"),
-    ("margin", "margin"),
-    ("marginBottom", "margin-bottom"),
-    ("marginLeft", "margin-left"),
-    ("marginRight", "margin-right"),
-    ("marginTop", "margin-top"),
-    ("maxHeight", "max-height"),
-    ("maxWidth", "max-width"),
-    ("minHeight", "min-height"),
-    ("minWidth", "min-width"),
-    ("opacity", "opacity"),
-    ("padding", "padding"),
-    ("paddingBottom", "padding-bottom"),
-    ("paddingLeft", "padding-left"),
-    ("paddingRight", "padding-right"),
-    ("paddingTop", "padding-top"),
-    ("visibility", "visibility"),
-    ("whiteSpace", "white-space"),
-    ("width", "width"),
-];
-
-fn install_style_property_accessor<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    template: v8::Local<v8::ObjectTemplate>,
-    js_name: &str,
-    _css_name: &'static str,
-) {
-    template.set_accessor_with_configuration(
-        v8_str(scope, js_name).into(),
-        v8::AccessorConfiguration::new(style_property_getter).setter(style_property_setter),
-    );
+fn resolve_named_property(
+    scope: &mut v8::PinScope<'_, '_>,
+    name: v8::Local<v8::Name>,
+    args: &v8::PropertyCallbackArguments,
+) -> Option<(StyleData, String)> {
+    let style_data = templates::style_handle(scope, args.holder())?;
+    let js_name = name.to_rust_string_lossy(scope);
+    let css_name = super::exposed_css_property(&js_name)?;
+    Some((style_data, css_name))
 }
 
-fn style_property_getter(
+fn named_getter(
     scope: &mut v8::PinScope<'_, '_>,
     name: v8::Local<v8::Name>,
     args: v8::PropertyCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let Some(style_data) = holder_style(scope, &args) else {
-        return;
+    mut retval: v8::ReturnValue<v8::Value>,
+) -> v8::Intercepted {
+    let Some((style_data, css_name)) = resolve_named_property(scope, name, &args) else {
+        return v8::Intercepted::kNo;
     };
-
-    let js_name = name.to_rust_string_lossy(scope);
-    if let Some(css_name) = js_to_css_name(&js_name) {
-        let style = read_style_map(&style_data.node);
-        let val = style.get(css_name).cloned().unwrap_or_default();
-        let s = v8_str(scope, &val);
-        retval.set(s.into());
-    }
+    let style = read_style_map(&style_data.node);
+    let val = style.get(&css_name).map(String::as_str).unwrap_or_default();
+    retval.set(v8_str(scope, val).into());
+    v8::Intercepted::kYes
 }
 
-fn style_property_setter(
+fn named_setter(
     scope: &mut v8::PinScope<'_, '_>,
     name: v8::Local<v8::Name>,
     value: v8::Local<v8::Value>,
     args: v8::PropertyCallbackArguments,
     _retval: v8::ReturnValue<()>,
-) {
-    let Some(style_data) = holder_style(scope, &args) else {
-        return;
+) -> v8::Intercepted {
+    let Some((style_data, css_name)) = resolve_named_property(scope, name, &args) else {
+        return v8::Intercepted::kNo;
     };
-
-    let js_name = name.to_rust_string_lossy(scope);
-    if let Some(css_name) = js_to_css_name(&js_name) {
-        let val = value.to_rust_string_lossy(scope);
-        let mut style = read_style_map(&style_data.node);
-        let mutated = if val.is_empty() {
-            style.remove(css_name).is_some()
-        } else {
-            style.insert(css_name.to_string(), val);
-            true
-        };
-        if mutated {
-            commit_style_map(scope, &style_data, &style);
-        }
+    // CSSOM attributes are [LegacyNullToEmptyString]: null clears the property.
+    let val = if value.is_null() {
+        String::new()
+    } else {
+        value.to_rust_string_lossy(scope)
+    };
+    let mut style = read_style_map(&style_data.node);
+    let mutated = if val.is_empty() {
+        style.remove(&css_name).is_some()
+    } else {
+        style.insert(css_name, val);
+        true
+    };
+    if mutated {
+        commit_style_map(scope, &style_data, &style);
     }
+    v8::Intercepted::kYes
 }
 
-fn js_to_css_name(js_name: &str) -> Option<&'static str> {
-    for (j, c) in STYLE_PROPERTIES {
-        if *j == js_name {
-            return Some(c);
-        }
+fn named_query(
+    scope: &mut v8::PinScope<'_, '_>,
+    name: v8::Local<v8::Name>,
+    args: v8::PropertyCallbackArguments,
+    mut retval: v8::ReturnValue<v8::Integer>,
+) -> v8::Intercepted {
+    if resolve_named_property(scope, name, &args).is_none() {
+        return v8::Intercepted::kNo;
     }
-    None
+    retval.set(v8::Integer::new(scope, 0));
+    v8::Intercepted::kYes
 }

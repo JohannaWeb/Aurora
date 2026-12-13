@@ -166,15 +166,23 @@ pub(super) fn node_receiver(
 
 /// Resolve a `StyleData` receiver, throwing `TypeError: Illegal invocation` if
 /// `obj` is not an inline `style` object.
+/// Resolve the element behind an inline style object without throwing, for
+/// interceptors that must fall through on anything else.
+pub(super) fn style_handle(
+    scope: &v8::PinScope<'_, '_>,
+    obj: v8::Local<v8::Object>,
+) -> Option<StyleData> {
+    let id = tagged_id(scope, obj, NativeTag::Style)?;
+    let registry = scope.get_current_context().get_slot::<NodeRegistry>()?;
+    let node = registry.lookup(id)?;
+    Some(StyleData { node, registry })
+}
+
 pub(super) fn style_receiver(
     scope: &mut v8::PinScope<'_, '_>,
     obj: v8::Local<v8::Object>,
 ) -> Option<StyleData> {
-    let found = tagged_id(scope, obj, NativeTag::Style).and_then(|id| {
-        let registry = scope.get_current_context().get_slot::<NodeRegistry>()?;
-        let node = registry.lookup(id)?;
-        Some(StyleData { node, registry })
-    });
+    let found = style_handle(scope, obj);
     if found.is_none() {
         throw_illegal_invocation(scope);
     }
