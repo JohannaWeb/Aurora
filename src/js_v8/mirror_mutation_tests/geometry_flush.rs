@@ -1,0 +1,47 @@
+use super::super::test_identity;
+use crate::blitz_document::BlitzDocument;
+use crate::html::Parser;
+use crate::js_engine::EventLoopScheduler;
+use crate::js_v8::V8Runtime;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// Geometry reads force style and layout, as in browsers: script measures the
+/// box it just moved (iron-fit sets `position: fixed`, then centers the dialog
+/// from its rect), not the box from the last frame.
+#[test]
+fn geometry_reads_force_layout_after_dom_and_style_changes() {
+    let html = r#"<!DOCTYPE html><html><body style="margin:0">
+<div style="height:2000px"></div><div id="box" style="width:100px;height:50px"></div>
+</body></html>"#;
+    let dom = Parser::new(html).parse_document();
+    crate::dom::reparent_subtree(&dom);
+    let render_doc = Rc::new(RefCell::new(
+        BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
+    ));
+    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc));
+    runtime.perform_style_and_layout();
+
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const box = document.getElementById('box');
+                const before = box.getBoundingClientRect().top;
+                box.style.cssText = 'width:100px;height:50px;position:fixed;top:20px;left:30px';
+                const r = box.getBoundingClientRect();
+                const hit = document.elementFromPoint(40, 30) === box;
+                const tall = document.createElement('div');
+                tall.style.height = '3000px';
+                document.body.appendChild(tall);
+                return [
+                    before,
+                    r.top + ',' + r.left + ',' + r.width,
+                    box.offsetTop + ',' + box.offsetLeft,
+                    hit,
+                    document.documentElement.scrollHeight,
+                ].join('|');
+            })()"#
+        ),
+        Ok("2000|20,30,100|20,30|true|5000".into())
+    );
+}

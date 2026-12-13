@@ -1,18 +1,33 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::blitz_document::BlitzDocument;
 use crate::dom::NodePtr;
 use crate::js_v8::style_class::computed_style::ComputedStyleTarget;
 
 use super::NodeRegistry;
 
 impl NodeRegistry {
+    /// The render document with style and layout brought up to date. Reading
+    /// geometry forces layout in browsers (iron-fit sets `position: fixed`,
+    /// then measures the box it just moved); without this, script sees the
+    /// boxes of the last frame. Resolves only when something changed, and
+    /// skips the flush when the document is already borrowed further up.
+    pub(super) fn laid_out_render_document(&self) -> Option<Rc<RefCell<BlitzDocument>>> {
+        let render_document = self.render_document.borrow().as_ref().cloned()?;
+        if let Ok(mut doc) = render_document.try_borrow_mut() {
+            doc.ensure_resolved();
+        }
+        Some(render_document)
+    }
+
     /// `node`'s border box relative to the viewport, for
     /// `getBoundingClientRect`; `None` when it is not laid out.
     pub(in crate::js_v8) fn client_rect(
         &self,
         node: &NodePtr,
     ) -> Option<crate::blitz_document::LayoutMetrics> {
-        let render_document = self.render_document.borrow().as_ref().cloned()?;
+        let render_document = self.laid_out_render_document()?;
         render_document.borrow().dom_node_client_rect(node)
     }
 
@@ -21,13 +36,13 @@ impl NodeRegistry {
         &self,
         node: &NodePtr,
     ) -> Option<crate::blitz_document::BoxSizes> {
-        let render_document = self.render_document.borrow().as_ref().cloned()?;
+        let render_document = self.laid_out_render_document()?;
         render_document.borrow().dom_node_box_sizes(node)
     }
 
     /// The document's scrollable size in CSS pixels: at least the viewport.
     pub(in crate::js_v8) fn scrolling_area(&self) -> Option<(f32, f32)> {
-        let render_document = self.render_document.borrow().as_ref().cloned()?;
+        let render_document = self.laid_out_render_document()?;
         let doc = render_document.borrow();
         let (width, height) = doc.viewport_css_size();
         Some((width, doc.document_height().max(height)))
@@ -39,7 +54,7 @@ impl NodeRegistry {
         &self,
         node: &NodePtr,
     ) -> Option<crate::blitz_document::LayoutMetrics> {
-        let render_document = self.render_document.borrow().as_ref().cloned()?;
+        let render_document = self.laid_out_render_document()?;
         render_document.borrow().dom_node_layout_metrics(node)
     }
 
@@ -56,7 +71,7 @@ impl NodeRegistry {
     }
 
     pub(in crate::js_v8) fn is_rendered(&self, node: &NodePtr) -> bool {
-        let render_document = self.render_document.borrow().as_ref().cloned();
+        let render_document = self.laid_out_render_document();
         render_document.is_some_and(|document| document.borrow().is_rendered(node))
     }
 
