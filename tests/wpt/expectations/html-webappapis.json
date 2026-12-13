@@ -1,0 +1,19 @@
+{
+"html/webappapis/timers/arguments.html": {"harness": "TIMEOUT", "pass": [], "subtests": 0},
+"html/webappapis/timers/clearinterval-from-callback.any.html": {"flaky": true, "harness": "OK", "pass": [], "subtests": 1},
+"html/webappapis/timers/cleartimeout-clearinterval.any.html": {"harness": "OK", "pass": ["Clear interval with clearTimeout", "Clear timeout with clearInterval"], "subtests": 2},
+"html/webappapis/timers/errors.html": {"harness": "TIMEOUT", "pass": [], "subtests": 0},
+"html/webappapis/timers/evil-spec-example.any.html": {"harness": "TIMEOUT", "pass": [], "subtests": 0},
+"html/webappapis/timers/missing-timeout-setinterval.any.html": {"harness": "OK", "pass": ["Calling setInterval with no interval should be the same as if called with 0 interval", "Calling setInterval with undefined interval should be the same as if called with 0 interval"], "subtests": 2},
+"html/webappapis/timers/negative-setinterval.any.html": {"harness": "OK", "pass": ["negative-setinterval"], "subtests": 1},
+"html/webappapis/timers/negative-settimeout.any.html": {"harness": "OK", "pass": ["negative-settimeout"], "subtests": 1},
+"html/webappapis/timers/setinterval-cross-realm-callback-report-exception.html": {"harness": "TIMEOUT", "pass": [], "subtests": 0},
+"html/webappapis/timers/setinterval-settimeout-clamping.any.html": {"harness": "OK", "pass": ["setInterval(0) before setTimeout(0)", "setTimeout(0) before setInterval(0)"], "subtests": 2},
+"html/webappapis/timers/settimeout-cross-realm-callback-report-exception.html": {"harness": "TIMEOUT", "pass": [], "subtests": 0},
+"html/webappapis/timers/settimeout-detached-iframe.html": {"harness": "OK", "pass": [], "subtests": 1},
+"html/webappapis/timers/settimeout-setinterval-handles.html": {"harness": "OK", "pass": ["Timeouts and intervals share a set of unique active handles", "setTimeout and setInterval should return numeric handles integer that is greater than zero"], "subtests": 2},
+"html/webappapis/timers/timer-nesting-not-inherited-in-microtask.html": {"harness": "OK", "pass": ["Test that a timer scheduled during a microtask checkpoint does not inherit the timer nesting level of the task that just ran."], "subtests": 2},
+"html/webappapis/timers/type-long-setinterval.any.html": {"harness": "OK", "pass": ["type-long-setinterval"], "subtests": 1},
+"html/webappapis/timers/type-long-settimeout.any.html": {"harness": "OK", "pass": ["type-long-settimeout"], "subtests": 1},
+"html/webappapis/timers/zero-settimeout.any.html": {"harness": "OK", "pass": ["A 0ms timeout should not be clamped to 1ms"], "subtests": 1}
+}

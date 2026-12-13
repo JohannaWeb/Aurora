@@ -1,7 +1,7 @@
-#[path = "codegen/webidl.rs"]
-mod webidl;
 #[path = "codegen/generate.rs"]
 mod generate;
+#[path = "codegen/webidl.rs"]
+mod webidl;
 
 fn main() {
     println!("cargo:rerun-if-changed=idl");
@@ -20,7 +20,8 @@ fn main() {
         includes.extend(found.includes);
         dictionaries.extend(found.dictionaries);
     }
-    webidl::resolve_dictionaries(&mut definitions, &mut dictionaries).expect("invalid dictionaries");
+    webidl::resolve_dictionaries(&mut definitions, &mut dictionaries)
+        .expect("invalid dictionaries");
     let mixins: Vec<_> = definitions.iter().filter(|d| d.mixin).cloned().collect();
     let interfaces = webidl::resolve_mixins(definitions, &includes).expect("invalid includes");
     let interfaces = webidl::inheritance_order(interfaces).expect("invalid interface inheritance");
@@ -47,7 +48,9 @@ fn main() {
     }
     output.push_str("}\n");
     output.push_str(&members);
-    output.push_str("pub(super) fn parent_interface(name: &str) -> Option<&'static str> { match name {\n");
+    output.push_str(
+        "pub(super) fn parent_interface(name: &str) -> Option<&'static str> { match name {\n",
+    );
     for interface in &interfaces {
         if let Some(parent) = &interface.parent {
             output.push_str(&format!("{:?} => Some({parent:?}),\n", interface.name));

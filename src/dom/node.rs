@@ -51,63 +51,70 @@ pub fn parent_ptr(node: &NodePtr) -> Option<NodePtr> {
     }
 }
 
-/// Point every (element) child of `node` at `node`.
-pub fn link_children(node: &NodePtr) {
-    let (children, template_contents, shadow_root): (
-        Vec<NodePtr>,
-        Option<NodePtr>,
-        Option<NodePtr>,
-    ) = match &*node.borrow() {
-        Node::Element(el) => (
-            el.children.clone(),
-            el.template_contents.clone(),
-            el.shadow_root.clone(),
-        ),
-        Node::Document { children, .. } => (children.clone(), None, None),
-        _ => return,
-    };
-    for child in &children {
-        set_parent(child, node);
-    }
-    if let Some(content) = template_contents {
-        set_parent(&content, node);
-        link_children(&content);
-    }
-    if let Some(shadow_root) = shadow_root {
-        set_parent(&shadow_root, node);
-        link_children(&shadow_root);
+/// Point every direct child (plus `<template>` content and shadow root
+/// subtrees) at its parent using an explicit stack so deep DOM trees cannot
+/// overflow the call stack.
+pub fn link_children(root: &NodePtr) {
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        let (children, template_contents, shadow_root): (
+            Vec<NodePtr>,
+            Option<NodePtr>,
+            Option<NodePtr>,
+        ) = match &*node.borrow() {
+            Node::Element(el) => (
+                el.children.clone(),
+                el.template_contents.clone(),
+                el.shadow_root.clone(),
+            ),
+            Node::Document { children, .. } => (children.clone(), None, None),
+            _ => continue,
+        };
+        for child in &children {
+            set_parent(child, &node);
+        }
+        if let Some(content) = template_contents {
+            set_parent(&content, &node);
+            stack.push(content);
+        }
+        if let Some(shadow_root) = shadow_root {
+            set_parent(&shadow_root, &node);
+            stack.push(shadow_root);
+        }
     }
 }
 
-/// Recursively (re)establish parent back-pointers for an entire subtree.
-///
-/// Used to link a freshly parsed tree in one pass; mutation primitives maintain
-/// the pointers incrementally thereafter.
-pub fn reparent_subtree(node: &NodePtr) {
-    let (children, template_contents, shadow_root): (
-        Vec<NodePtr>,
-        Option<NodePtr>,
-        Option<NodePtr>,
-    ) = match &*node.borrow() {
-        Node::Element(el) => (
-            el.children.clone(),
-            el.template_contents.clone(),
-            el.shadow_root.clone(),
-        ),
-        Node::Document { children, .. } => (children.clone(), None, None),
-        _ => return,
-    };
-    for child in &children {
-        set_parent(child, node);
-        reparent_subtree(child);
-    }
-    if let Some(content) = template_contents {
-        set_parent(&content, node);
-        reparent_subtree(&content);
-    }
-    if let Some(shadow_root) = shadow_root {
-        set_parent(&shadow_root, node);
-        reparent_subtree(&shadow_root);
+/// Iteratively (re)establish parent back-pointers for an entire subtree using
+/// an explicit stack (safe for arbitrarily deep DOM trees, including template
+/// contents and shadow roots).
+pub fn reparent_subtree(root: &NodePtr) {
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        let (children, template_contents, shadow_root): (
+            Vec<NodePtr>,
+            Option<NodePtr>,
+            Option<NodePtr>,
+        ) = match &*node.borrow() {
+            Node::Element(el) => (
+                el.children.clone(),
+                el.template_contents.clone(),
+                el.shadow_root.clone(),
+            ),
+            Node::Document { children, .. } => (children.clone(), None, None),
+            _ => continue,
+        };
+        for child in children {
+            set_parent(&child, &node);
+            stack.push(child);
+        }
+        if let Some(content) = template_contents {
+            set_parent(&content, &node);
+            stack.push(content);
+        }
+        if let Some(shadow_root) = shadow_root {
+            set_parent(&shadow_root, &node);
+            stack.push(shadow_root);
+        }
     }
 }
 

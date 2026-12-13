@@ -186,7 +186,8 @@ impl TimeRanges {
         if self.ranges.len() <= 1 {
             return;
         }
-        self.ranges.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        self.ranges
+            .sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
         let mut merged: Vec<(i64, i64)> = Vec::with_capacity(self.ranges.len());
         for (s, e) in self.ranges.drain(..) {
             if e <= s {

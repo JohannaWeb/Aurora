@@ -3,20 +3,32 @@
 //! Public API: string/byte fetching and relative URL resolution.
 
 mod api;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod broker;
 mod cache;
 mod capability;
 pub(crate) mod cookies;
 mod data_url;
 mod errors;
 pub mod http;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod origin_policy;
+#[cfg(test)]
+mod origin_policy_tests;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod profile;
 mod recording;
 pub mod replay;
 mod resolve;
-mod url;
 
+#[cfg(test)]
+mod policy_tests;
+#[cfg(all(test, feature = "v8"))]
+mod runtime_origin_tests;
 #[cfg(test)]
 mod tests;
 
-pub use api::{fetch_bytes, fetch_html, fetch_string};
+pub use api::{fetch_bytes, fetch_html, fetch_shared_bytes, fetch_string, fetch_string_capped};
+pub(crate) use capability::{authorize_http_url, authorize_url};
 pub use errors::FetchError;
 pub use resolve::resolve_relative_url;

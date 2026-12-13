@@ -4,6 +4,8 @@ use std::fmt::{self, Display, Formatter};
 #[derive(Debug)]
 #[allow(dead_code)]
 pub enum FetchError {
+    /// Access denied by the active capability policy.
+    CapabilityDenied(&'static str),
     /// Unknown URL scheme.
     UnsupportedScheme(String),
     /// Malformed URL string.
@@ -23,6 +25,9 @@ pub enum FetchError {
 impl Display for FetchError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
+            FetchError::CapabilityDenied(cap) => {
+                write!(f, "capability denied: `{cap}` is not granted")
+            }
             FetchError::UnsupportedScheme(scheme) => {
                 write!(f, "unsupported URL scheme: {scheme}")
             }
@@ -32,6 +37,15 @@ impl Display for FetchError {
             FetchError::InvalidResponse(message) => write!(f, "invalid HTTP response: {message}"),
             FetchError::HttpStatus(code, reason) => write!(f, "HTTP {code} {reason}"),
             FetchError::TooManyRedirects => write!(f, "too many redirects"),
+        }
+    }
+}
+
+impl std::error::Error for FetchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            FetchError::Io(error) => Some(error),
+            _ => None,
         }
     }
 }

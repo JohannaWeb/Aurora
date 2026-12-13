@@ -1,35 +1,23 @@
 use crate::css::parse_style_text;
 use crate::dom::{Node, NodePtr};
-use crate::js_v8::node_create::{NodeData, v8_str};
-use crate::js_v8::templates::{self, NativeTag, TemplateKind};
-use std::cell::RefCell;
+use crate::js_v8::node_create::v8_str;
+use crate::js_v8::registry::NodeRegistry;
+use crate::js_v8::templates::{self, TemplateKind};
+use crate::js_v8::tree::mutation::{self, DomMutation};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
 pub(crate) struct StyleData {
     pub(crate) node: NodePtr,
-    pub(crate) registry: Rc<crate::js_v8::registry::NodeRegistry>,
-    pub(crate) style: Rc<RefCell<BTreeMap<String, String>>>,
+    pub(crate) registry: Rc<NodeRegistry>,
 }
 
 pub(crate) fn build_style_object<'s>(
     scope: &mut v8::PinScope<'s, '_>,
-    node_data: &NodeData,
+    registry: &NodeRegistry,
+    node_id: u32,
 ) -> v8::Local<'s, v8::Object> {
-    let style = Rc::new(RefCell::new(BTreeMap::<String, String>::new()));
-    if let Node::Element(el) = &*node_data.node.borrow()
-        && let Some(css) = el.attributes.get("style") {
-            *style.borrow_mut() = parse_style_text(css);
-        }
-
-    // Never freed, like the wrapper's `NodeData`.
-    let style_data: *const StyleData = Box::into_raw(Box::new(StyleData {
-        node: node_data.node.clone(),
-        registry: node_data.registry.clone(),
-        style: style.clone(),
-    }));
-
-    let template = templates::cached(scope, &node_data.registry, TemplateKind::Style, |scope, template| {
+    let template = templates::cached(scope, registry, TemplateKind::Style, |scope, template| {
         install_method(scope, template, "getPropertyValue", get_property_value);
         install_method(scope, template, "setProperty", set_property);
         install_method(scope, template, "removeProperty", remove_property);
@@ -39,21 +27,60 @@ pub(crate) fn build_style_object<'s>(
             install_style_property_accessor(scope, template, js_name, css_name);
         }
     });
-    templates::instantiate(scope, template, NativeTag::Style, style_data)
+    templates::instantiate_style(scope, template, node_id)
 }
 
-fn this_style<'a>(
+fn read_style_map(node: &NodePtr) -> BTreeMap<String, String> {
+    match &*node.borrow() {
+        Node::Element(el) => el
+            .attributes
+            .get("style")
+            .map(|css| parse_style_text(css))
+            .unwrap_or_default(),
+        _ => BTreeMap::new(),
+    }
+}
+
+fn has_style_attribute(node: &NodePtr) -> bool {
+    matches!(&*node.borrow(), Node::Element(el) if el.attributes.contains_key("style"))
+}
+
+fn commit_style_map(style_data: &StyleData, style: &BTreeMap<String, String>) {
+    let css = serialize_style(style);
+    if css.is_empty() {
+        if has_style_attribute(&style_data.node) {
+            mutation::apply_dom_mutation(
+                &style_data.registry,
+                DomMutation::RemoveAttribute {
+                    node: &style_data.node,
+                    name: "style",
+                },
+            );
+        }
+    } else {
+        mutation::apply_dom_mutation(
+            &style_data.registry,
+            DomMutation::SetAttribute {
+                node: &style_data.node,
+                name: "style",
+                value: &css,
+            },
+        );
+    }
+}
+
+fn this_style(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::FunctionCallbackArguments,
-) -> Option<&'a StyleData> {
-    templates::receiver(scope, args.this(), NativeTag::Style)
+) -> Option<StyleData> {
+    templates::style_receiver(scope, args.this())
 }
 
-fn holder_style<'a>(
+fn holder_style(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::PropertyCallbackArguments,
-) -> Option<&'a StyleData> {
-    templates::receiver(scope, args.holder(), NativeTag::Style)
+) -> Option<StyleData> {
+    templates::style_receiver(scope, args.holder())
 }
 
 fn install_method<'s>(
@@ -91,7 +118,7 @@ fn get_property_value(
         return;
     };
 
-    let style = style_data.style.borrow();
+    let style = read_style_map(&style_data.node);
     let val = style.get(&k).cloned().unwrap_or_default();
     let s = v8_str(scope, &val);
     retval.set(s.into());
@@ -108,34 +135,35 @@ fn set_property(
         return;
     };
 
-    {
-        let mut style = style_data.style.borrow_mut();
-        if v.is_empty() {
-            style.remove(&k);
-        } else {
-            style.insert(k, v);
-        }
-        sync_style_attribute(&style_data.node, &style);
+    let mut style = read_style_map(&style_data.node);
+    let mutated = if v.is_empty() {
+        style.remove(&k).is_some()
+    } else {
+        style.insert(k, v);
+        true
+    };
+    if mutated {
+        commit_style_map(&style_data, &style);
     }
-    style_data.registry.mark_style_dirty(&style_data.node);
 }
 
 fn remove_property(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
-    mut _retval: v8::ReturnValue,
+    mut retval: v8::ReturnValue,
 ) {
     let k = args.get(0).to_rust_string_lossy(scope);
     let Some(style_data) = this_style(scope, &args) else {
         return;
     };
 
-    {
-        let mut style = style_data.style.borrow_mut();
-        style.remove(&k);
-        sync_style_attribute(&style_data.node, &style);
+    let mut style = read_style_map(&style_data.node);
+    let old = style.remove(&k);
+    if old.is_some() {
+        commit_style_map(&style_data, &style);
     }
-    style_data.registry.mark_style_dirty(&style_data.node);
+    let s = v8_str(scope, old.as_deref().unwrap_or(""));
+    retval.set(s.into());
 }
 
 fn item(
@@ -148,7 +176,7 @@ fn item(
         return;
     };
 
-    let style = style_data.style.borrow();
+    let style = read_style_map(&style_data.node);
     if let Some(k) = style.keys().nth(idx) {
         let s = v8_str(scope, k);
         retval.set(s.into());
@@ -168,7 +196,7 @@ fn get_css_text(
         return;
     };
 
-    let style = style_data.style.borrow();
+    let style = read_style_map(&style_data.node);
     let css = serialize_style(&style);
     let s = v8_str(scope, &css);
     retval.set(s.into());
@@ -186,12 +214,8 @@ fn set_css_text(
     };
 
     let css = value.to_rust_string_lossy(scope);
-    {
-        let mut style = style_data.style.borrow_mut();
-        *style = parse_style_text(&css);
-        sync_style_attribute(&style_data.node, &style);
-    }
-    style_data.registry.mark_style_dirty(&style_data.node);
+    let style = parse_style_text(&css);
+    commit_style_map(&style_data, &style);
 }
 
 fn serialize_style(style: &BTreeMap<String, String>) -> String {
@@ -200,17 +224,6 @@ fn serialize_style(style: &BTreeMap<String, String>) -> String {
         .map(|(key, value)| format!("{key}: {value}"))
         .collect::<Vec<_>>()
         .join("; ")
-}
-
-fn sync_style_attribute(node: &NodePtr, style: &BTreeMap<String, String>) {
-    if let Node::Element(el) = &mut *node.borrow_mut() {
-        let css = serialize_style(style);
-        if css.is_empty() {
-            el.attributes.remove("style");
-        } else {
-            el.attributes.insert("style".to_string(), css);
-        }
-    }
 }
 
 const STYLE_PROPERTIES: &[(&str, &str)] = &[
@@ -249,16 +262,6 @@ fn install_style_property_accessor<'s>(
     js_name: &str,
     _css_name: &'static str,
 ) {
-    // V8 accessors don't easily support capturing extra data like the property name
-    // without another level of indirection or using a single callback that checks the name.
-    // However, template.set_accessor_with_data passes the 'name' to the getter.
-
-    // BUT 'name' is the name of the property being accessed (e.g., "backgroundColor").
-    // We can use that if we have a mapping.
-
-    // For simplicity, let's use a single getter/setter that looks up the property name.
-    // We need to pass the mapping to the callback.
-
     template.set_accessor_with_configuration(
         v8_str(scope, js_name).into(),
         v8::AccessorConfiguration::new(style_property_getter).setter(style_property_setter),
@@ -277,7 +280,7 @@ fn style_property_getter(
 
     let js_name = name.to_rust_string_lossy(scope);
     if let Some(css_name) = js_to_css_name(&js_name) {
-        let style = style_data.style.borrow();
+        let style = read_style_map(&style_data.node);
         let val = style.get(css_name).cloned().unwrap_or_default();
         let s = v8_str(scope, &val);
         retval.set(s.into());
@@ -298,16 +301,16 @@ fn style_property_setter(
     let js_name = name.to_rust_string_lossy(scope);
     if let Some(css_name) = js_to_css_name(&js_name) {
         let val = value.to_rust_string_lossy(scope);
-        {
-            let mut style = style_data.style.borrow_mut();
-            if val.is_empty() {
-                style.remove(css_name);
-            } else {
-                style.insert(css_name.to_string(), val);
-            }
-            sync_style_attribute(&style_data.node, &style);
+        let mut style = read_style_map(&style_data.node);
+        let mutated = if val.is_empty() {
+            style.remove(css_name).is_some()
+        } else {
+            style.insert(css_name.to_string(), val);
+            true
+        };
+        if mutated {
+            commit_style_map(&style_data, &style);
         }
-        style_data.registry.mark_style_dirty(&style_data.node);
     }
 }
 

@@ -18,7 +18,11 @@ const LEGACY_CODES: [(&str, &str, u16); 25] = [
     ("WrongDocumentError", "WRONG_DOCUMENT_ERR", 4),
     ("InvalidCharacterError", "INVALID_CHARACTER_ERR", 5),
     ("NoDataAllowedError", "NO_DATA_ALLOWED_ERR", 6),
-    ("NoModificationAllowedError", "NO_MODIFICATION_ALLOWED_ERR", 7),
+    (
+        "NoModificationAllowedError",
+        "NO_MODIFICATION_ALLOWED_ERR",
+        7,
+    ),
     ("NotFoundError", "NOT_FOUND_ERR", 8),
     ("NotSupportedError", "NOT_SUPPORTED_ERR", 9),
     ("InUseAttributeError", "INUSE_ATTRIBUTE_ERR", 10),
@@ -73,13 +77,23 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
     let constant = || v8::PropertyAttribute::READ_ONLY | v8::PropertyAttribute::DONT_DELETE;
     for (_, constant_name, code) in LEGACY_CODES {
         let value = v8::Integer::new_from_unsigned(scope, code.into());
-        template.set_with_attr(v8_str(scope, constant_name).into(), value.into(), constant());
-        proto.set_with_attr(v8_str(scope, constant_name).into(), value.into(), constant());
+        template.set_with_attr(
+            v8_str(scope, constant_name).into(),
+            value.into(),
+            constant(),
+        );
+        proto.set_with_attr(
+            v8_str(scope, constant_name).into(),
+            value.into(),
+            constant(),
+        );
     }
 
     let context = scope.get_current_context();
     let global = context.global(scope);
-    let function = template.get_function(scope).expect("DOMException constructor");
+    let function = template
+        .get_function(scope)
+        .expect("DOMException constructor");
     // WebIDL: DOMException.prototype's [[Prototype]] is %Error.prototype%.
     let error_key = v8_str(scope, "Error");
     let prototype_key = v8_str(scope, "prototype");
@@ -99,7 +113,9 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
         function.into(),
         v8::PropertyAttribute::DONT_ENUM,
     );
-    context.set_slot(std::rc::Rc::new(Intrinsic(v8::Global::new(scope, function))));
+    context.set_slot(std::rc::Rc::new(Intrinsic(v8::Global::new(
+        scope, function,
+    ))));
 }
 
 /// `new DOMException(message = "", name = "Error")`.
@@ -109,14 +125,16 @@ fn construct(
     mut rv: v8::ReturnValue,
 ) {
     if !args.is_construct_call() {
-        let message = v8_str(scope, "Failed to construct 'DOMException': Please use the 'new' operator");
+        let message = v8_str(
+            scope,
+            "Failed to construct 'DOMException': Please use the 'new' operator",
+        );
         let error = v8::Exception::type_error(scope, message);
         scope.throw_exception(error);
         return;
     }
-    let mut fields = [("message", ""), ("name", "Error")].map(|(field, default)| {
-        (field, default.to_string())
-    });
+    let mut fields =
+        [("message", ""), ("name", "Error")].map(|(field, default)| (field, default.to_string()));
     for (index, (_, value)) in fields.iter_mut().enumerate() {
         let arg = args.get(index as i32);
         if arg.is_undefined() {
@@ -190,7 +208,9 @@ pub(super) fn create<'s>(
     }
     let error = v8::Exception::error(scope, message);
     let key = v8_str(scope, "name");
-    error.to_object(scope)?.set(scope, key.into(), name_value.into());
+    error
+        .to_object(scope)?
+        .set(scope, key.into(), name_value.into());
     Some(error)
 }
 
@@ -207,7 +227,8 @@ mod tests {
     use crate::html::Parser;
 
     fn eval(source: &str) -> String {
-        let mut runtime = V8Runtime::new(Parser::new("<html><body></body></html>").parse_document());
+        let mut runtime =
+            V8Runtime::new(Parser::new("<html><body></body></html>").parse_document());
         runtime.eval_to_string(source).unwrap()
     }
 

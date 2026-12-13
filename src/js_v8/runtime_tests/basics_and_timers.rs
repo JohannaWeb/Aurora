@@ -1,0 +1,215 @@
+use super::blank_dom;
+use crate::js_engine::{EventLoopScheduler, JsRuntime};
+use crate::js_v8::V8Runtime;
+
+#[test]
+fn v8_executes_javascript_and_reports_exceptions() {
+    let mut runtime = V8Runtime::new(blank_dom());
+
+    assert_eq!(
+        runtime.eval_to_string("[1, 2, 3].map(x => x * 2).join('-')"),
+        Ok("2-4-6".to_string())
+    );
+
+    let err = runtime
+        .eval_to_string("throw new TypeError('boom')")
+        .unwrap_err();
+    assert!(err.contains("boom"), "{err}");
+
+    // State persists across execute calls within the same context.
+    runtime.eval_to_string("globalThis.counter = 41").unwrap();
+    assert_eq!(
+        runtime.eval_to_string("++globalThis.counter"),
+        Ok("42".to_string())
+    );
+}
+
+#[test]
+fn v8_supports_basic_globals_and_console() {
+    let mut runtime = V8Runtime::new(blank_dom());
+
+    // window and self should be aliases for globalThis
+    assert_eq!(
+        runtime.eval_to_string("window === globalThis"),
+        Ok("true".to_string())
+    );
+    assert_eq!(
+        runtime.eval_to_string("self === globalThis"),
+        Ok("true".to_string())
+    );
+
+    // console.log should be defined (it prints to stdout, so we just check it doesn't throw)
+    assert_eq!(
+        runtime.eval_to_string("typeof console.log"),
+        Ok("function".to_string())
+    );
+    runtime
+        .execute("console.log('Hello from V8!', {a: 1})")
+        .unwrap();
+}
+
+#[test]
+fn v8_structured_clone_follows_html_structured_serialize() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime
+            .eval_to_string(
+                r#"(() => {
+                const source = { date: new Date(5), map: new Map([[1, 'a']]), set: new Set([2]),
+                    re: /x/g, bytes: new Uint8Array([7, 8]), big: 3n, undef: undefined, nested: {} };
+                source.self = source;
+                source.list = [source.nested, source.nested];
+                const c = structuredClone(source);
+                const shape = [
+                    c !== source, c.self === c, c.date instanceof Date && c.date.getTime(),
+                    c.map.get(1), c.set.has(2), String(c.re), c.bytes[1], typeof c.big,
+                    'undef' in c, c.list[0] === c.list[1], c.nested !== source.nested,
+                ].join('|');
+                const errors = [() => {}, Symbol('s'), document.body, { f() {} }].map(value => {
+                    try { structuredClone(value); return 'cloned'; }
+                    catch (e) { return e instanceof DOMException && e.name; }
+                });
+                return shape + ' :: ' + errors.join(',') + ' :: ' + structuredClone(4) + structuredClone('s');
+            })()"#,
+            )
+            .unwrap(),
+        "true|true|5|a|true|/x/g|8|bigint|true|true|true :: DataCloneError,DataCloneError,DataCloneError,DataCloneError :: 4s"
+    );
+}
+
+#[test]
+fn v8_supports_timers_and_raf() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    let now = std::time::Instant::now();
+
+    // setTimeout
+    runtime.execute("globalThis.timeoutFired = false; setTimeout(() => { globalThis.timeoutFired = true; }, 10)").unwrap();
+    assert_eq!(
+        runtime.eval_to_string("globalThis.timeoutFired"),
+        Ok("false".to_string())
+    );
+
+    // Tick with immediate 'now' shouldn't fire it (delay is 10ms)
+    runtime.tick(now);
+    assert_eq!(
+        runtime.eval_to_string("globalThis.timeoutFired"),
+        Ok("false".to_string())
+    );
+
+    // Tick after delay should fire it
+    runtime.tick(now + std::time::Duration::from_millis(20));
+    assert_eq!(
+        runtime.eval_to_string("globalThis.timeoutFired"),
+        Ok("true".to_string())
+    );
+
+    // requestAnimationFrame
+    runtime.execute("globalThis.rafFired = false; requestAnimationFrame((ts) => { globalThis.rafFired = true; globalThis.rafTs = ts; })").unwrap();
+    assert_eq!(
+        runtime.eval_to_string("globalThis.rafFired"),
+        Ok("false".to_string())
+    );
+
+    runtime.drain_animation_frame_callbacks(now);
+    assert_eq!(
+        runtime.eval_to_string("globalThis.rafFired"),
+        Ok("true".to_string())
+    );
+    assert_eq!(
+        runtime.eval_to_string("typeof globalThis.rafTs"),
+        Ok("number".to_string())
+    );
+}
+
+#[test]
+fn v8_drains_raf_scheduled_from_timer_then_zero_timer() {
+    let mut runtime = V8Runtime::new(blank_dom());
+
+    runtime
+        .execute(
+            r#"
+            globalThis.chain = [];
+            setTimeout(() => {
+                chain.push('timer1');
+                try {
+                    requestAnimationFrame(() => {
+                        chain.push('raf');
+                        setTimeout(() => chain.push('timer2'));
+                    });
+                    chain.push('scheduled');
+                } catch (e) {
+                    chain.push('error:' + e.message);
+                }
+            });
+            "#,
+        )
+        .unwrap();
+
+    let now = std::time::Instant::now();
+    let mut scheduler = crate::runner::event_loop::FrameScheduler::new(now);
+    scheduler.run_turn(
+        now + std::time::Duration::from_millis(1),
+        &mut runtime,
+        false,
+        |rt| rt.perform_style_and_layout(),
+        |_| false,
+    );
+    scheduler.run_turn(
+        now + std::time::Duration::from_millis(2),
+        &mut runtime,
+        false,
+        |rt| rt.perform_style_and_layout(),
+        |_| false,
+    );
+
+    assert_eq!(
+        runtime.eval_to_string("chain.join('|')"),
+        Ok("timer1|scheduled|raf|timer2".to_string())
+    );
+}
+
+#[test]
+fn v8_supports_event_listeners() {
+    let mut runtime = V8Runtime::new(blank_dom());
+
+    runtime.execute("globalThis.eventFired = false; window.addEventListener('test', () => { globalThis.eventFired = true; })").unwrap();
+    runtime.fire_dom_content_loaded(); // This fires 'DOMContentLoaded' but not 'test'
+    assert_eq!(
+        runtime.eval_to_string("globalThis.eventFired"),
+        Ok("false".to_string())
+    );
+
+    runtime
+        .execute(
+            "window.addEventListener('DOMContentLoaded', () => { globalThis.eventFired = true; })",
+        )
+        .unwrap();
+    runtime.fire_dom_content_loaded();
+    assert_eq!(
+        runtime.eval_to_string("globalThis.eventFired"),
+        Ok("true".to_string())
+    );
+}
+
+#[test]
+fn v8_lifecycle_events_reach_window_once() {
+    let mut runtime = V8Runtime::new(blank_dom());
+
+    runtime
+        .execute(
+            r#"
+            globalThis.dclWindowCount = 0;
+            globalThis.dclDocumentCount = 0;
+            window.addEventListener('DOMContentLoaded', () => { globalThis.dclWindowCount++; });
+            document.addEventListener('DOMContentLoaded', () => { globalThis.dclDocumentCount++; });
+            "#,
+        )
+        .unwrap();
+
+    runtime.fire_dom_content_loaded();
+
+    assert_eq!(
+        runtime.eval_to_string("globalThis.dclWindowCount + '|' + globalThis.dclDocumentCount"),
+        Ok("1|1".to_string())
+    );
+}

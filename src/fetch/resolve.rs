@@ -1,96 +1,36 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use url::Url;
 
 use super::FetchError;
-use super::url::ParsedUrl;
 
 pub fn resolve_relative_url(base: &str, relative: &str) -> Result<String, FetchError> {
-    if is_absolute_url(relative) {
+    if relative.starts_with("data:") {
         return Ok(relative.to_string());
     }
-
-    if let Some(base_path) = base.strip_prefix("file://") {
-        return resolve_relative_file_url(base_path, relative);
+    if let Ok(absolute) = Url::parse(relative) {
+        return Ok(absolute.into());
     }
 
-    let base_parsed = ParsedUrl::parse(base)?;
-
-    if relative.starts_with("//") {
-        return Ok(format!(
-            "{}{}",
-            base_parsed.scheme_prefix(),
-            relative.trim_start_matches("//")
-        ));
-    }
-
-    if relative.starts_with('/') {
-        return Ok(format!(
-            "{}{}{}",
-            base_parsed.scheme_prefix(),
-            base_parsed.authority(),
-            relative
-        ));
-    }
-
-    let base_dir = match base_parsed.path_and_query.rsplit_once('/') {
-        Some((prefix, _)) if !prefix.is_empty() => prefix,
-        _ => "",
-    };
-
-    Ok(format!(
-        "{}{}{}/{}",
-        base_parsed.scheme_prefix(),
-        base_parsed.authority(),
-        base_dir,
-        relative
-    ))
+    let base_url = parse_base_url(base)?;
+    base_url.join(relative).map(String::from).map_err(|_| {
+        FetchError::InvalidUrl(format!("cannot resolve {relative:?} against {base:?}"))
+    })
 }
 
-fn resolve_relative_file_url(base_path: &str, relative: &str) -> Result<String, FetchError> {
-    let base = Path::new(base_path);
-    let resolved = if relative.starts_with('/') {
-        PathBuf::from(relative)
-    } else {
-        let parent = if base.is_dir() {
-            base
+fn parse_base_url(base: &str) -> Result<Url, FetchError> {
+    if let Ok(url) = Url::parse(base) {
+        return Ok(url);
+    }
+    if let Some(raw_path) = base.strip_prefix("file://") {
+        let path = Path::new(raw_path);
+        let absolute = if path.is_absolute() {
+            path.to_path_buf()
         } else {
-            base.parent().unwrap_or_else(|| Path::new("/"))
+            std::env::current_dir().map_err(FetchError::Io)?.join(path)
         };
-        parent.join(relative)
-    };
-
-    let normalized = normalize_path(resolved);
-    let absolute = if normalized.is_absolute() {
-        normalized
-    } else {
-        std::env::current_dir()
-            .map_err(FetchError::Io)?
-            .join(normalized)
-    };
-
-    Ok(format!("file://{}", absolute.display()))
-}
-
-fn is_absolute_url(value: &str) -> bool {
-    matches!(
-        value.split_once(':'),
-        Some((scheme, _)) if scheme
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
-    )
-}
-
-fn normalize_path(path: PathBuf) -> PathBuf {
-    use std::path::Component;
-
-    let mut normalized = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            other => normalized.push(other.as_os_str()),
-        }
+        return Url::from_file_path(&absolute)
+            .map_err(|_| FetchError::InvalidUrl(base.to_string()));
     }
-    normalized
+    Err(FetchError::InvalidUrl(base.to_string()))
 }

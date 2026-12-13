@@ -53,8 +53,9 @@ fn collect_link_styles(
         return;
     };
     if let Ok(url) = crate::fetch::resolve_relative_url(base, href)
-        && let Ok(css) = crate::fetch::fetch_string(&url, identity) {
-            output.push_str(&css);
-            output.push('\n');
-        }
+        && let Ok(css) = crate::fetch::fetch_string(&url, identity)
+    {
+        output.push_str(&css);
+        output.push('\n');
+    }
 }

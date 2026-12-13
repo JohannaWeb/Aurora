@@ -1,0 +1,227 @@
+use std::rc::Rc;
+
+use crate::dom::NodePtr;
+use crate::js_v8::bindings::{DocumentMembers, Error, Fallible};
+use crate::js_v8::location;
+use crate::js_v8::node_create::{child_nodes_of, node_type};
+use crate::js_v8::registry::NodeRegistry;
+use crate::js_v8::selectors::query;
+use crate::js_v8::tree::mutation;
+
+use super::element::{is_svg, tag_name_of};
+use super::{Dom, Scope, attribute, document, element_children, local_name};
+
+/// The root selectors match against: the node's shadow root when it is in
+/// one (ShadyDOM-scoped CSS), otherwise the document.
+pub(super) fn selector_root(registry: &NodeRegistry, this: &NodePtr) -> NodePtr {
+    use crate::dom::ShadowTreeBackend;
+    crate::dom::SyntheticShadowTreeBackend
+        .nearest_shadow_root(this)
+        .unwrap_or_else(|| document(registry, this))
+}
+
+/// <https://dom.spec.whatwg.org/#scope-match-a-selectors-string>: an
+/// invalid selector throws SyntaxError.
+pub(super) fn parse_selectors(selectors: &str) -> Fallible<query::Selectors> {
+    query::parse(selectors).ok_or_else(|| Error::Dom {
+        name: "SyntaxError",
+        message: format!("'{selectors}' is not a valid selector."),
+    })
+}
+
+/// The node's descendant elements in tree order (template contents and
+/// shadow trees are not descendants).
+pub(in crate::js_v8) fn descendant_elements(node: &NodePtr, out: &mut Vec<NodePtr>) {
+    for child in child_nodes_of(node) {
+        if node_type(&child) == 1 {
+            out.push(child.clone());
+        }
+        descendant_elements(&child, out);
+    }
+}
+
+/// <https://dom.spec.whatwg.org/#concept-getelementsbytagname>. HTML
+/// elements match case-insensitively, SVG elements exactly.
+pub(super) fn elements_by_tag_name(root: &NodePtr, name: &str) -> Vec<NodePtr> {
+    let mut all = Vec::new();
+    descendant_elements(root, &mut all);
+    if name == "*" {
+        return all;
+    }
+    all.retain(|el| {
+        let tag = tag_name_of(el);
+        if is_svg(el) {
+            tag == name
+        } else {
+            tag.eq_ignore_ascii_case(name)
+        }
+    });
+    all
+}
+
+/// <https://dom.spec.whatwg.org/#concept-getelementsbyclassname>: elements
+/// carrying every class in `names` (split on ASCII whitespace).
+pub(super) fn elements_by_class_name(root: &NodePtr, names: &str) -> Vec<NodePtr> {
+    let ascii_ws = |c: char| matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' ');
+    let wanted: Vec<&str> = names.split(ascii_ws).filter(|s| !s.is_empty()).collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let mut all = Vec::new();
+    descendant_elements(root, &mut all);
+    all.retain(|el| {
+        let class = attribute(el, "class").unwrap_or_default();
+        let have: Vec<&str> = class.split(ascii_ws).collect();
+        wanted.iter().all(|name| have.contains(name))
+    });
+    all
+}
+
+impl DocumentMembers for Dom {
+    /// <https://html.spec.whatwg.org/multipage/interaction.html#dom-documentorshadowroot-activeelement>:
+    /// the focused element while it is connected, else the body (or the
+    /// document element).
+    fn active_element(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+    ) -> Fallible<Option<NodePtr>> {
+        let focused = registry.focused.borrow().clone();
+        if let Some(focused) = focused.filter(|f| mutation::is_connected_to(this, f)) {
+            return Ok(Some(focused));
+        }
+        Ok(elements_by_tag_name(this, "body")
+            .into_iter()
+            .next()
+            .or_else(|| element_children(this).next()))
+    }
+
+    /// <https://dom.spec.whatwg.org/#dom-document-url>
+    fn url(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+        Ok(location::url(registry).into())
+    }
+
+    /// <https://dom.spec.whatwg.org/#dom-document-documenturi>
+    fn document_uri(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+        Ok(location::url(registry).into())
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/browsers.html#dom-document-domain>:
+    /// the host, or "" for URLs without one.
+    fn domain(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+        Ok(location::url(registry)
+            .host_str()
+            .unwrap_or_default()
+            .to_string())
+    }
+
+    /// The `document.domain` setter only accepts the host or a suffix of it,
+    /// and as origins are never relaxed here, has no effect.
+    fn set_domain(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        _: &NodePtr,
+        value: String,
+    ) -> Fallible<()> {
+        let url = location::url(registry);
+        let host = url.host_str().unwrap_or_default();
+        let value = value.to_ascii_lowercase();
+        let allowed = !value.is_empty()
+            && (host == value
+                || (host.ends_with(&value) && host[..host.len() - value.len()].ends_with('.')));
+        if allowed {
+            Ok(())
+        } else {
+            Err(Error::Dom {
+                name: "SecurityError",
+                message: format!("'{value}' is not a suffix of '{host}'."),
+            })
+        }
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-cookie>
+    fn cookie(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+        Ok(registry
+            .profile
+            .cookies()
+            .script_cookies(&location::url(registry)))
+    }
+
+    fn set_cookie(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        _: &NodePtr,
+        value: String,
+    ) -> Fallible<()> {
+        registry
+            .profile
+            .cookies()
+            .set_script_cookie(&location::url(registry), &value);
+        Ok(())
+    }
+
+    /// <https://dom.spec.whatwg.org/#dom-document-getelementsbytagname>,
+    /// as a fresh array until HTMLCollection exists.
+    fn get_elements_by_tag_name(
+        _: Scope,
+        _: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        name: String,
+    ) -> Fallible<Vec<NodePtr>> {
+        Ok(elements_by_tag_name(this, &name))
+    }
+
+    /// <https://dom.spec.whatwg.org/#dom-document-getelementsbyclassname>
+    fn get_elements_by_class_name(
+        _: Scope,
+        _: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        names: String,
+    ) -> Fallible<Vec<NodePtr>> {
+        Ok(elements_by_class_name(this, &names))
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-images>
+    fn images(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
+        Ok(html_elements(this, |name, _| name == "img"))
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-embeds>
+    fn embeds(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
+        Ok(html_elements(this, |name, _| name == "embed"))
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-plugins>:
+    /// the same elements as `embeds`.
+    fn plugins(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
+        Ok(html_elements(this, |name, _| name == "embed"))
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-links>:
+    /// `a` and `area` elements with an `href`.
+    fn links(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
+        Ok(html_elements(this, |name, el| {
+            matches!(name, "a" | "area") && attribute(el, "href").is_some()
+        }))
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-forms>
+    fn forms(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
+        Ok(html_elements(this, |name, _| name == "form"))
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-scripts>
+    fn scripts(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
+        Ok(html_elements(this, |name, _| name == "script"))
+    }
+}
+
+/// The document's HTML elements, in tree order, whose local name and element
+/// pass `keep`. Aurora has no element namespaces yet, so an `a` or `script`
+/// inside `<svg>` counts as HTML here too.
+fn html_elements(document: &NodePtr, keep: impl Fn(&str, &NodePtr) -> bool) -> Vec<NodePtr> {
+    let mut all = Vec::new();
+    descendant_elements(document, &mut all);
+    all.retain(|el| !is_svg(el) && keep(&local_name(el), el));
+    all
+}

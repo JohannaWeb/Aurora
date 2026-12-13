@@ -1,5 +1,4 @@
 //! Window and screenshot rendering.
-#![allow(dead_code, unused_imports, unused_variables)]
 
 mod app;
 mod app_handler;
@@ -10,7 +9,6 @@ mod screenshot;
 mod scroll_metrics;
 mod session_history;
 
-pub(crate) use input::SnapshotRebuildReason;
 pub use input::WindowInput;
 pub use open::open;
 

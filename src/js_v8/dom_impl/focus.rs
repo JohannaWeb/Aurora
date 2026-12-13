@@ -1,0 +1,221 @@
+use super::{Dom, Scope};
+use super::{document, set_attribute};
+use crate::dom::Node;
+use crate::dom::NodePtr;
+use crate::js_v8::bindings::{Fallible, FocusOptions, HTMLOrSVGElementMembers};
+use crate::js_v8::node_create::{create_js_node, parent_of, v8_str};
+use crate::js_v8::registry::NodeRegistry;
+use crate::js_v8::tree::mutation;
+use std::rc::Rc;
+
+// --- Focus -------------------------------------------------------------------
+// <https://html.spec.whatwg.org/multipage/interaction.html#focus>, simplified:
+// one focused element per document, no sequential navigation yet.
+
+/// Elements focusable without a tabindex attribute.
+fn focusable_by_default(el: &crate::dom::ElementNode) -> bool {
+    let disabled = el.attributes.contains_key("disabled");
+    match el.tag_name.to_ascii_lowercase().as_str() {
+        "input" => {
+            !disabled
+                && !el
+                    .attributes
+                    .get("type")
+                    .is_some_and(|t| t.eq_ignore_ascii_case("hidden"))
+        }
+        "select" | "textarea" | "button" => !disabled,
+        "a" | "area" => el.attributes.contains_key("href"),
+        "iframe" | "summary" => true,
+        _ => el
+            .attributes
+            .get("contenteditable")
+            .is_some_and(|v| !v.eq_ignore_ascii_case("false")),
+    }
+}
+
+fn parsed_tab_index(el: &crate::dom::ElementNode) -> Option<i32> {
+    el.attributes
+        .get("tabindex")
+        .and_then(|v| v.trim().parse::<i32>().ok())
+}
+
+/// Whether focusing `node` would succeed: an element that is focusable by
+/// default or has a valid tabindex.
+pub(super) fn is_focusable(node: &NodePtr) -> bool {
+    match &*node.borrow() {
+        Node::Element(el) if el.tag_name != "#document-fragment" => {
+            parsed_tab_index(el).is_some() || focusable_by_default(el)
+        }
+        _ => false,
+    }
+}
+
+/// Constructs a trusted DOM event via `ctor_name` and dispatches it on `target`.
+fn dispatch_trusted_event(
+    scope: Scope,
+    registry: &Rc<NodeRegistry>,
+    target: &NodePtr,
+    ctor_name: &str,
+    event_type: &str,
+    init: v8::Local<v8::Object>,
+) {
+    let document = document(registry, target);
+    let wrapper = create_js_node(scope, target.clone(), registry, &document);
+    let global = scope.get_current_context().global(scope);
+    let ctor_key = v8_str(scope, ctor_name);
+    let Some(constructor) = global
+        .get(scope, ctor_key.into())
+        .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
+    else {
+        return;
+    };
+    let event_name = v8_str(scope, event_type);
+    let Some(event) = constructor.new_instance(scope, &[event_name.into(), init.into()]) else {
+        return;
+    };
+    let trusted_key = v8_str(scope, "isTrusted");
+    let trusted = v8::Boolean::new(scope, true);
+    event.set(scope, trusted_key.into(), trusted.into());
+    let dispatch_key = v8_str(scope, "dispatchEvent");
+    if let Some(dispatch) = wrapper
+        .get(scope, dispatch_key.into())
+        .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
+    {
+        let _ = dispatch.call(scope, wrapper.into(), &[event.into()]);
+    }
+}
+
+/// Fires a trusted FocusEvent at `target` through its JS EventTarget.
+fn fire_focus_event(
+    scope: Scope,
+    registry: &Rc<NodeRegistry>,
+    target: &NodePtr,
+    event_type: &str,
+    bubbles: bool,
+    related: Option<&NodePtr>,
+) {
+    let document = document(registry, target);
+    let init = v8::Object::new(scope);
+    let related: v8::Local<v8::Value> = match related {
+        Some(node) => create_js_node(scope, node.clone(), registry, &document).into(),
+        None => v8::null(scope).into(),
+    };
+    for (name, value) in [
+        ("bubbles", v8::Boolean::new(scope, bubbles).into()),
+        ("composed", v8::Boolean::new(scope, true).into()),
+        ("relatedTarget", related),
+    ] {
+        let key = v8_str(scope, name);
+        init.set(scope, key.into(), value);
+    }
+    dispatch_trusted_event(scope, registry, target, "FocusEvent", event_type, init);
+}
+
+/// Fires a trusted basic `Event` at `target`.
+pub(super) fn fire_simple_event(
+    scope: Scope,
+    registry: &Rc<NodeRegistry>,
+    target: &NodePtr,
+    event_type: &str,
+    bubbles: bool,
+) {
+    let init = v8::Object::new(scope);
+    for (name, value) in [("bubbles", bubbles), ("composed", true)] {
+        let key = v8_str(scope, name);
+        let value = v8::Boolean::new(scope, value);
+        init.set(scope, key.into(), value.into());
+    }
+    dispatch_trusted_event(scope, registry, target, "Event", event_type, init);
+}
+
+/// Moves focus to `new` (or nowhere), firing blur/focusout on the old element
+/// and focus/focusin on the new one, and syncing focus to the renderer.
+pub(super) fn set_focus(scope: Scope, registry: &Rc<NodeRegistry>, new: Option<NodePtr>) {
+    let old = registry.focused.borrow().clone();
+    if match (&old, &new) {
+        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    } {
+        return;
+    }
+    *registry.focused.borrow_mut() = new.clone();
+    if let Some(render) = registry.render_document() {
+        render.borrow_mut().set_focus_node(new.as_ref());
+    }
+    if let Some(old) = &old {
+        fire_focus_event(scope, registry, old, "blur", false, new.as_ref());
+        fire_focus_event(scope, registry, old, "focusout", true, new.as_ref());
+    }
+    if let Some(new) = &new {
+        fire_focus_event(scope, registry, new, "focus", false, old.as_ref());
+        fire_focus_event(scope, registry, new, "focusin", true, old.as_ref());
+    }
+}
+
+/// Focus after a click: the nearest focusable inclusive ancestor of `target`
+/// (crossing shadow roots to their hosts), or nothing.
+pub(in crate::js_v8) fn focus_from_click(
+    scope: Scope,
+    registry: &Rc<NodeRegistry>,
+    target: &NodePtr,
+) {
+    use crate::dom::ShadowTreeBackend;
+    let document = document(registry, target);
+    let mut current = Some(target.clone());
+    while let Some(node) = current {
+        if is_focusable(&node) {
+            return set_focus(scope, registry, Some(node));
+        }
+        current = parent_of(registry, &document, &node)
+            .or_else(|| crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(&node));
+    }
+    set_focus(scope, registry, None);
+}
+
+impl HTMLOrSVGElementMembers for Dom {
+    /// <https://html.spec.whatwg.org/multipage/interaction.html#dom-tabindex>:
+    /// the attribute's value, else 0 for elements focusable by default, -1
+    /// otherwise.
+    fn tab_index(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<i32> {
+        Ok(match &*this.borrow() {
+            Node::Element(el) => {
+                parsed_tab_index(el).unwrap_or(if focusable_by_default(el) { 0 } else { -1 })
+            }
+            _ => -1,
+        })
+    }
+
+    fn set_tab_index(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: i32,
+    ) -> Fallible<()> {
+        set_attribute(registry, this, "tabindex", &value.to_string());
+        Ok(())
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/interaction.html#dom-focus>:
+    /// a no-op unless the element is connected and focusable.
+    fn focus(
+        scope: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        _options: FocusOptions,
+    ) -> Fallible<()> {
+        if is_focusable(this) && mutation::is_connected_to(&document(registry, this), this) {
+            set_focus(scope, registry, Some(this.clone()));
+        }
+        Ok(())
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/interaction.html#dom-blur>
+    fn blur(scope: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<()> {
+        let focused = registry.focused.borrow().clone();
+        if focused.is_some_and(|f| Rc::ptr_eq(&f, this)) {
+            set_focus(scope, registry, None);
+        }
+        Ok(())
+    }
+}

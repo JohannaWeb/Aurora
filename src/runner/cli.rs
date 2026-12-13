@@ -1,6 +1,20 @@
 use super::fixtures::fixture_url;
 use std::env;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CliError {
+    pub(crate) message: String,
+    pub(crate) exit_code: i32,
+}
+
+impl std::fmt::Display for CliError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for CliError {}
+
 #[derive(Debug, Clone)]
 pub(crate) struct CliOptions {
     pub(crate) input_url: Option<String>,
@@ -11,8 +25,12 @@ pub(crate) struct CliOptions {
 }
 
 impl CliOptions {
-    pub(crate) fn from_env() -> Self {
-        let mut args = env::args().skip(1);
+    pub(crate) fn from_env() -> Result<Self, CliError> {
+        Self::parse_args(env::args().skip(1))
+    }
+
+    pub(crate) fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Self, CliError> {
+        let mut args = args.into_iter();
         let mut input_url = None;
         let mut debug_dom = env_flag("AURORA_DEBUG_DOM");
         let mut debug_style = env_flag("AURORA_DEBUG_STYLE");
@@ -23,8 +41,10 @@ impl CliOptions {
             match arg.as_str() {
                 "--fixture" => {
                     let Some(name) = args.next() else {
-                        eprintln!("Missing fixture name after --fixture");
-                        std::process::exit(2);
+                        return Err(CliError {
+                            message: "Missing fixture name after --fixture".into(),
+                            exit_code: 2,
+                        });
                     };
                     input_url = Some(fixture_url(&name));
                     allow_workspace_read = true;
@@ -34,8 +54,10 @@ impl CliOptions {
                 "--debug-style" => debug_style = true,
                 "--debug-layout" => debug_layout = true,
                 other if other.starts_with("--") => {
-                    eprintln!("Unknown flag: {other}");
-                    std::process::exit(2);
+                    return Err(CliError {
+                        message: format!("Unknown flag: {other}"),
+                        exit_code: 2,
+                    });
                 }
                 other => {
                     input_url = Some(other.to_string());
@@ -43,13 +65,13 @@ impl CliOptions {
             }
         }
 
-        Self {
+        Ok(Self {
             input_url,
             debug_dom,
             debug_style,
             debug_layout,
             allow_workspace_read,
-        }
+        })
     }
 }
 

@@ -39,7 +39,9 @@ fn with_virtual<T>(f: impl FnOnce(&mut Virtual) -> T) -> Option<T> {
 
 impl Virtual {
     fn now(&self) -> Instant {
-        let real = self.real_since.map_or(Duration::ZERO, |since| since.elapsed());
+        let real = self
+            .real_since
+            .map_or(Duration::ZERO, |since| since.elapsed());
         self.base + self.elapsed + real
     }
 
@@ -92,17 +94,21 @@ pub fn to_real(deadline: Instant) -> Instant {
     if deadline >= clock_now {
         real_now + (deadline - clock_now)
     } else {
-        real_now.checked_sub(clock_now - deadline).unwrap_or(real_now)
+        real_now
+            .checked_sub(clock_now - deadline)
+            .unwrap_or(real_now)
     }
 }
 
 /// How far each script read moves a standing virtual clock, so a page that
 /// spins on `Date.now()` still sees time pass. Read counts are deterministic,
 /// so this keeps replays reproducible.
+#[cfg(any(feature = "v8", test))]
 const SCRIPT_READ_STEP: Duration = Duration::from_micros(1);
 
 /// Milliseconds the virtual clock has run, as seen by a script; 0 on the real
 /// clock. Each call advances a standing clock by [`SCRIPT_READ_STEP`].
+#[cfg(any(feature = "v8", test))]
 pub fn script_elapsed_ms() -> f64 {
     with_virtual(|clock| {
         clock.sleep(SCRIPT_READ_STEP);
@@ -116,7 +122,11 @@ mod tests {
     use super::*;
 
     fn standing() -> Virtual {
-        Virtual { base: Instant::now(), elapsed: Duration::ZERO, real_since: None }
+        Virtual {
+            base: Instant::now(),
+            elapsed: Duration::ZERO,
+            real_since: None,
+        }
     }
 
     #[test]

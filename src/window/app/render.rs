@@ -1,0 +1,304 @@
+use std::time::{Duration, Instant};
+use vello::kurbo::Affine;
+use vello::peniko::{Color, Fill};
+use vello::{Renderer, RendererOptions, Scene, wgpu};
+
+use super::AuroraApp;
+use crate::blitz_document::PaintResult;
+use crate::media::gpu_yuv::GpuVideoCompositor;
+use crate::render::SnapshotRebuildReason;
+use crate::window::chrome::{ChromeProps, tab_label};
+
+impl AuroraApp {
+    pub(in crate::window) fn render(&mut self) {
+        // Extract what we need from surface before any mutable borrows of self.
+        let (width, height, dev_id) = {
+            let Some(s) = self.surface.as_ref() else {
+                return; // nothing to render before the surface is configured
+            };
+            (s.config.width, s.config.height, s.dev_id)
+        };
+
+        let mut scene = Scene::new();
+        paint_content_layer(self, &mut scene, width, height);
+        if !self.fullscreen {
+            let chrome_props = self.chrome_props();
+            let identity = self.input().identity.clone();
+            self.chrome
+                .paint(&mut scene, width, chrome_props, &identity);
+        }
+
+        let (pending_video, active_video_ids) = self
+            .input()
+            .blitz_doc
+            .as_ref()
+            .map(|doc| {
+                let mut d = doc.borrow_mut();
+                (d.take_pending_gpu_video_frames(), d.active_video_blob_ids())
+            })
+            .unwrap_or_default();
+
+        let Some(surface) = self.surface.as_ref() else {
+            return;
+        };
+        let device_handle = &self.context.devices[dev_id];
+        let surface_texture = match surface.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            _ => return, // timeout / occluded / outdated / lost — skip frame
+        };
+        let render_params = vello::RenderParams {
+            base_color: Color::WHITE,
+            // Analytical area AA is 2-4x faster on GPU than Msaa16 during video playback.
+            antialiasing_method: vello::AaConfig::Area,
+            width,
+            height,
+        };
+
+        let renderer = renderer_for_surface(&mut self.renderers, dev_id, &device_handle.device);
+        if self.gpu_video.len() <= dev_id {
+            self.gpu_video.resize_with(dev_id + 1, || None);
+        }
+        let gpu_video = self.gpu_video[dev_id].get_or_insert_with(GpuVideoCompositor::default);
+        gpu_video.retain_handles(renderer, &active_video_ids);
+        gpu_video.upload_frames(
+            &device_handle.device,
+            &device_handle.queue,
+            renderer,
+            pending_video,
+        );
+
+        renderer
+            .render_to_texture(
+                &device_handle.device,
+                &device_handle.queue,
+                &scene,
+                &surface.target_view,
+                &render_params,
+            )
+            .expect("failed to render to texture");
+
+        let mut encoder = device_handle
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        surface.blitter.copy(
+            &device_handle.device,
+            &mut encoder,
+            &surface.target_view,
+            &surface_texture
+                .texture
+                .create_view(&wgpu::TextureViewDescriptor::default()),
+        );
+        device_handle
+            .queue
+            .submit(std::iter::once(encoder.finish()));
+        device_handle.queue.present(surface_texture);
+    }
+
+    /// Chrome props for the live window: every tab's label plus the active
+    /// tab's URL, telemetry, and identity. Refreshes DOM-walked labels and
+    /// node counters only for tabs marked `chrome_dirty`.
+    fn chrome_props(&mut self) -> ChromeProps {
+        for tab in &mut self.tabs {
+            if tab.chrome_dirty {
+                let url = tab.input.display_url();
+                tab.chrome_label = tab_label(&url, &tab.input.dom);
+                tab.chrome_diagnostics = ChromeProps::diagnostics_for_dom(&tab.input.dom);
+                tab.chrome_dirty = false;
+            }
+        }
+        let labels = self
+            .tabs
+            .iter()
+            .map(|tab| tab.chrome_label.clone())
+            .collect();
+        let active_tab = &self.tabs[self.active];
+        let url = active_tab.input.display_url();
+        let mut props = ChromeProps::from_cached_tabs(
+            &url,
+            active_tab.chrome_diagnostics.clone(),
+            &active_tab.input.identity,
+            labels,
+            self.active,
+        );
+        props.url_edit = self.url_edit.clone();
+        props
+    }
+
+    pub(super) fn handle_content_paint_failure(
+        &mut self,
+        paint_result: PaintResult,
+        content_scene: &mut Scene,
+        width: u32,
+        content_height: u32,
+    ) -> PaintResult {
+        let tab = &mut self.tabs[self.active];
+        tab.input
+            .mark_blitz_snapshot_dirty(SnapshotRebuildReason::PaintFailure);
+        tab.input.needs_reflow = true;
+        let effective_result =
+            tab.frame_cache
+                .finish_failed_paint(paint_result, content_scene, width, content_height);
+        if matches!(effective_result, PaintResult::PreservedLastGoodFrame) {
+            log::warn!(
+                "Preserving last successful Blitz content frame after paint failure: consecutive_failures={} last_successful_paint_time={:?}",
+                tab.frame_cache.consecutive_paint_failures,
+                tab.frame_cache.last_successful_paint_time
+            );
+        }
+        effective_result
+    }
+}
+
+#[derive(Default)]
+pub(super) struct LastGoodSceneState {
+    pub(super) last_good_scene: Option<Scene>,
+    pub(super) last_good_scene_size: Option<(u32, u32)>,
+    pub(super) last_successful_paint_time: Option<Instant>,
+    pub(super) consecutive_paint_failures: u32,
+}
+
+impl LastGoodSceneState {
+    pub(super) fn record_successful_paint(
+        &mut self,
+        scene: &Scene,
+        width: u32,
+        height: u32,
+        painted_at: Instant,
+    ) {
+        let needs_snapshot = self.last_good_scene.is_none()
+            || self.last_good_scene_size != Some((width, height))
+            || self
+                .last_successful_paint_time
+                .is_none_or(|t| painted_at.saturating_duration_since(t) >= Duration::from_secs(1));
+        if needs_snapshot {
+            self.last_good_scene = Some(scene.clone());
+            self.last_good_scene_size = Some((width, height));
+            self.last_successful_paint_time = Some(painted_at);
+        }
+        self.consecutive_paint_failures = 0;
+    }
+
+    pub(super) fn finish_failed_paint(
+        &mut self,
+        paint_result: PaintResult,
+        scene: &mut Scene,
+        width: u32,
+        height: u32,
+    ) -> PaintResult {
+        debug_assert!(matches!(
+            paint_result,
+            PaintResult::FailedRecoverable | PaintResult::FailedUnhealthy
+        ));
+        self.consecutive_paint_failures += 1;
+
+        if matches!(paint_result, PaintResult::FailedRecoverable)
+            && self.last_good_scene_size == Some((width, height))
+            && let Some(last_good_scene) = self.last_good_scene.clone()
+        {
+            *scene = last_good_scene;
+            return PaintResult::PreservedLastGoodFrame;
+        }
+
+        *scene = Scene::new();
+        paint_result
+    }
+}
+
+fn renderer_for_surface<'a>(
+    renderers: &'a mut [Option<Renderer>],
+    dev_id: usize,
+    device: &wgpu::Device,
+) -> &'a mut Renderer {
+    renderers[dev_id].get_or_insert_with(|| {
+        Renderer::new(
+            device,
+            RendererOptions {
+                use_cpu: false,
+                antialiasing_support: vello::AaSupport::all(),
+                num_init_threads: None,
+                pipeline_cache: None,
+            },
+        )
+        .expect("failed to create vello renderer")
+    })
+}
+
+fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, height: u32) {
+    let chrome_h = app.chrome_height();
+    let content_top = chrome_h as f64;
+    let content_height = (height as f32 - chrome_h).max(1.0) as u32;
+    // The clip only needs to keep content from painting up into the chrome, so
+    // it matters vertically (top = content_top). Pulling the left/right edges a
+    // hair outside the viewport keeps the content's x=0 column off the clip's
+    // antialiased boundary, which was shaving the left edge of the page.
+    scene.push_layer(
+        Fill::NonZero,
+        vello::peniko::BlendMode::default(),
+        1.0,
+        Affine::IDENTITY,
+        &vello::kurbo::Rect::new(-2.0, content_top, width as f64 + 2.0, height as f64),
+    );
+    if let Some(blitz_doc) = app.input().blitz_doc.as_ref().cloned() {
+        let scroll_y = app.tab().scroll_y;
+        let doc_ptr = std::rc::Rc::as_ptr(&blitz_doc) as usize;
+        let (needs_repaint, layout_gen) = {
+            let d = blitz_doc.borrow();
+            (d.needs_repaint(), d.layout_generation())
+        };
+        let cache_key = (
+            doc_ptr,
+            width,
+            content_height,
+            scroll_y.to_bits(),
+            layout_gen,
+        );
+        if !needs_repaint
+            && app.tab().cached_content_key == Some(cache_key)
+            && let Some(cached) = app.tab().cached_content_scene.as_ref()
+        {
+            scene.append(cached, Some(Affine::translate((0.0, content_top))));
+            scene.pop_layer();
+            return;
+        }
+
+        let mut content_scene = Scene::new();
+        let (paint_result, post_layout_gen) = {
+            let mut blitz_doc = blitz_doc.borrow_mut();
+            blitz_doc.set_scroll_y(scroll_y);
+            let res = blitz_doc.paint_to_scene(&mut content_scene, width, content_height);
+            (res, blitz_doc.layout_generation())
+        };
+        match paint_result {
+            PaintResult::PaintedCurrentFrame => {
+                let post_key = (
+                    doc_ptr,
+                    width,
+                    content_height,
+                    scroll_y.to_bits(),
+                    post_layout_gen,
+                );
+                app.tab_mut().frame_cache.record_successful_paint(
+                    &content_scene,
+                    width,
+                    content_height,
+                    Instant::now(),
+                );
+                app.tab_mut().cached_content_key = Some(post_key);
+                app.tab_mut().cached_content_scene = Some(content_scene.clone());
+            }
+            PaintResult::PreservedLastGoodFrame => {}
+            PaintResult::FailedRecoverable | PaintResult::FailedUnhealthy => {
+                app.tab_mut().cached_content_key = None;
+                let _effective_result = app.handle_content_paint_failure(
+                    paint_result,
+                    &mut content_scene,
+                    width,
+                    content_height,
+                );
+            }
+        }
+        scene.append(&content_scene, Some(Affine::translate((0.0, content_top))));
+    }
+    scene.pop_layer();
+}

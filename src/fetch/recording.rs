@@ -78,7 +78,14 @@ struct RecorderState {
 
 impl Recorder {
     pub(super) fn open(dir: &Path) -> io::Result<Self> {
-        fs::create_dir_all(dir.join("bodies"))?;
+        let bodies_dir = dir.join("bodies");
+        fs::create_dir_all(&bodies_dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(dir, fs::Permissions::from_mode(0o700));
+            let _ = fs::set_permissions(&bodies_dir, fs::Permissions::from_mode(0o700));
+        }
         let index_path = dir.join("index.jsonl");
         // Appending to an existing recording continues its sequence numbers.
         let next_seq = match fs::read_to_string(&index_path) {
@@ -86,10 +93,11 @@ impl Recorder {
             Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
             Err(error) => return Err(error),
         };
-        let index = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(index_path)?;
+        let mut index_opts = OpenOptions::new();
+        index_opts.create(true).append(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut index_opts, 0o600);
+        let index = index_opts.open(index_path)?;
         Ok(Self {
             dir: dir.to_path_buf(),
             state: Mutex::new(RecorderState { index, next_seq }),
@@ -104,9 +112,7 @@ impl Recorder {
         request_headers: &[(String, String)],
         result: &Result<HttpResponse, FetchError>,
     ) -> io::Result<()> {
-        let request_body = request_body
-            .map(|body| self.store_body(body))
-            .transpose()?;
+        let request_body = request_body.map(|body| self.store_body(body)).transpose()?;
         let mut entry = json!({
             "v": FORMAT_VERSION,
             "method": method,
@@ -142,10 +148,9 @@ impl Recorder {
         if !path.exists() {
             // Several fetch threads can store the same body at once; write
             // to a unique temporary file and rename it into place.
-            let tmp = self.dir.join(format!(
-                "{name}.tmp-{:?}",
-                std::thread::current().id()
-            ));
+            let tmp = self
+                .dir
+                .join(format!("{name}.tmp-{:?}", std::thread::current().id()));
             fs::write(&tmp, body)?;
             fs::rename(&tmp, &path)?;
         }
@@ -183,10 +188,8 @@ mod tests {
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "aurora-recording-{name}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("aurora-recording-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         dir
     }
@@ -196,7 +199,7 @@ mod tests {
             status,
             status_text: "OK".to_string(),
             headers: vec![("content-type".to_string(), "text/html".to_string())],
-            body: body.as_bytes().to_vec(),
+            body: std::sync::Arc::from(body.as_bytes()),
         }
     }
 
@@ -220,7 +223,13 @@ mod tests {
         let dir = temp_dir("order");
         let recorder = Recorder::open(&dir).unwrap();
         recorder
-            .record("GET", "https://a.test/", None, &[], &Ok(response(200, "<html>")))
+            .record(
+                "GET",
+                "https://a.test/",
+                None,
+                &[],
+                &Ok(response(200, "<html>")),
+            )
             .unwrap();
         let headers = vec![("x-client".to_string(), "1".to_string())];
         recorder
@@ -257,7 +266,12 @@ mod tests {
         assert_eq!(fs::read(request_path).unwrap(), b"{\"q\":1}");
 
         assert_eq!(entries[2]["seq"], 2);
-        assert!(entries[2]["error"].as_str().unwrap().contains("connection refused"));
+        assert!(
+            entries[2]["error"]
+                .as_str()
+                .unwrap()
+                .contains("connection refused")
+        );
         assert!(entries[2].get("status").is_none());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -275,7 +289,13 @@ mod tests {
         }
         let recorder = Recorder::open(&dir).unwrap();
         recorder
-            .record("GET", "https://a.test/3", None, &[], &Ok(response(200, "same")))
+            .record(
+                "GET",
+                "https://a.test/3",
+                None,
+                &[],
+                &Ok(response(200, "same")),
+            )
             .unwrap();
 
         let entries = lines(&dir);

@@ -1,38 +1,94 @@
 use crate::identity::Identity;
+use std::io::Read;
+use std::sync::Arc;
 
 use super::FetchError;
-use super::capability::{require_file_access, require_network_access};
+use super::capability::{AuthorizedTarget, authorize_url};
 
 pub fn fetch_html(url: &str, identity: &Identity) -> Result<String, FetchError> {
     fetch_string(url, identity)
 }
 
 pub fn fetch_string(url: &str, identity: &Identity) -> Result<String, FetchError> {
-    if url.starts_with("data:") {
-        let bytes = super::data_url::decode(url)?;
-        return String::from_utf8(bytes)
-            .map_err(|_| FetchError::InvalidResponse("invalid UTF-8 data URL".to_string()));
+    match authorize_url(url, &identity.capabilities)? {
+        AuthorizedTarget::Data => {
+            let bytes = super::data_url::decode(url)?;
+            String::from_utf8(bytes)
+                .map_err(|_| FetchError::InvalidResponse("invalid UTF-8 data URL".to_string()))
+        }
+        AuthorizedTarget::File(path) => std::fs::read_to_string(path).map_err(FetchError::Io),
+        AuthorizedTarget::Http(parsed) => {
+            super::http::fetch_string_with_capabilities(parsed.as_str(), &identity.capabilities)
+        }
     }
+}
 
-    if let Some(path) = url.strip_prefix("file://") {
-        require_file_access(identity)?;
-        return std::fs::read_to_string(path).map_err(FetchError::Io);
+/// Fetch a resource as UTF-8 text while enforcing a hard `max_bytes` read limit
+/// before buffering the entire response in memory.
+pub fn fetch_string_capped(
+    url: &str,
+    identity: &Identity,
+    max_bytes: usize,
+) -> Result<String, FetchError> {
+    match authorize_url(url, &identity.capabilities)? {
+        AuthorizedTarget::Data => {
+            let bytes = super::data_url::decode(url)?;
+            if bytes.len() > max_bytes {
+                return Err(FetchError::InvalidResponse(format!(
+                    "data URL ({} bytes) exceeds {max_bytes}-byte limit",
+                    bytes.len()
+                )));
+            }
+            String::from_utf8(bytes)
+                .map_err(|_| FetchError::InvalidResponse("invalid UTF-8 data URL".to_string()))
+        }
+        AuthorizedTarget::File(path) => {
+            let file = std::fs::File::open(path).map_err(FetchError::Io)?;
+            let limit = u64::try_from(max_bytes)
+                .unwrap_or(u64::MAX)
+                .saturating_add(1);
+            let mut buf = Vec::new();
+            file.take(limit)
+                .read_to_end(&mut buf)
+                .map_err(FetchError::Io)?;
+            if buf.len() > max_bytes {
+                return Err(FetchError::InvalidResponse(format!(
+                    "file exceeds {max_bytes}-byte limit"
+                )));
+            }
+            String::from_utf8(buf)
+                .map_err(|_| FetchError::InvalidResponse("invalid UTF-8 file".to_string()))
+        }
+        AuthorizedTarget::Http(parsed) => {
+            let bytes = super::http::fetch_bytes_capped_with_capabilities(
+                parsed.as_str(),
+                &identity.capabilities,
+                max_bytes,
+            )?;
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        }
     }
-
-    require_network_access(identity)?;
-    super::http::fetch_string(url)
 }
 
 pub fn fetch_bytes(url: &str, identity: &Identity) -> Result<Vec<u8>, FetchError> {
-    if url.starts_with("data:") {
-        return super::data_url::decode(url);
+    match authorize_url(url, &identity.capabilities)? {
+        AuthorizedTarget::Data => super::data_url::decode(url),
+        AuthorizedTarget::File(path) => std::fs::read(path).map_err(FetchError::Io),
+        AuthorizedTarget::Http(parsed) => {
+            super::http::fetch_bytes_with_capabilities(parsed.as_str(), &identity.capabilities)
+        }
     }
+}
 
-    if let Some(path) = url.strip_prefix("file://") {
-        require_file_access(identity)?;
-        return std::fs::read(path).map_err(FetchError::Io);
+/// Fetch a resource as immutable shared bytes so HTTP cache hits do not copy
+/// the cached response body.
+pub fn fetch_shared_bytes(url: &str, identity: &Identity) -> Result<Arc<[u8]>, FetchError> {
+    match authorize_url(url, &identity.capabilities)? {
+        AuthorizedTarget::Data => super::data_url::decode(url).map(Arc::from),
+        AuthorizedTarget::File(path) => std::fs::read(path).map(Arc::from).map_err(FetchError::Io),
+        AuthorizedTarget::Http(parsed) => super::http::fetch_shared_bytes_with_capabilities(
+            parsed.as_str(),
+            &identity.capabilities,
+        ),
     }
-
-    require_network_access(identity)?;
-    super::http::fetch_bytes(url)
 }

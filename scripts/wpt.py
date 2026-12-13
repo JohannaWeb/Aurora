@@ -32,6 +32,8 @@ import threading
 import time
 from pathlib import Path
 
+import wpt_expectations
+
 ROOT = Path(__file__).resolve().parent.parent
 WPT_REPO = "https://github.com/web-platform-tests/wpt.git"
 WPT_COMMIT = "c0f2b11f490d5849bf4d48c276b68681e894b1fb"
@@ -45,7 +47,7 @@ TEST_DIRS = [
     "media-source",
 ]
 SUPPORT_DIRS = ["resources", "common", "interfaces", "media", "encrypted-media/util"]
-EXPECTATIONS = ROOT / "tests" / "wpt" / "expectations.json"
+EXPECTATIONS_DIR = ROOT / "tests" / "wpt" / "expectations"
 REPORTER = ROOT / "scripts" / "wpt" / "testharnessreport.js"
 DUMP = ROOT / "scripts" / "wpt" / "dump.js"
 
@@ -240,15 +242,6 @@ def to_expectations(results: dict) -> dict:
     }
 
 
-def dump_expectations(expected: dict) -> str:
-    """One test per line, so a change to one test is a one-line diff."""
-    lines = [
-        f"{json.dumps(test)}: {json.dumps(entry, sort_keys=True, ensure_ascii=False)}"
-        for test, entry in sorted(expected.items())
-    ]
-    return "{\n" + ",\n".join(lines) + "\n}\n"
-
-
 def compare(results: dict, expected: dict) -> tuple:
     """(regressions, improvements) as human-readable lines."""
     worse, better = [], []
@@ -345,18 +338,17 @@ def run(args) -> int:
             print(f"INCOMPLETE {test}")
         return int(bool(incomplete))
 
-    expected = json.loads(EXPECTATIONS.read_text()) if EXPECTATIONS.exists() else {}
+    expected = wpt_expectations.load_expectations(EXPECTATIONS_DIR)
     if args.paths:
         expected = {t: e for t, e in expected.items() if t in results}
     if args.update:
-        merged = dict(json.loads(EXPECTATIONS.read_text()) if EXPECTATIONS.exists() else {})
+        merged = wpt_expectations.load_expectations(EXPECTATIONS_DIR)
         for test, entry in to_expectations(results).items():
             if merged.get(test, {}).get("flaky"):
                 entry["flaky"] = True
             merged[test] = entry
-        EXPECTATIONS.parent.mkdir(parents=True, exist_ok=True)
-        EXPECTATIONS.write_text(dump_expectations(merged))
-        print(f"updated {EXPECTATIONS.relative_to(ROOT)}")
+        wpt_expectations.save_expectations(EXPECTATIONS_DIR, merged)
+        print(f"updated {EXPECTATIONS_DIR.relative_to(ROOT)}")
         return 0
 
     missing = [f"{t}: expected test was not run" for t in expected if t not in results]

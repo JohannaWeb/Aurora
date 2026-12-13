@@ -24,10 +24,7 @@ struct IntrinsicCrypto {
 }
 
 /// Install `Crypto` and `globalThis.crypto` in the current V8 context.
-pub(super) fn install<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    global: v8::Local<'s, v8::Object>,
-) {
+pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s, v8::Object>) {
     let template = v8::FunctionTemplate::new(scope, illegal_constructor);
     let class_name = v8_str(scope, "Crypto");
     template.set_class_name(class_name);
@@ -68,10 +65,12 @@ pub(super) fn install<'s>(
     global.set(scope, v8_str(scope, "crypto").into(), inst.into());
 
     let replay_seed = crate::fetch::replay::start_time_ms().map(|_| REPLAY_CRYPTO_SEED);
-    scope.get_current_context().set_slot(Rc::new(IntrinsicCrypto {
-        instance: v8::Global::new(scope, inst),
-        replay_state: Cell::new(replay_seed),
-    }));
+    scope
+        .get_current_context()
+        .set_slot(Rc::new(IntrinsicCrypto {
+            instance: v8::Global::new(scope, inst),
+            replay_state: Cell::new(replay_seed),
+        }));
 }
 
 fn illegal_constructor(
@@ -128,16 +127,8 @@ fn fill_random_bytes(scope: &mut v8::PinScope<'_, '_>, buf: &mut [u8]) -> bool {
     // its RNG is still sound. Moving to aws-lc-rs comes with reqwest 0.13.
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
-    if provider
-        .secure_random
-        .fill(buf)
-        .is_err()
-    {
-        throw_dom_exception(
-            scope,
-            "OperationError",
-            "Failed to generate random bytes",
-        );
+    if provider.secure_random.fill(buf).is_err() {
+        throw_dom_exception(scope, "OperationError", "Failed to generate random bytes");
         return false;
     }
     true
@@ -222,8 +213,22 @@ fn random_uuid(
     b[8] = (b[8] & 0x3f) | 0x80;
     let uuid = format!(
         "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13],
-        b[14], b[15]
+        b[0],
+        b[1],
+        b[2],
+        b[3],
+        b[4],
+        b[5],
+        b[6],
+        b[7],
+        b[8],
+        b[9],
+        b[10],
+        b[11],
+        b[12],
+        b[13],
+        b[14],
+        b[15]
     );
     retval.set(v8_str(scope, &uuid).into());
 }
@@ -234,7 +239,8 @@ mod tests {
     use crate::html::Parser;
 
     fn eval(source: &str) -> String {
-        let mut runtime = V8Runtime::new(Parser::new("<html><body></body></html>").parse_document());
+        let mut runtime =
+            V8Runtime::new(Parser::new("<html><body></body></html>").parse_document());
         runtime.eval_to_string(source).unwrap()
     }
 
