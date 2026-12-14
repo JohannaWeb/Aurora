@@ -46,7 +46,11 @@ pub(crate) fn run_scripts(
     for (node, content) in nodes.into_iter().zip(contents) {
         let Some(content) = content else { continue };
         runtime.set_current_script(Some(&node));
-        if let Err(e) = runtime.execute(&content) {
+        let result = match script_url(&node, base_url) {
+            Some(url) => runtime.execute_script_at(&content, &url),
+            None => runtime.execute(&content),
+        };
+        if let Err(e) = result {
             crate::logging::track_js_exception(&e);
         }
         runtime.set_current_script(None);
@@ -157,6 +161,20 @@ fn reserve_script_budget(used: &AtomicUsize, len: usize) -> bool {
             Ok(_) => return true,
             Err(observed) => current = observed,
         }
+    }
+}
+
+/// The URL a script runs as: its `src` resolved against the document if it
+/// has one, otherwise (inline) the document's own URL.
+fn script_url(node: &crate::dom::NodePtr, base_url: Option<&str>) -> Option<String> {
+    let base = base_url?;
+    let src = match &*node.borrow() {
+        crate::dom::Node::Element(el) => el.attributes.get("src").cloned(),
+        _ => None,
+    };
+    match src {
+        Some(src) => crate::fetch::resolve_relative_url(base, &src).ok(),
+        None => Some(base.to_string()),
     }
 }
 

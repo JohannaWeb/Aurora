@@ -178,6 +178,16 @@ impl V8Runtime {
         !finished.is_empty()
     }
 
+    /// An inserted script's `src`, resolved against the document URL.
+    fn inserted_script_url(&self, node: &NodePtr) -> Option<String> {
+        let src = match &*node.borrow() {
+            crate::dom::Node::Element(el) => el.attributes.get("src").cloned()?,
+            _ => return None,
+        };
+        let base = super::super::location::url(&self.registry);
+        base.join(&src).ok().map(String::from)
+    }
+
     /// Runs the inserted scripts that are ready, each as `document.currentScript`,
     /// and fires `load` at it (even if it threw) or `error` if it did not load.
     pub(super) fn run_inserted_scripts(&mut self) -> bool {
@@ -186,7 +196,14 @@ impl V8Runtime {
             let loaded = match source {
                 Ok(source) => {
                     self.call_ui_hook("__aurora_set_current_script__", node, &[]);
-                    if let Err(error) = crate::js_engine::JsRuntime::execute(self, source) {
+                    let url = self.inserted_script_url(node);
+                    let result = match &url {
+                        Some(url) => {
+                            crate::js_engine::JsRuntime::execute_script_at(self, source, url)
+                        }
+                        None => crate::js_engine::JsRuntime::execute(self, source),
+                    };
+                    if let Err(error) = result {
                         log::warn!(target: "aurora::js", "inserted script threw: {error}");
                     }
                     let _ =

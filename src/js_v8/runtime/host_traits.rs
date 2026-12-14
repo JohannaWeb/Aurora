@@ -8,7 +8,7 @@ use crate::layout::{LayoutTree, ViewportSize};
 use crate::render::SnapshotRebuildReason;
 
 use super::super::node_create::create_js_node;
-use super::{V8Runtime, compile_and_run, exception_message, v8_str};
+use super::{V8Runtime, compile_and_run, compile_and_run_at, exception_message, v8_str};
 
 impl crate::js_engine::InputDispatcher for V8Runtime {
     #[cfg(test)]
@@ -159,6 +159,13 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);
         compile_and_run(scope, script).map(|_| ())
+    }
+
+    fn execute_script_at(&mut self, script: &str, url: &str) -> Result<(), String> {
+        let _entered = self.entered();
+        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+        v8::tc_scope!(let scope, scope);
+        compile_and_run_at(scope, script, Some(url)).map(|_| ())
     }
 
     fn set_current_script(&mut self, _script: Option<&NodePtr>) {}
