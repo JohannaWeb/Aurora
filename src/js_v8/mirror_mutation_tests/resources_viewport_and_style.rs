@@ -1,7 +1,7 @@
 use super::super::{blank_dom, test_identity};
 use crate::blitz_document::BlitzDocument;
 use crate::html::Parser;
-use crate::js_engine::{EventLoopScheduler, JsRuntime};
+use crate::js_engine::{EventLoopScheduler, JsRuntime, NavigationHost};
 use crate::js_v8::V8Runtime;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -59,6 +59,35 @@ fn inserted_scripts_run_in_order_and_fire_load() {
             | late ran | late load true | null"
                 .into()
         )
+    );
+}
+
+#[test]
+fn inserted_scripts_are_named_by_their_src_in_stacks() {
+    let dom = blank_dom();
+    let render_doc = Rc::new(RefCell::new(
+        BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
+    ));
+    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc));
+    runtime.set_document_url("https://example.com/page");
+    runtime
+        .execute(
+            r#"
+        var src = 'data:text/javascript,' + encodeURIComponent("window.seen = new Error('x').stack");
+        var s = document.createElement('script');
+        s.src = src;
+        document.head.appendChild(s);
+    "#,
+        )
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while runtime.has_pending_loads() && std::time::Instant::now() < deadline {
+        runtime.tick(crate::clock::now());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        runtime.eval_to_string("window.seen.split('\\n')[1].indexOf('at ' + src + ':1:') >= 0"),
+        Ok("true".into())
     );
 }
 

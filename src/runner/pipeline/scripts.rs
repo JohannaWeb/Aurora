@@ -1,5 +1,5 @@
 use super::debug::log_youtube_debug_state;
-use super::pump::pump_ready_work;
+use super::pump::{BootPump, pump_ready_work};
 use crate::blitz_document::BlitzDocument;
 use crate::identity::Identity;
 use crate::runner::scripts::{ExtractedScript, ScriptSource, extract_scripts};
@@ -21,6 +21,7 @@ pub(crate) fn run_scripts(
     base_url: Option<&str>,
     identity: &Identity,
     render_document: Option<Rc<RefCell<BlitzDocument>>>,
+    boot: BootPump,
 ) -> Option<Box<dyn crate::js_engine::JsRuntime>> {
     let scripts = extract_scripts(dom);
     if scripts.is_empty() {
@@ -46,18 +47,22 @@ pub(crate) fn run_scripts(
     for (node, content) in nodes.into_iter().zip(contents) {
         let Some(content) = content else { continue };
         runtime.set_current_script(Some(&node));
-        if let Err(e) = runtime.execute(&content) {
+        let result = match script_url(&node, base_url) {
+            Some(url) => runtime.execute_script_at(&content, &url),
+            None => runtime.execute(&content),
+        };
+        if let Err(e) = result {
             crate::logging::track_js_exception(&e);
         }
         runtime.set_current_script(None);
-        pump_ready_work(runtime.as_mut(), false);
+        pump_ready_work(runtime.as_mut(), false, boot);
     }
     log_youtube_debug_state(runtime.as_mut(), "after-scripts");
     runtime.fire_dom_content_loaded();
-    pump_ready_work(runtime.as_mut(), false);
+    pump_ready_work(runtime.as_mut(), false, boot);
     log_youtube_debug_state(runtime.as_mut(), "after-domcontentloaded");
     runtime.fire_load();
-    pump_ready_work(runtime.as_mut(), true);
+    pump_ready_work(runtime.as_mut(), true, boot);
     log_youtube_debug_state(runtime.as_mut(), "after-load");
     run_env_probe_script(runtime.as_mut());
     Some(runtime)
@@ -157,6 +162,20 @@ fn reserve_script_budget(used: &AtomicUsize, len: usize) -> bool {
             Ok(_) => return true,
             Err(observed) => current = observed,
         }
+    }
+}
+
+/// The URL a script runs as: its `src` resolved against the document if it
+/// has one, otherwise (inline) the document's own URL.
+fn script_url(node: &crate::dom::NodePtr, base_url: Option<&str>) -> Option<String> {
+    let base = base_url?;
+    let src = match &*node.borrow() {
+        crate::dom::Node::Element(el) => el.attributes.get("src").cloned(),
+        _ => None,
+    };
+    match src {
+        Some(src) => crate::fetch::resolve_relative_url(base, &src).ok(),
+        None => Some(base.to_string()),
     }
 }
 

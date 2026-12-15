@@ -185,6 +185,9 @@ pub(crate) trait NavigationHost {
 
 pub(crate) trait JsRuntime: EventLoopScheduler + InputDispatcher + NavigationHost {
     fn execute(&mut self, script: &str) -> Result<(), String>;
+    /// Runs a page script, named `url` in stack traces and error events:
+    /// its own URL if external, the document's if inline.
+    fn execute_script_at(&mut self, script: &str, url: &str) -> Result<(), String>;
     fn set_current_script(&mut self, script: Option<&NodePtr>);
 
     fn set_shared_state(

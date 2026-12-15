@@ -226,9 +226,35 @@ pub(super) fn compile_and_run(
     scope: &mut v8::PinnedRef<'_, v8::TryCatch<v8::HandleScope>>,
     source: &str,
 ) -> Result<String, String> {
+    compile_and_run_at(scope, source, None)
+}
+
+/// Like [`compile_and_run`], with `url` as the script's resource name, so
+/// stack traces, `ErrorEvent.filename` and `error.stack` name the script the
+/// way browsers do. Engine-internal scripts pass `None`.
+pub(super) fn compile_and_run_at(
+    scope: &mut v8::PinnedRef<'_, v8::TryCatch<v8::HandleScope>>,
+    source: &str,
+    url: Option<&str>,
+) -> Result<String, String> {
     let code = v8::String::new(scope, source)
         .ok_or_else(|| "script source exceeds V8 string limits".to_string())?;
-    let Some(script) = v8::Script::compile(scope, code, None) else {
+    let origin = url.and_then(|url| v8::String::new(scope, url)).map(|name| {
+        v8::ScriptOrigin::new(
+            scope,
+            name.into(),
+            0,
+            0,
+            false,
+            -1,
+            None,
+            false,
+            false,
+            false,
+            None,
+        )
+    });
+    let Some(script) = v8::Script::compile(scope, code, origin.as_ref()) else {
         return Err(exception_message(scope, "compile error"));
     };
     match script.run(scope) {
