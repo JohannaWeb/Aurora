@@ -1,0 +1,67 @@
+use super::blank_dom;
+use crate::js_v8::V8Runtime;
+
+#[test]
+fn navigator_is_an_instance_of_a_native_navigator_interface() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+            const proto = Object.getPrototypeOf(navigator);
+            let construct = '';
+            try { new Navigator(); } catch (e) { construct = e.name; }
+            return [
+                proto === Navigator.prototype,
+                navigator instanceof Navigator,
+                Object.prototype.toString.call(navigator),
+                Object.getOwnPropertyNames(navigator).includes('userAgent'),
+                typeof Object.getOwnPropertyDescriptor(proto, 'userAgent').get,
+                Object.getOwnPropertyDescriptor(window, 'navigator').get.call(window) === navigator,
+                construct,
+            ].join(',');
+        })()"#,
+        ),
+        Ok("true,true,[object Navigator],false,function,true,TypeError".to_string())
+    );
+}
+
+#[test]
+fn navigator_attributes_reflect_the_user_agent() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    let user_agent = crate::fetch::http::USER_AGENT;
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => [
+            navigator.userAgent,
+            'Mozilla/' + navigator.appVersion === navigator.userAgent,
+            navigator.appCodeName, navigator.appName, navigator.product,
+            navigator.language, navigator.languages.join('|'),
+            navigator.languages === navigator.languages,
+            Object.isFrozen(navigator.languages),
+            navigator.doNotTrack, navigator.javaEnabled(), navigator.webdriver,
+            navigator.hardwareConcurrency >= 1,
+        ].join(','))()"#,
+        ),
+        Ok(format!(
+            "{user_agent},true,Mozilla,Netscape,Gecko,en-US,en-US|en,true,true,,false,false,true"
+        ))
+    );
+}
+
+#[test]
+fn navigator_getters_check_their_receiver() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+            const get = Object.getOwnPropertyDescriptor(Navigator.prototype, 'userAgent').get;
+            let error = '';
+            try { get.call({}); } catch (e) { error = e.name + ': ' + e.message; }
+            const native = /\[native code\]/.test(Function.prototype.toString.call(get));
+            navigator.userAgent = 'spoofed';
+            return [error, native, navigator.userAgent !== 'spoofed'].join(',');
+        })()"#,
+        ),
+        Ok("TypeError: Illegal invocation,true,true".to_string())
+    );
+}

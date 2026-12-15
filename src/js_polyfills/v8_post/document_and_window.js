@@ -206,23 +206,6 @@
     globalThis.getSelection = function() { return null; };
     globalThis.reportError = function() {};
 
-    // Navigator extras (the native bridge only sets userAgent).
-    navigator.language = 'en-US';
-    navigator.languages = ['en-US', 'en'];
-    navigator.platform = 'Linux x86_64';
-    navigator.vendor = 'Google Inc.';
-    navigator.appName = 'Netscape';
-    navigator.appVersion = (typeof navigator.userAgent === 'string' && navigator.userAgent.indexOf('Mozilla/') === 0)
-        ? navigator.userAgent.slice('Mozilla/'.length)
-        : '5.0';
-    navigator.product = 'Gecko';
-    navigator.cookieEnabled = true;
-    navigator.onLine = true;
-    navigator.doNotTrack = null;
-    navigator.hardwareConcurrency = 8;
-    navigator.maxTouchPoints = 0;
-    navigator.webdriver = false;
-    navigator.deviceMemory = 8;
     navigator.sendBeacon = function(url, data) {
         if (!url) return false;
         try {

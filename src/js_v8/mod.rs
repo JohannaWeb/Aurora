@@ -24,6 +24,7 @@ mod link_load;
 mod location;
 mod media_source;
 mod mutation_observer;
+mod navigator;
 mod node_create;
 mod performance;
 mod registry;

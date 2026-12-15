@@ -113,22 +113,7 @@ pub(super) fn install_globals<'s>(
 
     install_document_structure(scope, global, document_obj, document, registry);
 
-    // Navigator stub.
-    let navigator_template = v8::ObjectTemplate::new(scope);
-    let navigator_obj = navigator_template
-        .new_instance(scope)
-        .expect("object template instantiation failed");
-    navigator_obj.set(
-        scope,
-        v8_str(scope, "userAgent").into(),
-        v8_str(scope, crate::fetch::http::USER_AGENT).into(),
-    );
-    global.set(
-        scope,
-        v8_str(scope, "navigator").into(),
-        navigator_obj.into(),
-    );
-
+    super::super::navigator::install(scope, global);
     super::super::location::install(scope, global, registry);
     super::super::history::install(scope, global);
 
