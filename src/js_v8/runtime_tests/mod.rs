@@ -32,6 +32,7 @@ mod media_playback_and_fullscreen;
 mod media_source;
 mod navigation_and_history;
 mod navigator;
+mod navigator_beacon;
 mod observers_and_events;
 mod resources_image_and_link;
 mod shady_compat;

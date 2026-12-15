@@ -11,8 +11,7 @@ use crate::fetch::{FetchError, authorize_http_url};
 use crate::identity::Capabilities;
 use url::Url;
 
-/// Bounded number of in-flight events queued between the network runtime and
-/// the consumer.
+/// Bounded number of in-flight events queued between the network and the consumer.
 const STREAM_CHANNEL_CAPACITY: usize = 32;
 
 /// Maximum unread body bytes buffered per stream before backpressure pauses
@@ -142,6 +141,11 @@ impl StreamingRequest {
             return Some(StreamChunk::Done);
         }
         None
+    }
+
+    /// Lets the request finish unread, as beacons do: dropping it no longer cancels it.
+    pub fn detach(mut self) {
+        self.abort_handle = None;
     }
 
     /// Cancels the in-flight Tokio task immediately.

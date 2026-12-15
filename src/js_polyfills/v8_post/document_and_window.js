@@ -206,17 +206,7 @@
     globalThis.getSelection = function() { return null; };
     globalThis.reportError = function() {};
 
-    navigator.sendBeacon = function(url, data) {
-        if (!url) return false;
-        try {
-            if (typeof fetch === 'function') {
-                fetch(String(url), { method: 'POST', body: data == null ? '' : data }).catch(function() {});
-            }
-            return true;
-        } catch (e) {
-            return false;
-        }
-    };
+    // Navigator members not yet on the native Navigator.prototype.
     navigator.connection = { effectiveType: '4g', downlink: 10, rtt: 50, saveData: false, addEventListener: function() {}, removeEventListener: function() {} };
     navigator.mediaCapabilities = {
         decodingInfo: function(config) {

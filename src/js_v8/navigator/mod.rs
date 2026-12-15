@@ -3,9 +3,10 @@
 //! the interface object, its prototype's attributes and `window.navigator`.
 //!
 //! Members the spec defines elsewhere and Aurora still builds in script
-//! (`mediaSession`, `mediaCapabilities`, `clipboard`, `sendBeacon`, ...)
+//! (`mediaSession`, `mediaCapabilities`, `clipboard`, `connection`, ...)
 //! stay own properties of the instance until they move here too.
 
+mod beacon;
 mod plugins;
 
 use std::rc::Rc;
@@ -113,6 +114,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         );
     }
     operation(scope, prototype, "javaEnabled", 0, java_enabled, None);
+    operation(scope, prototype, "sendBeacon", 1, beacon::send_beacon, None);
     let (plugins, mime_types) = plugins::install(scope, global);
 
     let instance = template
