@@ -65,3 +65,33 @@ fn navigator_getters_check_their_receiver() {
         Ok("TypeError: Illegal invocation,true,true".to_string())
     );
 }
+
+#[test]
+fn plugin_lists_are_empty_without_a_pdf_viewer() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+            let missing = '';
+            try { navigator.plugins.item(); } catch (e) { missing = e.name; }
+            let plugin = '';
+            try { Plugin.prototype.name; } catch (e) { plugin = e.message; }
+            return [
+                navigator.pdfViewerEnabled,
+                navigator.plugins === navigator.plugins,
+                navigator.plugins instanceof PluginArray,
+                Object.prototype.toString.call(navigator.mimeTypes),
+                navigator.plugins.length, navigator.mimeTypes.length,
+                navigator.plugins.item(0), navigator.mimeTypes.namedItem('application/pdf'),
+                navigator.plugins[0] === undefined,
+                typeof navigator.plugins.refresh, typeof navigator.mimeTypes.refresh,
+                missing, plugin, typeof MimeType,
+            ].join(',');
+        })()"#,
+        ),
+        Ok(
+            "false,true,true,[object MimeTypeArray],0,0,,,true,function,undefined,TypeError,Illegal invocation,function"
+                .to_string()
+        )
+    );
+}

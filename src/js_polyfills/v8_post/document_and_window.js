@@ -217,7 +217,6 @@
             return false;
         }
     };
-    navigator.plugins = []; navigator.mimeTypes = [];
     navigator.connection = { effectiveType: '4g', downlink: 10, rtt: 50, saveData: false, addEventListener: function() {}, removeEventListener: function() {} };
     navigator.mediaCapabilities = {
         decodingInfo: function(config) {

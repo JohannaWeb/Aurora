@@ -6,6 +6,8 @@
 //! (`mediaSession`, `mediaCapabilities`, `clipboard`, `sendBeacon`, ...)
 //! stay own properties of the instance until they move here too.
 
+mod plugins;
+
 use std::rc::Rc;
 
 use v8::MapFnTo;
@@ -18,6 +20,8 @@ use super::node_create::v8_str;
 struct IntrinsicNavigator {
     instance: v8::Global<v8::Object>,
     languages: v8::Global<v8::Array>,
+    plugins: v8::Global<v8::Object>,
+    mime_types: v8::Global<v8::Object>,
 }
 
 /// A read-only attribute's value.
@@ -96,19 +100,20 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         None,
         true,
     );
-    let java_enabled = v8::FunctionTemplate::builder(java_enabled)
-        .length(0)
-        .constructor_behavior(v8::ConstructorBehavior::Throw)
-        .build(scope)
-        .get_function(scope)
-        .expect("javaEnabled function");
-    let key = v8_str(scope, "javaEnabled");
-    prototype.define_own_property(
-        scope,
-        key.into(),
-        java_enabled.into(),
-        v8::PropertyAttribute::NONE,
-    );
+    for (index, name) in ["plugins", "mimeTypes"].into_iter().enumerate() {
+        let data = v8::Integer::new(scope, index as i32);
+        accessor(
+            scope,
+            prototype,
+            name,
+            plugin_list_get.map_fn_to(),
+            None,
+            Some(data.into()),
+            true,
+        );
+    }
+    operation(scope, prototype, "javaEnabled", 0, java_enabled, None);
+    let (plugins, mime_types) = plugins::install(scope, global);
 
     let instance = template
         .instance_template(scope)
@@ -121,6 +126,8 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         .set_slot(Rc::new(IntrinsicNavigator {
             instance: v8::Global::new(scope, instance),
             languages: v8::Global::new(scope, languages),
+            plugins: v8::Global::new(scope, plugins),
+            mime_types: v8::Global::new(scope, mime_types),
         }));
     accessor(
         scope,
@@ -153,11 +160,43 @@ fn this_navigator(
         .get_slot::<IntrinsicNavigator>()
         .filter(|slot| v8::Local::new(scope, &slot.instance) == args.this());
     if slot.is_none() {
-        let message = v8_str(scope, "Illegal invocation");
-        let error = v8::Exception::type_error(scope, message);
-        scope.throw_exception(error);
+        illegal_invocation(scope);
     }
     slot
+}
+
+fn illegal_invocation(scope: &mut v8::PinScope<'_, '_>) {
+    let message = v8_str(scope, "Illegal invocation");
+    let error = v8::Exception::type_error(scope, message);
+    scope.throw_exception(error);
+}
+
+/// Define a configurable, writable operation `name` on `prototype`.
+fn operation<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    prototype: v8::Local<'s, v8::Object>,
+    name: &str,
+    length: i32,
+    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+    data: Option<v8::Local<'s, v8::Value>>,
+) {
+    let mut builder = v8::FunctionTemplate::builder(callback)
+        .length(length)
+        .constructor_behavior(v8::ConstructorBehavior::Throw);
+    if let Some(data) = data {
+        builder = builder.data(data);
+    }
+    let function = builder
+        .build(scope)
+        .get_function(scope)
+        .expect("operation function");
+    let key = v8_str(scope, name);
+    prototype.define_own_property(
+        scope,
+        key.into(),
+        function.into(),
+        v8::PropertyAttribute::NONE,
+    );
 }
 
 fn navigator_get(
@@ -194,6 +233,22 @@ fn attribute_get(
         Value::HardwareConcurrency => v8::Number::new(scope, hardware_concurrency()).into(),
     };
     rv.set(value);
+}
+
+/// `plugins` (`data` 0) or `mimeTypes` (1).
+fn plugin_list_get(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
+    let Some(slot) = this_navigator(scope, &args) else {
+        return;
+    };
+    let list = match args.data().int32_value(scope) {
+        Some(0) => &slot.plugins,
+        _ => &slot.mime_types,
+    };
+    rv.set(v8::Local::new(scope, list).into());
 }
 
 fn languages_get(
