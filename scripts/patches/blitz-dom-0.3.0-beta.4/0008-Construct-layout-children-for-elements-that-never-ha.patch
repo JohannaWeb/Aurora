@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sun, 13 Dec 2026 19:51:56 +0000
+Subject: [PATCH] Construct layout children for elements that never had them
+
+resolve_layout_children only collects an element's layout children when its
+damage contains CONSTRUCT_BOX or CONSTRUCT_FC; a node without Stylo data reads
+as ALL_DAMAGE. An element inserted into an unstyled display: none subtree gets
+Stylo data with REPAINT damage, and the next resolve clears that damage to 0
+without styling it. When the subtree is shown, Stylo styles the element for the
+first time but, since it already has data, adds no construction damage, so the
+walk passes it with layout_children still None and its whole subtree lays out
+as 0x0.
+
+YouTube's EU consent dialog hit this: its content is stamped into the closed
+paper-dialog, so iron-fit measured 121 px of 903 and centered the dialog with
+its buttons below the viewport.
+
+Treat an element whose layout_children is None as never constructed and
+collect its children regardless of damage. Constructed elements always hold
+Some, so this adds no work to steady-state resolves.
+
+Tested by Aurora's layout_constructs_content_filled_while_hidden lib test (0 px
+without this patch). Drop once upstream gives first-styled elements
+construction damage.
+
+diff --git a/src/resolve.rs b/src/resolve.rs
+index 29a6607..19ce6d4 100644
+--- a/src/resolve.rs
++++ b/src/resolve.rs
+@@ -260,7 +260,15 @@ impl BaseDocument {
+             let mut damage = doc.nodes[node_id].damage().unwrap_or(ALL_DAMAGE);
+             let _flags = doc.nodes[node_id].flags;
+
+-            if damage.intersects(CONSTRUCT_FC | CONSTRUCT_BOX) {
++            // An element whose layout children were never collected must
++            // construct them whatever its damage says. Stylo data can be
++            // created (and its damage cleared) while the element sits in an
++            // unstyled `display: none` subtree; when the subtree is shown,
++            // the first style it gets carries no construction damage.
++            let never_constructed = doc.nodes[node_id].is_element()
++                && doc.nodes[node_id].layout_children.borrow().is_none();
++
++            if never_constructed || damage.intersects(CONSTRUCT_FC | CONSTRUCT_BOX) {
+                 //} || flags.contains(NodeFlags::IS_INLINE_ROOT) {
+
+                 // Deallocate the anonymous blocks created for this node in the

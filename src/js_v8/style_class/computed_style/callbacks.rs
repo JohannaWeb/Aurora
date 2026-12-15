@@ -1,10 +1,9 @@
-use crate::blitz_document::BlitzDocument;
 use crate::js_v8::node_create::v8_str;
 use crate::js_v8::templates;
 
 use super::{
-    ComputedStyleData, holder_computed, js_name_to_css_name, read_computed_names,
-    read_computed_property, this_computed, throw_readonly_error,
+    ComputedStyleData, holder_computed, read_computed_names, read_computed_property, this_computed,
+    throw_readonly_error,
 };
 
 pub(super) fn get_property_value(
@@ -116,8 +115,8 @@ fn resolve_named_css_property(
 ) -> Option<(ComputedStyleData, String)> {
     let data = native_holder(scope, args)?;
     let js_name = name.to_rust_string_lossy(scope);
-    let css_name = js_name_to_css_name(&js_name)?;
-    BlitzDocument::is_exposed_non_custom_property(&css_name).then_some((data, css_name))
+    let css_name = super::super::exposed_css_property(&js_name)?;
+    Some((data, css_name))
 }
 
 pub(super) fn named_getter(

@@ -58,7 +58,7 @@ impl NodeRegistry {
     /// Hit-test a viewport point against the Blitz layout, returning the
     /// deepest mapped DOM node at that point. Backs `document.elementFromPoint`.
     pub(in crate::js_v8) fn hit_test(&self, x: f32, y: f32) -> Option<NodePtr> {
-        let render_document = self.render_document.borrow().as_ref().cloned()?;
+        let render_document = self.laid_out_render_document()?;
         render_document.borrow().hit_test_viewport_point(x, y)
     }
 
