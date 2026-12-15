@@ -207,7 +207,6 @@
     globalThis.reportError = function() {};
 
     // Navigator members not yet on the native Navigator.prototype.
-    navigator.connection = { effectiveType: '4g', downlink: 10, rtt: 50, saveData: false, addEventListener: function() {}, removeEventListener: function() {} };
     navigator.mediaCapabilities = {
         decodingInfo: function(config) {
             var unsupported = { supported: false, smooth: false, powerEfficient: false, keySystemAccess: null };

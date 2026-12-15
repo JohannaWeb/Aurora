@@ -3,10 +3,11 @@
 //! the interface object, its prototype's attributes and `window.navigator`.
 //!
 //! Members the spec defines elsewhere and Aurora still builds in script
-//! (`mediaSession`, `mediaCapabilities`, `clipboard`, `connection`, ...)
+//! (`mediaSession`, `mediaCapabilities`, `clipboard`, `serviceWorker`)
 //! stay own properties of the instance until they move here too.
 
 mod beacon;
+mod connection;
 mod plugins;
 
 use std::rc::Rc;
@@ -23,6 +24,7 @@ struct IntrinsicNavigator {
     languages: v8::Global<v8::Array>,
     plugins: v8::Global<v8::Object>,
     mime_types: v8::Global<v8::Object>,
+    connection: v8::Global<v8::Object>,
 }
 
 /// A read-only attribute's value.
@@ -115,7 +117,12 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
     }
     operation(scope, prototype, "javaEnabled", 0, java_enabled, None);
     operation(scope, prototype, "sendBeacon", 1, beacon::send_beacon, None);
+    let objects: [(&str, v8::FunctionCallback); 1] = [("connection", connection_get.map_fn_to())];
+    for (name, getter) in objects {
+        accessor(scope, prototype, name, getter, None, None, true);
+    }
     let (plugins, mime_types) = plugins::install(scope, global);
+    let connection = connection::install(scope, global);
 
     let instance = template
         .instance_template(scope)
@@ -130,6 +137,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
             languages: v8::Global::new(scope, languages),
             plugins: v8::Global::new(scope, plugins),
             mime_types: v8::Global::new(scope, mime_types),
+            connection: v8::Global::new(scope, connection),
         }));
     accessor(
         scope,
@@ -165,6 +173,25 @@ fn this_navigator(
         illegal_invocation(scope);
     }
     slot
+}
+
+/// The interface object `name` on `global`, its template and its prototype.
+pub(super) fn interface<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    global: v8::Local<'s, v8::Object>,
+    name: &str,
+) -> (
+    v8::Local<'s, v8::FunctionTemplate>,
+    Option<v8::Local<'s, v8::Object>>,
+) {
+    let template = interface_template(scope, name);
+    let ctor = template.get_function(scope).expect("interface object");
+    global.set(scope, v8_str(scope, name).into(), ctor.into());
+    let key = v8_str(scope, "prototype");
+    let prototype = ctor
+        .get(scope, key.into())
+        .and_then(|p| v8::Local::<v8::Object>::try_from(p).ok());
+    (template, prototype)
 }
 
 fn illegal_invocation(scope: &mut v8::PinScope<'_, '_>) {
@@ -251,6 +278,16 @@ fn plugin_list_get(
         _ => &slot.mime_types,
     };
     rv.set(v8::Local::new(scope, list).into());
+}
+
+fn connection_get(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
+    if let Some(slot) = this_navigator(scope, &args) {
+        rv.set(v8::Local::new(scope, &slot.connection).into());
+    }
 }
 
 fn languages_get(

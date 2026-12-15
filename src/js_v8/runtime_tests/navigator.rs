@@ -95,3 +95,32 @@ fn plugin_lists_are_empty_without_a_pdf_viewer() {
         )
     );
 }
+
+#[test]
+fn connection_is_a_network_information_event_target() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+            const c = navigator.connection;
+            let heard = 0;
+            c.addEventListener('change', () => heard++);
+            c.dispatchEvent(new Event('change'));
+            const handler = () => {};
+            const before = c.onchange;
+            c.onchange = handler;
+            const kept = c.onchange === handler;
+            c.onchange = 'not callable';
+            return [
+                c === navigator.connection,
+                c instanceof NetworkInformation, c instanceof EventTarget,
+                Object.getPrototypeOf(NetworkInformation) === EventTarget,
+                Object.prototype.toString.call(c),
+                c.effectiveType, c.rtt, c.downlink, c.saveData,
+                heard, before, kept, c.onchange,
+            ].join(',');
+        })()"#,
+        ),
+        Ok("true,true,true,true,[object NetworkInformation],4g,50,10,false,1,,true,".to_string())
+    );
+}
