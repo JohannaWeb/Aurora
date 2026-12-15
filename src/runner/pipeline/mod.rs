@@ -16,6 +16,7 @@ mod scripts;
 mod tests;
 
 pub(crate) use document::build_document;
+pub(crate) use pump::BootPump;
 pub(crate) use scripts::fetch_script;
 
 pub(crate) fn run_browser(cli: CliOptions, identity: Identity) -> Result<(), String> {
@@ -30,6 +31,11 @@ pub(crate) fn run_browser(cli: CliOptions, identity: Identity) -> Result<(), Str
         viewport,
         crate::window::BROWSER_CHROME_HEIGHT,
         cli.debug_style || cli.debug_layout,
+        if will_open_window() {
+            BootPump::Drain
+        } else {
+            BootPump::Settle
+        },
     );
 
     print_debug_output(
@@ -100,12 +106,21 @@ fn print_debug_output(
     }
 }
 
+/// Whether [`maybe_open_window`] will open a window (or a screenshot
+/// surface) whose event loop then runs the page.
+fn will_open_window() -> bool {
+    let has_screenshot = env::var("AURORA_SCREENSHOT").is_ok();
+    let is_headless = env::var("AURORA_HEADLESS").is_ok();
+    let has_display = env::var("DISPLAY").is_ok() || env::var("WAYLAND_DISPLAY").is_ok();
+    has_screenshot || (!is_headless && has_display)
+}
+
 fn maybe_open_window(window_input: crate::window::WindowInput) -> Result<(), String> {
     let has_screenshot = env::var("AURORA_SCREENSHOT").is_ok();
     let is_headless = env::var("AURORA_HEADLESS").is_ok();
     let has_display = env::var("DISPLAY").is_ok() || env::var("WAYLAND_DISPLAY").is_ok();
 
-    if has_screenshot || (!is_headless && has_display) {
+    if will_open_window() {
         if let Err(error) = crate::window::open(window_input) {
             if has_screenshot {
                 return Err(error);

@@ -10,6 +10,7 @@ use std::cell::RefCell;
 use std::env;
 use std::rc::Rc;
 
+use super::pump::BootPump;
 use super::scripts::run_scripts;
 
 /// Result of constructing a complete document session (DOM, Blitz mirror,
@@ -29,6 +30,7 @@ pub(crate) fn build_document(
     viewport: ViewportSize,
     chrome_height: f32,
     build_legacy_layout: bool,
+    boot: BootPump,
 ) -> BuiltDocument {
     // `Parser::parse_document` links parent back-pointers once per document.
     let dom = Parser::new(html).parse_document();
@@ -46,7 +48,13 @@ pub(crate) fn build_document(
         BlitzDocument::try_from_dom(&dom, base_url.as_deref(), &identity, content_w, content_h)
             .map(|doc| Rc::new(RefCell::new(doc)));
 
-    let mut runtime = run_scripts(&dom, base_url.as_deref(), &identity, blitz_doc.clone());
+    let mut runtime = run_scripts(
+        &dom,
+        base_url.as_deref(),
+        &identity,
+        blitz_doc.clone(),
+        boot,
+    );
 
     let mut stylesheet = Stylesheet::from_dom(&dom, base_url.as_deref(), &identity);
     stylesheet.merge(Stylesheet::user_agent_stylesheet());

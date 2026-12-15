@@ -1,4 +1,4 @@
-use super::pump::{PumpClock, pump_ready_work_with_clock};
+use super::pump::{PumpClock, drain_ready_work_with_clock, pump_ready_work_with_clock};
 use crate::html::Parser;
 use crate::js_engine::{EventLoopScheduler, JsRuntime};
 use crate::js_v8::V8Runtime;
@@ -313,4 +313,37 @@ fn busy_timer_chain_is_bounded_by_budget() {
 
     assert_eq!(stats.elapsed, Duration::from_millis(20));
     assert_eq!(stats.turns, 20);
+}
+
+#[test]
+fn drain_runs_due_work_without_waiting_for_later_timers_or_loads() {
+    let mut clock = FakeClock::new();
+    let mut runtime = MockRuntime::idle(clock.now);
+    runtime.timer_at = Some(clock.now);
+    runtime.timer_schedules_raf = true;
+
+    let stats = drain_ready_work_with_clock(&mut runtime, &mut clock);
+    assert_eq!(runtime.events.first().map(|e| e.0.as_str()), Some("timer"));
+    assert!(stats.fired_phases.contains(&EventLoopPhase::RunTask));
+
+    runtime.events.clear();
+    runtime.timer_at = Some(clock.now + Duration::from_millis(500));
+    runtime.pending_load_until = Some(clock.now + Duration::from_millis(200));
+    let stats = drain_ready_work_with_clock(&mut runtime, &mut clock);
+    assert!(runtime.events.is_empty());
+    assert_eq!(stats.turns, 1);
+    assert!(clock.sleeps.is_empty());
+    assert_eq!(stats.elapsed, Duration::ZERO);
+}
+
+#[test]
+fn drain_stops_a_zero_delay_timer_chain_within_its_budget() {
+    let mut clock = FakeClock::new();
+    clock.standing = true;
+    let mut runtime = MockRuntime::idle(clock.now);
+    runtime.busy_zero_timers = true;
+
+    let stats = drain_ready_work_with_clock(&mut runtime, &mut clock);
+    assert!(stats.elapsed <= Duration::from_millis(50));
+    assert!(stats.turns >= 50);
 }

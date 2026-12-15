@@ -1,5 +1,5 @@
 use super::debug::log_youtube_debug_state;
-use super::pump::pump_ready_work;
+use super::pump::{BootPump, pump_ready_work};
 use crate::blitz_document::BlitzDocument;
 use crate::identity::Identity;
 use crate::runner::scripts::{ExtractedScript, ScriptSource, extract_scripts};
@@ -21,6 +21,7 @@ pub(crate) fn run_scripts(
     base_url: Option<&str>,
     identity: &Identity,
     render_document: Option<Rc<RefCell<BlitzDocument>>>,
+    boot: BootPump,
 ) -> Option<Box<dyn crate::js_engine::JsRuntime>> {
     let scripts = extract_scripts(dom);
     if scripts.is_empty() {
@@ -50,14 +51,14 @@ pub(crate) fn run_scripts(
             crate::logging::track_js_exception(&e);
         }
         runtime.set_current_script(None);
-        pump_ready_work(runtime.as_mut(), false);
+        pump_ready_work(runtime.as_mut(), false, boot);
     }
     log_youtube_debug_state(runtime.as_mut(), "after-scripts");
     runtime.fire_dom_content_loaded();
-    pump_ready_work(runtime.as_mut(), false);
+    pump_ready_work(runtime.as_mut(), false, boot);
     log_youtube_debug_state(runtime.as_mut(), "after-domcontentloaded");
     runtime.fire_load();
-    pump_ready_work(runtime.as_mut(), true);
+    pump_ready_work(runtime.as_mut(), true, boot);
     log_youtube_debug_state(runtime.as_mut(), "after-load");
     run_env_probe_script(runtime.as_mut());
     Some(runtime)

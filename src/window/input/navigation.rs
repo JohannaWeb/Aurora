@@ -42,6 +42,7 @@ impl WindowInput {
             viewport,
             chrome_height,
             false,
+            crate::runner::pipeline::BootPump::Drain,
         );
         *self = built.window_input;
         self.reflow_with_chrome(viewport.width as u32, viewport.height as u32, chrome_height);
