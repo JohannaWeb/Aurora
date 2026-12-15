@@ -3,11 +3,12 @@
 //! the interface object, its prototype's attributes and `window.navigator`.
 //!
 //! Members the spec defines elsewhere and Aurora still builds in script
-//! (`mediaSession`, `mediaCapabilities`, `clipboard`, `serviceWorker`)
+//! (`mediaSession`, `clipboard`, `serviceWorker`)
 //! stay own properties of the instance until they move here too.
 
 mod beacon;
 mod connection;
+mod media_capabilities;
 mod plugins;
 
 use std::rc::Rc;
@@ -25,6 +26,7 @@ struct IntrinsicNavigator {
     plugins: v8::Global<v8::Object>,
     mime_types: v8::Global<v8::Object>,
     connection: v8::Global<v8::Object>,
+    media_capabilities: v8::Global<v8::Object>,
 }
 
 /// A read-only attribute's value.
@@ -58,6 +60,9 @@ const ATTRIBUTES: [(&str, Value); 17] = [
     ("webdriver", Value::Bool(false)),
     ("deviceMemory", Value::Number(8.0)),
 ];
+
+/// Attributes holding one object each, in [`object_get`]'s `data` order.
+const OBJECTS: [&str; 2] = ["connection", "mediaCapabilities"];
 
 /// The user's preferred languages, most preferred first.
 const LANGUAGES: [&str; 2] = ["en-US", "en"];
@@ -117,12 +122,22 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
     }
     operation(scope, prototype, "javaEnabled", 0, java_enabled, None);
     operation(scope, prototype, "sendBeacon", 1, beacon::send_beacon, None);
-    let objects: [(&str, v8::FunctionCallback); 1] = [("connection", connection_get.map_fn_to())];
-    for (name, getter) in objects {
-        accessor(scope, prototype, name, getter, None, None, true);
+    for (index, name) in OBJECTS.into_iter().enumerate() {
+        let data = v8::Integer::new(scope, index as i32);
+        let getter = object_get.map_fn_to();
+        accessor(
+            scope,
+            prototype,
+            name,
+            getter,
+            None,
+            Some(data.into()),
+            true,
+        );
     }
     let (plugins, mime_types) = plugins::install(scope, global);
     let connection = connection::install(scope, global);
+    let media_capabilities = media_capabilities::install(scope, global);
 
     let instance = template
         .instance_template(scope)
@@ -138,6 +153,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
             plugins: v8::Global::new(scope, plugins),
             mime_types: v8::Global::new(scope, mime_types),
             connection: v8::Global::new(scope, connection),
+            media_capabilities: v8::Global::new(scope, media_capabilities),
         }));
     accessor(
         scope,
@@ -280,14 +296,21 @@ fn plugin_list_get(
     rv.set(v8::Local::new(scope, list).into());
 }
 
-fn connection_get(
+/// `connection` or `mediaCapabilities`, by `data` index
+/// into [`OBJECTS`].
+fn object_get(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
-    if let Some(slot) = this_navigator(scope, &args) {
-        rv.set(v8::Local::new(scope, &slot.connection).into());
-    }
+    let Some(slot) = this_navigator(scope, &args) else {
+        return;
+    };
+    let object = match args.data().int32_value(scope) {
+        Some(0) => &slot.connection,
+        _ => &slot.media_capabilities,
+    };
+    rv.set(v8::Local::new(scope, object).into());
 }
 
 fn languages_get(

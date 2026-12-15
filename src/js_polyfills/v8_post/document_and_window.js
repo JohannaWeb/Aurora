@@ -207,42 +207,6 @@
     globalThis.reportError = function() {};
 
     // Navigator members not yet on the native Navigator.prototype.
-    navigator.mediaCapabilities = {
-        decodingInfo: function(config) {
-            var unsupported = { supported: false, smooth: false, powerEfficient: false, keySystemAccess: null };
-            if (!config || typeof config !== 'object') {
-                return Promise.reject(new TypeError('Failed to execute \'decodingInfo\' on \'MediaCapabilities\': parameter 1 is not an object.'));
-            }
-            if (config.type !== 'file' && config.type !== 'media-source') {
-                return Promise.reject(new TypeError('Failed to execute \'decodingInfo\' on \'MediaCapabilities\': invalid decoding type.'));
-            }
-            if (!config.video && !config.audio) {
-                return Promise.reject(new TypeError('Failed to execute \'decodingInfo\' on \'MediaCapabilities\': must specify video or audio configuration.'));
-            }
-            if (config.keySystemConfiguration) {
-                return Promise.resolve(unsupported);
-            }
-            var checkMime = typeof __aurora.__aurora_mse_is_type_supported__ === 'function'
-                ? __aurora.__aurora_mse_is_type_supported__
-                : function() { return false; };
-            if (config.video) {
-                var v = config.video;
-                if (typeof v.contentType !== 'string' || !checkMime(v.contentType)) {
-                    return Promise.resolve(unsupported);
-                }
-                if (!(Number(v.width) > 0) || !(Number(v.height) > 0) || !(Number(v.bitrate) > 0) || !(Number(v.framerate) > 0)) {
-                    return Promise.resolve(unsupported);
-                }
-            }
-            if (config.audio) {
-                var a = config.audio;
-                if (typeof a.contentType !== 'string' || !checkMime(a.contentType)) {
-                    return Promise.resolve(unsupported);
-                }
-            }
-            return Promise.resolve({ supported: true, smooth: true, powerEfficient: true, keySystemAccess: null });
-        }
-    };
     navigator.clipboard = {
         writeText: function() { return Promise.resolve(); },
         readText: function() { return Promise.resolve(''); }

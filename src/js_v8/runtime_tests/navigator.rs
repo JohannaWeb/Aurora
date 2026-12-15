@@ -1,4 +1,5 @@
 use super::blank_dom;
+use crate::js_engine::{EventLoopScheduler, JsRuntime};
 use crate::js_v8::V8Runtime;
 
 #[test]
@@ -122,5 +123,39 @@ fn connection_is_a_network_information_event_target() {
         })()"#,
         ),
         Ok("true,true,true,true,[object NetworkInformation],4g,50,10,false,1,,true,".to_string())
+    );
+}
+
+#[test]
+fn media_capabilities_validates_and_reports_its_configuration() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(
+            r#"
+            globalThis.result = 'pending';
+            const caps = navigator.mediaCapabilities;
+            const audio = { contentType: 'audio/mp4; codecs="mp4a.40.2"' };
+            const config = { type: 'file', audio };
+            const outcome = p => p.then(r => r.supported + ':' + (r.configuration === config), e => e.name);
+            Promise.all([
+                outcome(caps.decodingInfo(config)),
+                outcome(caps.encodingInfo({ type: 'record', audio })),
+                outcome(caps.decodingInfo({ type: 'bogus', audio })),
+                outcome(caps.decodingInfo({ type: 'file' })),
+                outcome(caps.decodingInfo({ type: 'file', audio: {} })),
+                outcome(caps.decodingInfo({ get type() { throw new RangeError(); } })),
+            ]).then(r => {
+                result = [
+                    caps instanceof MediaCapabilities, caps === navigator.mediaCapabilities,
+                    ...r,
+                ].join(',');
+            });
+            "#,
+        )
+        .expect("script runs");
+    runtime.tick(std::time::Instant::now());
+    assert_eq!(
+        runtime.eval_to_string("result"),
+        Ok("true,true,true:true,false:false,TypeError,TypeError,TypeError,RangeError".to_string())
     );
 }
