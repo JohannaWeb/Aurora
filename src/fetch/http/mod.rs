@@ -28,10 +28,18 @@ pub use buffered::{
 #[cfg(any(feature = "v8", test))]
 pub use stream::{StreamingRequest, start_streaming_request_with_capabilities};
 
-/// Spoofed Chrome UA: sites gate their modern bundles on UA sniffing —
-/// YouTube serves an ES5 + custom-elements-adapter build to unknown browsers.
-/// Also exposed as `navigator.userAgent` by the JS runtimes.
-pub(crate) const CHROME_UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
+/// Aurora's `User-Agent`, in Ladybird's form: the browser's own name and
+/// version, then a compatibility token, because sites gate their modern
+/// bundles on finding `Chrome/` (YouTube serves an ES5 +
+/// custom-elements-adapter build to unknown browsers). Update the token
+/// to a recent Chrome version from time to time. Also exposed as
+/// `navigator.userAgent` by the JS runtimes.
+pub(crate) const USER_AGENT: &str = concat!(
+    "Mozilla/5.0 (Linux; x86_64) Aurora/",
+    env!("CARGO_PKG_VERSION"),
+    // The compatibility token.
+    " Chrome/146.0.0.0 AppleWebKit/537.36 Safari/537.36"
+);
 
 /// An HTTP response before browser-facing status handling is applied.
 ///

@@ -115,7 +115,7 @@ pub(super) fn install_globals<'s>(
     navigator_obj.set(
         scope,
         v8_str(scope, "userAgent").into(),
-        v8_str(scope, crate::fetch::http::CHROME_UA).into(),
+        v8_str(scope, crate::fetch::http::USER_AGENT).into(),
     );
     global.set(
         scope,

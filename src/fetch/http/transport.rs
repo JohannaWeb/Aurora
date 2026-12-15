@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use reqwest::Client;
 use url::Url;
 
-use super::CHROME_UA;
+use super::USER_AGENT;
 
 // Wikimedia API etiquette requires a descriptive UA with contact info.
 // Using a spoofed Chrome string causes aggressive rate-limiting on upload.wikimedia.org.
@@ -20,7 +20,7 @@ pub(super) fn ua_for(url: &str) -> &'static str {
     if host.ends_with("wikimedia.org") || host.ends_with("wikipedia.org") {
         AURORA_UA
     } else {
-        CHROME_UA
+        USER_AGENT
     }
 }
 

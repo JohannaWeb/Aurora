@@ -211,21 +211,6 @@
     navigator.languages = ['en-US', 'en'];
     navigator.platform = 'Linux x86_64';
     navigator.vendor = 'Google Inc.';
-    navigator.userAgentData = {
-        brands: [
-            { brand: 'Chromium', version: '137' },
-            { brand: 'Google Chrome', version: '137' },
-            { brand: 'Not/A)Brand', version: '24' }
-        ],
-        mobile: false,
-        platform: 'Linux',
-        getHighEntropyValues: function() {
-            return Promise.resolve({
-                architecture: 'x86', bitness: '64', model: '',
-                platformVersion: '6.0.0', uaFullVersion: '137.0.0.0', fullVersionList: []
-            });
-        }
-    };
     navigator.appName = 'Netscape';
     navigator.appVersion = (typeof navigator.userAgent === 'string' && navigator.userAgent.indexOf('Mozilla/') === 0)
         ? navigator.userAgent.slice('Mozilla/'.length)

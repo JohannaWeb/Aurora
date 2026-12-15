@@ -201,3 +201,21 @@ fn v8_postmessage_empty_post_length_origin_referer_and_stream_body() {
         ]
     );
 }
+
+#[test]
+fn navigator_names_aurora_with_a_chrome_compatibility_token() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    let expected = format!(
+        "Mozilla/5.0 (Linux; x86_64) Aurora/{} Chrome/",
+        env!("CARGO_PKG_VERSION")
+    );
+    assert_eq!(
+        runtime.eval_to_string(
+            "[navigator.userAgent === __ua, 'userAgentData' in navigator, navigator.vendor].join(',')"
+                .replace("__ua", &format!("'{}'", crate::fetch::http::USER_AGENT))
+                .as_str()
+        ),
+        Ok("true,false,Google Inc.".to_string())
+    );
+    assert!(crate::fetch::http::USER_AGENT.starts_with(&expected));
+}
