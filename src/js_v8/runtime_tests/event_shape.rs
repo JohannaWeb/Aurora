@@ -71,10 +71,11 @@ fn window_reports_its_position_bars_and_security() {
                 window.opener = 5;
                 let thrown = '';
                 try { new BarProp(); } catch (e) { thrown = e.name; }
-                out.push(window.opener, typeof Object.getOwnPropertyDescriptor(window, 'opener').value, thrown);
+                out.push(window.opener, typeof Object.getOwnPropertyDescriptor(window, 'opener').value, thrown,
+                    typeof SharedArrayBuffer, crossOriginIsolated);
                 return out.join('|');
             })()"#
         ),
-        Ok("0|0||boolean|true|[object BarProp]|true|true|get screenX|function|0|5|number|TypeError".to_string())
+        Ok("0|0||boolean|true|[object BarProp]|true|true|get screenX|function|0|5|number|TypeError|undefined|false".to_string())
     );
 }

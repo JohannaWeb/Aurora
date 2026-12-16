@@ -35,18 +35,42 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
         };
         replaceable(scope, global, name, bar.into());
     }
-    let getter = v8::Function::builder(is_secure_context)
+    // Without cross-origin isolation (which Aurora never grants) browsers
+    // do not expose SharedArrayBuffer:
+    // <https://html.spec.whatwg.org/multipage/webappapis.html#integration-with-the-javascript-agent-cluster-formalism>.
+    let key = v8_str(scope, "SharedArrayBuffer");
+    let _ = global.delete(scope, key.into());
+    readonly(scope, global, "crossOriginIsolated", cross_origin_isolated);
+    readonly(scope, global, "isSecureContext", is_secure_context);
+}
+
+/// Defines `name` on `global` as a getter-only accessor.
+fn readonly(
+    scope: &mut v8::PinScope<'_, '_>,
+    global: v8::Local<v8::Object>,
+    name: &str,
+    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+) {
+    let getter = v8::Function::builder(callback)
         .length(0)
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope)
-        .expect("isSecureContext getter");
-    getter.set_name(v8_str(scope, "get isSecureContext"));
+        .expect("window getter");
+    getter.set_name(v8_str(scope, &format!("get {name}")));
     let undefined = v8::undefined(scope).into();
     let mut descriptor = v8::PropertyDescriptor::new_from_get_set(getter.into(), undefined);
     descriptor.set_enumerable(true);
     descriptor.set_configurable(true);
-    let key = v8_str(scope, "isSecureContext");
+    let key = v8_str(scope, name);
     global.define_property(scope, key.into(), &descriptor);
+}
+
+fn cross_origin_isolated(
+    _: &mut v8::PinScope<'_, '_>,
+    _: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    retval.set_bool(false);
 }
 
 /// Defines `name` on `global` as a [Replaceable] accessor that reads
