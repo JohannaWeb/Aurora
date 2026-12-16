@@ -10,7 +10,7 @@ mod template;
 
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr, ShadowTreeBackend};
+use crate::dom::{Node, NodePtr};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::style_class::style;
 use crate::js_v8::templates::{self, TemplateKind};
@@ -23,6 +23,7 @@ pub(super) use identity::{
     node_name, node_type, parent_of, parsed_html_nodes, sibling_of, this_node,
     track_fragment_children, v8_str,
 };
+pub(super) use template::install_prototype_members;
 
 pub(super) struct NodeData {
     pub node: NodePtr,
@@ -42,17 +43,9 @@ pub(super) fn create_js_node<'s>(
     }
 
     let blitz_node_id = registry.blitz_node_id(&node);
-    let kind = if crate::dom::SyntheticShadowTreeBackend.is_shadow_root(&node) {
-        TemplateKind::ShadowRoot
-    } else if matches!(&*node.borrow(), Node::Element(el) if el.tag_name.eq_ignore_ascii_case("slot"))
-    {
-        TemplateKind::Slot
-    } else {
-        TemplateKind::Element
-    };
-    let tmpl = templates::cached(scope, registry, kind, |scope, tmpl| {
-        template::build_wrapper_template(scope, tmpl, kind)
-    });
+    // Members live on the interface prototypes; the wrapper only holds the
+    // node's id in its internal fields.
+    let tmpl = templates::cached(scope, registry, TemplateKind::Element, |_, _| {});
     let obj = templates::instantiate_node(scope, tmpl, node_id);
     if let Some(blitz_id) = blitz_node_id {
         let key = identity::private_key(scope, identity::BLITZ_NODE_ID);

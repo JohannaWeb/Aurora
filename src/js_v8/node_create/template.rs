@@ -1,4 +1,6 @@
-use crate::js_v8::templates::TemplateKind;
+//! Node members that are implemented by hand rather than generated from
+//! the IDL. Like generated members, they live on the interface prototypes,
+//! so wrappers carry no own properties.
 
 use super::accessors::{
     get_classlist, get_hidden, get_outer_html, get_shadow_host, get_text_content, set_hidden,
@@ -12,77 +14,85 @@ use super::internals::{attach_internals, form_reset};
 use super::shadow::attach_shadow;
 use super::slots::{assigned_elements, assigned_nodes};
 
-/// Members every wrapper of `kind` gets as own properties. Built once per
-/// runtime; the callbacks find their node through the receiver.
-pub(super) fn build_wrapper_template<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    template: v8::Local<'s, v8::ObjectTemplate>,
-    kind: TemplateKind,
+type Accessor = (
+    &'static str,
+    v8::FunctionCallback,
+    Option<v8::FunctionCallback>,
+);
+type Operation = (&'static str, v8::FunctionCallback, i32);
+
+/// Installs the hand-written members of `interface` on its prototype.
+pub(in crate::js_v8) fn install_prototype_members(
+    scope: &mut v8::PinScope<'_, '_>,
+    interface: &str,
+    prototype: v8::Local<v8::ObjectTemplate>,
 ) {
-    // --- Methods ---
-
-    // Selector queries are on the ParentNode/Element/Document prototypes.
-
-    // Mutation methods. Node's own (appendChild, insertBefore, removeChild,
-    // replaceChild, cloneNode, hasChildNodes) are on Node.prototype.
-
-    // Attribute methods are on Element.prototype (generated).
-
-    // --- Accessors ---
-
-    // Only registered engine shadow roots get the native own `host` accessor.
-    // Installing it on every DocumentFragment shadows ShadyDOM's prototype
-    // getter/constructor assignment and erases the logical host relationship it
-    // is trying to expose.
-    if kind == TemplateKind::ShadowRoot {
-        install_readonly_accessor(scope, template, "host", get_shadow_host);
+    use v8::MapFnTo;
+    let (accessors, operations): (Vec<Accessor>, Vec<Operation>) = match interface {
+        "Element" => (
+            vec![
+                ("outerHTML", get_outer_html.map_fn_to(), None),
+                ("classList", get_classlist.map_fn_to(), None),
+                ("attributes", get_attributes.map_fn_to(), None),
+            ],
+            vec![
+                (
+                    "getBoundingClientRect",
+                    get_bounding_client_rect.map_fn_to(),
+                    0,
+                ),
+                ("getClientRects", get_client_rects.map_fn_to(), 0),
+                ("insertAdjacentHTML", insert_adjacent_html.map_fn_to(), 2),
+                (
+                    "insertAdjacentElement",
+                    insert_adjacent_element.map_fn_to(),
+                    2,
+                ),
+                ("insertAdjacentText", insert_adjacent_text.map_fn_to(), 2),
+                ("attachShadow", attach_shadow.map_fn_to(), 1),
+            ],
+        ),
+        "HTMLElement" => (
+            vec![
+                (
+                    "innerText",
+                    get_text_content.map_fn_to(),
+                    Some(set_text_content.map_fn_to()),
+                ),
+                (
+                    "hidden",
+                    get_hidden.map_fn_to(),
+                    Some(set_hidden.map_fn_to()),
+                ),
+            ],
+            vec![("attachInternals", attach_internals.map_fn_to(), 0)],
+        ),
+        "HTMLFormElement" => (vec![], vec![("reset", form_reset.map_fn_to(), 0)]),
+        "HTMLSlotElement" => (
+            vec![],
+            vec![
+                ("assignedNodes", assigned_nodes.map_fn_to(), 0),
+                ("assignedElements", assigned_elements.map_fn_to(), 0),
+            ],
+        ),
+        "ShadowRoot" => (vec![("host", get_shadow_host.map_fn_to(), None)], vec![]),
+        _ => return,
+    };
+    for (name, getter, setter) in accessors {
+        let getter = crate::js_v8::bindings::function(scope, getter, &format!("get {name}"), 0);
+        let setter = setter.map(|setter| {
+            crate::js_v8::bindings::function(scope, setter, &format!("set {name}"), 1)
+        });
+        prototype.set_accessor_property(
+            v8_str(scope, name).into(),
+            Some(getter),
+            setter,
+            v8::PropertyAttribute::NONE,
+        );
     }
-
-    install_accessor(
-        scope,
-        template,
-        "innerText",
-        get_text_content,
-        set_text_content,
-    );
-    install_readonly_accessor(scope, template, "outerHTML", get_outer_html);
-    install_accessor(scope, template, "hidden", get_hidden, set_hidden);
-
-    // classList
-    install_readonly_accessor(scope, template, "classList", get_classlist);
-    install_readonly_accessor(scope, template, "attributes", get_attributes);
-
-    // Events: addEventListener/removeEventListener/dispatchEvent come from the
-    // JS `EventTarget` prototype (installed below via the prototype chain), so
-    // node listeners share one model with `window`/`document` and bubbling works.
-
-    // Geometry and misc
-    install_method(
-        scope,
-        template,
-        "getBoundingClientRect",
-        get_bounding_client_rect,
-    );
-    install_method(scope, template, "getClientRects", get_client_rects);
-    install_method(scope, template, "insertAdjacentHTML", insert_adjacent_html);
-    install_method(
-        scope,
-        template,
-        "insertAdjacentElement",
-        insert_adjacent_element,
-    );
-    install_method(scope, template, "insertAdjacentText", insert_adjacent_text);
-
-    // Shadow DOM — attachShadow creates a distinct ShadowRoot fragment. Blitz
-    // currently paints it through a native shadow container while JS keeps the
-    // root separate from the host's light children.
-    install_method(scope, template, "attachShadow", attach_shadow);
-    install_method(scope, template, "attachInternals", attach_internals);
-    install_method(scope, template, "reset", form_reset);
-
-    if kind == TemplateKind::Slot {
-        install_method(scope, template, "assignedNodes", assigned_nodes);
-        install_method(scope, template, "assignedElements", assigned_elements);
+    for (name, callback, length) in operations {
+        let function = crate::js_v8::bindings::function(scope, callback, name, length);
+        prototype.set(v8_str(scope, name).into(), function.into());
     }
 }
 
@@ -94,19 +104,6 @@ pub(super) fn install_method<'s>(
 ) {
     let t = v8::FunctionTemplate::builder(callback).build(scope);
     template.set(v8_str(scope, name).into(), t.into());
-}
-
-pub(super) fn install_accessor<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    template: v8::Local<v8::ObjectTemplate>,
-    name: &str,
-    getter: impl v8::MapFnTo<v8::AccessorNameGetterCallback>,
-    setter: impl v8::MapFnTo<v8::AccessorNameSetterCallback>,
-) {
-    template.set_accessor_with_configuration(
-        v8_str(scope, name).into(),
-        v8::AccessorConfiguration::new(getter).setter(setter),
-    );
 }
 
 pub(super) fn install_readonly_accessor<'s>(

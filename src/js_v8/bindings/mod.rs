@@ -73,6 +73,7 @@ fn define_interface<'s>(
     );
     // Templates freeze once instantiated, so members go on first.
     members(scope, template);
+    super::node_create::install_prototype_members(scope, name, template.prototype_template(scope));
     if name == "Document" {
         super::html_all_collection::install_on_document_proto(
             scope,
@@ -144,6 +145,23 @@ fn constructor(
 // ─── Helpers used by generated code ──────────────────────────────────────────
 
 /// A non-constructor function for an operation or accessor.
+/// A non-constructible function for a member, named and sized like the
+/// built-ins.
+pub(super) fn function<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    callback: v8::FunctionCallback,
+    name: &str,
+    length: i32,
+) -> v8::Local<'s, v8::FunctionTemplate> {
+    let function = v8::FunctionTemplate::builder_raw(callback)
+        .length(length)
+        .constructor_behavior(v8::ConstructorBehavior::Throw)
+        .build(scope);
+    function.set_class_name(v8_str(scope, name));
+    function.remove_prototype();
+    function
+}
+
 fn accessor<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     callback: impl v8::MapFnTo<v8::FunctionCallback>,

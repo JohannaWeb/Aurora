@@ -4,7 +4,7 @@ use crate::js_v8::templates::{self, TemplateKind};
 use crate::js_v8::tree::mutation;
 
 use super::NodeData;
-use super::identity::{holder_node, this_node, v8_str};
+use super::identity::{this_node, v8_str};
 use super::template::install_method;
 
 fn build_attr_object<'s>(
@@ -120,11 +120,10 @@ fn build_named_node_map<'s>(
 
 pub(super) fn get_attributes<'s>(
     scope: &mut v8::PinScope<'s, '_>,
-    _name: v8::Local<'s, v8::Name>,
-    args: v8::PropertyCallbackArguments<'s>,
+    args: v8::FunctionCallbackArguments<'s>,
     mut retval: v8::ReturnValue,
 ) {
-    let Some(node_data) = holder_node(scope, &args) else {
+    let Some(node_data) = this_node(scope, &args) else {
         return;
     };
     let attrs = build_named_node_map(scope, &node_data);

@@ -15,10 +15,6 @@ use super::style_class::style::StyleData;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(super) enum TemplateKind {
     Element,
-    /// A registered engine shadow root: also has a native `host` accessor.
-    ShadowRoot,
-    /// A `<slot>`: also has `assignedNodes`/`assignedElements`.
-    Slot,
     Style,
     ComputedStyle,
     ClassList,

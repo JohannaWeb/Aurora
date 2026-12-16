@@ -4,15 +4,14 @@ use crate::js_v8::style_class::classlist;
 use crate::js_v8::tree::mutation;
 
 use super::create_js_node;
-use super::identity::{holder_node, v8_str};
+use super::identity::{this_node, v8_str};
 
 pub(super) fn get_hidden(
     scope: &mut v8::PinScope<'_, '_>,
-    _name: v8::Local<v8::Name>,
-    args: v8::PropertyCallbackArguments,
+    args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let Some(node_data) = holder_node(scope, &args) else {
+    let Some(node_data) = this_node(scope, &args) else {
         return;
     };
     let hidden = matches!(&*node_data.node.borrow(), Node::Element(el) if el.attributes.contains_key("hidden"));
@@ -21,12 +20,11 @@ pub(super) fn get_hidden(
 
 pub(super) fn set_hidden(
     scope: &mut v8::PinScope<'_, '_>,
-    _name: v8::Local<v8::Name>,
-    value: v8::Local<v8::Value>,
-    args: v8::PropertyCallbackArguments,
-    _retval: v8::ReturnValue<()>,
+    args: v8::FunctionCallbackArguments,
+    _retval: v8::ReturnValue,
 ) {
-    let Some(node_data) = holder_node(scope, &args) else {
+    let value = args.get(0);
+    let Some(node_data) = this_node(scope, &args) else {
         return;
     };
     let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
@@ -50,11 +48,10 @@ pub(super) fn set_hidden(
 /// harmless absent property on normal nodes.
 pub(super) fn get_shadow_host(
     scope: &mut v8::PinScope<'_, '_>,
-    _name: v8::Local<v8::Name>,
-    args: v8::PropertyCallbackArguments,
+    args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let Some(node_data) = holder_node(scope, &args) else {
+    let Some(node_data) = this_node(scope, &args) else {
         return;
     };
 
@@ -69,11 +66,10 @@ pub(super) fn get_shadow_host(
 
 pub(super) fn get_text_content(
     scope: &mut v8::PinScope<'_, '_>,
-    _name: v8::Local<v8::Name>,
-    args: v8::PropertyCallbackArguments,
+    args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let Some(node_data) = holder_node(scope, &args) else {
+    let Some(node_data) = this_node(scope, &args) else {
         return;
     };
 
@@ -83,12 +79,11 @@ pub(super) fn get_text_content(
 
 pub(super) fn set_text_content(
     scope: &mut v8::PinScope<'_, '_>,
-    _name: v8::Local<v8::Name>,
-    value: v8::Local<v8::Value>,
-    args: v8::PropertyCallbackArguments,
-    _retval: v8::ReturnValue<()>,
+    args: v8::FunctionCallbackArguments,
+    _retval: v8::ReturnValue,
 ) {
-    let Some(node_data) = holder_node(scope, &args) else {
+    let value = args.get(0);
+    let Some(node_data) = this_node(scope, &args) else {
         return;
     };
     let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
@@ -106,11 +101,10 @@ pub(super) fn set_text_content(
 
 pub(super) fn get_outer_html(
     scope: &mut v8::PinScope<'_, '_>,
-    _name: v8::Local<v8::Name>,
-    args: v8::PropertyCallbackArguments,
+    args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let Some(node_data) = holder_node(scope, &args) else {
+    let Some(node_data) = this_node(scope, &args) else {
         return;
     };
 
@@ -120,11 +114,10 @@ pub(super) fn get_outer_html(
 
 pub(super) fn get_classlist(
     scope: &mut v8::PinScope<'_, '_>,
-    _name: v8::Local<v8::Name>,
-    args: v8::PropertyCallbackArguments,
+    args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let Some(node_data) = holder_node(scope, &args) else {
+    let Some(node_data) = this_node(scope, &args) else {
         return;
     };
     let obj = classlist::build_classlist_object(scope, &node_data);
