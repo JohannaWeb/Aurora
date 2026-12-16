@@ -121,8 +121,8 @@
                 state.duration = NaN;
                 return;
             }
-            var resolved = typeof globalThis.__aurora_resolve_object_url__ === 'function'
-                ? globalThis.__aurora_resolve_object_url__(nextSrc)
+            var resolved = typeof __aurora.__aurora_resolve_object_url__ === 'function'
+                ? __aurora.__aurora_resolve_object_url__(nextSrc)
                 : null;
             if (resolved && typeof MediaSource === 'function' && resolved instanceof MediaSource) {
                 attachMediaSource(resolved);
@@ -184,8 +184,8 @@
             state.readyState = 0;
             state.duration = NaN;
             state.currentTime = 0;
-            var resolved = state.currentSrc && typeof globalThis.__aurora_resolve_object_url__ === 'function'
-                ? globalThis.__aurora_resolve_object_url__(state.currentSrc)
+            var resolved = state.currentSrc && typeof __aurora.__aurora_resolve_object_url__ === 'function'
+                ? __aurora.__aurora_resolve_object_url__(state.currentSrc)
                 : null;
             if (resolved && typeof MediaSource === 'function' && resolved instanceof MediaSource) {
                 attachMediaSource(resolved);
@@ -213,15 +213,15 @@
             if (typeof type !== 'string') return '';
             var t = type.trim();
             if (!t) return '';
-            if (typeof globalThis.__aurora_mse_is_type_supported__ === 'function') {
-                if (globalThis.__aurora_mse_is_type_supported__(t)) return 'probably';
+            if (typeof __aurora.__aurora_mse_is_type_supported__ === 'function') {
+                if (__aurora.__aurora_mse_is_type_supported__(t)) return 'probably';
             }
             if (/;\s*codecs\s*=/i.test(t)) return '';
             return /^(video|audio)\/(mp4|webm|ogg)\b/i.test(t) ? 'maybe' : '';
         };
         el.getVideoPlaybackQuality = function() {
-            var q = typeof globalThis.__aurora_media_quality__ === 'function'
-                ? globalThis.__aurora_media_quality__(el)
+            var q = typeof __aurora.__aurora_media_quality__ === 'function'
+                ? __aurora.__aurora_media_quality__(el)
                 : null;
             return {
                 creationTime: typeof performance !== 'undefined' && performance.now ? performance.now() : 0,

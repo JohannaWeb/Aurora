@@ -12,8 +12,8 @@ fn v8_shadycss_lite_rewrites_host_and_slotted_selectors() {
     let mut runtime = V8Runtime::new(blank_dom());
     // The CSS fixtures below contain no single quotes, so they embed directly.
     let mut scope_css = |css: &str| {
-        runtime.eval_to_string(&format!(
-            "globalThis.__aurora_shadycss__.scopeCss('{css}', 'x-foo')"
+        runtime.eval_with_internals(&format!(
+            "__aurora.__aurora_shadycss__.scopeCss('{css}', 'x-foo')"
         ))
     };
 
@@ -54,9 +54,9 @@ fn v8_shadycss_diagnostics_are_gated_behind_debug_flag() {
 
     // Gated off by default.
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
-                const sc = globalThis.__aurora_shadycss__;
+                const sc = __aurora.__aurora_shadycss__;
                 sc.diagnostics.length = 0;
                 sc.scopeCss(':host { color: red; } @keyframes spin { from {} }', 'x-comp');
                 return String(sc.diagnostics.length);
@@ -67,10 +67,10 @@ fn v8_shadycss_diagnostics_are_gated_behind_debug_flag() {
 
     // Enabled: selector rewrite + at-rule passthrough are recorded.
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
-                const sc = globalThis.__aurora_shadycss__;
-                globalThis.__aurora_debug_shadycss__ = true;
+                const sc = __aurora.__aurora_shadycss__;
+                __aurora.__aurora_debug_shadycss__ = true;
                 sc.diagnostics.length = 0;
                 sc.scopeCss(':host { color: red; } @keyframes spin { from {} }', 'x-comp');
                 const kinds = sc.diagnostics.map(d => d.kind).sort().join(',');
@@ -88,9 +88,9 @@ fn v8_shadycss_emits_once_per_page_warning() {
     // times the rewriter runs.
     let mut runtime = V8Runtime::new(blank_dom());
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
-                const sc = globalThis.__aurora_shadycss__;
+                const sc = __aurora.__aurora_shadycss__;
                 const before = sc.warningCount;
                 sc.scopeCss(':host { color: red; }', 'x-a');
                 sc.scopeCss('.inner { color: blue; }', 'x-b');
@@ -113,7 +113,7 @@ fn v8_shadydom_logical_roots_and_stamps_are_not_adopted_or_redirected() {
     let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc.clone()));
 
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
                 let connected = 0;
                 class XShadyChild extends HTMLElement {

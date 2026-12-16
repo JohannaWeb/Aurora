@@ -11,7 +11,7 @@
                      width: right - left, height: bottom - top };
         }
         function view() {
-            var v = typeof globalThis.__aurora_view__ === 'function' ? globalThis.__aurora_view__() : null;
+            var v = typeof __aurora.__aurora_view__ === 'function' ? __aurora.__aurora_view__() : null;
             return v || [globalThis.innerWidth || 0, globalThis.innerHeight || 0, 0, 0];
         }
         function parseMargin(text) {
@@ -72,7 +72,7 @@
             state.targets.push({ element: target, index: -1, intersecting: false });
             if (active.indexOf(state) < 0) active.push(state);
             // Ask for a check after the next layout.
-            if (globalThis.__aurora_observe_intersections__) globalThis.__aurora_observe_intersections__();
+            if (__aurora.__aurora_observe_intersections__) __aurora.__aurora_observe_intersections__();
         };
         function deactivate(state) {
             var at = active.indexOf(state);
@@ -158,7 +158,7 @@
             return notify.length > 0;
         }
         // Called by the runtime after a layout, a scroll or observe().
-        globalThis.__aurora_update_intersections__ = update;
+        __aurora.__aurora_update_intersections__ = update;
     })();
 
     // https://drafts.csswg.org/resize-observer/ against Blitz layout. The
@@ -236,7 +236,7 @@
             // targets fire on observe.
             state.observations.push({ target: target, box: box, last: [0, 0] });
             if (active.indexOf(state) < 0) active.push(state);
-            if (globalThis.__aurora_observe_resizes__) globalThis.__aurora_observe_resizes__();
+            if (__aurora.__aurora_observe_resizes__) __aurora.__aurora_observe_resizes__();
         };
         ResizeObserver.prototype.unobserve = function(target) {
             var state = this.__state__;
@@ -267,7 +267,7 @@
             return found;
         }
         // Delivers one round; returns the shallowest depth delivered, or -1.
-        globalThis.__aurora_broadcast_resize_observations__ = function(limit) {
+        __aurora.__aurora_broadcast_resize_observations__ = function(limit) {
             var found = gather(limit), shallowest = Infinity;
             found.forEach(function(group) {
                 var entries = group.changed.map(function(c) {
@@ -283,7 +283,7 @@
         };
         // Changes at or above the last delivered depth wait for the next frame,
         // and the page hears about it. Returns 1 if any were skipped.
-        globalThis.__aurora_report_resize_loop__ = function(limit) {
+        __aurora.__aurora_report_resize_loop__ = function(limit) {
             var skipped = gather(-1).some(function(group) {
                 return group.changed.some(function(c) { return c.depth <= limit; });
             });

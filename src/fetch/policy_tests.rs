@@ -176,9 +176,7 @@ fn v8_sync_and_async_fetch_obey_runtime_capabilities_and_do_not_fabricate_youtub
     let mut rt = V8Runtime::with_capabilities(dom, None, Capabilities::sandboxed());
 
     // Relative URL on about:blank must not fabricate https://www.youtube.com/.
-    let resolved = rt
-        .eval_to_string("__aurora_request_url__('/api/test')")
-        .unwrap();
+    let resolved = rt.eval_to_string("new Request('/api/test').url").unwrap();
     assert!(
         !resolved.contains("youtube.com"),
         "hardcoded youtube origin leaked: {resolved}"

@@ -1,5 +1,5 @@
             function probeCustomElementState(name, el, ctor) {
-                if (!globalThis.__aurora_debug_youtube__ || !debugProbeName(name)) return;
+                if (!__aurora.__aurora_debug_youtube__ || !debugProbeName(name)) return;
                 if (!probedTemplateBuild) {
                     probedTemplateBuild = true;
                     try {

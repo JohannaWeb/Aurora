@@ -11,8 +11,8 @@
             'margin:0 !important;z-index:2147483647 !important;background:#000 !important;';
 
         function notifyNativeFullscreen(enter) {
-            if (typeof globalThis.__aurora_fullscreen_change__ === 'function') {
-                try { globalThis.__aurora_fullscreen_change__(!!enter); } catch (e) {}
+            if (typeof __aurora.__aurora_fullscreen_change__ === 'function') {
+                try { __aurora.__aurora_fullscreen_change__(!!enter); } catch (e) {}
             }
         }
 
@@ -140,7 +140,7 @@
             Element.prototype.webkitRequestFullScreen = Element.prototype.requestFullscreen;
         }
 
-        globalThis.__aurora_exit_fullscreen_from_window__ = function() {
+        __aurora.__aurora_exit_fullscreen_from_window__ = function() {
             exitFullscreenInternal(true);
         };
     })();

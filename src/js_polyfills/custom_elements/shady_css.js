@@ -13,14 +13,14 @@
 
             // ── ShadyCSS-lite instrumentation (Phase 5) ──────────────────────
             // Diagnostics are gated behind AURORA_DEBUG_SHADYCSS (mirrored into
-            // globalThis.__aurora_debug_shadycss__ by the runtime bootstrap). The
+            // __aurora.__aurora_debug_shadycss__ by the runtime bootstrap). The
             // once-per-page warning fires the first time synthetic rewriting runs,
             // regardless of the debug flag, so divergence from native Shadow DOM
             // styling is always surfaced.
             var shadyCssDiagnostics = [];
             var shadyCssWarned = false;
             var shadyCssWarningCount = 0;
-            function shadyCssDebugEnabled() { return !!globalThis.__aurora_debug_shadycss__; }
+            function shadyCssDebugEnabled() { return !!__aurora.__aurora_debug_shadycss__; }
             function shadyCssRecord(entry) {
                 if (!shadyCssDebugEnabled()) return;
                 shadyCssDiagnostics.push(entry);
@@ -138,13 +138,13 @@
             // hook. These are referenced by Shadow DOM semantics tests and by the
             // Phase 5 ShadyCSS instrumentation; exposing the functions changes no
             // runtime behavior (the live hoist path still calls them directly).
-            globalThis.__aurora_shadycss__ = globalThis.__aurora_shadycss__ || {};
-            globalThis.__aurora_shadycss__.rewriteSelector = rewriteScopedSelector;
-            globalThis.__aurora_shadycss__.scopeCss = scopeCss;
+            __aurora.__aurora_shadycss__ = __aurora.__aurora_shadycss__ || {};
+            __aurora.__aurora_shadycss__.rewriteSelector = rewriteScopedSelector;
+            __aurora.__aurora_shadycss__.scopeCss = scopeCss;
             // Phase 5 instrumentation surface: diagnostics buffer (populated when
             // AURORA_DEBUG_SHADYCSS is on) and the once-per-page warning counter.
-            globalThis.__aurora_shadycss__.diagnostics = shadyCssDiagnostics;
-            Object.defineProperty(globalThis.__aurora_shadycss__, 'warningCount', {
+            __aurora.__aurora_shadycss__.diagnostics = shadyCssDiagnostics;
+            Object.defineProperty(__aurora.__aurora_shadycss__, 'warningCount', {
                 configurable: true,
                 get: function() { return shadyCssWarningCount; }
             });
@@ -193,7 +193,7 @@
                 if (!tpl) return null;
                 domModules[id] = tpl;
                 try { shimDomModuleStyles(id, tpl); } catch (e) {}
-                if (globalThis.__aurora_debug_youtube__ && debugProbeName(id)) {
+                if (__aurora.__aurora_debug_youtube__ && debugProbeName(id)) {
                     trace('dom-module registered ' + id +
                         ' template=' + (!!tpl) +
                         ' content=' + (!!(tpl && tpl.content)) +

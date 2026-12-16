@@ -80,8 +80,8 @@
                 try {
                     primeTree(root);
                     var all = null;
-                    if (typeof globalThis.__aurora_ce_upgrade_candidates_native === 'function') {
-                        all = globalThis.__aurora_ce_upgrade_candidates_native(root);
+                    if (typeof __aurora.__aurora_ce_upgrade_candidates_native === 'function') {
+                        all = __aurora.__aurora_ce_upgrade_candidates_native(root);
                     } else if (typeof root.querySelectorAll === 'function') {
                         all = root.querySelectorAll('*');
                     }
@@ -114,8 +114,8 @@
                 // Validation and registration are native. Errors propagate to
                 // the caller unchanged, which is what makes Rust the registry
                 // of record rather than a mirror.
-                if (typeof globalThis.__aurora_ce_define_native === 'function') {
-                    globalThis.__aurora_ce_define_native(name, ctor);
+                if (typeof __aurora.__aurora_ce_define_native === 'function') {
+                    __aurora.__aurora_ce_define_native(name, ctor);
                 }
                 if (shouldTraceName(name)) trace('define ' + name);
                 ceLogName('define', name, 'defineCtor=' + ceCtorTag(ctor) +
@@ -134,15 +134,15 @@
                 flushPending(name);
             },
                 get: function(name) {
-                    if (typeof globalThis.__aurora_ce_get_native === 'function') {
-                        return globalThis.__aurora_ce_get_native(name);
+                    if (typeof __aurora.__aurora_ce_get_native === 'function') {
+                        return __aurora.__aurora_ce_get_native(name);
                     }
                     var definition = getDefinition(name);
                     return definition ? definition.ctor : undefined;
                 },
                 whenDefined: function(name) {
-                    if (typeof globalThis.__aurora_ce_when_defined_native === 'function') {
-                        return globalThis.__aurora_ce_when_defined_native(name);
+                    if (typeof __aurora.__aurora_ce_when_defined_native === 'function') {
+                        return __aurora.__aurora_ce_when_defined_native(name);
                     }
                     var definition = getDefinition(name);
                     return definition
@@ -150,7 +150,7 @@
                         : new Promise(function() {});
                 },
                 upgrade: function(root) {
-                    if (globalThis.__aurora_debug_youtube__) trace('customElements.upgrade');
+                    if (__aurora.__aurora_debug_youtube__) trace('customElements.upgrade');
                     upgradeTree(root);
                 },
                 __aurora_track_custom_element__: function(el) { rememberPending(el); }
@@ -194,8 +194,8 @@
                 while (sc) { wireNode(sc, 0); try { sc = sc.nextSibling; } catch (e) { break; } }
             }
 
-            globalThis.__aurora_init_custom_elements__ = function() { ensureCreateElementPatch(); };
-            globalThis.__aurora_track_custom_element__ = function(el) { rememberPending(el); };
+            __aurora.__aurora_init_custom_elements__ = function() { ensureCreateElementPatch(); };
+            __aurora.__aurora_track_custom_element__ = function(el) { rememberPending(el); };
             // Native connectedCallback reactions (AURORA_NATIVE_CE_REACTIONS)
             // fire through this trampoline instead of calling the raw
             // prototype method directly, so an element that becomes connected
@@ -207,7 +207,7 @@
             // consumed, so connectUpgraded's own pending-reaction check
             // correctly sees nothing queued for `this` and calls the real
             // connectedCallback.
-            globalThis.__aurora_ce_native_connect_trampoline__ = function() {
+            __aurora.__aurora_ce_native_connect_trampoline__ = function() {
                 var name = this.localName || (this.tagName ? this.tagName.toLowerCase() : '');
                 connectUpgraded(this, name, true);
             };
@@ -219,11 +219,11 @@
             // shim-constructed one does via `tryUpgrade`. `ctor` is passed in
             // because native may be upgrading a name the shim's own
             // `customElements.define` never ran for.
-            globalThis.__aurora_ce_after_construct_native__ = function(ctor) {
+            __aurora.__aurora_ce_after_construct_native__ = function(ctor) {
                 var name = this.localName || (this.tagName ? this.tagName.toLowerCase() : '');
                 afterConstruct(this, name, ctor);
             };
-            globalThis.__aurora_track_fragment__ = function(fragment) {
+            __aurora.__aurora_track_fragment__ = function(fragment) {
                 try { if (!fragment || fragment.nodeType !== 11) return fragment; }
                 catch (e) { return fragment; }
                 if (ceOn()) {

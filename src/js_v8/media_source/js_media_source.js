@@ -18,7 +18,7 @@ defineToStringTag(MediaSource.prototype, 'MediaSource');
 
 MediaSource.isTypeSupported = function(type) {
     if (!arguments.length) throw new TypeError('isTypeSupported requires a type');
-    return !!globalThis.__aurora_mse_is_type_supported__(String(type));
+    return !!__aurora.__aurora_mse_is_type_supported__(String(type));
 };
 MediaSource.canConstructInDedicatedWorker = false;
 
@@ -47,7 +47,7 @@ Object.defineProperty(MediaSource.prototype, 'duration', {
         }
         // W3C MSE §2.4.6 Duration Change Algorithm
         if (this._mediaElement) {
-            var bounds = globalThis.__aurora_mse_highest_buffered__(this._mediaElement);
+            var bounds = __aurora.__aurora_mse_highest_buffered__(this._mediaElement);
             if (bounds && bounds.length >= 2) {
                 var highestStart = bounds[0];
                 var highestEnd = bounds[1];
@@ -73,7 +73,7 @@ MediaSource.prototype._reopen = function() {
     if (this._readyState !== 'ended') return;
     this._readyState = 'open';
     if (this._mediaElement) {
-        globalThis.__aurora_media_control__(this._mediaElement, 'ended', false);
+        __aurora.__aurora_media_control__(this._mediaElement, 'ended', false);
     }
     queueEvent(this, 'sourceopen');
 };
@@ -91,7 +91,7 @@ MediaSource.prototype.addSourceBuffer = function(type) {
     }
     var sb = new SourceBuffer(this, mime);
     if (this._mediaElement) {
-        var ok = globalThis.__aurora_mse_sb_add__(this._mediaElement, sb._id, mime);
+        var ok = __aurora.__aurora_mse_sb_add__(this._mediaElement, sb._id, mime);
         if (!ok) {
             throw new DOMException('Failed to execute \'addSourceBuffer\' on \'MediaSource\': The type provided (\'' + mime + '\') is unsupported.', 'NotSupportedError');
         }
@@ -171,7 +171,7 @@ MediaSource.prototype.removeSourceBuffer = function(sb) {
     }
     sb._removeAllTracks(this._mediaElement);
     if (this._mediaElement) {
-        globalThis.__aurora_mse_sb_remove__(this._mediaElement, sb._id);
+        __aurora.__aurora_mse_sb_remove__(this._mediaElement, sb._id);
     }
     sb._mediaSource = null;
     this.activeSourceBuffers._remove(sb);
@@ -193,7 +193,7 @@ MediaSource.prototype.endOfStream = function(error) {
     }
     this._readyState = 'ended';
     if (this._mediaElement) {
-        globalThis.__aurora_media_control__(this._mediaElement, 'ended', true);
+        __aurora.__aurora_media_control__(this._mediaElement, 'ended', true);
     }
     queueEvent(this, 'sourceended');
     if (!error) {
@@ -255,11 +255,11 @@ MediaSource.prototype._computeBuffered = function() {
 
 MediaSource.prototype._notifyElementUpdate = function(initReceived) {
     var el = this._mediaElement;
-    if (el && typeof globalThis.__aurora_media_control__ === 'function') {
+    if (el && typeof __aurora.__aurora_media_control__ === 'function') {
         if (this._duration >= 0) {
-            globalThis.__aurora_media_control__(el, 'duration', this._duration);
+            __aurora.__aurora_media_control__(el, 'duration', this._duration);
         }
-        globalThis.__aurora_media_control__(el, 'ended', this._readyState === 'ended');
+        __aurora.__aurora_media_control__(el, 'ended', this._readyState === 'ended');
     }
     if (!el || typeof el.__aurora_mse_update__ !== 'function') return;
     var items = this.activeSourceBuffers._items;
@@ -301,8 +301,8 @@ MediaSource.prototype._detach = function() {
     this._mediaElement = null;
     this._duration = NaN;
     this._liveSeekableRange = null;
-    if (prevEl && typeof globalThis.__aurora_media_control__ === 'function') {
-        globalThis.__aurora_media_control__(prevEl, 'detach', 0);
+    if (prevEl && typeof __aurora.__aurora_media_control__ === 'function') {
+        __aurora.__aurora_media_control__(prevEl, 'detach', 0);
     }
     if (this._readyState !== 'closed') {
         this._readyState = 'closed';
@@ -345,7 +345,7 @@ if (typeof globalThis.URL === 'function') {
     globalThis.URL.createObjectURL = createObjectURL;
     globalThis.URL.revokeObjectURL = revokeObjectURL;
 }
-globalThis.__aurora_resolve_object_url__ = function(url) {
+__aurora.__aurora_resolve_object_url__ = function(url) {
     var key = String(url || '');
     return objectUrls.has(key) ? objectUrls.get(key) : null;
 };

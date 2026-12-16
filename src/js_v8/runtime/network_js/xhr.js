@@ -28,8 +28,8 @@ globalThis.XMLHttpRequest.prototype._cancelInFlight = function() {
     if (ctrl) ctrl.abort();
     var sid = this._streamId;
     this._streamId = null;
-    if (sid != null && typeof globalThis.__aurora_fetch_abort__ === 'function') {
-        try { globalThis.__aurora_fetch_abort__(sid); } catch (e) {}
+    if (sid != null && typeof __aurora.__aurora_fetch_abort__ === 'function') {
+        try { __aurora.__aurora_fetch_abort__(sid); } catch (e) {}
     }
 };
 globalThis.XMLHttpRequest.prototype.open = function(method, url, async) {
@@ -67,7 +67,7 @@ globalThis.XMLHttpRequest.prototype.send = function(body) {
     var url = __aurora_request_url__(this._url || '');
     var requestBody = __aurora_request_body__(body);
     var requestHeaders = __aurora_serialize_headers__(this._requestHeaders);
-    if (globalThis.__aurora_debug_youtube__) {
+    if (__aurora.__aurora_debug_youtube__) {
         console.log('[yt-net] xhr ' + method + ' ' + url);
     }
     function finish(result) {
@@ -90,7 +90,7 @@ globalThis.XMLHttpRequest.prototype.send = function(body) {
             function readNext() {
                 if (seq !== self._sendSeq) return;
                 var chunk;
-                try { chunk = globalThis.__aurora_fetch_read__(streamId); }
+                try { chunk = __aurora.__aurora_fetch_read__(streamId); }
                 catch (e) {
                     self._streamId = null;
                     finish({ ok: false, status: 0, error: String(e) });
@@ -200,7 +200,7 @@ globalThis.XMLHttpRequest.prototype.send = function(body) {
             } else {
                 self.response = self.responseText;
             }
-            if (globalThis.__aurora_debug_youtube__) {
+            if (__aurora.__aurora_debug_youtube__) {
                 console.log('[yt-net] xhr-done status=' + self.status +
                     ' bytes=' + byteLen + ' ' + url);
             }
@@ -215,7 +215,7 @@ globalThis.XMLHttpRequest.prototype.send = function(body) {
             self.statusText = "";
             self.responseText = "";
             self.response = null;
-            if (globalThis.__aurora_debug_youtube__) {
+            if (__aurora.__aurora_debug_youtube__) {
                 console.log('[yt-net] xhr-fail status=' + self.status +
                     ' error=' + (result && result.error ? result.error : '') + ' ' + url);
             }
@@ -229,7 +229,7 @@ globalThis.XMLHttpRequest.prototype.send = function(body) {
     if (this._async === false) {
         var result = null;
         try {
-            result = globalThis.__aurora_fetch_sync__(url, method, requestBody, requestHeaders);
+            result = __aurora.__aurora_fetch_sync__(url, method, requestBody, requestHeaders);
         } catch (error) {
             result = { ok: false, status: 0, error: String(error) };
         }

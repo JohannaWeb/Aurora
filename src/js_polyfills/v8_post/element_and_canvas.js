@@ -1,6 +1,6 @@
     // Element decoration — called from the native bridge for every element
     // wrapper. Installs per-element JS APIs that are simpler here than native.
-    globalThis.__aurora_decorate_element__ = function(el) {
+    __aurora.__aurora_decorate_element__ = function(el) {
         // The native classList bridge returns an array-like snapshot; DOMTokenList
         // is iterable, and YouTube spreads it in its element-name diagnostics.
         // Most wrappers inherit these through HTMLElement -> Node -> EventTarget,
@@ -32,7 +32,7 @@
 
     // Canvas decoration — called from the native bridge for every <canvas>
     // wrapper. Stub 2D/WebGL contexts so probing code proceeds (no real pixels).
-    globalThis.__aurora_install_canvas__ = function(el) {
+    __aurora.__aurora_install_canvas__ = function(el) {
         var noop = function() {};
         var ctx2d = {
             canvas: el, fillStyle: '#000', strokeStyle: '#000', font: '10px sans-serif',

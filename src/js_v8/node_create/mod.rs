@@ -240,10 +240,7 @@ pub(super) fn call_global_hook(
 ) {
     let context = scope.get_current_context();
     let global = context.global(scope);
-    let key = v8_str(scope, name);
-    if let Some(hook) = global.get(scope, key.into())
-        && let Ok(hook) = v8::Local::<v8::Function>::try_from(hook)
-    {
+    if let Some(hook) = super::internals::hook(scope, name) {
         let _ = hook.call(scope, global.into(), &[arg.into()]);
     }
 }

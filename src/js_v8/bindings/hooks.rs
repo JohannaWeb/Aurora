@@ -1,36 +1,15 @@
 use crate::js_v8::dom_impl;
-use crate::js_v8::node_create::{node_from_js, v8_str};
+use crate::js_v8::node_create::node_from_js;
 use crate::js_v8::registry::NodeRegistry;
 
 pub(super) fn install_hooks(scope: &mut v8::PinScope<'_, '_>) {
-    let focus_from_click = v8::FunctionTemplate::new(scope, focus_from_click);
-    let focus_from_click = focus_from_click.get_function(scope).expect("focus hook");
-    let global = scope.get_current_context().global(scope);
-    let key = v8_str(scope, "__aurora_focus_from_click__");
-    global.define_own_property(
-        scope,
-        key.into(),
-        focus_from_click.into(),
-        v8::PropertyAttribute::DONT_ENUM,
-    );
+    use crate::js_v8::internals::set_fn;
+    set_fn(scope, "__aurora_focus_from_click__", focus_from_click);
     // Native hooks the v8_post.js UI-event glue calls.
-    macro_rules! hook {
-        ($name:literal, $callback:ident) => {{
-            let function = v8::FunctionTemplate::new(scope, $callback);
-            let function = function.get_function(scope).expect("native hook");
-            let key = v8_str(scope, $name);
-            global.define_own_property(
-                scope,
-                key.into(),
-                function.into(),
-                v8::PropertyAttribute::DONT_ENUM,
-            );
-        }};
-    }
-    hook!("__aurora_edit_text_input__", edit_text_input);
-    hook!("__aurora_navigate__", navigate);
-    hook!("__aurora_implicit_submit__", implicit_submit);
-    hook!("__aurora_activate__", activate);
+    set_fn(scope, "__aurora_edit_text_input__", edit_text_input);
+    set_fn(scope, "__aurora_navigate__", navigate);
+    set_fn(scope, "__aurora_implicit_submit__", implicit_submit);
+    set_fn(scope, "__aurora_activate__", activate);
 }
 
 /// `__aurora_edit_text_input__(element, operation, data)`: a keyboard edit

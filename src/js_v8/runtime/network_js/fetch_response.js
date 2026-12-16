@@ -11,7 +11,7 @@ globalThis.fetch = function(url, options) {
     var signal = (options && options.signal) || (url && typeof url === 'object' ? url.signal : null);
     function sendWithBody(bodyValue) {
         var requestBody = __aurora_request_body__(bodyValue);
-        if (globalThis.__aurora_debug_youtube__) {
+        if (__aurora.__aurora_debug_youtube__) {
             console.log('[yt-net] fetch ' + method + ' ' + requestUrl);
         }
         return __aurora_request_async__(
@@ -26,8 +26,8 @@ globalThis.fetch = function(url, options) {
                 var headers = __aurora_deserialize_headers__(result.headers);
                 if (result.streaming) {
                     if (status === 204 || status === 304) {
-                        if (typeof globalThis.__aurora_fetch_abort__ === 'function') {
-                            try { globalThis.__aurora_fetch_abort__(result.id); } catch (e) {}
+                        if (typeof __aurora.__aurora_fetch_abort__ === 'function') {
+                            try { __aurora.__aurora_fetch_abort__(result.id); } catch (e) {}
                         }
                         return new Response(null, {
                             status: status,
@@ -45,7 +45,7 @@ globalThis.fetch = function(url, options) {
                     });
                 }
                 var bytes = __aurora_result_bytes__(result);
-                if (globalThis.__aurora_debug_youtube__) {
+                if (__aurora.__aurora_debug_youtube__) {
                     console.log('[yt-net] fetch-done status=' + status +
                         ' bytes=' + bytes.byteLength + ' ' + requestUrl);
                 }
@@ -59,14 +59,14 @@ globalThis.fetch = function(url, options) {
                 });
                 return resp;
             } else {
-                if (globalThis.__aurora_debug_youtube__) {
+                if (__aurora.__aurora_debug_youtube__) {
                     console.log('[yt-net] fetch-fail status=' + result.status +
                         ' error=' + (result.error || '') + ' ' + requestUrl);
                 }
                 throw new Error(result.error || ("Network error " + result.status));
             }
         }, function(e) {
-            if (globalThis.__aurora_debug_youtube__) {
+            if (__aurora.__aurora_debug_youtube__) {
                 console.log('[yt-net] fetch-throw ' + requestUrl + ' ' + e);
             }
             throw e;

@@ -72,12 +72,7 @@ fn global_hook<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     name: &str,
 ) -> Option<v8::Local<'s, v8::Function>> {
-    let context = scope.get_current_context();
-    let global = context.global(scope);
-    let key = v8::String::new(scope, name).expect("failed to create V8 string");
-    global
-        .get(scope, key.into())
-        .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
+    super::super::internals::hook(scope, name)
 }
 
 /// `__aurora_ce_native_connect_trampoline__`, the JS shim's orchestration

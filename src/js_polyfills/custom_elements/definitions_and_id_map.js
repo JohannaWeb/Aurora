@@ -89,7 +89,7 @@
                                 try {
                                     template = originalGetter.call(this);
                                 } catch (e) {
-                                    if (globalThis.__aurora_debug_youtube__ && debugProbeName(definition.name)) {
+                                    if (__aurora.__aurora_debug_youtube__ && debugProbeName(definition.name)) {
                                         traceError('template own-getter ' + definition.name, e);
                                     }
                                     template = null;
@@ -111,7 +111,7 @@
                                                 ? inherited.get.call(this)
                                                 : inherited.value;
                                         } catch (e) {
-                                            if (globalThis.__aurora_debug_youtube__ && debugProbeName(definition.name)) {
+                                            if (__aurora.__aurora_debug_youtube__ && debugProbeName(definition.name)) {
                                                 traceError('template inherited-getter ' + definition.name, e);
                                             }
                                             template = null;
@@ -253,7 +253,7 @@
                     if (camel !== id) installAlias(camel, child);
                 }
                 try { el.$ = map; } catch (e) {}
-                if (globalThis.__aurora_debug_youtube__ && (el.localName === 'ytd-app' || el.localName === 'tp-yt-app-drawer')) {
+                if (__aurora.__aurora_debug_youtube__ && (el.localName === 'ytd-app' || el.localName === 'tp-yt-app-drawer')) {
                     try { trace('id-map ' + el.localName + ' keys=' + Object.keys(map).join(',')); } catch (e) {}
                 }
             }

@@ -1,6 +1,6 @@
             // ── Custom-element lifecycle tracer ─────────────────────────────────
             // A serious JS-compatibility instrumentation layer for the YouTube/Polymer
-            // bootstrap. Gated behind `globalThis.__aurora_ce_trace__` (set from the
+            // bootstrap. Gated behind `__aurora.__aurora_ce_trace__` (set from the
             // AURORA_TRACE_CE env var) so it is a cheap no-op in normal runs. An optional
             // `__aurora_ce_trace_filter__` (array of name substrings, from
             // AURORA_TRACE_CE_FILTER) narrows output to specific elements.
@@ -15,9 +15,9 @@
             var ceTraceCounter = 0;
             var ceCtorCounter = 0;
             var CE_STAMP_KEYS = ['ready', '_stampTemplate', '_attachDom', '_enableProperties', '_flushProperties', 'connectedCallback'];
-            function ceOn() { return !!globalThis.__aurora_ce_trace__; }
+            function ceOn() { return !!__aurora.__aurora_ce_trace__; }
             function ceWant(name) {
-                var f = globalThis.__aurora_ce_trace_filter__;
+                var f = __aurora.__aurora_ce_trace_filter__;
                 if (!f || !f.length) return true;
                 for (var i = 0; i < f.length; i++) if (name && String(name).indexOf(f[i]) >= 0) return true;
                 return false;
@@ -109,14 +109,14 @@
             }
 
             (function installGlobalErrorTracing() {
-                if (globalThis.__aurora_global_error_tracing__) return;
+                if (__aurora.__aurora_global_error_tracing__) return;
                 try {
-                    Object.defineProperty(globalThis, '__aurora_global_error_tracing__', {
+                    Object.defineProperty(__aurora, '__aurora_global_error_tracing__', {
                         value: true,
                         configurable: true
                     });
                 } catch (e) {
-                    globalThis.__aurora_global_error_tracing__ = true;
+                    __aurora.__aurora_global_error_tracing__ = true;
                 }
                 try {
                     globalThis.addEventListener('error', function(event) {

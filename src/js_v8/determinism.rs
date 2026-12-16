@@ -34,8 +34,8 @@ pub(super) fn pin_date_script(start_ms: f64) -> String {
         r#"(function(start) {{
     var NativeDate = Date;
     var nativeNow = NativeDate.now;
-    var elapsed = globalThis.__aurora_clock_ms;
-    delete globalThis.__aurora_clock_ms;
+    var elapsed = __aurora.__aurora_clock_ms;
+    delete __aurora.__aurora_clock_ms;
     var offset = start - nativeNow();
     var now = typeof elapsed === 'function'
         ? function() {{ return Math.floor(start + elapsed()); }}

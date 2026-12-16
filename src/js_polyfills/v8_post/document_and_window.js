@@ -117,7 +117,7 @@
     // The viewport's scroll position, shared with the window (CSSOM View).
     (function() {
         function position(index) {
-            var v = typeof globalThis.__aurora_view__ === 'function' ? globalThis.__aurora_view__() : null;
+            var v = typeof __aurora.__aurora_view__ === 'function' ? __aurora.__aurora_view__() : null;
             return v ? v[index] : 0;
         }
         [['scrollX', 2], ['pageXOffset', 2], ['scrollY', 3], ['pageYOffset', 3]].forEach(function(entry) {
@@ -146,15 +146,15 @@
         }
         function scrollTo() {
             var to = target(arguments, false);
-            globalThis.__aurora_scroll_to__(to[0], to[1]);
+            __aurora.__aurora_scroll_to__(to[0], to[1]);
         }
         globalThis.scrollTo = scrollTo;
         globalThis.scroll = scrollTo;
         globalThis.scrollBy = function scrollBy() {
             var to = target(arguments, true);
-            globalThis.__aurora_scroll_to__(to[0], to[1]);
+            __aurora.__aurora_scroll_to__(to[0], to[1]);
         };
-        globalThis.__aurora_fire_scroll_event__ = function() {
+        __aurora.__aurora_fire_scroll_event__ = function() {
             var event = new Event('scroll', { bubbles: true, cancelable: false });
             event.isTrusted = true;
             document.dispatchEvent(event);
@@ -172,8 +172,8 @@
         var base = (globalThis.location && globalThis.location.href) ? globalThis.location.href : undefined;
         try {
             var next = base ? new URL(raw, base) : new URL(raw);
-            if (typeof globalThis.__aurora_navigate__ === 'function') {
-                globalThis.__aurora_navigate__(next.href);
+            if (typeof __aurora.__aurora_navigate__ === 'function') {
+                __aurora.__aurora_navigate__(next.href);
             }
         } catch (e) {}
         return null;
@@ -251,8 +251,8 @@
             if (config.keySystemConfiguration) {
                 return Promise.resolve(unsupported);
             }
-            var checkMime = typeof globalThis.__aurora_mse_is_type_supported__ === 'function'
-                ? globalThis.__aurora_mse_is_type_supported__
+            var checkMime = typeof __aurora.__aurora_mse_is_type_supported__ === 'function'
+                ? __aurora.__aurora_mse_is_type_supported__
                 : function() { return false; };
             if (config.video) {
                 var v = config.video;

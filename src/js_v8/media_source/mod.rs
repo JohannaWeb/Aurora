@@ -14,8 +14,6 @@ mod controls;
 mod mime;
 mod source_buffer_cb;
 
-use crate::js_v8::node_create::v8_str;
-
 pub(super) use clock::{advance_players, has_active_players, has_pending_decodes};
 
 const BOOTSTRAP_JS: &str = concat!(
@@ -35,13 +33,9 @@ const BOOTSTRAP_JS: &str = concat!(
 /// `Event`, `DOMException`, and `URL` exist) and before `v8_post.js` (so
 /// media elements and `navigator.mediaCapabilities` can bind to MSE).
 pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
-    let global = scope.get_current_context().global(scope);
     macro_rules! bind_fn {
         ($name:literal, $cb:path) => {
-            if let Some(f) = v8::Function::new(scope, $cb) {
-                let k = v8_str(scope, $name);
-                global.set(scope, k.into(), f.into());
-            }
+            super::internals::set_fn(scope, $name, $cb);
         };
     }
     bind_fn!(
@@ -78,15 +72,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
     );
 
     v8::tc_scope!(let scope, scope);
-    if let Some(code) = v8::String::new(scope, BOOTSTRAP_JS)
-        && let Some(script) = v8::Script::compile(scope, code, None)
-        && script.run(scope).is_none()
-    {
-        let msg = scope
-            .exception()
-            .and_then(|e| e.to_string(scope))
-            .map(|s| s.to_rust_string_lossy(scope))
-            .unwrap_or_else(|| "unknown error".into());
+    if let Err(msg) = super::internals::run_script(scope, BOOTSTRAP_JS) {
         log::warn!(target: "aurora::js", "[JS] media_source bootstrap failed: {msg}");
     }
 }

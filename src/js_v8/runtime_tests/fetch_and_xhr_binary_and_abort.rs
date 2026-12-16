@@ -176,19 +176,19 @@ fn v8_fetch_and_xhr_abort_cancellation() {
 
     // 1. Pre-aborted signals must reject without ever starting a network call.
     runtime
-        .execute(
+        .eval_with_internals(
             r#"
             globalThis.__starts = [];
             globalThis.__aborts = [];
-            var origStart = globalThis.__aurora_fetch_start__;
-            var origPoll = globalThis.__aurora_fetch_poll__;
-            var origAbort = globalThis.__aurora_fetch_abort__;
-            globalThis.__aurora_fetch_start__ = function(url) {
+            var origStart = __aurora.__aurora_fetch_start__;
+            var origPoll = __aurora.__aurora_fetch_poll__;
+            var origAbort = __aurora.__aurora_fetch_abort__;
+            __aurora.__aurora_fetch_start__ = function(url) {
                 __starts.push(url);
                 return __starts.length;
             };
-            globalThis.__aurora_fetch_poll__ = function() { return null; };
-            globalThis.__aurora_fetch_abort__ = function(id) { __aborts.push(id); };
+            __aurora.__aurora_fetch_poll__ = function() { return null; };
+            __aurora.__aurora_fetch_abort__ = function(id) { __aborts.push(id); };
 
             fetch('https://example.test/pre-default', { signal: AbortSignal.abort() }).then(
                 function() { globalThis.__preDefault = 'resolved'; },
@@ -225,9 +225,9 @@ fn v8_fetch_and_xhr_abort_cancellation() {
             globalThis.__xhrAbort = events.join(',') + '|' + afterAbortState + '|' + xhr.readyState;
 
             // Restore real hooks for live reuse check below.
-            globalThis.__aurora_fetch_start__ = origStart;
-            globalThis.__aurora_fetch_poll__ = origPoll;
-            globalThis.__aurora_fetch_abort__ = origAbort;
+            __aurora.__aurora_fetch_start__ = origStart;
+            __aurora.__aurora_fetch_poll__ = origPoll;
+            __aurora.__aurora_fetch_abort__ = origAbort;
             "#,
         )
         .unwrap();

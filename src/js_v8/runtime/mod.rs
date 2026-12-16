@@ -125,11 +125,8 @@ impl V8Runtime {
         self.registry.native_ce_reactions.set(on);
         let _entered = self.entered();
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
-        let context = v8::Local::new(scope, &self.context);
-        let global = context.global(scope);
-        let key = v8_str(scope, "__aurora_native_ce_reactions__");
         let val = v8::Boolean::new(scope, on);
-        global.set(scope, key.into(), val.into());
+        super::internals::set(scope, "__aurora_native_ce_reactions__", val.into());
     }
 
     /// Drain queued native custom-element reactions (Phase 2). Exposed for tests;
@@ -152,6 +149,28 @@ impl V8Runtime {
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);
         compile_and_run(scope, source)
+    }
+
+    /// Like [`Self::eval_to_string`], with the engine's private object in
+    /// scope as `__aurora`, for tests that drive engine hooks directly.
+    #[cfg(test)]
+    pub(crate) fn eval_with_internals(&mut self, source: &str) -> Result<String, String> {
+        let _entered = self.entered();
+        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+        v8::tc_scope!(let scope, scope);
+        let source = serde_json::to_string(source).expect("a string serializes");
+        let wrapped = format!("(function (__aurora) {{ return eval({source}); }})");
+        let code = v8_str(scope, &wrapped);
+        let function = v8::Script::compile(scope, code, None)
+            .and_then(|script| script.run(scope))
+            .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok())
+            .ok_or_else(|| exception_message(scope, "compile error"))?;
+        let internals = super::internals::object(scope);
+        let global = scope.get_current_context().global(scope);
+        match function.call(scope, global.into(), &[internals.into()]) {
+            Some(value) => Ok(value.to_rust_string_lossy(scope)),
+            None => Err(exception_message(scope, "uncaught exception")),
+        }
     }
 
     #[cfg(test)]
@@ -264,7 +283,7 @@ pub(super) fn compile_and_run_at(
     }
 }
 
-fn exception_message(
+pub(super) fn exception_message(
     scope: &mut v8::PinnedRef<'_, v8::TryCatch<v8::HandleScope>>,
     fallback: &str,
 ) -> String {

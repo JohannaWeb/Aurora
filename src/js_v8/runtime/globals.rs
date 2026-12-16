@@ -69,12 +69,17 @@ pub(super) fn install_globals<'s>(
     install_audio_factory(scope, registry);
 
     // Native custom-element registry bindings.
+    // Engine hooks go to the private object; web APIs onto the global.
     macro_rules! install_global_fn {
         ($js_name:literal, $callback:expr) => {
-            let function = v8::FunctionTemplate::new(scope, $callback)
-                .get_function(scope)
-                .expect("function template yields a function outside of a pending exception");
-            global.set(scope, v8_str(scope, $js_name).into(), function.into());
+            if $js_name.starts_with("__aurora_") {
+                super::super::internals::set_fn(scope, $js_name, $callback);
+            } else {
+                let function = v8::FunctionTemplate::new(scope, $callback)
+                    .get_function(scope)
+                    .expect("function template yields a function outside of a pending exception");
+                global.set(scope, v8_str(scope, $js_name).into(), function.into());
+            }
         };
     }
     install_global_fn!("__aurora_ce_define_native", ce_define_native);
@@ -99,10 +104,11 @@ pub(super) fn install_globals<'s>(
     // `NodeRegistry::native_ce_reactions`), the JS shim's upgrade path
     // defers connectedCallback to the native reaction queue when one is
     // pending (the trampoline drives it back through connectUpgraded).
-    global.set(
+    let native_reactions = v8::Boolean::new(scope, registry.native_ce_reactions.get());
+    super::super::internals::set(
         scope,
-        v8_str(scope, "__aurora_native_ce_reactions__").into(),
-        v8::Boolean::new(scope, registry.native_ce_reactions.get()).into(),
+        "__aurora_native_ce_reactions__",
+        native_reactions.into(),
     );
 
     install_document_structure(scope, global, document_obj, document, registry);

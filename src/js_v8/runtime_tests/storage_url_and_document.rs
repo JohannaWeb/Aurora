@@ -220,7 +220,7 @@ fn multiple_runtimes_interleave_and_drop_in_any_order() {
 fn replay_date_pinning_shifts_the_clock_and_keeps_native_dates() {
     let mut runtime = V8Runtime::new(blank_dom());
     runtime
-        .eval_to_string(&super::super::determinism::pin_date_script(
+        .eval_with_internals(&super::super::determinism::pin_date_script(
             1_794_595_964_000.0,
         ))
         .unwrap();

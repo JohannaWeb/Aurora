@@ -66,7 +66,7 @@
     }
 
     function viewportMetric(index, fallback) {
-        var v = typeof globalThis.__aurora_view__ === 'function' ? globalThis.__aurora_view__() : null;
+        var v = typeof __aurora.__aurora_view__ === 'function' ? __aurora.__aurora_view__() : null;
         return v ? v[index] : fallback;
     }
 
@@ -87,8 +87,8 @@
     (function() {
         var tracked = [];
         function evalMedia(query) {
-            var result = typeof globalThis.__aurora_match_media__ === 'function'
-                ? globalThis.__aurora_match_media__(query) : null;
+            var result = typeof __aurora.__aurora_match_media__ === 'function'
+                ? __aurora.__aurora_match_media__(query) : null;
             return result ? [!!result[0], String(result[1])] : [false, query];
         }
         function updateTracking(mql) {
@@ -148,7 +148,7 @@
         globalThis.matchMedia = function(query) {
             return new MediaQueryList(String(query));
         };
-        globalThis.__aurora_fire_resize_event__ = function() {
+        __aurora.__aurora_fire_resize_event__ = function() {
             var winEvt = new Event('resize', { bubbles: false, cancelable: false });
             winEvt.isTrusted = true;
             globalThis.dispatchEvent(winEvt);

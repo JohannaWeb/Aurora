@@ -46,10 +46,7 @@ impl crate::js_engine::InputDispatcher for V8Runtime {
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);
         let global = scope.get_current_context().global(scope);
-        let key = v8_str(scope, "__aurora_dispatch_mouse_up__");
-        let Some(hook) = global
-            .get(scope, key.into())
-            .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok())
+        let Some(hook) = super::super::internals::hook(scope, "__aurora_dispatch_mouse_up__")
         else {
             return false;
         };
@@ -91,11 +88,7 @@ impl crate::js_engine::InputDispatcher for V8Runtime {
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);
         let global = scope.get_current_context().global(scope);
-        let name = v8_str(scope, "__aurora_dispatch_key__");
-        let Some(hook) = global
-            .get(scope, name.into())
-            .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok())
-        else {
+        let Some(hook) = super::super::internals::hook(scope, "__aurora_dispatch_key__") else {
             return crate::js_engine::KeyOutcome::default();
         };
         let modifiers = (key.shift as u32)
@@ -235,9 +228,8 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);
         let global = scope.get_current_context().global(scope);
-        let name = v8_str(scope, "__aurora_exit_fullscreen_from_window__");
-        if let Some(val) = global.get(scope, name.into())
-            && let Ok(func) = v8::Local::<v8::Function>::try_from(val)
+        if let Some(func) =
+            super::super::internals::hook(scope, "__aurora_exit_fullscreen_from_window__")
         {
             let _ = func.call(scope, global.into(), &[]);
             scope.perform_microtask_checkpoint();
@@ -249,11 +241,8 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);
         let global = scope.get_current_context().global(scope);
-        let name = v8_str(scope, "__aurora_trigger_media_action__");
-        let Some(val) = global.get(scope, name.into()) else {
-            return false;
-        };
-        let Ok(func) = v8::Local::<v8::Function>::try_from(val) else {
+        let Some(func) = super::super::internals::hook(scope, "__aurora_trigger_media_action__")
+        else {
             return false;
         };
         let arg = v8_str(scope, action);

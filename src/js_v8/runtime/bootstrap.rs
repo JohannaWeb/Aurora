@@ -8,7 +8,7 @@ use super::super::registry::NodeRegistry;
 use super::globals::install_globals;
 use super::network::NetworkTasks;
 use super::polyfills;
-use super::{V8Runtime, compile_and_run, ensure_platform, v8_str};
+use super::{V8Runtime, compile_and_run, ensure_platform};
 
 impl V8Runtime {
     pub(crate) fn with_profile(
@@ -64,9 +64,10 @@ impl V8Runtime {
             context.set_slot(window.clone());
             context.set_slot(network_tasks.clone());
 
+            super::super::internals::install(scope, context);
             let global = context.global(scope);
             install_globals(scope, global, &document, &registry, &window);
-            run_bootstrap_scripts(scope, context, &registry);
+            run_bootstrap_scripts(scope, &registry);
 
             v8::Global::new(scope, context)
         };
@@ -84,14 +85,10 @@ impl V8Runtime {
     }
 }
 
-fn run_bootstrap_scripts<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    context: v8::Local<'s, v8::Context>,
-    registry: &NodeRegistry,
-) {
+fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRegistry) {
     v8::tc_scope!(let scope, scope);
 
-    if let Err(e) = compile_and_run(scope, polyfills::NETWORKING_JS) {
+    if let Err(e) = super::super::internals::run_script(scope, polyfills::NETWORKING_JS) {
         log::warn!(target: "aurora::js", "[JS] bootstrap networking failed: {e}");
     }
 
@@ -108,12 +105,12 @@ fn run_bootstrap_scripts<'s>(
     ];
     registry.ce_registry.set_bootstrap_phase(true);
     for (label, source) in bootstrap_blocks {
-        if let Err(e) = compile_and_run(scope, source) {
+        if let Err(e) = super::super::internals::run_script(scope, source) {
             log::warn!(target: "aurora::js", "[JS] bootstrap {label} failed: {e}");
         }
     }
     super::super::media_source::install(scope);
-    if let Err(e) = compile_and_run(scope, polyfills::V8_POST_JS) {
+    if let Err(e) = super::super::internals::run_script(scope, polyfills::V8_POST_JS) {
         log::warn!(target: "aurora::js", "[JS] bootstrap v8-post failed: {e}");
     }
     registry.ce_registry.set_bootstrap_phase(false);
@@ -122,16 +119,13 @@ fn run_bootstrap_scripts<'s>(
         let clock_ms = v8::FunctionTemplate::new(scope, super::super::determinism::clock_ms)
             .get_function(scope)
             .expect("function template yields a function outside of a pending exception");
-        let global = v8::Local::new(scope, &context).global(scope);
-        global.set(
-            scope,
-            v8_str(scope, "__aurora_clock_ms").into(),
-            clock_ms.into(),
-        );
+        super::super::internals::set(scope, "__aurora_clock_ms", clock_ms.into());
     }
     if let Some(start_ms) = crate::fetch::replay::start_time_ms()
-        && let Err(e) =
-            compile_and_run(scope, &super::super::determinism::pin_date_script(start_ms))
+        && let Err(e) = super::super::internals::run_script(
+            scope,
+            &super::super::determinism::pin_date_script(start_ms),
+        )
     {
         log::warn!(target: "aurora::js", "[JS] pinning Date for replay failed: {e}");
     }
@@ -140,7 +134,8 @@ fn run_bootstrap_scripts<'s>(
         std::env::var("AURORA_DEBUG_YOUTUBE").as_deref(),
         Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
     ) {
-        let _ = compile_and_run(scope, "globalThis.__aurora_debug_youtube__ = true;");
+        let _ =
+            super::super::internals::run_script(scope, "__aurora.__aurora_debug_youtube__ = true;");
     }
 
     if std::env::var("AURORA_TRACE_STAMP").is_ok() {
@@ -153,7 +148,7 @@ fn run_bootstrap_scripts<'s>(
         std::env::var("AURORA_TRACE_CE").as_deref(),
         Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
     ) {
-        let _ = compile_and_run(scope, "globalThis.__aurora_ce_trace__ = true;");
+        let _ = super::super::internals::run_script(scope, "__aurora.__aurora_ce_trace__ = true;");
         if let Ok(filter) = std::env::var("AURORA_TRACE_CE_FILTER") {
             let list = filter
                 .split(',')
@@ -162,9 +157,9 @@ fn run_bootstrap_scripts<'s>(
                 .map(|s| format!("{s:?}"))
                 .collect::<Vec<_>>()
                 .join(",");
-            let _ = compile_and_run(
+            let _ = super::super::internals::run_script(
                 scope,
-                &format!("globalThis.__aurora_ce_trace_filter__ = [{list}];"),
+                &format!("__aurora.__aurora_ce_trace_filter__ = [{list}];"),
             );
         }
     }
@@ -172,6 +167,9 @@ fn run_bootstrap_scripts<'s>(
         std::env::var("AURORA_DEBUG_SHADYCSS").as_deref(),
         Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
     ) {
-        let _ = compile_and_run(scope, "globalThis.__aurora_debug_shadycss__ = true;");
+        let _ = super::super::internals::run_script(
+            scope,
+            "__aurora.__aurora_debug_shadycss__ = true;",
+        );
     }
 }

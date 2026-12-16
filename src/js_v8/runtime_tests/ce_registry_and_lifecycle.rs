@@ -61,19 +61,19 @@ fn v8_element_custom_state_tracks_upgrade() {
     let mut runtime = V8Runtime::new(blank_dom());
 
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"
             (() => {
             const plain = document.createElement('div');
-            const before = __aurora_ce_state_native(plain);
+            const before = __aurora.__aurora_ce_state_native(plain);
             const el = document.createElement('x-state-probe');
-            const undef = __aurora_ce_state_native(el);
+            const undef = __aurora.__aurora_ce_state_native(el);
             function C() { HTMLElement.call(this); }
             C.prototype = Object.create(HTMLElement.prototype);
             C.prototype.constructor = C;
             customElements.define('x-state-probe', C);
             document.body.appendChild(el);
-            return 'div=' + before + ' pre=' + undef + ' post=' + __aurora_ce_state_native(el);
+            return 'div=' + before + ' pre=' + undef + ' post=' + __aurora.__aurora_ce_state_native(el);
             })()
             "#
         ),
@@ -173,7 +173,7 @@ fn v8_custom_element_before_register_can_be_invoked_on_upgrade() {
 fn v8_preserves_registered_lifecycle_after_constructor_replaces_prototype() {
     let mut runtime = V8Runtime::new(blank_dom());
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
                 let connected = 0;
                 class XProtoSwap extends HTMLElement {

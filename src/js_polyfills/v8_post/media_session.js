@@ -137,7 +137,7 @@
         // Dispatches hardware media keys and fallback player shortcuts to
         // navigator.mediaSession handlers first, then directly to the active
         // <video>/<audio> element.
-        globalThis.__aurora_trigger_media_action__ = function(action) {
+        __aurora.__aurora_trigger_media_action__ = function(action) {
             var media = findActiveMediaElement();
             if (action === 'playpause') {
                 var playing = media ? (!media.paused && !media.ended) : (session._playbackState === 'playing');

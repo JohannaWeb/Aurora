@@ -1,7 +1,7 @@
     // Wire the customElements registry (custom_elements.js) to the document:
     // patch createElement for upgrades and prime elements already in the tree.
-    if (typeof globalThis.__aurora_init_custom_elements__ === 'function') {
-        globalThis.__aurora_init_custom_elements__();
+    if (typeof __aurora.__aurora_init_custom_elements__ === 'function') {
+        __aurora.__aurora_init_custom_elements__();
     }
     if (globalThis.customElements && document.documentElement) {
         customElements.upgrade(document.documentElement);

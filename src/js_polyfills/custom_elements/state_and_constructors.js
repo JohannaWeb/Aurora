@@ -73,8 +73,8 @@
                     // new.target, so do that here too — the native side only
                     // hands back the plain element it already had a wrapper
                     // for, it does not know about `ctor.prototype`.
-                    if (typeof globalThis.__aurora_ce_construction_stack_top_native === 'function') {
-                        var adopting = globalThis.__aurora_ce_construction_stack_top_native();
+                    if (typeof __aurora.__aurora_ce_construction_stack_top_native === 'function') {
+                        var adopting = __aurora.__aurora_ce_construction_stack_top_native();
                         if (adopting) {
                             if (ctor && ctor.prototype) {
                                 try { Object.setPrototypeOf(adopting, ctor.prototype); } catch (e) {}
@@ -108,13 +108,13 @@
                     // `... || this` keeps the caller's element).
                     return undefined;
                 }
-                globalThis.__aurora_construct_html_element__ = constructHTMLElement;
+                __aurora.__aurora_construct_html_element__ = constructHTMLElement;
             })();
             function trace(msg) {
                 console.log('[yt-life] ' + msg);
             }
             function shouldTraceName(name) {
-                return !!globalThis.__aurora_debug_youtube__ && debugProbeName(name);
+                return !!__aurora.__aurora_debug_youtube__ && debugProbeName(name);
             }
             function shouldSuppressLifecycle(name) {
                 return name === 'snackbar-container' || name === 'yt-ephemeral-actions';

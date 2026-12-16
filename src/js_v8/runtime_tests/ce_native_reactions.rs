@@ -10,16 +10,16 @@ fn v8_define_mirrors_into_native_registry() {
     // of the native custom-element-reaction plan). Observed via the
     // `__aurora_ce_is_defined_native` binding.
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"
             (() => {
             class NativeMirror extends HTMLElement {
                 static get observedAttributes() { return ['data-x']; }
                 connectedCallback() {}
             }
-            const before = String(__aurora_ce_is_defined_native('native-mirror'));
+            const before = String(__aurora.__aurora_ce_is_defined_native('native-mirror'));
             customElements.define('native-mirror', NativeMirror);
-            const after = String(__aurora_ce_is_defined_native('native-mirror'));
+            const after = String(__aurora.__aurora_ce_is_defined_native('native-mirror'));
             return before + '|' + after;
             })()
             "#
@@ -33,13 +33,13 @@ fn v8_native_upgrade_candidates_collect_subtree_elements() {
     let mut runtime = V8Runtime::new(blank_dom());
 
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"
             (() => {
             const host = document.createElement('div');
             const child = document.createElement('x-upgrade-candidate');
             host.appendChild(child);
-            const tags = __aurora_ce_upgrade_candidates_native(host)
+            const tags = __aurora.__aurora_ce_upgrade_candidates_native(host)
                 .map(node => node.localName)
                 .join(',');
             return tags;

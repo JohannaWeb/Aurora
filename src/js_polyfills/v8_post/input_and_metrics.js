@@ -30,8 +30,8 @@
         // mousedown's default action moves focus to the clicked element (or
         // its nearest focusable ancestor), or clears it.
         if (firePointerMouseEvent(target, MouseEvent, 'mousedown', clientX, clientY, 1, modifiers)
-            && typeof globalThis.__aurora_focus_from_click__ === 'function') {
-            globalThis.__aurora_focus_from_click__(target);
+            && typeof __aurora.__aurora_focus_from_click__ === 'function') {
+            __aurora.__aurora_focus_from_click__(target);
         }
     }
 
@@ -43,19 +43,19 @@
         }
         if (!clickTarget) return true;
         var allowed = firePointerMouseEvent(clickTarget, MouseEvent, 'click', clientX, clientY, 0, modifiers);
-        if (allowed && typeof globalThis.__aurora_activate__ === 'function') {
-            globalThis.__aurora_activate__(clickTarget);
+        if (allowed && typeof __aurora.__aurora_activate__ === 'function') {
+            __aurora.__aurora_activate__(clickTarget);
         }
         return allowed;
     }
 
-    globalThis.__aurora_dispatch_mouse_down__ = function(node, clientX, clientY, modifiers) {
+    __aurora.__aurora_dispatch_mouse_down__ = function(node, clientX, clientY, modifiers) {
         var target = elementTarget(node);
         if (!target) return;
         dispatchMouseDown(target, clientX, clientY, modifiers || 0);
     };
 
-    globalThis.__aurora_dispatch_mouse_up__ = function(releaseNode, clickNode, clientX, clientY, modifiers) {
+    __aurora.__aurora_dispatch_mouse_up__ = function(releaseNode, clickNode, clientX, clientY, modifiers) {
         var releaseTarget = elementTarget(releaseNode);
         var clickTarget = elementTarget(clickNode);
         dispatchMouseUpAndClick(releaseTarget, clickTarget, clientX, clientY, modifiers || 0);
@@ -65,7 +65,7 @@
     // pointer and mouse down/up, then click, at the element that was hit. A
     // hit on a text node targets its parent element. Returns whether click's
     // default action is still allowed.
-    globalThis.__aurora_dispatch_click__ = function(node, clientX, clientY) {
+    __aurora.__aurora_dispatch_click__ = function(node, clientX, clientY) {
         var target = elementTarget(node);
         if (!target) return true;
         dispatchMouseDown(target, clientX, clientY, 0);
@@ -78,10 +78,10 @@
     // text control, the edit is applied natively and `input` fires. Returns
     // bit 1 when the default action was prevented, bit 2 when the target is a
     // text control (which owns the key).
-    globalThis.__aurora_dispatch_key__ = function(key, code, keyCode, text, modifiers, released) {
+    __aurora.__aurora_dispatch_key__ = function(key, code, keyCode, text, modifiers, released) {
         var target = document.activeElement || document.body;
         if (!target || typeof target.dispatchEvent !== 'function') return 0;
-        var edit = globalThis.__aurora_edit_text_input__;
+        var edit = __aurora.__aurora_edit_text_input__;
         var editable = typeof edit === 'function' && edit(target, 'check', '');
         function fire(type, charCode) {
             var event = new KeyboardEvent(type, {
@@ -116,8 +116,8 @@
                 fireInput('insertText', text);
             }
             // Enter in a text field submits its form (implicit submission).
-            if (allowed && editable && key === 'Enter' && typeof globalThis.__aurora_implicit_submit__ === 'function') {
-                globalThis.__aurora_implicit_submit__(target);
+            if (allowed && editable && key === 'Enter' && typeof __aurora.__aurora_implicit_submit__ === 'function') {
+                __aurora.__aurora_implicit_submit__(target);
             }
         } else if (allowed && editable && key === 'Backspace') {
             if (edit(target, 'deleteContentBackward', '')) fireInput('deleteContentBackward', null);
@@ -126,14 +126,14 @@
     };
 
     // An image or script finished loading (`loaded` 1) or failed (0).
-    globalThis.__aurora_fire_load_event__ = function(el, loaded) {
+    __aurora.__aurora_fire_load_event__ = function(el, loaded) {
         var type = loaded ? 'load' : 'error';
         var event = new Event(type, { bubbles: false, cancelable: false });
         event.isTrusted = true;
         el.dispatchEvent(event);
     };
 
-    globalThis.__aurora_set_current_script__ = function(script) {
+    __aurora.__aurora_set_current_script__ = function(script) {
         document.currentScript = script;
     };
 
@@ -222,8 +222,8 @@
         });
         if (typeof this.dispatchEvent === 'function'
             && this.dispatchEvent(event)
-            && typeof globalThis.__aurora_activate__ === 'function') {
-            globalThis.__aurora_activate__(this);
+            && typeof __aurora.__aurora_activate__ === 'function') {
+            __aurora.__aurora_activate__(this);
         }
     }
     if (globalThis.HTMLElement && HTMLElement.prototype) {

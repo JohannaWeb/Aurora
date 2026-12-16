@@ -3,7 +3,7 @@ use std::time::Instant;
 use crate::dom::NodePtr;
 
 use super::super::node_create::create_js_node;
-use super::{V8Runtime, compile_and_run, exception_message, v8_str};
+use super::{V8Runtime, exception_message};
 
 impl V8Runtime {
     pub(super) fn ready_timers(&mut self, now: Instant) -> Vec<super::super::capture::TimerEntry> {
@@ -26,7 +26,7 @@ impl V8Runtime {
         let _entered = self.entered();
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);
-        let _ = compile_and_run(scope, source);
+        let _ = super::super::internals::run_script(scope, source);
     }
 
     /// Calls the `v8_post.js` UI-event hook `name` with `node`'s wrapper and
@@ -37,11 +37,7 @@ impl V8Runtime {
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);
         let global = scope.get_current_context().global(scope);
-        let key = v8_str(scope, name);
-        let Some(hook) = global
-            .get(scope, key.into())
-            .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok())
-        else {
+        let Some(hook) = super::super::internals::hook(scope, name) else {
             return false;
         };
         let wrapper = create_js_node(scope, node.clone(), &self.registry, &self.document);
@@ -78,10 +74,7 @@ impl V8Runtime {
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);
         let global = scope.get_current_context().global(scope);
-        let key = v8_str(scope, "__aurora_update_intersections__");
-        let Some(hook) = global
-            .get(scope, key.into())
-            .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok())
+        let Some(hook) = super::super::internals::hook(scope, "__aurora_update_intersections__")
         else {
             return laid_out;
         };
@@ -138,10 +131,7 @@ impl V8Runtime {
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);
         let global = scope.get_current_context().global(scope);
-        let key = v8_str(scope, name);
-        let hook = global
-            .get(scope, key.into())
-            .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok())?;
+        let hook = super::super::internals::hook(scope, name)?;
         let arg = v8::Number::new(scope, arg).into();
         let result = hook.call(scope, global.into(), &[arg]);
         if result.is_none() {
@@ -237,7 +227,7 @@ impl V8Runtime {
         if let Some(doc) = self.registry.render_document() {
             doc.borrow_mut().perform_layout();
         }
-        self.run_js_quiet("__aurora_fire_resize_event__();");
+        self.run_js_quiet("__aurora.__aurora_fire_resize_event__();");
         true
     }
 
@@ -247,7 +237,7 @@ impl V8Runtime {
         if !self.registry.scroll_event_pending.replace(false) {
             return false;
         }
-        self.run_js_quiet("__aurora_fire_scroll_event__();");
+        self.run_js_quiet("__aurora.__aurora_fire_scroll_event__();");
         true
     }
 

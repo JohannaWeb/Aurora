@@ -1,10 +1,10 @@
     // Media decoration — HTMLMediaElement state wired to MediaSource
     // Extensions (via blob: URL or srcObject) and plain URL fallback.
-    if (typeof globalThis.__aurora_TimeRanges__ !== 'function') {
-        globalThis.__aurora_TimeRanges__ = globalThis.TimeRanges;
+    if (typeof __aurora.__aurora_TimeRanges__ !== 'function') {
+        __aurora.__aurora_TimeRanges__ = globalThis.TimeRanges;
     }
     var scheduleMediaTask = globalThis.setTimeout;
-    globalThis.__aurora_install_media_element__ = function(el) {
+    __aurora.__aurora_install_media_element__ = function(el) {
         if (!el || el.__media_installed__) return;
         el.__media_installed__ = true;
         var fire = function(type) {
@@ -97,8 +97,8 @@
         }
 
         function mediaControl(cmd, arg) {
-            if (typeof globalThis.__aurora_media_control__ === 'function') {
-                globalThis.__aurora_media_control__(el, cmd, arg);
+            if (typeof __aurora.__aurora_media_control__ === 'function') {
+                __aurora.__aurora_media_control__(el, cmd, arg);
             }
         }
 

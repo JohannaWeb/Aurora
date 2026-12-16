@@ -39,7 +39,7 @@ function requireAttachedNotUpdating(sb, method) {
 
 SourceBuffer.prototype._getRanges = function() {
     if (!this._mediaSource || !this._mediaSource._mediaElement) return [];
-    return globalThis.__aurora_mse_sb_buffered__(this._mediaSource._mediaElement, this._id) || [];
+    return __aurora.__aurora_mse_sb_buffered__(this._mediaSource._mediaElement, this._id) || [];
 };
 
 Object.defineProperty(SourceBuffer.prototype, 'mode', {
@@ -54,7 +54,7 @@ Object.defineProperty(SourceBuffer.prototype, 'mode', {
             this._mediaSource._reopen();
         }
         if (this._mediaSource._mediaElement) {
-            var ok = globalThis.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'mode', s);
+            var ok = __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'mode', s);
             if (!ok) {
                 throw new DOMException('Failed to set \'mode\' on \'SourceBuffer\': Cannot change mode while parsing a media segment.', 'InvalidStateError');
             }
@@ -104,7 +104,7 @@ Object.defineProperty(SourceBuffer.prototype, 'timestampOffset', {
             this._mediaSource._reopen();
         }
         if (this._mediaSource._mediaElement) {
-            var ok = globalThis.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'timestampOffset', n);
+            var ok = __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'timestampOffset', n);
             if (!ok) {
                 throw new DOMException('Failed to set \'timestampOffset\' on \'SourceBuffer\': Cannot change timestampOffset while parsing a media segment.', 'InvalidStateError');
             }
@@ -123,7 +123,7 @@ Object.defineProperty(SourceBuffer.prototype, 'appendWindowStart', {
         }
         requireAttachedNotUpdating(this, 'appendWindowStart');
         if (this._mediaSource._mediaElement) {
-            globalThis.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowStart', n);
+            __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowStart', n);
         }
         this._appendWindowStart = n;
     },
@@ -139,7 +139,7 @@ Object.defineProperty(SourceBuffer.prototype, 'appendWindowEnd', {
         }
         requireAttachedNotUpdating(this, 'appendWindowEnd');
         if (this._mediaSource._mediaElement) {
-            globalThis.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowEnd', n);
+            __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowEnd', n);
         }
         this._appendWindowEnd = n;
     },
@@ -170,7 +170,7 @@ SourceBuffer.prototype.appendBuffer = function(data) {
     }
     // W3C MSE §3.5.4 Prepare Append + §3.5.12 Coded Frame Eviction
     if (ms._mediaElement) {
-        var hasSpace = globalThis.__aurora_mse_sb_prepare_append__(ms._mediaElement, this._id, bytes.byteLength);
+        var hasSpace = __aurora.__aurora_mse_sb_prepare_append__(ms._mediaElement, this._id, bytes.byteLength);
         if (!hasSpace) {
             throw new DOMException('Failed to execute \'appendBuffer\' on \'SourceBuffer\': The SourceBuffer is full, and cannot free space to append additional buffers.', 'QuotaExceededError');
         }
@@ -185,7 +185,7 @@ SourceBuffer.prototype.appendBuffer = function(data) {
         if (op.aborted || !self._mediaSource) return;
 
         var res = ms._mediaElement
-            ? globalThis.__aurora_mse_sb_append__(ms._mediaElement, self._id, bytes)
+            ? __aurora.__aurora_mse_sb_append__(ms._mediaElement, self._id, bytes)
             : null;
 
         if (res && res.appendError) {
@@ -297,7 +297,7 @@ SourceBuffer.prototype.remove = function(start, end) {
         if (op.aborted || !self._mediaSource) return;
 
         if (ms._mediaElement) {
-            globalThis.__aurora_mse_sb_remove_range__(ms._mediaElement, self._id, s, e);
+            __aurora.__aurora_mse_sb_remove_range__(ms._mediaElement, self._id, s, e);
         }
 
         self._updating = false;
@@ -323,9 +323,9 @@ SourceBuffer.prototype.abort = function() {
         queueEvent(this, 'updateend');
     }
     if (this._mediaSource._mediaElement) {
-        globalThis.__aurora_mse_sb_abort__(this._mediaSource._mediaElement, this._id);
-        globalThis.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowStart', 0);
-        globalThis.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowEnd', Infinity);
+        __aurora.__aurora_mse_sb_abort__(this._mediaSource._mediaElement, this._id);
+        __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowStart', 0);
+        __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowEnd', Infinity);
     }
     this._appendWindowStart = 0;
     this._appendWindowEnd = Infinity;
@@ -344,7 +344,7 @@ SourceBuffer.prototype.changeType = function(type) {
         this._mediaSource._reopen();
     }
     if (this._mediaSource._mediaElement) {
-        var ok = globalThis.__aurora_mse_sb_change_type__(this._mediaSource._mediaElement, this._id, mime);
+        var ok = __aurora.__aurora_mse_sb_change_type__(this._mediaSource._mediaElement, this._id, mime);
         if (!ok) {
             throw new DOMException('Failed to execute \'changeType\' on \'SourceBuffer\': The type provided (\'' + mime + '\') is unsupported.', 'NotSupportedError');
         }

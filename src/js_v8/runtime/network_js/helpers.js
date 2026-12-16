@@ -134,8 +134,8 @@ function __aurora_create_wire_stream__(id, signal) {
         if (done) return;
         done = true;
         cleanup();
-        if (typeof globalThis.__aurora_fetch_abort__ === 'function') {
-            try { globalThis.__aurora_fetch_abort__(id); } catch (e) {}
+        if (typeof __aurora.__aurora_fetch_abort__ === 'function') {
+            try { __aurora.__aurora_fetch_abort__(id); } catch (e) {}
         }
         if (ctrlRef) ctrlRef.error(__aurora_abort_reason__(signal));
     }
@@ -158,7 +158,7 @@ function __aurora_create_wire_stream__(id, signal) {
                     if (done) { resolve(); return; }
                     var chunk;
                     try {
-                        chunk = globalThis.__aurora_fetch_read__(id);
+                        chunk = __aurora.__aurora_fetch_read__(id);
                     } catch (e) {
                         done = true;
                         cleanup();
@@ -194,8 +194,8 @@ function __aurora_create_wire_stream__(id, signal) {
             if (done) return;
             done = true;
             cleanup();
-            if (typeof globalThis.__aurora_fetch_abort__ === 'function') {
-                try { globalThis.__aurora_fetch_abort__(id); } catch (e) {}
+            if (typeof __aurora.__aurora_fetch_abort__ === 'function') {
+                try { __aurora.__aurora_fetch_abort__(id); } catch (e) {}
             }
         }
     });
@@ -209,7 +209,7 @@ function __aurora_request_async__(url, method, body, headers, signal) {
         }
         var id;
         try {
-            id = globalThis.__aurora_fetch_start__(url, method, body, headers);
+            id = __aurora.__aurora_fetch_start__(url, method, body, headers);
         } catch (error) {
             reject(error);
             return;
@@ -229,8 +229,8 @@ function __aurora_request_async__(url, method, body, headers, signal) {
             if (settled) return;
             settled = true;
             cleanup();
-            if (typeof globalThis.__aurora_fetch_abort__ === 'function') {
-                try { globalThis.__aurora_fetch_abort__(id); } catch (e) {}
+            if (typeof __aurora.__aurora_fetch_abort__ === 'function') {
+                try { __aurora.__aurora_fetch_abort__(id); } catch (e) {}
             }
             reject(__aurora_abort_reason__(signal));
         }
@@ -241,7 +241,7 @@ function __aurora_request_async__(url, method, body, headers, signal) {
             timer = null;
             if (settled) return;
             var result;
-            try { result = globalThis.__aurora_fetch_poll__(id); }
+            try { result = __aurora.__aurora_fetch_poll__(id); }
             catch (error) {
                 settled = true;
                 cleanup();

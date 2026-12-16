@@ -28,10 +28,10 @@ fn v8_supports_storage_and_fetch() {
     // Keep this deterministic: the bridge itself has a transport-level test,
     // while this checks the browser-facing Promise surface.
     runtime
-        .execute(
+        .eval_with_internals(
             r#"
-            globalThis.__aurora_fetch_start__ = function() { return 1; };
-            globalThis.__aurora_fetch_poll__ = function() {
+            __aurora.__aurora_fetch_start__ = function() { return 1; };
+            __aurora.__aurora_fetch_poll__ = function() {
                 return { ok: true, status: 200, statusText: 'OK', body: '', headers: '' };
             };
             "#,
@@ -61,7 +61,7 @@ fn v8_fetch_and_xhr_forward_headers_and_preserve_http_status() {
     let mut runtime = V8Runtime::new(blank_dom());
 
     runtime
-        .execute(
+        .eval_with_internals(
             r#"
             globalThis.__networkCalls = [];
             globalThis.__networkResult = {
@@ -75,12 +75,12 @@ fn v8_fetch_and_xhr_forward_headers_and_preserve_http_status() {
                 __networkCalls.push([url, method, body, headers].join('|'));
                 return __networkResult;
             };
-            globalThis.__aurora_fetch_sync__ = __recordNetworkCall;
-            globalThis.__aurora_fetch_start__ = function(url, method, body, headers) {
+            __aurora.__aurora_fetch_sync__ = __recordNetworkCall;
+            __aurora.__aurora_fetch_start__ = function(url, method, body, headers) {
                 __recordNetworkCall(url, method, body, headers);
                 return 7;
             };
-            globalThis.__aurora_fetch_poll__ = function() { return __networkResult; };
+            __aurora.__aurora_fetch_poll__ = function() { return __networkResult; };
 
             var request = new Request('/youtubei/v1/browse', {
                 method: 'POST',

@@ -270,7 +270,7 @@
                 if (typeof el._attachDom === 'function' && !el._attachDom.__aurora_id_map_wrapped__) {
                     var originalAttachDom = el._attachDom;
                     var wrappedAttachDom = function() {
-                        if (globalThis.__aurora_debug_youtube__ && debugProbeName(this.localName)) {
+                        if (__aurora.__aurora_debug_youtube__ && debugProbeName(this.localName)) {
                             try {
                                 var w = (globalThis.ShadyDOM && ShadyDOM.wrap) ? ShadyDOM.wrap(this) : this;
                                 trace('attachDom-pre ' + this.localName +

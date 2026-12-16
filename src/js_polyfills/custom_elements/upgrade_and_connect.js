@@ -43,8 +43,8 @@
                 activeLifecycleHost = el;
                 var upgraded = false;
                 try {
-                    if (typeof globalThis.__aurora_ce_upgrade_now_native__ === 'function') {
-                        upgraded = !!globalThis.__aurora_ce_upgrade_now_native__(el);
+                    if (typeof __aurora.__aurora_ce_upgrade_now_native__ === 'function') {
+                        upgraded = !!__aurora.__aurora_ce_upgrade_now_native__(el);
                     }
                 } catch (e) {
                     traceError('constructor ' + name, e);
@@ -111,7 +111,7 @@
                         el.ready();
                     }
                 } catch (error) {
-                    if (globalThis.__aurora_debug_youtube__ || ceOn()) {
+                    if (__aurora.__aurora_debug_youtube__ || ceOn()) {
                         traceError('ready ' + name, error);
                         if (globalThis.__AURORA_TRACE_STAMP__) {
                             try {
@@ -176,9 +176,9 @@
                         // composition) have nothing queued, so this call
                         // proceeds immediately, same as before native
                         // reactions existed.
-                        var nativeReactionPending = globalThis.__aurora_native_ce_reactions__ &&
-                            typeof globalThis.__aurora_ce_has_pending_connected_reaction_native === 'function' &&
-                            globalThis.__aurora_ce_has_pending_connected_reaction_native(el);
+                        var nativeReactionPending = __aurora.__aurora_native_ce_reactions__ &&
+                            typeof __aurora.__aurora_ce_has_pending_connected_reaction_native === 'function' &&
+                            __aurora.__aurora_ce_has_pending_connected_reaction_native(el);
                         if (nativeReactionPending) return;
                         installPolymerIdMapHooks(el);
                         rebuildPolymerIdMap(el);
@@ -222,7 +222,7 @@
                         el.__ce_connect_failed__ = true;
                     } catch (e0) {}
                     traceError('connectedCallback ' + name, e);
-                    if (globalThis.__aurora_debug_youtube__ && name === 'ytd-app') {
+                    if (__aurora.__aurora_debug_youtube__ && name === 'ytd-app') {
                         try {
                             trace('post-error $ type=' + typeof el.$ + ' keys=' + (el.$ ? Object.keys(el.$).join(',') : 'n/a'));
                             var gv = el.$ && el.$.guide;

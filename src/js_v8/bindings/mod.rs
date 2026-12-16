@@ -127,11 +127,7 @@ fn constructor(
     if args.data().to_rust_string_lossy(scope) != "HTMLElement" {
         return;
     }
-    let global = scope.get_current_context().global(scope);
-    let hook = global.get(
-        scope,
-        v8_str(scope, "__aurora_construct_html_element__").into(),
-    );
+    let hook = crate::js_v8::internals::get(scope, "__aurora_construct_html_element__");
     if let Some(hook) = hook.and_then(|v| v8::Local::<v8::Function>::try_from(v).ok()) {
         let is_constructor = v8::Boolean::new(scope, args.is_construct_call());
         if let Some(value) = hook.call(

@@ -25,7 +25,7 @@ fn v8_native_first_upgrade_constructs_class_style_element_in_spec_order() {
     runtime.set_native_ce_reactions(true);
 
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
                 globalThis.__order__ = [];
                 const el = document.createElement('x-native-first');
@@ -47,13 +47,13 @@ fn v8_native_first_upgrade_constructs_class_style_element_in_spec_order() {
                 // learns about 'x-native-first', so its own eager upgrade
                 // paths (document.createElement's patch, flushPending) find
                 // no definition and leave the element alone.
-                __aurora_ce_define_native('x-native-first', C);
+                __aurora.__aurora_ce_define_native('x-native-first', C);
 
                 document.body.appendChild(el);
 
                 return 'proto=' + (Object.getPrototypeOf(el) === C.prototype) +
                     ' marked=' + !!el.__marked__ +
-                    ' state=' + __aurora_ce_state_native(el) +
+                    ' state=' + __aurora.__aurora_ce_state_native(el) +
                     ' order=' + globalThis.__order__.join(',');
             })()"#,
         ),
@@ -74,7 +74,7 @@ fn v8_native_first_upgrade_constructs_es5_style_element_via_construction_stack()
     runtime.set_native_ce_reactions(true);
 
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
                 globalThis.__es5_order__ = [];
                 const el = document.createElement('x-native-first-es5');
@@ -90,13 +90,13 @@ fn v8_native_first_upgrade_constructs_es5_style_element_via_construction_stack()
                 C.prototype.connectedCallback = function() {
                     globalThis.__es5_order__.push('connected');
                 };
-                __aurora_ce_define_native('x-native-first-es5', C);
+                __aurora.__aurora_ce_define_native('x-native-first-es5', C);
 
                 document.body.appendChild(el);
 
                 return 'proto=' + (Object.getPrototypeOf(el) === C.prototype) +
                     ' marked=' + !!el.__marked__ +
-                    ' state=' + __aurora_ce_state_native(el) +
+                    ' state=' + __aurora.__aurora_ce_state_native(el) +
                     ' order=' + globalThis.__es5_order__.join(',');
             })()"#,
         ),
@@ -113,7 +113,7 @@ fn v8_native_first_upgrade_marks_failed_on_throwing_constructor() {
     runtime.set_native_ce_reactions(true);
 
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
                 const bad = document.createElement('x-native-throws');
                 const good = document.createElement('x-native-ok');
@@ -125,16 +125,16 @@ fn v8_native_first_upgrade_marks_failed_on_throwing_constructor() {
                 class Good extends HTMLElement {
                     connectedCallback() { globalThis.__good_connected__++; }
                 }
-                __aurora_ce_define_native('x-native-throws', Bad);
-                __aurora_ce_define_native('x-native-ok', Good);
+                __aurora.__aurora_ce_define_native('x-native-throws', Bad);
+                __aurora.__aurora_ce_define_native('x-native-ok', Good);
 
                 const container = document.createElement('div');
                 document.body.appendChild(container);
                 container.appendChild(bad);
                 container.appendChild(good);
 
-                return 'bad=' + __aurora_ce_state_native(bad) +
-                    ' good=' + __aurora_ce_state_native(good) +
+                return 'bad=' + __aurora.__aurora_ce_state_native(bad) +
+                    ' good=' + __aurora.__aurora_ce_state_native(good) +
                     ' goodConnected=' + globalThis.__good_connected__;
             })()"#,
         ),
@@ -156,7 +156,7 @@ fn v8_native_first_upgrade_runs_polymer_created_and_ready_hooks() {
     runtime.set_native_ce_reactions(true);
 
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
                 globalThis.__hooks_order__ = [];
                 const el = document.createElement('x-native-polymer');
@@ -167,7 +167,7 @@ fn v8_native_first_upgrade_runs_polymer_created_and_ready_hooks() {
                     ready() { globalThis.__hooks_order__.push('ready'); }
                     connectedCallback() { globalThis.__hooks_order__.push('connected'); }
                 }
-                __aurora_ce_define_native('x-native-polymer', C);
+                __aurora.__aurora_ce_define_native('x-native-polymer', C);
 
                 document.body.appendChild(el);
 
@@ -193,17 +193,17 @@ fn v8_native_pending_connected_check_ignores_non_connect_reactions() {
     runtime.set_native_ce_reactions(true);
 
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
                 const probe = [];
                 class XPendOld extends HTMLElement {
                     disconnectedCallback() {
                         if (this.id !== 'first') return;
-                        probe.push('sibling=' + __aurora_ce_has_pending_connected_reaction_native(
+                        probe.push('sibling=' + __aurora.__aurora_ce_has_pending_connected_reaction_native(
                             globalThis.__pend_sibling__));
-                        probe.push('incoming=' + __aurora_ce_has_pending_connected_reaction_native(
+                        probe.push('incoming=' + __aurora.__aurora_ce_has_pending_connected_reaction_native(
                             globalThis.__pend_incoming__));
-                        probe.push('self=' + __aurora_ce_has_pending_connected_reaction_native(this));
+                        probe.push('self=' + __aurora.__aurora_ce_has_pending_connected_reaction_native(this));
                     }
                 }
                 let incomingConnected = 0;

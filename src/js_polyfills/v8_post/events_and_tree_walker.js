@@ -66,8 +66,8 @@
     // document.createComment is native (real Comment nodes, nodeType 8).
     document.createDocumentFragment = function() {
         var fragment = document.createElement('#document-fragment');
-        if (typeof globalThis.__aurora_track_fragment__ === 'function') {
-            try { globalThis.__aurora_track_fragment__(fragment); } catch (e) {}
+        if (typeof __aurora.__aurora_track_fragment__ === 'function') {
+            try { __aurora.__aurora_track_fragment__(fragment); } catch (e) {}
         }
         return fragment;
     };
