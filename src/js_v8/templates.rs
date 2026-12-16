@@ -20,6 +20,7 @@ pub(super) enum TemplateKind {
     ClassList,
     NamedNodeMap,
     ElementInternals,
+    Dataset,
 }
 
 /// What the ID in an object's internal fields refers to.

@@ -1,6 +1,7 @@
 mod accessors;
 mod adjacent;
 mod attributes;
+mod dataset;
 mod geometry;
 mod identity;
 mod internals;
@@ -87,17 +88,6 @@ pub(super) fn create_js_node<'s>(
         is_iframe = el.tag_name.eq_ignore_ascii_case("iframe");
         if el.tag_name != "#document-fragment" {
             // Members, reflected attributes included, are on the prototypes.
-            let dataset = v8::Object::new(scope);
-            for (name, value) in &el.attributes {
-                if let Some(key) = data_attr_to_dataset_key(name) {
-                    dataset.set(
-                        scope,
-                        v8_str(scope, &key).into(),
-                        v8_str(scope, value).into(),
-                    );
-                }
-            }
-            obj.set(scope, v8_str(scope, "dataset").into(), dataset.into());
             obj.set(
                 scope,
                 v8_str(scope, "shadowRoot").into(),
@@ -183,26 +173,6 @@ pub(super) fn call_global_hook(
     if let Some(hook) = super::internals::hook(scope, name) {
         let _ = hook.call(scope, global.into(), &[arg.into()]);
     }
-}
-
-fn data_attr_to_dataset_key(name: &str) -> Option<String> {
-    let raw = name.strip_prefix("data-")?;
-    if raw.is_empty() {
-        return None;
-    }
-    let mut key = String::new();
-    let mut uppercase_next = false;
-    for ch in raw.chars() {
-        if ch == '-' {
-            uppercase_next = true;
-        } else if uppercase_next {
-            key.extend(ch.to_uppercase());
-            uppercase_next = false;
-        } else {
-            key.push(ch);
-        }
-    }
-    Some(key)
 }
 
 /// The engine-only bridges the polyfills use on node wrappers, on the

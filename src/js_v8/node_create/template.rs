@@ -8,6 +8,7 @@ use super::accessors::{
 };
 use super::adjacent::{insert_adjacent_element, insert_adjacent_html, insert_adjacent_text};
 use super::attributes::get_attributes;
+use super::dataset::get_dataset;
 use super::geometry::{get_bounding_client_rect, get_client_rects};
 use super::identity::v8_str;
 use super::internals::{attach_internals, form_reset};
@@ -64,9 +65,11 @@ pub(in crate::js_v8) fn install_prototype_members(
                     get_hidden.map_fn_to(),
                     Some(set_hidden.map_fn_to()),
                 ),
+                ("dataset", get_dataset.map_fn_to(), None),
             ],
             vec![("attachInternals", attach_internals.map_fn_to(), 0)],
         ),
+        "SVGElement" => (vec![("dataset", get_dataset.map_fn_to(), None)], vec![]),
         "HTMLFormElement" => (vec![], vec![("reset", form_reset.map_fn_to(), 0)]),
         "HTMLSlotElement" => (
             vec![],

@@ -31,3 +31,28 @@ fn reflected_attributes_are_live_prototype_accessors() {
         Ok("0000|false||q|search|text|submit|bogus|/frame|true|function".to_string())
     );
 }
+
+#[test]
+fn dataset_is_a_live_map_of_data_attributes() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const el = document.createElement('div');
+                el.setAttribute('data-video-id', 'abc');
+                const map = el.dataset;
+                map.fooBar = 'x';
+                const keys = Object.keys(map).sort().join(',');
+                delete map.videoId;
+                let bad = 'none';
+                try { map['a-b'] = 1; } catch (e) { bad = e.name; }
+                return [
+                    map === el.dataset, keys, el.getAttribute('data-foo-bar'),
+                    el.hasAttribute('data-video-id'), 'fooBar' in map, map.missing,
+                    bad, Object.prototype.hasOwnProperty.call(el, 'dataset'),
+                ].join('|');
+            })()"#
+        ),
+        Ok("true|fooBar,videoId|x|false|true||SyntaxError|false".to_string())
+    );
+}
