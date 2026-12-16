@@ -122,6 +122,93 @@ fn v8_supports_timers_and_raf() {
 }
 
 #[test]
+fn v8_timers_pass_arguments_and_respect_cancellation_during_dispatch() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(
+            r#"
+        const calls = [], payload = { count: 0 };
+        const id = setInterval(function(value, obj) {
+            "use strict";
+            calls.push([this === window, value, obj === payload].join(':'));
+            if (++payload.count === 2) clearTimeout(id);
+        }, 0, 42, payload);
+        setTimeout((a,b,c) => {
+            calls.push([a, b === undefined, c === payload].join(':'));
+            clearInterval(later);
+            setTimeout(() => calls.push('next'));
+        }, 0, "ok", undefined, payload);
+        const later = setTimeout(() => calls.push('cancelled'));
+    "#,
+        )
+        .unwrap();
+    assert!(runtime.tick(crate::clock::now()));
+    assert_eq!(
+        runtime.eval_to_string("calls.join(',')").unwrap(),
+        "true:42:true,ok:true:true"
+    );
+    assert!(runtime.tick(crate::clock::now()));
+    assert_eq!(
+        runtime.eval_to_string("calls.join(',')").unwrap(),
+        "true:42:true,ok:true:true,true:42:true,next"
+    );
+    assert!(runtime.next_deadline().is_none());
+}
+
+#[test]
+fn v8_animation_frames_are_cancellable_until_invocation() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(
+            r#"
+        const frames = [];
+        requestAnimationFrame(function(ts) {
+            "use strict";
+            frames.push(this === undefined && typeof ts === 'number');
+            cancelAnimationFrame(laterFrame);
+            requestAnimationFrame(() => frames.push('next'));
+        });
+        const laterFrame = requestAnimationFrame(() => frames.push('cancelled'));
+    "#,
+        )
+        .unwrap();
+    assert!(runtime.drain_animation_frame_callbacks(crate::clock::now()));
+    assert_eq!(runtime.eval_to_string("frames.join(',')").unwrap(), "true");
+    assert!(runtime.drain_animation_frame_callbacks(crate::clock::now()));
+    assert_eq!(
+        runtime.eval_to_string("frames.join(',')").unwrap(),
+        "true,next"
+    );
+    assert!(!runtime.has_animation_frame_callbacks());
+}
+
+#[test]
+fn v8_timer_operations_follow_web_idl_signatures() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime
+            .eval_to_string(
+                r#"
+            const names = ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval',
+                           'requestAnimationFrame', 'cancelAnimationFrame'];
+            names.every((name, i) => {
+                const fn = window[name];
+                if (fn.name !== name || fn.length !== (i === 2 || i === 3 ? 0 : 1)) return false;
+                try { new fn(() => {}); } catch (e) { return e instanceof TypeError; }
+            }) && clearTimeout !== clearInterval &&
+            [() => setTimeout(), () => setInterval(), () => requestAnimationFrame(0),
+             () => cancelAnimationFrame(), () => setTimeout(() => {}, Symbol())].every(call => {
+                try { call(); } catch (e) { return e instanceof TypeError; }
+            });
+        "#
+            )
+            .unwrap(),
+        "true"
+    );
+    assert!(runtime.next_deadline().is_none());
+}
+
+#[test]
 fn v8_drains_raf_scheduled_from_timer_then_zero_timer() {
     let mut runtime = V8Runtime::new(blank_dom());
 
@@ -154,8 +241,11 @@ fn v8_drains_raf_scheduled_from_timer_then_zero_timer() {
         |rt| rt.perform_style_and_layout(),
         |_| false,
     );
+    // The frame callback schedules timer2 using the live clock. The first
+    // turn can itself take longer than 2 ms on a busy machine.
+    let second_turn = crate::clock::now().max(now + std::time::Duration::from_millis(2));
     scheduler.run_turn(
-        now + std::time::Duration::from_millis(2),
+        second_turn,
         &mut runtime,
         false,
         |rt| rt.perform_style_and_layout(),

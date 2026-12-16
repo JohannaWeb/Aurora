@@ -6,19 +6,17 @@ use super::super::node_create::create_js_node;
 use super::{V8Runtime, exception_message};
 
 impl V8Runtime {
-    pub(super) fn ready_timers(&mut self, now: Instant) -> Vec<super::super::capture::TimerEntry> {
-        let mut ready = Vec::new();
-        let mut pending = Vec::new();
-        let mut window = self.window.borrow_mut();
-
-        for entry in window.timers.drain(..) {
-            if entry.deadline <= now && ready.len() < 100 {
-                ready.push(entry);
-            } else {
-                pending.push(entry);
-            }
-        }
-        window.timers = pending;
+    /// Snapshot due handles so each callback can still cancel a later one.
+    pub(super) fn ready_timers(&self, now: Instant) -> Vec<(Instant, u32)> {
+        let window = self.window.borrow();
+        let mut ready: Vec<_> = window
+            .timers
+            .iter()
+            .filter(|(_, t)| t.deadline <= now)
+            .map(|(&id, t)| (t.deadline, id))
+            .collect();
+        ready.sort_unstable();
+        ready.truncate(100);
         ready
     }
 

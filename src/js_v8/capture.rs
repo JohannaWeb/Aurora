@@ -4,20 +4,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub struct TimerEntry {
-    pub id: u32,
     pub callback: v8::Global<v8::Function>,
+    pub arguments: Vec<v8::Global<v8::Value>>,
     pub deadline: Instant,
     pub interval: Option<Duration>,
 }
 
-pub struct AnimationFrameEntry {
-    pub id: u32,
-    pub callback: v8::Global<v8::Function>,
-}
-
 pub struct WindowCapture {
-    pub timers: Vec<TimerEntry>,
-    pub animation_frames: Vec<AnimationFrameEntry>,
+    pub timers: BTreeMap<u32, TimerEntry>,
+    pub animation_frames: BTreeMap<u32, v8::Global<v8::Function>>,
     pub next_timer_id: u32,
     pub next_raf_id: u32,
     pub time_origin: Instant,
@@ -28,8 +23,8 @@ pub struct WindowCapture {
 impl WindowCapture {
     pub fn new() -> Self {
         Self {
-            timers: Vec::new(),
-            animation_frames: Vec::new(),
+            timers: BTreeMap::new(),
+            animation_frames: BTreeMap::new(),
             next_timer_id: 1,
             next_raf_id: 1,
             time_origin: crate::clock::now(),

@@ -133,23 +133,24 @@ pub(super) fn install_globals<'s>(
     super::super::history::install(scope, global);
 
     // Timer and rAF support.
-    install_global_fn!("setTimeout", set_timeout);
-    install_global_fn!("setInterval", set_interval);
-    let clear_timer_js = v8::FunctionTemplate::new(scope, clear_timer)
-        .get_function(scope)
-        .expect("function template yields a function outside of a pending exception");
-    global.set(
+    operation(scope, global, "setTimeout", 1, set_timeout);
+    operation(scope, global, "setInterval", 1, set_interval);
+    operation(scope, global, "clearTimeout", 0, clear_timer);
+    operation(scope, global, "clearInterval", 0, clear_timer);
+    operation(
         scope,
-        v8_str(scope, "clearTimeout").into(),
-        clear_timer_js.into(),
+        global,
+        "requestAnimationFrame",
+        1,
+        request_animation_frame,
     );
-    global.set(
+    operation(
         scope,
-        v8_str(scope, "clearInterval").into(),
-        clear_timer_js.into(),
+        global,
+        "cancelAnimationFrame",
+        1,
+        cancel_animation_frame,
     );
-    install_global_fn!("requestAnimationFrame", request_animation_frame);
-    install_global_fn!("cancelAnimationFrame", cancel_animation_frame);
 
     // Event listeners.
     let add_event_listener_js = v8::FunctionTemplate::new(scope, add_event_listener)
@@ -254,6 +255,23 @@ pub(super) fn install_globals<'s>(
 
     // Web Streams (installed before Response/fetch)
     super::super::streams::install(scope);
+}
+
+fn operation(
+    scope: &mut v8::PinScope<'_, '_>,
+    global: v8::Local<v8::Object>,
+    name: &str,
+    length: i32,
+    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+) {
+    let function = v8::Function::builder(callback)
+        .length(length)
+        .constructor_behavior(v8::ConstructorBehavior::Throw)
+        .build(scope)
+        .expect("window operation");
+    let key = v8_str(scope, name);
+    function.set_name(key);
+    global.set(scope, key.into(), function.into());
 }
 
 fn install_document_structure<'s>(

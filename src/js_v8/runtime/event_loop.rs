@@ -23,20 +23,33 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
             let context = v8::Local::new(scope, &self.context);
             let global = context.global(scope);
 
-            for entry in ready {
-                let callback = v8::Local::new(scope, entry.callback);
-                let _ = callback.call(scope, global.into(), &[]);
-
-                if let Some(interval) = entry.interval {
-                    self.window
-                        .borrow_mut()
-                        .timers
-                        .push(super::super::capture::TimerEntry {
-                            id: entry.id,
-                            callback: v8::Global::new(scope, callback),
-                            deadline: now + interval,
-                            interval: Some(interval),
-                        });
+            for (_, id) in ready {
+                v8::tc_scope!(let scope, scope);
+                // Release the borrow before calling script. A running interval
+                // stays in the map so clearTimeout/clearInterval can stop it.
+                let (callback, args) = {
+                    let mut window = self.window.borrow_mut();
+                    let Some(entry) = window.timers.get(&id) else {
+                        continue;
+                    };
+                    let callback = v8::Local::new(scope, &entry.callback);
+                    let args: Vec<_> = entry
+                        .arguments
+                        .iter()
+                        .map(|arg| v8::Local::new(scope, arg))
+                        .collect();
+                    if entry.interval.is_none() {
+                        window.timers.remove(&id);
+                    }
+                    (callback, args)
+                };
+                if callback.call(scope, global.into(), &args).is_none() {
+                    log::warn!(target: "aurora::js", "timer: {}", super::exception_message(scope, "threw"));
+                }
+                if let Some(entry) = self.window.borrow_mut().timers.get_mut(&id)
+                    && let Some(interval) = entry.interval
+                {
+                    entry.deadline = crate::clock::now().max(now) + interval;
                 }
             }
         }
@@ -62,24 +75,38 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
     }
 
     fn drain_animation_frame_callbacks(&mut self, now: Instant) -> bool {
-        let callbacks = std::mem::take(&mut self.window.borrow_mut().animation_frames);
-        if callbacks.is_empty() {
+        let handles: Vec<_> = self
+            .window
+            .borrow()
+            .animation_frames
+            .keys()
+            .copied()
+            .collect();
+        if handles.is_empty() {
             return false;
         }
 
         let _entered = self.entered();
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
-        let context = v8::Local::new(scope, &self.context);
-        let global = context.global(scope);
+        let receiver = v8::undefined(scope);
         let timestamp = now
             .duration_since(self.window.borrow().time_origin)
             .as_secs_f64()
             * 1000.0;
         let ts_val = v8::Number::new(scope, timestamp);
 
-        for entry in callbacks {
-            let callback = v8::Local::new(scope, entry.callback);
-            let _ = callback.call(scope, global.into(), &[ts_val.into()]);
+        for id in handles {
+            let Some(callback) = self.window.borrow_mut().animation_frames.remove(&id) else {
+                continue;
+            };
+            v8::tc_scope!(let scope, scope);
+            let callback = v8::Local::new(scope, callback);
+            if callback
+                .call(scope, receiver.into(), &[ts_val.into()])
+                .is_none()
+            {
+                log::warn!(target: "aurora::js", "animation frame: {}", super::exception_message(scope, "threw"));
+            }
         }
 
         true
@@ -103,7 +130,12 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        self.window.borrow().timers.iter().map(|t| t.deadline).min()
+        self.window
+            .borrow()
+            .timers
+            .values()
+            .map(|t| t.deadline)
+            .min()
     }
 
     fn has_pending_loads(&self) -> bool {

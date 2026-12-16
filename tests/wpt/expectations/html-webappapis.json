@@ -1,6 +1,6 @@
 {
-"html/webappapis/timers/arguments.html": {"harness": "TIMEOUT", "pass": [], "subtests": 0},
-"html/webappapis/timers/clearinterval-from-callback.any.html": {"flaky": true, "harness": "OK", "pass": [], "subtests": 1},
+"html/webappapis/timers/arguments.html": {"harness": "OK", "pass": ["setInterval", "setTimeout"], "subtests": 2},
+"html/webappapis/timers/clearinterval-from-callback.any.html": {"flaky": true, "harness": "OK", "pass": ["Clearing an interval from the callback should still clear it."], "subtests": 1},
 "html/webappapis/timers/cleartimeout-clearinterval.any.html": {"harness": "OK", "pass": ["Clear interval with clearTimeout", "Clear timeout with clearInterval"], "subtests": 2},
 "html/webappapis/timers/errors.html": {"harness": "TIMEOUT", "pass": [], "subtests": 0},
 "html/webappapis/timers/evil-spec-example.any.html": {"harness": "TIMEOUT", "pass": [], "subtests": 0},
