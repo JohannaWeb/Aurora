@@ -239,8 +239,7 @@ SourceBuffer.prototype.appendBuffer = function(data) {
                             var kindV = videoCount === 1 ? 'main' : '';
                             var vt = new VideoTrack(tid, kindV, '', info.language || '', self);
                             if (el && info.width > 0 && info.height > 0 && el.videoWidth === 0) {
-                                el.videoWidth = info.width;
-                                el.videoHeight = info.height;
+                                __aurora.__aurora_media_set_size__(el, info.width, info.height);
                             }
                             if (el && el.videoTracks) {
                                 vt._mediaTrackList = el.videoTracks;

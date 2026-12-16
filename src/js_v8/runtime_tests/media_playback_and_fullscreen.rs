@@ -156,7 +156,7 @@ fn v8_fullscreen_api_lifecycle_and_window_sync() {
 #[test]
 fn v8_media_session_and_player_shortcuts() {
     let dom = Parser::new(
-        "<html><body><div class='html5-video-player'><video id='v' src='clip.mp4'></video></div></body></html>",
+        "<html><body><div class='html5-video-player'><video id='v'></video></div></body></html>",
     )
     .parse_document();
     let mut runtime = V8Runtime::new(dom);
@@ -166,7 +166,6 @@ fn v8_media_session_and_player_shortcuts() {
             r#"
             globalThis.__msLog = [];
             var v = document.getElementById('v');
-            v.duration = 120;
             v.currentTime = 30;
             v.volume = 0.5;
             navigator.mediaSession.metadata = new MediaMetadata({
@@ -212,4 +211,30 @@ fn v8_media_session_and_player_shortcuts() {
         "log={log}"
     );
     assert!(log.contains("session:nexttrack"), "log={log}");
+}
+
+#[test]
+fn media_members_live_on_the_prototypes() {
+    let dom = Parser::new("<html><body><video id='v'></video><audio id='a'></audio></body></html>")
+        .parse_document();
+    let mut runtime = V8Runtime::new(dom);
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const v = document.getElementById('v');
+                const a = document.getElementById('a');
+                const proto = HTMLMediaElement.prototype;
+                const mediaOwn = el => Object.getOwnPropertyNames(el).filter(n => n in proto).length;
+                const desc = Object.getOwnPropertyDescriptor(proto, 'currentTime');
+                v.currentTime = 4;
+                let illegal = '';
+                try { desc.get.call({}); } catch (e) { illegal = e.name; }
+                return [mediaOwn(v), mediaOwn(a),
+                    typeof desc.get, typeof desc.set, v.currentTime, 'videoWidth' in a,
+                    HTMLMediaElement.HAVE_ENOUGH_DATA, v.NETWORK_NO_SOURCE, proto.play.name,
+                    illegal].join('|');
+            })()"#
+        ),
+        Ok("0|0|function|function|4|false|4|3|play|TypeError".to_string())
+    );
 }

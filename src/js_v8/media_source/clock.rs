@@ -70,41 +70,38 @@ pub(in crate::js_v8) fn advance_players(
             || update.newly_waiting
             || update.newly_resumed)
             && let Some(wrapper) = registry.lookup_js_wrapper(scope, node_id)
+            && let Some(hook_fn) = crate::js_v8::internals::hook(scope, "__aurora_media_sync__")
         {
-            let hook_key = v8_str(scope, "__aurora_media_sync__");
-            if let Some(hook_val) = wrapper.get(scope, hook_key.into())
-                && let Ok(hook_fn) = v8::Local::<v8::Function>::try_from(hook_val)
-            {
-                let info = v8::Object::new(scope);
-                let ct_k = v8_str(scope, "currentTime");
-                let ct_v = v8::Number::new(scope, update.current_time);
-                info.set(scope, ct_k.into(), ct_v.into());
-                let vw_k = v8_str(scope, "videoWidth");
-                let vw_v = v8::Integer::new_from_unsigned(scope, update.video_width);
-                info.set(scope, vw_k.into(), vw_v.into());
-                let vh_k = v8_str(scope, "videoHeight");
-                let vh_v = v8::Integer::new_from_unsigned(scope, update.video_height);
-                info.set(scope, vh_k.into(), vh_v.into());
-                let dc_k = v8_str(scope, "dimensionsChanged");
-                let dc_v = v8::Boolean::new(scope, update.dimensions_changed);
-                info.set(scope, dc_k.into(), dc_v.into());
-                let tu_k = v8_str(scope, "timeupdate");
-                let tu_v = v8::Boolean::new(scope, update.timeupdate_due);
-                info.set(scope, tu_k.into(), tu_v.into());
-                let en_k = v8_str(scope, "ended");
-                let en_v = v8::Boolean::new(scope, update.newly_ended);
-                info.set(scope, en_k.into(), en_v.into());
-                let wt_k = v8_str(scope, "waiting");
-                let wt_v = v8::Boolean::new(scope, update.newly_waiting);
-                info.set(scope, wt_k.into(), wt_v.into());
-                let rs_k = v8_str(scope, "resumed");
-                let rs_v = v8::Boolean::new(scope, update.newly_resumed);
-                info.set(scope, rs_k.into(), rs_v.into());
+            let info = v8::Object::new(scope);
+            let ct_k = v8_str(scope, "currentTime");
+            let ct_v = v8::Number::new(scope, update.current_time);
+            info.set(scope, ct_k.into(), ct_v.into());
+            let vw_k = v8_str(scope, "videoWidth");
+            let vw_v = v8::Integer::new_from_unsigned(scope, update.video_width);
+            info.set(scope, vw_k.into(), vw_v.into());
+            let vh_k = v8_str(scope, "videoHeight");
+            let vh_v = v8::Integer::new_from_unsigned(scope, update.video_height);
+            info.set(scope, vh_k.into(), vh_v.into());
+            let dc_k = v8_str(scope, "dimensionsChanged");
+            let dc_v = v8::Boolean::new(scope, update.dimensions_changed);
+            info.set(scope, dc_k.into(), dc_v.into());
+            let tu_k = v8_str(scope, "timeupdate");
+            let tu_v = v8::Boolean::new(scope, update.timeupdate_due);
+            info.set(scope, tu_k.into(), tu_v.into());
+            let en_k = v8_str(scope, "ended");
+            let en_v = v8::Boolean::new(scope, update.newly_ended);
+            info.set(scope, en_k.into(), en_v.into());
+            let wt_k = v8_str(scope, "waiting");
+            let wt_v = v8::Boolean::new(scope, update.newly_waiting);
+            info.set(scope, wt_k.into(), wt_v.into());
+            let rs_k = v8_str(scope, "resumed");
+            let rs_v = v8::Boolean::new(scope, update.newly_resumed);
+            info.set(scope, rs_k.into(), rs_v.into());
 
-                v8::tc_scope!(let tc, scope);
-                let _ = hook_fn.call(tc, wrapper.into(), &[info.into()]);
-                changed = true;
-            }
+            v8::tc_scope!(let tc, scope);
+            let recv = v8::undefined(tc).into();
+            let _ = hook_fn.call(tc, recv, &[wrapper.into(), info.into()]);
+            changed = true;
         }
     }
 

@@ -4,9 +4,81 @@
         __aurora.__aurora_TimeRanges__ = globalThis.TimeRanges;
     }
     var scheduleMediaTask = globalThis.setTimeout;
+    // Each media element's members live in an engine-private table; the
+    // HTMLMediaElement/HTMLVideoElement prototypes delegate to it, so the
+    // elements themselves carry no own properties.
+    var mediaMembers = new WeakMap();
+    function mediaMember(el) {
+        var members = mediaMembers.get(el);
+        if (!members) throw new TypeError('Illegal invocation');
+        return members;
+    }
+    function defineMediaMembers(proto, readonly, writable, methods) {
+        if (!proto) return;
+        readonly.forEach(function(name) {
+            var get = Object.getOwnPropertyDescriptor({
+                get [name]() { return mediaMember(this)[name]; }
+            }, name).get;
+            Object.defineProperty(proto, name, { get: get, enumerable: true, configurable: true });
+        });
+        writable.forEach(function(name) {
+            var d = Object.getOwnPropertyDescriptor({
+                get [name]() { return mediaMember(this)[name]; },
+                set [name](v) { mediaMember(this)[name] = v; }
+            }, name);
+            Object.defineProperty(proto, name, { get: d.get, set: d.set, enumerable: true, configurable: true });
+        });
+        methods.forEach(function(name) {
+            var method = ({
+                [name]() { return mediaMember(this)[name].apply(this, arguments); }
+            })[name];
+            Object.defineProperty(proto, name, { value: method, writable: true, enumerable: true, configurable: true });
+        });
+    }
+    if (globalThis.HTMLMediaElement) {
+        defineMediaMembers(HTMLMediaElement.prototype, [
+            'error', 'currentSrc', 'networkState', 'buffered', 'readyState', 'seeking',
+            'duration', 'paused', 'played', 'seekable', 'ended', 'audioTracks',
+            'videoTracks', 'textTracks'
+        ], [
+            'src', 'srcObject', 'crossOrigin', 'preload', 'currentTime', 'defaultPlaybackRate',
+            'playbackRate', 'autoplay', 'loop', 'controls', 'volume', 'muted', 'defaultMuted'
+        ], ['load', 'canPlayType', 'fastSeek', 'play', 'pause', 'addTextTrack', 'captureStream']);
+        [['NETWORK_EMPTY', 0], ['NETWORK_IDLE', 1], ['NETWORK_LOADING', 2], ['NETWORK_NO_SOURCE', 3],
+         ['HAVE_NOTHING', 0], ['HAVE_METADATA', 1], ['HAVE_CURRENT_DATA', 2],
+         ['HAVE_FUTURE_DATA', 3], ['HAVE_ENOUGH_DATA', 4]].forEach(function(c) {
+            var d = { value: c[1], writable: false, enumerable: true, configurable: false };
+            Object.defineProperty(HTMLMediaElement, c[0], d);
+            Object.defineProperty(HTMLMediaElement.prototype, c[0], d);
+        });
+    }
+    if (globalThis.HTMLVideoElement) {
+        defineMediaMembers(HTMLVideoElement.prototype, ['videoWidth', 'videoHeight'], [],
+            ['getVideoPlaybackQuality']);
+    }
+    // Engine hooks: the media clock, MSE and SourceBuffer reach an element's
+    // state through these, never through the element.
+    __aurora.__aurora_media_sync__ = function(el, info) {
+        var members = mediaMembers.get(el);
+        if (members) members.__sync__(info);
+    };
+    __aurora.__aurora_mse_update__ = function(el, info) {
+        var members = mediaMembers.get(el);
+        if (members) members.__mse_update__(info);
+    };
+    __aurora.__aurora_mse_error__ = function(el, kind) {
+        var members = mediaMembers.get(el);
+        if (members) members.__mse_error__(kind);
+    };
+    __aurora.__aurora_media_set_size__ = function(el, width, height) {
+        var members = mediaMembers.get(el);
+        if (members) members.__set_size__(width, height);
+    };
+    __aurora.__aurora_is_media_element__ = function(el) { return mediaMembers.has(el); };
     __aurora.__aurora_install_media_element__ = function(el) {
-        if (!el || el.__media_installed__) return;
-        el.__media_installed__ = true;
+        if (!el || mediaMembers.has(el)) return;
+        var m = Object.create(null);
+        mediaMembers.set(el, m);
         var fire = function(type) {
             var ev = new Event(type);
             if (typeof el.dispatchEvent === 'function') {
@@ -29,6 +101,10 @@
             videoWidth: el.localName === 'video' ? 640 : 0,
             videoHeight: el.localName === 'video' ? 360 : 0,
             textTracks: []
+        };
+        m.__set_size__ = function(width, height) {
+            state.videoWidth = width;
+            state.videoHeight = height;
         };
         var attachedMediaSource = null;
         var metadataFired = false;
@@ -102,7 +178,7 @@
             }
         }
 
-        Object.defineProperty(el, '__aurora_media_sync__', {
+        Object.defineProperty(m, '__sync__', {
             value: function(info) {
                 if (!info) return;
                 if (!state.seeking && typeof info.currentTime === 'number' && isFinite(info.currentTime)) {
@@ -139,12 +215,12 @@
         var seekGen = 0;
         var audioTracks = typeof globalThis.AudioTrackList === 'function' ? new globalThis.AudioTrackList() : [];
         var videoTracks = typeof globalThis.VideoTrackList === 'function' ? new globalThis.VideoTrackList() : [];
-        Object.defineProperty(el, 'audioTracks', {
+        Object.defineProperty(m, 'audioTracks', {
             get: function() { return audioTracks; },
             enumerable: true,
             configurable: true
         });
-        Object.defineProperty(el, 'videoTracks', {
+        Object.defineProperty(m, 'videoTracks', {
             get: function() { return videoTracks; },
             enumerable: true,
             configurable: true
@@ -232,7 +308,7 @@
             scheduleMediaTask(fn, 0);
         }
 
-        Object.defineProperty(el, '__aurora_mse_update__', {
+        Object.defineProperty(m, '__mse_update__', {
             value: function(info) {
                 if (!attachedMediaSource || !info) return;
                 if (typeof info.duration === 'number' && !isNaN(info.duration) && info.duration !== state.duration) {
@@ -287,7 +363,7 @@
             configurable: true
         });
 
-        Object.defineProperty(el, '__aurora_mse_error__', {
+        Object.defineProperty(m, '__mse_error__', {
             value: function(kind) {
                 if (state.readyState === 0) {
                     state.error = new globalThis.MediaError(4, 'MSE ' + kind + ' error before HAVE_METADATA');

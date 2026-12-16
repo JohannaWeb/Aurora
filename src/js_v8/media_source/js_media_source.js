@@ -202,9 +202,7 @@ MediaSource.prototype.endOfStream = function(error) {
     } else {
         // W3C MSE §2.4.7 End of Stream Algorithm (network / decode error)
         var el = this._mediaElement;
-        if (el && typeof el.__aurora_mse_error__ === 'function') {
-            el.__aurora_mse_error__(error);
-        }
+        if (el) __aurora.__aurora_mse_error__(el, error);
     }
 };
 
@@ -261,7 +259,7 @@ MediaSource.prototype._notifyElementUpdate = function(initReceived) {
         }
         __aurora.__aurora_media_control__(el, 'ended', this._readyState === 'ended');
     }
-    if (!el || typeof el.__aurora_mse_update__ !== 'function') return;
+    if (!el || !__aurora.__aurora_is_media_element__(el)) return;
     var items = this.activeSourceBuffers._items;
     var anyInit = !!initReceived;
     var anyBuffered = false;
@@ -269,7 +267,7 @@ MediaSource.prototype._notifyElementUpdate = function(initReceived) {
         if (items[i]._hasInit) anyInit = true;
         if (items[i]._getRanges().length > 0) anyBuffered = true;
     }
-    el.__aurora_mse_update__({
+    __aurora.__aurora_mse_update__(el, {
         duration: this._duration,
         hasInit: anyInit,
         hasBuffered: anyBuffered,

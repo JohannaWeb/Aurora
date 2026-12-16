@@ -5,14 +5,14 @@
             'crossOrigin','currentSrc','error','videoWidth',
             'videoHeight','textTracks'
         ].forEach(function(key) {
-            Object.defineProperty(el, key, {
+            Object.defineProperty(m, key, {
                 get: function() { return state[key]; },
                 set: function(v) { state[key] = v; },
                 configurable: true,
                 enumerable: true
             });
         });
-        Object.defineProperty(el, 'currentTime', {
+        Object.defineProperty(m, 'currentTime', {
             get: function() { return state.currentTime; },
             set: function(v) {
                 performSeek(v);
@@ -20,7 +20,7 @@
             configurable: true,
             enumerable: true
         });
-        Object.defineProperty(el, 'playbackRate', {
+        Object.defineProperty(m, 'playbackRate', {
             get: function() { return state.playbackRate; },
             set: function(v) {
                 var r = Number(v);
@@ -32,7 +32,7 @@
             configurable: true,
             enumerable: true
         });
-        Object.defineProperty(el, 'volume', {
+        Object.defineProperty(m, 'volume', {
             get: function() { return state.volume; },
             set: function(v) {
                 var n = Number(v);
@@ -44,7 +44,7 @@
             configurable: true,
             enumerable: true
         });
-        Object.defineProperty(el, 'muted', {
+        Object.defineProperty(m, 'muted', {
             get: function() { return state.muted; },
             set: function(v) {
                 var b = Boolean(v);
@@ -56,7 +56,7 @@
             configurable: true,
             enumerable: true
         });
-        Object.defineProperty(el, 'srcObject', {
+        Object.defineProperty(m, 'srcObject', {
             get: function() { return state.srcObject; },
             set: function(v) {
                 state.srcObject = v || null;
@@ -72,10 +72,7 @@
             configurable: true,
             enumerable: true
         });
-        el.HAVE_NOTHING = 0; el.HAVE_METADATA = 1; el.HAVE_CURRENT_DATA = 2;
-        el.HAVE_FUTURE_DATA = 3; el.HAVE_ENOUGH_DATA = 4;
-        el.NETWORK_EMPTY = 0; el.NETWORK_IDLE = 1; el.NETWORK_LOADING = 2; el.NETWORK_NO_SOURCE = 3;
-        Object.defineProperty(el, 'buffered', {
+        Object.defineProperty(m, 'buffered', {
             get: function() {
                 if (attachedMediaSource) return attachedMediaSource._computeBuffered();
                 return new TimeRanges([]);
@@ -83,12 +80,12 @@
             configurable: true,
             enumerable: true
         });
-        Object.defineProperty(el, 'played', {
+        Object.defineProperty(m, 'played', {
             get: function() { return new TimeRanges(state.currentTime > 0 ? [[0, state.currentTime]] : []); },
             configurable: true,
             enumerable: true
         });
-        Object.defineProperty(el, 'seekable', {
+        Object.defineProperty(m, 'seekable', {
             get: function() {
                 if (attachedMediaSource) {
                     var duration = attachedMediaSource.duration;
@@ -108,8 +105,8 @@
             enumerable: true
         });
 
-        var origSetAttr = el.setAttribute;
-        var origRemoveAttr = el.removeAttribute;
+        var origSetAttr = Element.prototype.setAttribute;
+        var origGetAttr = Element.prototype.getAttribute;
         function applySrc(raw) {
             var nextSrc = String(raw || '');
             detachMediaSource();
@@ -153,21 +150,19 @@
                 if (state.autoplay) el.play();
             });
         }
-        if (typeof origSetAttr === 'function') {
-            el.setAttribute = function(name, value) {
-                origSetAttr.call(this, name, value);
-                if (String(name).toLowerCase() === 'src') applySrc(value);
-            };
-        }
-        if (typeof origRemoveAttr === 'function') {
-            el.removeAttribute = function(name) {
-                origRemoveAttr.call(this, name);
-                if (String(name).toLowerCase() === 'src') {
+        // A `src` attribute set or removed by markup or setAttribute (not
+        // through the `src` setter, which applies it at once) reloads too.
+        if (typeof MutationObserver === 'function') {
+            new MutationObserver(function() {
+                var value = origGetAttr.call(el, 'src');
+                if (value === null) {
                     state.currentSrc = '';
+                } else if (value !== state.currentSrc) {
+                    applySrc(value);
                 }
-            };
+            }).observe(el, { attributes: true, attributeFilter: ['src'] });
         }
-        Object.defineProperty(el, 'src', {
+        Object.defineProperty(m, 'src', {
             get: function() { return state.currentSrc; },
             set: function(v) {
                 var s = String(v || '');
@@ -179,7 +174,7 @@
             configurable: true,
             enumerable: true
         });
-        el.load = function() {
+        m.load = function() {
             detachMediaSource();
             state.readyState = 0;
             state.duration = NaN;
@@ -209,7 +204,7 @@
             fire('emptied');
             if (state.currentSrc) fire('loadstart');
         };
-        el.canPlayType = function(type) {
+        m.canPlayType = function(type) {
             if (typeof type !== 'string') return '';
             var t = type.trim();
             if (!t) return '';
@@ -219,7 +214,7 @@
             if (/;\s*codecs\s*=/i.test(t)) return '';
             return /^(video|audio)\/(mp4|webm|ogg)\b/i.test(t) ? 'maybe' : '';
         };
-        el.getVideoPlaybackQuality = function() {
+        m.getVideoPlaybackQuality = function() {
             var q = typeof __aurora.__aurora_media_quality__ === 'function'
                 ? __aurora.__aurora_media_quality__(el)
                 : null;
@@ -230,7 +225,7 @@
                 corruptedVideoFrames: q ? q.corruptedVideoFrames : 0
             };
         };
-        el.play = function() {
+        m.play = function() {
             if (state.ended) {
                 performSeek(0);
             }
@@ -250,14 +245,14 @@
             if (state.readyState >= 3) queueMediaEvent('playing');
             return Promise.resolve();
         };
-        el.pause = function() {
+        m.pause = function() {
             if (state.paused) return;
             state.paused = true;
             mediaControl('pause', 0);
             fire('pause');
         };
-        el.fastSeek = function(t) { el.currentTime = Number(t) || 0; };
-        el.addTextTrack = function(kind, label, lang) {
+        m.fastSeek = function(t) { el.currentTime = Number(t) || 0; };
+        m.addTextTrack = function(kind, label, lang) {
             var track = {
                 kind: kind || 'subtitles', label: label || '', language: lang || '',
                 mode: 'disabled', cues: [], activeCues: [],
@@ -267,7 +262,7 @@
             state.textTracks.push(track);
             return track;
         };
-        el.captureStream = function() {
+        m.captureStream = function() {
             return { getTracks: function(){ return []; }, getAudioTracks: function(){ return []; },
                 getVideoTracks: function(){ return []; }, addTrack: function(){}, removeTrack: function(){} };
         };
