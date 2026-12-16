@@ -159,9 +159,7 @@ fn fire(
         let key = v8_str(scope, "state");
         event.set(scope, key.into(), state);
     }
-    let key = v8_str(scope, "isTrusted");
-    let trusted = v8::Boolean::new(scope, true);
-    event.set(scope, key.into(), trusted.into());
+    crate::js_v8::internals::trust_event(scope, event);
     let key = v8_str(scope, "dispatchEvent");
     if let Some(dispatch) = global
         .get(scope, key.into())

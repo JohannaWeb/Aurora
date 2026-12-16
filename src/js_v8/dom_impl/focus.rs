@@ -73,9 +73,7 @@ fn dispatch_trusted_event(
     let Some(event) = constructor.new_instance(scope, &[event_name.into(), init.into()]) else {
         return;
     };
-    let trusted_key = v8_str(scope, "isTrusted");
-    let trusted = v8::Boolean::new(scope, true);
-    event.set(scope, trusted_key.into(), trusted.into());
+    crate::js_v8::internals::trust_event(scope, event);
     let dispatch_key = v8_str(scope, "dispatchEvent");
     if let Some(dispatch) = wrapper
         .get(scope, dispatch_key.into())

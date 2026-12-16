@@ -143,13 +143,9 @@ fn submit_form(
         };
         let event_type = v8_str(scope, "submit");
         if let Some(event) = constructor.new_instance(scope, &[event_type.into(), init.into()]) {
-            for (name, value) in [
-                ("isTrusted", v8::Boolean::new(scope, true).into()),
-                ("submitter", submitter_value),
-            ] {
-                let key = v8_str(scope, name);
-                event.set(scope, key.into(), value);
-            }
+            crate::js_v8::internals::trust_event(scope, event);
+            let key = v8_str(scope, "submitter");
+            event.set(scope, key.into(), submitter_value);
             let key = v8_str(scope, "dispatchEvent");
             let dispatch = wrapper
                 .get(scope, key.into())

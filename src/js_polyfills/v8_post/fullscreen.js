@@ -18,10 +18,10 @@
 
         function fireFullscreenEvents(target, type) {
             var ev = new Event(type, { bubbles: true, cancelable: false, composed: true });
-            ev.isTrusted = true;
+            __aurora.__aurora_trust_event__(ev);
             try { target.dispatchEvent(ev); } catch (e) {}
             var webkitEv = new Event('webkit' + type, { bubbles: true, cancelable: false, composed: true });
-            webkitEv.isTrusted = true;
+            __aurora.__aurora_trust_event__(webkitEv);
             try { target.dispatchEvent(webkitEv); } catch (e) {}
         }
 

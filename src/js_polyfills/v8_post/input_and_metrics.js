@@ -14,7 +14,7 @@
             shiftKey: !!(modifiers & 1), ctrlKey: !!(modifiers & 2),
             altKey: !!(modifiers & 4), metaKey: !!(modifiers & 8)
         });
-        event.isTrusted = true;
+        __aurora.__aurora_trust_event__(event);
         event.pageX = clientX + scrollX; event.pageY = clientY + scrollY;
         event.offsetX = 0; event.offsetY = 0;
         if (Ctor === globalThis.PointerEvent) {
@@ -88,7 +88,7 @@
                 bubbles: true, cancelable: true, composed: true, view: window,
                 key: key, keyCode: type === 'keypress' ? charCode : keyCode
             });
-            event.isTrusted = true;
+            __aurora.__aurora_trust_event__(event);
             event.code = code;
             event.which = type === 'keypress' ? charCode : keyCode;
             event.charCode = type === 'keypress' ? charCode : 0;
@@ -103,7 +103,7 @@
         }
         function fireInput(inputType, data) {
             var event = new InputEvent('input', { bubbles: true, cancelable: false, composed: true });
-            event.isTrusted = true; event.inputType = inputType; event.data = data; event.isComposing = false;
+            __aurora.__aurora_trust_event__(event); event.inputType = inputType; event.data = data; event.isComposing = false;
             target.dispatchEvent(event);
         }
         if (released) return fire('keyup', 0) ? (editable ? 2 : 0) : (1 | (editable ? 2 : 0));
@@ -129,7 +129,7 @@
     __aurora.__aurora_fire_load_event__ = function(el, loaded) {
         var type = loaded ? 'load' : 'error';
         var event = new Event(type, { bubbles: false, cancelable: false });
-        event.isTrusted = true;
+        __aurora.__aurora_trust_event__(event);
         el.dispatchEvent(event);
     };
 

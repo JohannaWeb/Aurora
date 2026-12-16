@@ -108,7 +108,7 @@
         };
         __aurora.__aurora_fire_scroll_event__ = function() {
             var event = new Event('scroll', { bubbles: true, cancelable: false });
-            event.isTrusted = true;
+            __aurora.__aurora_trust_event__(event);
             document.dispatchEvent(event);
             // EventTarget here does not know about event handler properties.
             if (typeof globalThis.onscroll === 'function') globalThis.onscroll(event);

@@ -235,8 +235,7 @@ impl V8Runtime {
             let Some(event) = ctor.new_instance(scope, &[kind.into(), init.into()]) else {
                 continue;
             };
-            let trusted = v8::Boolean::new(scope, true).into();
-            set_prop(scope, event, "isTrusted", trusted);
+            crate::js_v8::internals::trust_event(scope, event);
             for (name, value) in [("pageX", page_x), ("pageY", page_y)] {
                 let value = v8::Number::new(scope, value).into();
                 set_prop(scope, event, name, value);

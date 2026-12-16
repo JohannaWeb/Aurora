@@ -64,6 +64,15 @@ pub(crate) fn hook<'s>(
     get(scope, name).and_then(|value| v8::Local::<v8::Function>::try_from(value).ok())
 }
 
+/// Marks `event`, made by the engine, as trusted: `isTrusted` is
+/// read-only to script.
+pub(crate) fn trust_event(scope: &mut v8::PinScope<'_, '_>, event: v8::Local<v8::Object>) {
+    if let Some(trust) = hook(scope, "__aurora_trust_event__") {
+        let receiver = v8::undefined(scope).into();
+        let _ = trust.call(scope, receiver, &[event.into()]);
+    }
+}
+
 /// Stores `value` under `name`.
 pub(crate) fn set(scope: &mut v8::PinScope<'_, '_>, name: &str, value: v8::Local<v8::Value>) {
     let object = object(scope);

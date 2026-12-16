@@ -100,12 +100,12 @@
         };
         __aurora.__aurora_fire_resize_event__ = function() {
             var winEvt = new Event('resize', { bubbles: false, cancelable: false });
-            winEvt.isTrusted = true;
+            __aurora.__aurora_trust_event__(winEvt);
             globalThis.dispatchEvent(winEvt);
             var vv = globalThis.visualViewport;
             if (vv) {
                 var vvEvt = new Event('resize', { bubbles: false, cancelable: false });
-                vvEvt.isTrusted = true;
+                __aurora.__aurora_trust_event__(vvEvt);
                 vv.dispatchEvent(vvEvt);
             }
             var snapshot = tracked.slice();
@@ -116,7 +116,7 @@
                 if (now === s.lastMatches) continue;
                 s.lastMatches = now;
                 var changeEvt = new MediaQueryListEvent('change', { media: s.media, matches: now });
-                changeEvt.isTrusted = true;
+                __aurora.__aurora_trust_event__(changeEvt);
                 mql.dispatchEvent(changeEvt);
                 var legacy = s.legacy.slice();
                 for (var j = 0; j < legacy.length; j++) {

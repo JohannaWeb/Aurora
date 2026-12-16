@@ -49,7 +49,7 @@
     };
     // Compiled inline handler attributes (`onclick="..."`), per element.
     var inlineHandlers = new WeakMap();
-    function invokeHandlerProperty(node, event) {
+    function invokeHandlerProperty(node, event, state) {
         var prop = 'on' + event.type;
         var handler = null;
         try { handler = node[prop]; } catch (e) { handler = null; }
@@ -70,7 +70,7 @@
             }
         }
         if (typeof handler !== 'function') return;
-        event.currentTarget = node;
+        state.currentTarget = node;
         try {
             var res = handler.call(node, event);
             if (res === false && event.type !== 'error' && event.type !== 'beforeunload') {
@@ -80,13 +80,13 @@
             setTimeout(function(){ throw e; }, 0);
         }
     }
-    function invokeListeners(node, event, capturePhase, phase) {
-        event.eventPhase = phase;
+    function invokeListeners(node, event, state, capturePhase, phase) {
+        state.eventPhase = phase;
         var store = listenerStore(node, false);
         if (store) {
             var list = store[event.type];
             if (list && list.length) {
-                event.currentTarget = node;
+                state.currentTarget = node;
                 var snapshot = list.slice();
                 for (var i = 0; i < snapshot.length; i++) {
                     var entry = snapshot[i];
@@ -96,16 +96,22 @@
                         if (typeof entry.listener === 'function') entry.listener.call(node, event);
                         else entry.listener.handleEvent(event);
                     } catch (e) { setTimeout(function(){ throw e; }, 0); }
-                    if (event.__immediateStop) return;
+                    if (state.immediateStop) return;
                 }
             }
         }
-        if (!capturePhase && !event.__immediateStop) {
-            invokeHandlerProperty(node, event);
+        if (!capturePhase && !state.immediateStop) {
+            invokeHandlerProperty(node, event, state);
         }
     }
-    EventTarget.prototype.dispatchEvent = function(event) {
-        if (!event) return true;
+    EventTarget.prototype.dispatchEvent = function dispatchEvent(event) {
+        var state = __aurora.__aurora_event_state__(event);
+        if (!state) {
+            throw new TypeError("Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.");
+        }
+        if (state.dispatching) {
+            throw new DOMException("Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.", 'InvalidStateError');
+        }
         // Build the propagation path: target up through ancestors, crossing a
         // shadow boundary through ShadowRoot.host for composed events, then
         // document and window (the two globals where delegated listeners live).
@@ -115,37 +121,42 @@
         while (n && guard++ < 8192) {
             path.push(n);
             var parent = n.parentNode || null;
-            if (!parent && event.composed && n.nodeType === 11 && n.host) parent = n.host;
+            if (!parent && state.composed && n.nodeType === 11 && n.host) parent = n.host;
             n = parent;
         }
         var isDomNode = this && typeof this === 'object' && this.nodeType !== undefined;
         if (isDomNode && typeof document !== 'undefined' && path.indexOf(document) < 0) path.push(document);
         if ((isDomNode || this === globalThis) && typeof window !== 'undefined' && path.indexOf(window) < 0) path.push(window);
 
-        event.target = this;
-        event.composedPath = function() { return path.slice(); };
-        event.__immediateStop = false;
-        if (event.cancelBubble === undefined) event.cancelBubble = false;
-        // Capture phase: root -> target.
-        for (var i = path.length - 1; i >= 1; i--) {
-            invokeListeners(path[i], event, true, 1);
-            if (event.cancelBubble || event.__immediateStop) break;
-        }
-        // Target phase.
-        if (!event.cancelBubble && !event.__immediateStop) {
-            invokeListeners(path[0], event, true, 2);
-            if (!event.__immediateStop) invokeListeners(path[0], event, false, 2);
-        }
-        // Bubble phase: target+1 -> root (only if the event bubbles).
-        if (event.bubbles) {
-            for (var j = 1; j < path.length; j++) {
-                if (event.cancelBubble || event.__immediateStop) break;
-                invokeListeners(path[j], event, false, 3);
+        state.dispatching = true;
+        state.target = this;
+        state.path = path;
+        try {
+            // Capture phase: root -> target.
+            for (var i = path.length - 1; i >= 1; i--) {
+                invokeListeners(path[i], event, state, true, 1);
+                if (state.stop) break;
             }
+            // Target phase.
+            if (!state.stop) {
+                invokeListeners(path[0], event, state, true, 2);
+                if (!state.immediateStop) invokeListeners(path[0], event, state, false, 2);
+            }
+            // Bubble phase: target+1 -> root (only if the event bubbles).
+            if (state.bubbles) {
+                for (var j = 1; j < path.length; j++) {
+                    if (state.stop) break;
+                    invokeListeners(path[j], event, state, false, 3);
+                }
+            }
+        } finally {
+            state.dispatching = false;
+            state.eventPhase = 0;
+            state.currentTarget = null;
+            state.path = [];
+            state.stop = state.immediateStop = false;
         }
-        event.eventPhase = 0;
-        event.currentTarget = null;
-        return !event.defaultPrevented;
+        return !state.defaultPrevented;
     };
 
 

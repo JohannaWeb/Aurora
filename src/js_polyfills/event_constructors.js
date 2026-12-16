@@ -3,45 +3,137 @@
             // through `globalThis.Event`: ShadyDOM replaces window.Event with a
             // wrapper that returns a fresh object, so `globalThis.Event.call(this)`
             // would put type/bubbles on that throwaway object instead of `this`.
+            // An event's state lives in this engine-private map, and its
+            // members are accessors on Event.prototype, as in Chrome: events
+            // carry no own properties but `isTrusted`, which is
+            // [LegacyUnforgeable]. Dispatch reaches the state through
+            // `__aurora_event_state__`; engine code marks the events it fires
+            // through `__aurora_trust_event__`.
+            var eventStates = new WeakMap();
+            function stateOf(event) {
+                var state = eventStates.get(event);
+                if (!state) throw new TypeError('Illegal invocation');
+                return state;
+            }
+            var isTrustedGetter = Object.getOwnPropertyDescriptor({
+                get isTrusted() { return stateOf(this).isTrusted; }
+            }, 'isTrusted').get;
             var BaseEvent = globalThis.Event = function Event(type, init) {
                 init = init || {};
-                // Initialize on `this` whenever it's an object — this covers both
-                // `new Event(...)` and `Event.call(subclassInstance, ...)` (e.g. our
-                // CustomEvent, or any event that chains through us). Relying on
-                // `this instanceof Event` here loses `type` if `Event` was later
-                // reassigned or the prototype chain doesn't trace back to it.
+                // Initialize on `this` whenever it's an object: this covers
+                // both `new Event(...)` and `Event.call(subclassInstance, ...)`.
                 var obj = (this && typeof this === 'object') ? this : Object.create(Event.prototype);
-                obj.type = type || '';
-                obj.bubbles = !!(init.bubbles);
-                obj.cancelable = !!(init.cancelable);
-                obj.composed = !!(init.composed);
-                obj.defaultPrevented = false;
-                obj.eventPhase = 0;
-                obj.isTrusted = false;
-                obj.timeStamp = 0;
-                if (obj.target === undefined) obj.target = null;
-                if (obj.currentTarget === undefined) obj.currentTarget = null;
-                obj.stopPropagation = function(){ obj.cancelBubble = true; };
-                obj.stopImmediatePropagation = function(){ obj.cancelBubble = true; obj.__immediateStop = true; };
-                obj.preventDefault = function(){ if (obj.cancelable) obj.defaultPrevented = true; };
-                obj.composedPath = function(){ return []; };
+                eventStates.set(obj, {
+                    type: type === undefined ? '' : String(type),
+                    bubbles: !!init.bubbles,
+                    cancelable: !!init.cancelable,
+                    composed: !!init.composed,
+                    defaultPrevented: false,
+                    eventPhase: 0,
+                    isTrusted: false,
+                    timeStamp: typeof performance === 'object' ? performance.now() : 0,
+                    target: null,
+                    currentTarget: null,
+                    path: [],
+                    dispatching: false,
+                    stop: false,
+                    immediateStop: false,
+                    inPassiveListener: false,
+                    detail: null
+                });
+                Object.defineProperty(obj, 'isTrusted', {
+                    get: isTrustedGetter, enumerable: true, configurable: false
+                });
                 return obj;
             };
-            BaseEvent.NONE = 0;
-            BaseEvent.CAPTURING_PHASE = 1;
-            BaseEvent.AT_TARGET = 2;
-            BaseEvent.BUBBLING_PHASE = 3;
-            BaseEvent.prototype.NONE = 0;
-            BaseEvent.prototype.CAPTURING_PHASE = 1;
-            BaseEvent.prototype.AT_TARGET = 2;
-            BaseEvent.prototype.BUBBLING_PHASE = 3;
+            __aurora.__aurora_event_state__ = function(event) {
+                return (event && typeof event === 'object' && eventStates.get(event)) || null;
+            };
+            __aurora.__aurora_trust_event__ = function(event) {
+                var state = eventStates.get(event);
+                if (state) state.isTrusted = true;
+                return event;
+            };
+            function defineEventMembers(proto, accessors, methods) {
+                Object.keys(accessors).forEach(function(name) {
+                    var pair = accessors[name];
+                    Object.defineProperty(pair[0], 'name', { value: 'get ' + name });
+                    if (pair[1]) Object.defineProperty(pair[1], 'name', { value: 'set ' + name });
+                    Object.defineProperty(proto, name, {
+                        get: pair[0], set: pair[1], enumerable: true, configurable: true
+                    });
+                });
+                Object.keys(methods).forEach(function(name) {
+                    Object.defineProperty(proto, name, {
+                        value: methods[name], writable: true, enumerable: true, configurable: true
+                    });
+                });
+            }
+            function readonly(field) {
+                return [function() { return stateOf(this)[field]; }];
+            }
+            function cancel(state) {
+                if (state.cancelable && !state.inPassiveListener) state.defaultPrevented = true;
+            }
+            defineEventMembers(BaseEvent.prototype, {
+                type: readonly('type'),
+                target: readonly('target'),
+                currentTarget: readonly('currentTarget'),
+                srcElement: readonly('target'),
+                eventPhase: readonly('eventPhase'),
+                bubbles: readonly('bubbles'),
+                cancelable: readonly('cancelable'),
+                defaultPrevented: readonly('defaultPrevented'),
+                composed: readonly('composed'),
+                timeStamp: readonly('timeStamp'),
+                cancelBubble: [
+                    function() { return stateOf(this).stop; },
+                    function(value) { if (value) stateOf(this).stop = true; }
+                ],
+                returnValue: [
+                    function() { return !stateOf(this).defaultPrevented; },
+                    function(value) { if (!value) cancel(stateOf(this)); }
+                ]
+            }, {
+                composedPath: function composedPath() { return stateOf(this).path.slice(); },
+                stopPropagation: function stopPropagation() { stateOf(this).stop = true; },
+                stopImmediatePropagation: function stopImmediatePropagation() {
+                    var state = stateOf(this);
+                    state.stop = true;
+                    state.immediateStop = true;
+                },
+                preventDefault: function preventDefault() { cancel(stateOf(this)); },
+                initEvent: function initEvent(type, bubbles, cancelable) {
+                    var state = stateOf(this);
+                    if (state.dispatching) return;
+                    state.type = String(type);
+                    state.bubbles = !!bubbles;
+                    state.cancelable = !!cancelable;
+                    state.stop = state.immediateStop = state.defaultPrevented = false;
+                }
+            });
+            Object.defineProperty(BaseEvent.prototype.initEvent, 'length', { value: 1 });
+            [['NONE', 0], ['CAPTURING_PHASE', 1], ['AT_TARGET', 2], ['BUBBLING_PHASE', 3]].forEach(function(entry) {
+                var constant = { value: entry[1], writable: false, enumerable: true, configurable: false };
+                Object.defineProperty(BaseEvent, entry[0], constant);
+                Object.defineProperty(BaseEvent.prototype, entry[0], constant);
+            });
 
             globalThis.CustomEvent = function CustomEvent(type, init) {
                 BaseEvent.call(this, type, init);
-                this.detail = (init && init.detail !== undefined) ? init.detail : null;
+                stateOf(this).detail = (init && init.detail !== undefined) ? init.detail : null;
             };
             globalThis.CustomEvent.prototype = Object.create(globalThis.Event.prototype);
             globalThis.CustomEvent.prototype.constructor = globalThis.CustomEvent;
+            defineEventMembers(globalThis.CustomEvent.prototype, { detail: readonly('detail') }, {
+                initCustomEvent: function initCustomEvent(type, bubbles, cancelable, detail) {
+                    var state = stateOf(this);
+                    if (state.dispatching) return;
+                    this.initEvent(type, bubbles, cancelable);
+                    state.detail = detail === undefined ? null : detail;
+                }
+            });
+            Object.defineProperty(globalThis.CustomEvent.prototype.initCustomEvent, 'length', { value: 1 });
 
             globalThis.ErrorEvent = function ErrorEvent(type, init) {
                 BaseEvent.call(this, type, init);

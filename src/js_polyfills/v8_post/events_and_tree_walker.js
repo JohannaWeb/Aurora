@@ -8,15 +8,6 @@
     // Event subtypes on top of the shared Event polyfill. Captured now, before
     // page scripts (ShadyDOM) can wrap the global; see event_constructors.js.
     var BaseEvent = globalThis.Event;
-    globalThis.Event.prototype.initEvent = function(type, bubbles, cancelable) {
-        this.type = type || '';
-        this.bubbles = !!bubbles;
-        this.cancelable = !!cancelable;
-    };
-    globalThis.CustomEvent.prototype.initCustomEvent = function(type, bubbles, cancelable, detail) {
-        this.initEvent(type, bubbles, cancelable);
-        this.detail = detail === undefined ? null : detail;
-    };
     [
         'MouseEvent','KeyboardEvent','FocusEvent','InputEvent','UIEvent',
         'TouchEvent','WheelEvent','PointerEvent','CompositionEvent',

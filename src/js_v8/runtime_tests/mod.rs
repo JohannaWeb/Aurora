@@ -22,6 +22,7 @@ mod dom_queries_and_traversal;
 mod element_metrics;
 mod elements_svg_and_metrics;
 mod encoding_and_postmessage;
+mod event_shape;
 mod fetch_and_xhr_binary_and_abort;
 mod fetch_and_xhr_headers;
 mod fetch_streaming;
