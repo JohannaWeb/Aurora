@@ -33,7 +33,6 @@
             enumerable: true, configurable: true
         });
     });
-    if (!('onresize' in globalThis)) globalThis.onresize = null;
 
     (function() {
         var tracked = [];

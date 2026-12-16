@@ -14,6 +14,7 @@ mod custom_elements;
 mod determinism;
 mod dom_exception;
 mod dom_impl;
+mod event_handlers;
 mod form_associated;
 mod function_source;
 mod history;

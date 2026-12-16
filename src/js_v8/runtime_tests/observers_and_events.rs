@@ -336,3 +336,32 @@ fn listeners_leave_no_own_properties_on_targets() {
         Ok("2|1|0,0,0".to_string())
     );
 }
+
+#[test]
+fn event_handler_attributes_are_native_accessors() {
+    let dom = Parser::new("<html><body><button id='b' onclick='globalThis.inline = 1'></button><div id='d'></div></body></html>")
+        .parse_document();
+    let mut runtime = V8Runtime::new(dom);
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const d = document.getElementById('d');
+                const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'onclick');
+                let heard = 0;
+                d.onclick = () => heard++;
+                d.dispatchEvent(new Event('click'));
+                d.onclick = 'not a function';
+                d.dispatchEvent(new Event('click'));
+                window.onpopstate = () => heard += 10;
+                window.dispatchEvent(new Event('popstate'));
+                document.getElementById('b').dispatchEvent(new Event('click'));
+                return ['onclick' in d, 'onkeydown' in document, 'onunhandledrejection' in window,
+                    'ontouchstart' in window, typeof desc.get, desc.get.name, d.onclick,
+                    heard, globalThis.inline,
+                    Object.getOwnPropertyNames(d).filter(n => n.startsWith('on')).length,
+                    Object.getOwnPropertyDescriptor(window, 'onload').get !== undefined].join('|');
+            })()"#
+        ),
+        Ok("true|true|true|false|function|get onclick||11|1|0|true".to_string())
+    );
+}

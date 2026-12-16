@@ -48,6 +48,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<NodeRegist
     super::html_all_collection::install(scope);
     install_interfaces(scope, registry);
     window_prototype_chain(scope, registry);
+    super::event_handlers::install_on_window(scope);
     hooks::install_hooks(scope);
     super::node_create::install_internals(scope);
 }
@@ -75,6 +76,7 @@ fn define_interface<'s>(
     // Templates freeze once instantiated, so members go on first.
     members(scope, template);
     super::node_create::install_prototype_members(scope, name, template.prototype_template(scope));
+    super::event_handlers::install_on_prototype(scope, name, template.prototype_template(scope));
     if name == "Document" {
         super::html_all_collection::install_on_document_proto(
             scope,
