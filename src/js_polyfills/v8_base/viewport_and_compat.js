@@ -16,55 +16,6 @@
     };
     globalThis.cancelIdleCallback = function(id) { clearTimeout(id); };
 
-    if (typeof WeakMap === 'function') {
-        (function(NativeWeakMap) {
-            var primitiveBoxes = {};
-            function boxWeakKey(key) {
-                if ((typeof key === 'object' && key !== null) || typeof key === 'function') {
-                    return key;
-                }
-                var type = typeof key;
-                var id = type + ':' + String(key);
-                return primitiveBoxes[id] || (primitiveBoxes[id] = { value: key });
-            }
-            globalThis.WeakMap = function WeakMap(iterable) {
-                var map = new NativeWeakMap();
-                Object.defineProperty(this, '__aurora_native_weakmap__', { value: map });
-                if (iterable) {
-                    for (var i = 0; i < iterable.length; i++) this.set(iterable[i][0], iterable[i][1]);
-                }
-            };
-            globalThis.WeakMap.prototype.set = function(key, value) {
-                this.__aurora_native_weakmap__.set(boxWeakKey(key), value);
-                return this;
-            };
-            globalThis.WeakMap.prototype.get = function(key) {
-                return this.__aurora_native_weakmap__.get(boxWeakKey(key));
-            };
-            globalThis.WeakMap.prototype.has = function(key) {
-                return this.__aurora_native_weakmap__.has(boxWeakKey(key));
-            };
-            globalThis.WeakMap.prototype.delete = function(key) {
-                return this.__aurora_native_weakmap__.delete(boxWeakKey(key));
-            };
-        })(WeakMap);
-    }
-
-    if (!Object.prototype.some) {
-        Object.defineProperty(Object.prototype, 'some', {
-            value: function(callback, thisArg) {
-                if (typeof callback !== 'function') return false;
-                var keys = Object.keys(this);
-                for (var i = 0; i < keys.length; i++) {
-                    if (callback.call(thisArg, this[keys[i]], i, this)) return true;
-                }
-                return false;
-            },
-            configurable: true,
-            writable: true
-        });
-    }
-
     function viewportMetric(index, fallback) {
         var v = typeof __aurora.__aurora_view__ === 'function' ? __aurora.__aurora_view__() : null;
         return v ? v[index] : fallback;

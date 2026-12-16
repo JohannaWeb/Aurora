@@ -19,13 +19,15 @@ fn v8_exposes_youtube_bootstrap_constructor_and_config_shape() {
                 (ytcfg.set({WEB_PLAYER_CONTEXT_CONFIGS: {OTHER: {contextId: 'OTHER'}}}), typeof ytcfg.get('WEB_PLAYER_CONTEXT_CONFIGS').WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_WATCH.serializedExperimentIds),
                 ytcfg.get('WEB_PLAYER_CONTEXT_CONFIGS').WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_WATCH.serializedExperimentFlags,
                 ytcfg.get('WEB_PLAYER_CONTEXT_CONFIGS').WEB_PLAYER_CONTEXT_CONFIG_ID_UNKNOWN.serializedExperimentFlags,
-                ({a: {compactVideoRenderer: true}}).some(v => v.compactVideoRenderer),
-                (() => { const wm = new WeakMap(); wm.set('dom-repeat', 7); return wm.get('dom-repeat'); })(),
+                // Built-ins stay standard: no Object.prototype.some, and
+                // WeakMap rejects primitive keys.
+                typeof ({}).some,
+                (() => { try { new WeakMap().set('dom-repeat', 7); return 'set'; } catch (e) { return e.name; } })(),
                 typeof ytcfg.set
             ].join('|')
             "#
         ),
-        Ok("true|string|undefined:undefined|string|0|0|true|7|function".to_string())
+        Ok("true|string|undefined:undefined|string|0|0|undefined|TypeError|function".to_string())
     );
 }
 
