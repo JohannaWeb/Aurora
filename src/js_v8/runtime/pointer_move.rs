@@ -64,18 +64,6 @@ fn global_fn<'s>(
         .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
 }
 
-fn global_number(
-    scope: &mut v8::PinScope<'_, '_>,
-    global: v8::Local<v8::Object>,
-    name: &str,
-) -> f64 {
-    let key = v8_str(scope, name);
-    global
-        .get(scope, key.into())
-        .and_then(|v| v.number_value(scope))
-        .unwrap_or(0.0)
-}
-
 fn set_prop<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     obj: v8::Local<'s, v8::Object>,
@@ -196,10 +184,6 @@ impl V8Runtime {
             return;
         };
         let pointer = global_fn(scope, global, "PointerEvent").unwrap_or(mouse);
-        let (page_x, page_y) = (
-            x as f64 + global_number(scope, global, "scrollX"),
-            y as f64 + global_number(scope, global, "scrollY"),
-        );
         for fire in fires {
             let boundary_only = fire.kind.ends_with("enter") || fire.kind.ends_with("leave");
             let init = v8::Object::new(scope);
@@ -225,6 +209,16 @@ impl V8Runtime {
                 set_prop(scope, init, name, value);
             }
             set_prop(scope, init, "view", global.into());
+            if fire.pointer {
+                for (name, value) in [("pointerId", 1.0), ("width", 1.0), ("height", 1.0)] {
+                    let value = v8::Number::new(scope, value).into();
+                    set_prop(scope, init, name, value);
+                }
+                let mouse_type = v8_str(scope, "mouse").into();
+                set_prop(scope, init, "pointerType", mouse_type);
+                let primary = v8::Boolean::new(scope, true).into();
+                set_prop(scope, init, "isPrimary", primary);
+            }
             if let Some(related) = fire.related {
                 let related =
                     create_js_node(scope, related.clone(), &self.registry, &self.document);
@@ -236,25 +230,6 @@ impl V8Runtime {
                 continue;
             };
             crate::js_v8::internals::trust_event(scope, event);
-            for (name, value) in [("pageX", page_x), ("pageY", page_y)] {
-                let value = v8::Number::new(scope, value).into();
-                set_prop(scope, event, name, value);
-            }
-            if fire.pointer {
-                for (name, value) in [
-                    ("pointerId", 1.0),
-                    ("width", 1.0),
-                    ("height", 1.0),
-                    ("pressure", 0.0),
-                ] {
-                    let value = v8::Number::new(scope, value).into();
-                    set_prop(scope, event, name, value);
-                }
-                let mouse_type = v8_str(scope, "mouse").into();
-                set_prop(scope, event, "pointerType", mouse_type);
-                let primary = v8::Boolean::new(scope, true).into();
-                set_prop(scope, event, "isPrimary", primary);
-            }
             let target = create_js_node(scope, fire.target.clone(), &self.registry, &self.document);
             let key = v8_str(scope, "dispatchEvent");
             let dispatch = target

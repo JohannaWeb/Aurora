@@ -5,45 +5,6 @@
     if (globalThis.DOMTokenList && typeof Symbol === 'function' && Symbol.iterator) {
         DOMTokenList.prototype[Symbol.iterator] = Array.prototype[Symbol.iterator];
     }
-    // Event subtypes on top of the shared Event polyfill. Captured now, before
-    // page scripts (ShadyDOM) can wrap the global; see event_constructors.js.
-    var BaseEvent = globalThis.Event;
-    [
-        'MouseEvent','KeyboardEvent','FocusEvent','InputEvent','UIEvent',
-        'TouchEvent','WheelEvent','PointerEvent','CompositionEvent',
-        'AnimationEvent','TransitionEvent','ProgressEvent','PopStateEvent',
-        'HashChangeEvent','BeforeUnloadEvent','PageTransitionEvent',
-        'StorageEvent','DragEvent','ClipboardEvent','SubmitEvent'
-    ].forEach(function(name) {
-        var Ctor = function(type, init) {
-            BaseEvent.call(this, type, init);
-            init = init || {};
-            this.detail = init.detail !== undefined ? init.detail : 0;
-            this.clientX = init.clientX || 0; this.clientY = init.clientY || 0;
-            this.x = this.clientX; this.y = this.clientY;
-            this.screenX = init.screenX !== undefined ? init.screenX : this.clientX;
-            this.screenY = init.screenY !== undefined ? init.screenY : this.clientY;
-            this.key = init.key || ''; this.keyCode = init.keyCode || 0;
-            this.button = init.button || 0;
-            this.buttons = init.buttons || 0;
-            this.which = init.which !== undefined ? init.which : (this.button + 1);
-            this.ctrlKey = !!init.ctrlKey; this.shiftKey = !!init.shiftKey;
-            this.altKey = !!init.altKey; this.metaKey = !!init.metaKey;
-            this.relatedTarget = init.relatedTarget || null;
-        };
-        Ctor.prototype = Object.create(globalThis.Event.prototype);
-        Ctor.prototype.constructor = Ctor;
-        if (name === 'MouseEvent' || name === 'PointerEvent' || name === 'KeyboardEvent') {
-            Ctor.prototype.getModifierState = function(mod) {
-                return (mod === 'Shift' && !!this.shiftKey)
-                    || (mod === 'Control' && !!this.ctrlKey)
-                    || (mod === 'Alt' && !!this.altKey)
-                    || (mod === 'Meta' && !!this.metaKey);
-            };
-        }
-        globalThis[name] = Ctor;
-    });
-
     // Script-defined Document members go on Document.prototype, as a real
     // document's do, with their WebIDL lengths: documents carry no own
     // properties for them.

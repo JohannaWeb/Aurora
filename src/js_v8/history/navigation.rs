@@ -129,7 +129,7 @@ pub(in crate::js_v8) fn navigate_to_fragment(
 }
 
 /// Fire a trusted `type` event constructed by the global `interface` at the
-/// window, with `strings` and `state` set on it.
+/// window, with `strings` and `state` in its init dictionary.
 fn fire(
     scope: &mut v8::PinScope<'_, '_>,
     interface: &str,
@@ -146,19 +146,20 @@ fn fire(
     else {
         return;
     };
-    let type_name = v8_str(scope, event_type);
-    let Some(event) = ctor.new_instance(scope, &[type_name.into()]) else {
-        return;
-    };
+    let init = v8::Object::new(scope);
     for (name, value) in strings {
         let key = v8_str(scope, name);
         let value = v8_str(scope, value);
-        event.set(scope, key.into(), value.into());
+        init.set(scope, key.into(), value.into());
     }
     if let Some(state) = state {
         let key = v8_str(scope, "state");
-        event.set(scope, key.into(), state);
+        init.set(scope, key.into(), state);
     }
+    let type_name = v8_str(scope, event_type);
+    let Some(event) = ctor.new_instance(scope, &[type_name.into(), init.into()]) else {
+        return;
+    };
     crate::js_v8::internals::trust_event(scope, event);
     let key = v8_str(scope, "dispatchEvent");
     if let Some(dispatch) = global

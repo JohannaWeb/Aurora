@@ -7,20 +7,17 @@
     }
 
     function firePointerMouseEvent(target, Ctor, type, clientX, clientY, buttons, modifiers) {
-        var scrollX = window.scrollX || 0, scrollY = window.scrollY || 0;
-        var event = new Ctor(type, {
+        var init = {
             bubbles: true, cancelable: true, composed: true, view: window,
             detail: 1, clientX: clientX, clientY: clientY, button: 0, buttons: buttons,
             shiftKey: !!(modifiers & 1), ctrlKey: !!(modifiers & 2),
             altKey: !!(modifiers & 4), metaKey: !!(modifiers & 8)
-        });
-        __aurora.__aurora_trust_event__(event);
-        event.pageX = clientX + scrollX; event.pageY = clientY + scrollY;
-        event.offsetX = 0; event.offsetY = 0;
+        };
         if (Ctor === globalThis.PointerEvent) {
-            event.pointerId = 1; event.pointerType = 'mouse'; event.isPrimary = true;
-            event.width = 1; event.height = 1; event.pressure = buttons ? 0.5 : 0;
+            init.pointerId = 1; init.pointerType = 'mouse'; init.isPrimary = true;
+            init.width = 1; init.height = 1; init.pressure = buttons ? 0.5 : 0;
         }
+        var event = __aurora.__aurora_trust_event__(new Ctor(type, init));
         return target.dispatchEvent(event);
     }
 
@@ -86,24 +83,20 @@
         function fire(type, charCode) {
             var event = new KeyboardEvent(type, {
                 bubbles: true, cancelable: true, composed: true, view: window,
-                key: key, keyCode: type === 'keypress' ? charCode : keyCode
+                key: key, code: code, keyCode: type === 'keypress' ? charCode : keyCode,
+                charCode: type === 'keypress' ? charCode : 0,
+                which: type === 'keypress' ? charCode : keyCode,
+                shiftKey: !!(modifiers & 1), ctrlKey: !!(modifiers & 2),
+                altKey: !!(modifiers & 4), metaKey: !!(modifiers & 8)
             });
             __aurora.__aurora_trust_event__(event);
-            event.code = code;
-            event.which = type === 'keypress' ? charCode : keyCode;
-            event.charCode = type === 'keypress' ? charCode : 0;
-            event.location = 0; event.repeat = false; event.isComposing = false;
-            event.shiftKey = !!(modifiers & 1); event.ctrlKey = !!(modifiers & 2);
-            event.altKey = !!(modifiers & 4); event.metaKey = !!(modifiers & 8);
-            event.getModifierState = function(name) {
-                return (name === 'Shift' && event.shiftKey) || (name === 'Control' && event.ctrlKey)
-                    || (name === 'Alt' && event.altKey) || (name === 'Meta' && event.metaKey);
-            };
             return target.dispatchEvent(event);
         }
         function fireInput(inputType, data) {
-            var event = new InputEvent('input', { bubbles: true, cancelable: false, composed: true });
-            __aurora.__aurora_trust_event__(event); event.inputType = inputType; event.data = data; event.isComposing = false;
+            var event = new InputEvent('input', {
+                bubbles: true, cancelable: false, composed: true, inputType: inputType, data: data
+            });
+            __aurora.__aurora_trust_event__(event);
             target.dispatchEvent(event);
         }
         if (released) return fire('keyup', 0) ? (editable ? 2 : 0) : (1 | (editable ? 2 : 0));

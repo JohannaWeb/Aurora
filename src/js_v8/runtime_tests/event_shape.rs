@@ -35,3 +35,25 @@ fn event_members_live_on_the_prototype() {
         Ok("isTrusted|false|true|false|0|true||false|0|number|get type|TypeError|3,true,true,true,7".to_string())
     );
 }
+
+#[test]
+fn event_subclasses_keep_their_fields_on_their_prototypes() {
+    let mut runtime = V8Runtime::new(Parser::new("<html><body></body></html>").parse_document());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const m = new MouseEvent('click', { clientX: 5, button: 2, shiftKey: 1 });
+                const k = new KeyboardEvent('keydown', { key: 'a', keyCode: 65 });
+                const p = new PointerEvent('pointerdown', { pointerType: 'mouse', clientY: 3 });
+                const msg = new MessageEvent('message', { data: 1, ports: [] });
+                return [Object.getOwnPropertyNames(m).join(','), Object.getOwnPropertyNames(k).join(','),
+                    m.clientX, m.x, m.button, m.which, m.shiftKey, m.getModifierState('Shift'),
+                    'clientX' in k, k.key, k.which, p.pointerType, p.clientY, p instanceof MouseEvent,
+                    Object.getPrototypeOf(PointerEvent) === MouseEvent, MouseEvent.length,
+                    'clientX' in MouseEvent.prototype, Object.hasOwn(PointerEvent.prototype, 'clientX'),
+                    msg.data, Object.isFrozen(msg.ports), KeyboardEvent.DOM_KEY_LOCATION_LEFT].join('|');
+            })()"#
+        ),
+        Ok("isTrusted|isTrusted|5|5|2|3|true|true|false|a|65|mouse|3|true|true|1|true|false|1|true|1".to_string())
+    );
+}

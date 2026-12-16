@@ -141,11 +141,11 @@ fn submit_form(
             Some(node) => create_js_node(scope, node.clone(), registry, &document).into(),
             None => v8::null(scope).into(),
         };
+        let key = v8_str(scope, "submitter");
+        init.set(scope, key.into(), submitter_value);
         let event_type = v8_str(scope, "submit");
         if let Some(event) = constructor.new_instance(scope, &[event_type.into(), init.into()]) {
             crate::js_v8::internals::trust_event(scope, event);
-            let key = v8_str(scope, "submitter");
-            event.set(scope, key.into(), submitter_value);
             let key = v8_str(scope, "dispatchEvent");
             let dispatch = wrapper
                 .get(scope, key.into())
