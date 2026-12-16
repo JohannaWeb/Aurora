@@ -116,7 +116,7 @@ impl BlitzDocument {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             catch_stylo_panic("resolving Blitz document", || {
-                self.inner.resolve(0.0);
+                self.inner.resolve_at_frame_time();
             })
             .is_some()
         };

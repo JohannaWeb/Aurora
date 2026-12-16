@@ -52,7 +52,7 @@ v8 = ["dep:v8"]
 [dependencies]
 rustls = { version = "0.23", features = ["ring"] } # still needed for install_crypto_provider()
 wgpu = "30.0.0"
-vello = "0.11.0"
+vello = "0.12.1"
 pollster = "0.4.0"
 log = "0.4"
 fern = "0.7"
@@ -80,18 +80,18 @@ usvg = "0.47.0"
 winit = "0.30.13"
 url = "2.5.8"
 serde_json = "1"
-blitz-dom = { version = "0.3.0-beta.4", features = ["custom-widget", "tracing", "svg", "woff", "accessibility", "system-fonts", "autofocus", "floats", "file-input", "parallel-construct", "log-phase-times"] }
+blitz-dom = { version = "0.3.0-beta.7", features = ["custom-widget", "tracing", "svg", "woff", "accessibility", "system-fonts", "autofocus", "floats", "file-input", "parallel-construct", "log-phase-times"] }
 # Pinned to the exact version blitz-dom uses so we share the same compiled crate
 # (and therefore the same thread-local style state). Used to repair Stylo's
 # leaked LAYOUT thread-state flag after a caught panic in resolve (see
 # `catch_stylo_panic` in src/blitz_document.rs). The crate itself is the patched
 # copy that `[patch.crates-io]` below points at.
-style = { version = "=0.22.0", package = "stylo" }
-blitz-html = "0.3.0-beta.4"
-blitz-paint = "0.3.0-beta.4"
-blitz-traits = "=0.3.0-beta.4"
-anyrender_vello = "0.15.0"
-anyrender = "0.14.0"
+style = { version = "=0.25.0", package = "stylo" }
+blitz-html = "0.3.0-beta.7"
+blitz-paint = "0.3.0-beta.7"
+blitz-traits = "=0.3.0-beta.7"
+anyrender_vello = "0.17.0"
+anyrender = "0.16.0"
 v8 = { version = "150.0.0", optional = true }
 dioxus = { version = "0.7.9", default-features = false, features = ["macro", "signals", "hooks", "html"] }
 dioxus-ssr = "0.7.9"
@@ -103,6 +103,6 @@ dioxus-ssr = "0.7.9"
 # stylo patch redirects every stylo consumer -- our `style` dep AND blitz-dom's
 # transitive one. See scripts/patches/README.md.
 [patch.crates-io]
-stylo = { path = "target/vendor-patched/stylo-0.22.0" }
-blitz-dom = { path = "target/vendor-patched/blitz-dom-0.3.0-beta.4" }
-blitz-paint = { path = "target/vendor-patched/blitz-paint-0.3.0-beta.4" }
+stylo = { path = "target/vendor-patched/stylo-0.25.0" }
+blitz-dom = { path = "target/vendor-patched/blitz-dom-0.3.0-beta.7" }
+blitz-paint = { path = "target/vendor-patched/blitz-paint-0.3.0-beta.7" }

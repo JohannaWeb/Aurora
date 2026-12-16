@@ -15,10 +15,10 @@ primary style answers false and the normal traversal styles it.
 Drop when the upstream fix for #387 is released.
 
 diff --git a/data.rs b/data.rs
-index ff6120d..e70f83c 100644
+index 04dfc64..1c84d9b 100644
 --- a/data.rs
 +++ b/data.rs
-@@ -188,8 +188,19 @@ impl ElementStyles {
+@@ -186,8 +186,19 @@ impl ElementStyles {
      }
 
      /// Whether this element `display` value is `none`.
@@ -33,9 +33,9 @@ index ff6120d..e70f83c 100644
 +    /// element is not `display: none`, so treat a missing primary as `false`
 +    /// and let the normal traversal style it.
      pub fn is_display_none(&self) -> bool {
--        self.primary().get_box().clone_display().is_none()
+-        self.primary().get_box().get_display().is_none()
 +        self.get_primary()
-+            .map_or(false, |s| s.get_box().clone_display().is_none())
++            .map_or(false, |s| s.get_box().get_display().is_none())
      }
 
      /// Whether this element uses viewport units.

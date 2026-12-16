@@ -16,10 +16,10 @@ src/blitz_document.rs. Drop when Aurora's shadow trees no longer need the
 synthetic container (roadmap Phase 4).
 
 diff --git a/src/node/node.rs b/src/node/node.rs
-index 66190f4..2dff68c 100644
+index 476be73..39ac8d1 100644
 --- a/src/node/node.rs
 +++ b/src/node/node.rs
-@@ -1182,6 +1182,14 @@ impl Node {
+@@ -1308,6 +1308,14 @@ impl Node {
          })
      }
 
@@ -34,11 +34,11 @@ index 66190f4..2dff68c 100644
      /// The node's computed `writing-mode` (horizontal-tb for nodes without styles)
      #[cfg(feature = "writing-mode")]
      pub fn writing_mode(&self) -> stylo_taffy::WritingMode {
-diff --git a/src/stylo.rs b/src/stylo.rs
-index 96998d7..3ddcbf4 100644
---- a/src/stylo.rs
-+++ b/src/stylo.rs
-@@ -376,7 +376,16 @@ impl selectors::Element for BlitzNode<'_> {
+diff --git a/src/stylo/dom.rs b/src/stylo/dom.rs
+index 1f65fe9..6a77ff6 100644
+--- a/src/stylo/dom.rs
++++ b/src/stylo/dom.rs
+@@ -191,7 +191,16 @@ impl selectors::Element for BlitzNode<'_> {
      }
 
      fn parent_element(&self) -> Option<Self> {

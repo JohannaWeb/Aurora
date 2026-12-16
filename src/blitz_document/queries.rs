@@ -61,7 +61,7 @@ impl BlitzDocument {
             if blitz_node.is_element()
                 && blitz_node
                     .primary_styles()
-                    .is_none_or(|style| style.clone_display().is_none())
+                    .is_none_or(|style| style.get_box().get_display().is_none())
             {
                 return false;
             }

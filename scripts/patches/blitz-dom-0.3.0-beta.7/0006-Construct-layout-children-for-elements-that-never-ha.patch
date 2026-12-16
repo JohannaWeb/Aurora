@@ -25,10 +25,10 @@ without this patch). Drop once upstream gives first-styled elements
 construction damage.
 
 diff --git a/src/resolve.rs b/src/resolve.rs
-index 29a6607..19ce6d4 100644
+index 6233d11..256918e 100644
 --- a/src/resolve.rs
 +++ b/src/resolve.rs
-@@ -260,7 +260,15 @@ impl BaseDocument {
+@@ -295,7 +295,15 @@ impl BaseDocument {
              let mut damage = doc.nodes[node_id].damage().unwrap_or(ALL_DAMAGE);
              let _flags = doc.nodes[node_id].flags;
 

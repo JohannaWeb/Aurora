@@ -109,7 +109,7 @@ impl BlitzDocument {
             });
             let contained_by_root = n
                 .containing_block()
-                .is_none_or(|cb| n.with(cb).is_root_box());
+                .is_none_or(|cb| n.with(cb).is_root_element());
             if fixed && contained_by_root {
                 fixed_to_viewport = true;
             }
@@ -183,7 +183,7 @@ impl BlitzDocument {
             let loc = node.final_layout().location;
             let disp = node
                 .primary_styles()
-                .map(|st| format!("{:?}", st.clone_display()))
+                .map(|st| format!("{:?}", st.get_box().get_display()))
                 .unwrap_or_else(|| "?".into());
             // Only print element rows that are interesting (skip deep tiny text wrappers).
             out.push_str(&format!(

@@ -17,10 +17,10 @@ layout_queries_on_text_and_comment_nodes_do_not_panic in
 src/blitz_document.rs.
 
 diff --git a/src/node/node.rs b/src/node/node.rs
-index 2dff68c..9d282f9 100644
+index 39ac8d1..bf0fcf1 100644
 --- a/src/node/node.rs
 +++ b/src/node/node.rs
-@@ -183,14 +183,16 @@ impl Node {
+@@ -207,14 +207,16 @@ impl Node {
      /// This node's layout output state, or a shared default if layout has
      /// never written to this node.
      ///
