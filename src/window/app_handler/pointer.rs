@@ -60,8 +60,32 @@ impl AuroraApp {
         chrome_hit_test(self.mouse_x, self.mouse_y, self.tabs.len(), width)
     }
 
+    /// Sends the page the pointer's move onto `target` (`None`: off the page).
+    pub(super) fn move_page_pointer(&mut self, target: Option<crate::dom::NodePtr>) {
+        let previous = std::mem::replace(&mut self.hovered_page_node, target.clone());
+        if previous.is_none() && target.is_none() {
+            return;
+        }
+        let (client_x, client_y, _, _) = self.content_coords();
+        let modifiers = self.current_modifiers();
+        let ran = self.input_mut().runtime.as_mut().is_some_and(|runtime| {
+            runtime.dispatch_pointer_move(
+                previous.as_ref(),
+                target.as_ref(),
+                client_x,
+                client_y,
+                modifiers,
+            )
+        });
+        if ran {
+            self.request_redraw();
+            self.follow_pending_navigation();
+        }
+    }
+
     pub(super) fn update_hover_and_cursor(&mut self) {
         if self.mouse_y < self.chrome_height() as f64 {
+            self.move_page_pointer(None);
             self.clear_page_hover();
             let icon = match self.chrome_hit_at_cursor() {
                 Some(ChromeHit::UrlBar) => winit::window::CursorIcon::Text,
@@ -88,6 +112,8 @@ impl AuroraApp {
             self.request_redraw();
         }
         self.set_cursor_icon(cursor);
+        let target = self.hit_test_content(content_x, content_y);
+        self.move_page_pointer(target);
     }
 
     pub(super) fn handle_mouse_press(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {

@@ -75,6 +75,17 @@ impl crate::js_engine::InputDispatcher for V8Runtime {
         true
     }
 
+    fn dispatch_pointer_move(
+        &mut self,
+        from: Option<&NodePtr>,
+        to: Option<&NodePtr>,
+        client_x: f32,
+        client_y: f32,
+        modifiers: u32,
+    ) -> bool {
+        self.move_pointer(from, to, (client_x, client_y), modifiers)
+    }
+
     fn dispatch_key(&mut self, key: &crate::js_engine::KeyInput) -> crate::js_engine::KeyOutcome {
         let _entered = self.entered();
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);

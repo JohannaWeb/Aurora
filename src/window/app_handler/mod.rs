@@ -68,6 +68,7 @@ impl winit::application::ApplicationHandler for AuroraApp {
                 self.update_hover_and_cursor();
             }
             WindowEvent::CursorLeft { .. } => {
+                self.move_page_pointer(None);
                 self.clear_page_hover();
                 self.set_cursor_icon(winit::window::CursorIcon::Default);
             }

@@ -146,6 +146,19 @@ pub(crate) trait InputDispatcher {
         modifiers: u32,
     ) -> bool;
 
+    /// The pointer moved from over `from` to over `to` (`None`: off the
+    /// page), at viewport coordinates: the over/out and enter/leave events
+    /// when the element changes, then `pointermove` and `mousemove`.
+    /// Returns whether page script ran.
+    fn dispatch_pointer_move(
+        &mut self,
+        from: Option<&NodePtr>,
+        to: Option<&NodePtr>,
+        client_x: f32,
+        client_y: f32,
+        modifiers: u32,
+    ) -> bool;
+
     /// A key press or release, delivered to the focused element (or body):
     /// keydown/keypress/keyup, and for a focused text control the edit and
     /// its `input` event.

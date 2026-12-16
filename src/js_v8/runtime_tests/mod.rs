@@ -25,6 +25,7 @@ mod fetch_and_xhr_headers;
 mod fetch_streaming;
 mod input_activation_and_handlers;
 mod input_focus_and_forms;
+mod input_pointer_move;
 mod layout_and_shadow_dom;
 mod media_playback_and_fullscreen;
 mod media_source;

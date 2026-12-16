@@ -8,6 +8,7 @@ mod globals;
 mod hooks;
 mod host_traits;
 mod network;
+mod pointer_move;
 mod polyfills;
 mod timers;
 

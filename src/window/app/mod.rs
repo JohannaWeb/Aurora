@@ -87,6 +87,8 @@ pub(super) struct AuroraApp {
     pub(super) url_edit: Option<String>,
     /// Active tab index, DOM node, and client coordinates where a primary press landed.
     pub(super) pressed_page_target: Option<(usize, crate::dom::NodePtr, f32, f32)>,
+    /// The page node the pointer was last over, for boundary events.
+    pub(super) hovered_page_node: Option<crate::dom::NodePtr>,
     /// True while the window is in borderless fullscreen (via Fullscreen API or F11).
     pub(super) fullscreen: bool,
 }
@@ -109,6 +111,7 @@ impl AuroraApp {
             chrome: ChromeRenderer::default(),
             url_edit: None,
             pressed_page_target: None,
+            hovered_page_node: None,
             fullscreen: false,
         }
     }

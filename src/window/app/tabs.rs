@@ -43,6 +43,7 @@ impl AuroraApp {
         self.exit_fullscreen_for_navigation_or_tab_switch();
         self.url_edit = None;
         self.pressed_page_target = None;
+        self.hovered_page_node = None;
         self.active = index.min(self.tabs.len() - 1);
         // The window may have been resized while this tab was inactive;
         // reflow against the real surface size, not the tab's stale viewport.

@@ -11,6 +11,7 @@ impl AuroraApp {
         let traversal = runtime.take_pending_traversal();
         let url = runtime.take_pending_navigation();
         self.pressed_page_target = None;
+        self.hovered_page_node = None;
         if let Some(url) = url {
             self.navigate_new(&url);
             return true;
@@ -77,6 +78,7 @@ impl AuroraApp {
     pub(super) fn load(&mut self, url: &str, scroll_y: f64) {
         self.exit_fullscreen_for_navigation_or_tab_switch();
         self.pressed_page_target = None;
+        self.hovered_page_node = None;
         self.begin_navigation(url, scroll_y);
         self.request_redraw();
     }
