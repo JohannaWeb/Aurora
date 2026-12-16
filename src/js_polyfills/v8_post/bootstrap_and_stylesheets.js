@@ -105,8 +105,9 @@
             configurable: true
         });
 
-        Object.defineProperty(document, 'styleSheets', {
-            get: function() {
+        // <https://drafts.csswg.org/cssom/#extensions-to-the-document-or-shadow-root-interface>
+        Object.defineProperty(Document.prototype, 'styleSheets', {
+            get: Object.getOwnPropertyDescriptor({ get styleSheets() {
                 var list = [];
                 var styles = document.querySelectorAll('style, link[rel="stylesheet"]');
                 for (var i = 0; i < styles.length; i++) {
@@ -114,7 +115,8 @@
                 }
                 list.item = function(index) { return this[index]; };
                 return list;
-            },
+            } }, 'styleSheets').get,
+            enumerable: true,
             configurable: true
         });
 

@@ -25,7 +25,6 @@
 
     // StyleSheetList and CSSStyleSheet wiring.
     (function() {
-        var list = new globalThis.StyleSheetList();
         var sheetsMap = new WeakMap();
 
         function getOrCreateSheet(node) {
@@ -38,26 +37,6 @@
             }
             return sheet;
         }
-
-        function sync() {
-            if (!document.querySelectorAll) return;
-            var nodes = document.querySelectorAll('style, link[rel="stylesheet"]');
-            // Reset the list length and contents.
-            for (var j = 0; j < list.length; j++) delete list[j];
-            list.length = 0;
-
-            for (var i = 0; i < nodes.length; i++) {
-                var node = nodes[i];
-                var sheet = getOrCreateSheet(node);
-                list[i] = sheet;
-                list.length++;
-            }
-        }
-
-        Object.defineProperty(document, 'styleSheets', {
-            get: function() { sync(); return list; },
-            configurable: true
-        });
 
         // Add .sheet property to <style> and <link> elements.
         try {
@@ -75,12 +54,17 @@
         } catch (e) {}
     })();
 
-    document.fonts = {
+    var documentFonts = {
         ready: Promise.resolve(),
         load: function() { return Promise.resolve([]); },
         check: function() { return true; },
         addEventListener: function() {}, removeEventListener: function() {}
     };
+    // <https://drafts.csswg.org/css-font-loading/#font-face-source>
+    Object.defineProperty(Document.prototype, 'fonts', {
+        get: Object.getOwnPropertyDescriptor({ get fonts() { return documentFonts; } }, 'fonts').get,
+        enumerable: true, configurable: true
+    });
 
     globalThis.addEventListener = EventTarget.prototype.addEventListener;
     globalThis.removeEventListener = EventTarget.prototype.removeEventListener;

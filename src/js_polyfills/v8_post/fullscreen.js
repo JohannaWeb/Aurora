@@ -103,36 +103,41 @@
             });
         }
 
-        document.onfullscreenchange = null;
-        document.onfullscreenerror = null;
-        document.onwebkitfullscreenchange = null;
-        document.onwebkitfullscreenerror = null;
-
-        Object.defineProperty(document, 'fullscreenEnabled', {
-            get: function() { return true; }, enumerable: true, configurable: true
+        // <https://fullscreen.spec.whatwg.org/#api>: Document members, on
+        // Document.prototype with named accessors and methods.
+        var fullscreenHandlers = new WeakMap();
+        function defineDocumentGetter(name, get) {
+            var named = Object.getOwnPropertyDescriptor({ get [name]() { return get.call(this); } }, name).get;
+            Object.defineProperty(Document.prototype, name, { get: named, enumerable: true, configurable: true });
+        }
+        ['onfullscreenchange', 'onfullscreenerror', 'onwebkitfullscreenchange',
+         'onwebkitfullscreenerror'].forEach(function(name) {
+            var d = Object.getOwnPropertyDescriptor({
+                get [name]() {
+                    var handlers = fullscreenHandlers.get(this);
+                    return handlers && typeof handlers[name] === 'function' ? handlers[name] : null;
+                },
+                set [name](value) {
+                    var handlers = fullscreenHandlers.get(this);
+                    if (!handlers) fullscreenHandlers.set(this, handlers = Object.create(null));
+                    handlers[name] = typeof value === 'function' ? value : null;
+                }
+            }, name);
+            Object.defineProperty(Document.prototype, name,
+                { get: d.get, set: d.set, enumerable: true, configurable: true });
         });
-        Object.defineProperty(document, 'webkitFullscreenEnabled', {
-            get: function() { return true; }, enumerable: true, configurable: true
+        defineDocumentGetter('fullscreenEnabled', function() { return true; });
+        defineDocumentGetter('webkitFullscreenEnabled', function() { return true; });
+        defineDocumentGetter('fullscreenElement', currentFullscreenElement);
+        defineDocumentGetter('webkitFullscreenElement', currentFullscreenElement);
+        defineDocumentGetter('webkitCurrentFullScreenElement', currentFullscreenElement);
+        defineDocumentGetter('fullscreen', function() { return currentFullscreenElement() !== null; });
+        defineDocumentGetter('webkitIsFullScreen', function() { return currentFullscreenElement() !== null; });
+        defineDocumentMethods({
+            exitFullscreen: function exitFullscreen() { return exitFullscreenInternal(false); },
+            webkitExitFullscreen: function webkitExitFullscreen() { return exitFullscreenInternal(false); },
+            webkitCancelFullScreen: function webkitCancelFullScreen() { return exitFullscreenInternal(false); }
         });
-        Object.defineProperty(document, 'fullscreenElement', {
-            get: currentFullscreenElement, enumerable: true, configurable: true
-        });
-        Object.defineProperty(document, 'webkitFullscreenElement', {
-            get: currentFullscreenElement, enumerable: true, configurable: true
-        });
-        Object.defineProperty(document, 'webkitCurrentFullScreenElement', {
-            get: currentFullscreenElement, enumerable: true, configurable: true
-        });
-        Object.defineProperty(document, 'fullscreen', {
-            get: function() { return currentFullscreenElement() !== null; }, enumerable: true, configurable: true
-        });
-        Object.defineProperty(document, 'webkitIsFullScreen', {
-            get: function() { return currentFullscreenElement() !== null; }, enumerable: true, configurable: true
-        });
-
-        document.exitFullscreen = function() { return exitFullscreenInternal(false); };
-        document.webkitExitFullscreen = document.exitFullscreen;
-        document.webkitCancelFullScreen = document.exitFullscreen;
 
         if (globalThis.Element && Element.prototype) {
             Element.prototype.requestFullscreen = function() { return enterFullscreen(this); };

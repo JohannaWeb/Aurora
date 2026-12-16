@@ -187,6 +187,9 @@
             return createAnimationStub(effect, timeline);
         };
     }
-    if (document && !document.timeline) {
-        document.timeline = { currentTime: 0 };
-    }
+    // <https://drafts.csswg.org/web-animations-1/#extensions-to-the-document-interface>
+    var documentTimeline = { currentTime: 0 };
+    Object.defineProperty(Document.prototype, 'timeline', {
+        get: Object.getOwnPropertyDescriptor({ get timeline() { return documentTimeline; } }, 'timeline').get,
+        enumerable: true, configurable: true
+    });

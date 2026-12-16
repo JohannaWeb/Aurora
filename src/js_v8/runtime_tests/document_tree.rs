@@ -73,3 +73,28 @@ fn document_state_and_script_members_live_on_document_prototype() {
         Ok("||loading||visible|UTF-8|true|true|1|createTreeWalker|1".to_string())
     );
 }
+
+#[test]
+fn fullscreen_style_sheets_fonts_and_timeline_live_on_document_prototype() {
+    let dom =
+        Parser::new("<html><head><style>p{}</style></head><body></body></html>").parse_document();
+    let mut runtime = V8Runtime::new(dom);
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const names = ['onfullscreenchange', 'fullscreenEnabled', 'fullscreenElement',
+                    'fullscreen', 'exitFullscreen', 'webkitExitFullscreen', 'styleSheets', 'fonts',
+                    'timeline'];
+                const own = names.filter(n => Object.prototype.hasOwnProperty.call(document, n));
+                const handler = () => {};
+                document.onfullscreenchange = handler;
+                return [own.join(), document.onfullscreenchange === handler,
+                    document.onfullscreenerror, document.fullscreenElement,
+                    document.styleSheets.length, document.fonts === document.fonts,
+                    typeof document.timeline.currentTime, document.exitFullscreen.name,
+                    Object.getOwnPropertyDescriptor(Document.prototype, 'styleSheets').get.name].join('|');
+            })()"#
+        ),
+        Ok("|true|||1|true|number|exitFullscreen|get styleSheets".to_string())
+    );
+}
