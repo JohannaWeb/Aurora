@@ -312,3 +312,27 @@ fn window_has_the_webidl_prototype_chain() {
         Ok("Window>WindowProperties>EventTarget>Object|true|true|[object Window]||1".to_string())
     );
 }
+
+#[test]
+fn listeners_leave_no_own_properties_on_targets() {
+    let dom = Parser::new(
+        "<html><body><button id='b' onclick='globalThis.inline = 1'></button></body></html>",
+    )
+    .parse_document();
+    let mut runtime = V8Runtime::new(dom);
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const b = document.getElementById('b');
+                let heard = 0;
+                b.addEventListener('click', () => heard++);
+                window.addEventListener('click', () => heard++);
+                b.dispatchEvent(new Event('click', { bubbles: true }));
+                const own = [b, document, window].map(t => Object.getOwnPropertyNames(t)
+                    .filter(n => /ael|oncache/.test(n)).length);
+                return [heard, globalThis.inline, own.join()].join('|');
+            })()"#
+        ),
+        Ok("2|1|0,0,0".to_string())
+    );
+}

@@ -7,33 +7,48 @@
         globalThis.queueMicrotask = function(fn) { Promise.resolve().then(fn); };
     }
 
-    // Real EventTarget: listeners are stored per-object in `__ael`, and
+    // Real EventTarget: listeners are stored per target in an engine-private
+    // WeakMap (targets carry no own properties for them), and
     // `dispatchEvent` runs capture/target/bubble phases over the live DOM path
     // (walked via `parentNode`, extended to `document` and `window`). This is the
     // event model Polymer/ShadyDOM compose with; the previous stubs meant nothing
     // dispatched on a node ever reached its listeners.
+    var listenerStores = new WeakMap();
+    function listenerStore(target, create) {
+        var store = listenerStores.get(target);
+        if (!store && create) {
+            store = Object.create(null);
+            listenerStores.set(target, store);
+        }
+        return store;
+    }
+    // The listeners of `type` on `target`, for engine scripts (matchMedia).
+    __aurora.__aurora_listeners__ = function(target, type) {
+        var store = listenerStore(target, false);
+        return (store && store[type]) || [];
+    };
     EventTarget.prototype.addEventListener = function(type, listener, options) {
         if (!type || typeof listener !== 'function' && (!listener || typeof listener.handleEvent !== 'function')) return;
         var capture = options === true || (options && options.capture) || false;
-        if (!this.__ael) {
-            try { Object.defineProperty(this, '__ael', { value: Object.create(null), writable: true, configurable: true }); }
-            catch (e) { this.__ael = Object.create(null); }
-        }
-        var list = this.__ael[type] || (this.__ael[type] = []);
+        var store = listenerStore(this, true);
+        var list = store[type] || (store[type] = []);
         for (var i = 0; i < list.length; i++) {
             if (list[i].listener === listener && list[i].capture === capture) return;
         }
         list.push({ listener: listener, capture: capture, once: !!(options && options.once) });
     };
     EventTarget.prototype.removeEventListener = function(type, listener, options) {
-        if (!this.__ael) return;
-        var list = this.__ael[type];
+        var store = listenerStore(this, false);
+        if (!store) return;
+        var list = store[type];
         if (!list) return;
         var capture = options === true || (options && options.capture) || false;
         for (var i = 0; i < list.length; i++) {
             if (list[i].listener === listener && list[i].capture === capture) { list.splice(i, 1); return; }
         }
     };
+    // Compiled inline handler attributes (`onclick="..."`), per element.
+    var inlineHandlers = new WeakMap();
     function invokeHandlerProperty(node, event) {
         var prop = 'on' + event.type;
         var handler = null;
@@ -42,7 +57,8 @@
             var attr = null;
             try { attr = node.getAttribute(prop); } catch (e) { attr = null; }
             if (typeof attr === 'string' && attr.length) {
-                var cache = node.__aurora_oncache || (node.__aurora_oncache = Object.create(null));
+                var cache = inlineHandlers.get(node);
+                if (!cache) inlineHandlers.set(node, cache = Object.create(null));
                 if (!cache[prop] || cache[prop].src !== attr) {
                     try {
                         cache[prop] = { src: attr, fn: new Function('event', attr) };
@@ -66,7 +82,7 @@
     }
     function invokeListeners(node, event, capturePhase, phase) {
         event.eventPhase = phase;
-        var store = node.__ael;
+        var store = listenerStore(node, false);
         if (store) {
             var list = store[event.type];
             if (list && list.length) {

@@ -44,7 +44,7 @@
         }
         function updateTracking(mql) {
             var s = mql.__mql__;
-            var changeListeners = mql.__ael && mql.__ael.change;
+            var changeListeners = __aurora.__aurora_listeners__(mql, 'change');
             var active = (changeListeners && changeListeners.length > 0)
                 || s.legacy.length > 0 || typeof s.onchange === 'function';
             var idx = tracked.indexOf(mql);
