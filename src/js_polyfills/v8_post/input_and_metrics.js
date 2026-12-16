@@ -138,16 +138,10 @@
     };
 
     // Size and position getters backed by layout (`__aurora_metric__`).
+    var metricsInstalled = new WeakSet();
     function installMetrics(el) {
-        if (el.__aurora_metric_fallbacks__) return;
-        try {
-            Object.defineProperty(el, '__aurora_metric_fallbacks__', {
-                value: true,
-                configurable: true
-            });
-        } catch (e) {
-            el.__aurora_metric_fallbacks__ = true;
-        }
+        if (metricsInstalled.has(el)) return;
+        metricsInstalled.add(el);
         var isCustomElement = function() {
             try {
                 var name = el.localName || '';
@@ -188,9 +182,7 @@
                         // (used only for unlaid-out / collapsed elements).
                         var native = 0;
                         try {
-                            if (typeof el.__aurora_metric__ === 'function') {
-                                native = Number(el.__aurora_metric__(name) || 0);
-                            }
+                            native = Number(__aurora.__aurora_metric__.call(el, name) || 0);
                         } catch (e) {}
                         return native || value || fallback();
                     },

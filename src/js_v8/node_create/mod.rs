@@ -16,6 +16,7 @@ use crate::js_v8::style_class::style;
 use crate::js_v8::templates::{self, TemplateKind};
 use crate::js_v8::tree::mutation;
 
+pub(super) use identity::{NODE_ID, private_key};
 pub(super) use identity::{
     child_nodes_of, inner_html_target, interface_for, is_document_fragment, node_from_js,
     node_name, node_type, parent_of, parsed_html_nodes, sibling_of, this_node,
@@ -53,18 +54,14 @@ pub(super) fn create_js_node<'s>(
     });
     let obj = templates::instantiate_node(scope, tmpl, node_id);
     if let Some(blitz_id) = blitz_node_id {
-        obj.set(
-            scope,
-            v8_str(scope, "__aurora_blitz_node_id").into(),
-            v8::BigInt::new_from_u64(scope, blitz_id.as_u64()).into(),
-        );
+        let key = identity::private_key(scope, identity::BLITZ_NODE_ID);
+        let value = v8::BigInt::new_from_u64(scope, blitz_id.as_u64());
+        obj.set_private(scope, key, value.into());
     }
 
-    obj.set(
-        scope,
-        v8_str(scope, "__aurora_node_id").into(),
-        v8::Integer::new(scope, node_id as i32).into(),
-    );
+    let key = identity::private_key(scope, identity::NODE_ID);
+    let value = v8::Integer::new(scope, node_id as i32);
+    obj.set_private(scope, key, value.into());
     if node_type(&node) == 1 {
         let style_obj = style::build_style_object(scope, registry, node_id);
         // Hidden slot, exposed as `style` by the HTMLElement/SVGElement
@@ -73,13 +70,8 @@ pub(super) fn create_js_node<'s>(
         // declare `style` as a prop on their prototype, and an own property
         // makes `setUpProps` capture the declaration object as a user-supplied
         // style prop, which later crashes their host render.
-        let key = v8_str(scope, "__aurora_style__");
-        obj.define_own_property(
-            scope,
-            key.into(),
-            style_obj.into(),
-            v8::PropertyAttribute::DONT_ENUM,
-        );
+        let key = identity::private_key(scope, identity::STYLE);
+        obj.set_private(scope, key, style_obj.into());
     }
 
     // Give the wrapper the DOM prototype chain so it inherits real `EventTarget`
@@ -263,4 +255,42 @@ fn data_attr_to_dataset_key(name: &str) -> Option<String> {
         }
     }
     Some(key)
+}
+
+/// The engine-only bridges the polyfills use on node wrappers, on the
+/// private `__aurora` object: called with the wrapper as `this`.
+pub(super) fn install_internals(scope: &mut v8::PinScope<'_, '_>) {
+    use crate::js_v8::internals::set_fn;
+    set_fn(scope, "__aurora_metric__", geometry::get_layout_metric);
+    set_fn(scope, "__aurora_box_sizes__", geometry::get_box_sizes);
+    set_fn(scope, "__aurora_style_of__", style_of);
+    #[cfg(test)]
+    set_fn(scope, "__aurora_node_id__", node_id_of);
+}
+
+/// Tests: the registry id of the node `this` wraps.
+#[cfg(test)]
+fn node_id_of(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    if let Some(id) = templates::node_id(scope, args.this()) {
+        retval.set(v8::Integer::new_from_unsigned(scope, id).into());
+    }
+}
+
+/// The element's native `CSSStyleDeclaration`, if it has one.
+fn style_of(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    let object = args.this();
+    let key = identity::private_key(scope, identity::STYLE);
+    if let Some(style) = object.get_private(scope, key)
+        && style.is_object()
+    {
+        retval.set(style);
+    }
 }

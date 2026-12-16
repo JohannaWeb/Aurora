@@ -48,6 +48,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<NodeRegist
     super::html_all_collection::install(scope);
     install_interfaces(scope, registry);
     hooks::install_hooks(scope);
+    super::node_create::install_internals(scope);
 }
 
 fn define_interface<'s>(

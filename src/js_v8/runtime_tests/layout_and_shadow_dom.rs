@@ -12,14 +12,14 @@ fn v8_layout_accessors_read_blitz_layout() {
     .parse_document();
     let mut runtime = runtime_with_render_doc(dom);
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
                 const el = document.getElementById('box');
                 const r = el.getBoundingClientRect();
                 return [
                     r.width, r.height,
-                    el.__aurora_metric__('offsetWidth'),
-                    el.__aurora_metric__('clientHeight'),
+                    __aurora.__aurora_metric__.call(el, 'offsetWidth'),
+                    __aurora.__aurora_metric__.call(el, 'clientHeight'),
                 ].join('|');
             })()"#
         ),
@@ -85,11 +85,11 @@ fn v8_layout_accessors_zero_without_render_document() {
     let dom = Parser::new("<html><body><div id='box'></div></body></html>").parse_document();
     let mut runtime = V8Runtime::new(dom);
     assert_eq!(
-        runtime.eval_to_string(
+        runtime.eval_with_internals(
             r#"(() => {
                 const el = document.getElementById('box');
                 const r = el.getBoundingClientRect();
-                return [r.width, r.height, el.__aurora_metric__('offsetWidth')].join('|');
+                return [r.width, r.height, __aurora.__aurora_metric__.call(el, 'offsetWidth')].join('|');
             })()"#
         ),
         Ok("0|0|0".to_string())

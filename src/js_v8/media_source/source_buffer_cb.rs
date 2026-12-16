@@ -27,8 +27,8 @@ pub(super) fn element_node_id(
     val: v8::Local<v8::Value>,
 ) -> Option<u32> {
     let obj = val.to_object(scope)?;
-    let key = v8_str(scope, "__aurora_node_id");
-    let id = obj.get(scope, key.into())?.uint32_value(scope)?;
+    let key = crate::js_v8::node_create::private_key(scope, crate::js_v8::node_create::NODE_ID);
+    let id = obj.get_private(scope, key)?.uint32_value(scope)?;
     (id > 0).then_some(id)
 }
 

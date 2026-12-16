@@ -119,7 +119,7 @@
                 var bounds = rootRect(state, v);
                 state.targets.forEach(function(entry) {
                     var el = entry.element, box = rect(0, 0, 0, 0), hit = rect(0, 0, 0, 0), intersecting = false;
-                    var rendered = el.__aurora_metric__ && el.__aurora_metric__('rendered');
+                    var rendered = __aurora.__aurora_metric__.call(el, 'rendered');
                     if (rendered && contained(state, el)) {
                         var b = el.getBoundingClientRect();
                         box = rect(b.left, b.top, b.right, b.bottom);
@@ -185,7 +185,7 @@
         // zeros when not rendered.
         function measure(el) {
             var s = null;
-            try { s = el.__aurora_box_sizes__ && el.__aurora_box_sizes__(); } catch (e) {}
+            try { s = __aurora.__aurora_box_sizes__.call(el); } catch (e) {}
             return s || [0, 0, 0, 0, 0, 0];
         }
         function boxSize(m, box) {

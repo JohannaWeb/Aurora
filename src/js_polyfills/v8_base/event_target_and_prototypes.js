@@ -137,18 +137,19 @@
     // (spec puts it on HTMLElement/SVGElement; YouTube's wrapped components
     // key their prop accessors off `Object.getOwnPropertyNames(
     // Element.prototype)`, so the placement is observable). Native element
-    // wrappers carry their CSSStyleDeclaration in the hidden
-    // `__aurora_style__` slot; anything else gets a JS fallback declaration.
+    // wrappers carry their CSSStyleDeclaration in a private slot, read
+    // through `__aurora_style_of__`; anything else gets a JS fallback.
     Object.defineProperty(Element.prototype, 'style', {
         get: function() {
-            if (this.__aurora_style__) return this.__aurora_style__;
+            var own = __aurora.__aurora_style_of__.call(this);
+            if (own) return own;
             if (!this.__aurora_proto_style__) {
                 this.__aurora_proto_style__ = createFallbackStyleDeclaration();
             }
             return this.__aurora_proto_style__;
         },
         set: function(value) {
-            var native = this.__aurora_style__;
+            var native = __aurora.__aurora_style_of__.call(this);
             if (native) {
                 native.cssText = value == null ? '' : String(value);
                 return;

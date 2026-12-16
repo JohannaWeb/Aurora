@@ -36,7 +36,9 @@ fn v8_window_clicks_dispatch_the_pointer_and_mouse_sequence() {
 
     assert!(runtime.dispatch_click(&label, 12.0, 34.0));
     let shadow_child = runtime
-        .eval_to_string("document.getElementById('host').shadowRoot.firstChild.__aurora_node_id")
+        .eval_with_internals(
+            "__aurora.__aurora_node_id__.call(document.getElementById('host').shadowRoot.firstChild)",
+        )
         .unwrap();
     let inner = runtime
         .registry

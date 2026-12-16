@@ -104,6 +104,20 @@ pub(in crate::js_v8) fn node_name(node: &NodePtr) -> String {
     }
 }
 
+/// Private (script-invisible) keys on node wrappers.
+pub(in crate::js_v8) const NODE_ID: &str = "aurora.nodeId";
+pub(in crate::js_v8) const BLITZ_NODE_ID: &str = "aurora.blitzNodeId";
+pub(in crate::js_v8) const STYLE: &str = "aurora.style";
+
+/// The private key `name`, the same for every call in the isolate.
+pub(in crate::js_v8) fn private_key<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    name: &str,
+) -> v8::Local<'s, v8::Private> {
+    let name = v8_str(scope, name);
+    v8::Private::for_api(scope, Some(name))
+}
+
 pub(in crate::js_v8) fn node_from_js(
     scope: &mut v8::PinScope<'_, '_>,
     val: v8::Local<v8::Value>,
@@ -116,14 +130,14 @@ pub(in crate::js_v8) fn node_from_js(
     if let Some(id) = templates::node_id(scope, obj) {
         return registry.lookup(id);
     }
-    let key = v8_str(scope, "__aurora_node_id");
-    let id_val = obj.get(scope, key.into())?;
+    let key = private_key(scope, NODE_ID);
+    let id_val = obj.get_private(scope, key)?;
     if id_val.is_int32() {
         let id = id_val.int32_value(scope)? as u32;
         return registry.lookup(id);
     }
-    let blitz_key = v8_str(scope, "__aurora_blitz_node_id");
-    let blitz_id_val = obj.get(scope, blitz_key.into())?;
+    let blitz_key = private_key(scope, BLITZ_NODE_ID);
+    let blitz_id_val = obj.get_private(scope, blitz_key)?;
     if !blitz_id_val.is_big_int() {
         return None;
     }

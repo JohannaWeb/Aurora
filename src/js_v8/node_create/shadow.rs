@@ -37,11 +37,9 @@ pub(super) fn attach_shadow(
 
     let shadow_id = node_data.registry.register(shadow_root.clone());
     let sr = create_js_node(scope, shadow_root, &node_data.registry, &node_data.document);
-    sr.set(
-        scope,
-        v8_str(scope, "__aurora_node_id").into(),
-        v8::Integer::new(scope, shadow_id as i32).into(),
-    );
+    let key = super::identity::private_key(scope, super::identity::NODE_ID);
+    let value = v8::Integer::new(scope, shadow_id as i32);
+    sr.set_private(scope, key, value.into());
     sr.set(
         scope,
         v8_str(scope, "mode").into(),

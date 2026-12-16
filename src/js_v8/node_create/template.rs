@@ -6,9 +6,7 @@ use super::accessors::{
 };
 use super::adjacent::{insert_adjacent_element, insert_adjacent_html, insert_adjacent_text};
 use super::attributes::get_attributes;
-use super::geometry::{
-    get_bounding_client_rect, get_box_sizes, get_client_rects, get_layout_metric,
-};
+use super::geometry::{get_bounding_client_rect, get_client_rects};
 use super::identity::v8_str;
 use super::internals::{attach_internals, form_reset};
 use super::shadow::attach_shadow;
@@ -66,11 +64,6 @@ pub(super) fn build_wrapper_template<'s>(
         get_bounding_client_rect,
     );
     install_method(scope, template, "getClientRects", get_client_rects);
-    // Native bridge to Blitz/Stylo layout (Phase 8.2). v8_post.js's metric
-    // getters call this so `offsetWidth`/`clientWidth`/etc. report the real
-    // rendered box size, falling back to their heuristic only when unlaid out.
-    install_method(scope, template, "__aurora_metric__", get_layout_metric);
-    install_method(scope, template, "__aurora_box_sizes__", get_box_sizes);
     install_method(scope, template, "insertAdjacentHTML", insert_adjacent_html);
     install_method(
         scope,
