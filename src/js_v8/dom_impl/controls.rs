@@ -88,6 +88,32 @@ pub(super) fn is_input_checked(registry: &NodeRegistry, node: &NodePtr) -> bool 
     attribute(node, "checked").is_some()
 }
 
+/// The `type` keywords of `<input>`.
+const INPUT_TYPES: &[&str] = &[
+    "hidden",
+    "text",
+    "search",
+    "tel",
+    "url",
+    "email",
+    "password",
+    "date",
+    "month",
+    "week",
+    "time",
+    "datetime-local",
+    "number",
+    "range",
+    "color",
+    "checkbox",
+    "radio",
+    "file",
+    "submit",
+    "image",
+    "reset",
+    "button",
+];
+
 pub(super) fn input_type(node: &NodePtr) -> String {
     attribute(node, "type")
         .unwrap_or_default()
@@ -140,6 +166,28 @@ pub(super) fn set_input_checked(registry: &Rc<NodeRegistry>, node: &NodePtr, che
 }
 
 impl HTMLInputElementMembers for Dom {
+    reflect_string!(name, set_name, "name");
+
+    /// <https://html.spec.whatwg.org/multipage/input.html#attr-input-type>
+    fn r#type(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(super::reflect::enumerated(
+            this,
+            "type",
+            INPUT_TYPES,
+            "text",
+        ))
+    }
+
+    fn set_type(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: String,
+    ) -> Fallible<()> {
+        set_attribute(registry, this, "type", &value);
+        Ok(())
+    }
+
     /// <https://html.spec.whatwg.org/multipage/input.html#dom-input-defaultvalue>
     fn default_value(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
         Ok(attribute(this, "value").unwrap_or_default())
@@ -200,6 +248,8 @@ impl HTMLInputElementMembers for Dom {
 }
 
 impl HTMLTextAreaElementMembers for Dom {
+    reflect_string!(name, set_name, "name");
+
     fn default_value(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
         Ok(mutation::collect_text(this))
     }

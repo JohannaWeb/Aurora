@@ -3,6 +3,46 @@
 //! generated callbacks have already brand-checked `this` and converted every
 //! argument per WebIDL by the time these run.
 
+/// A string attribute that reflects the content attribute `$attr`.
+/// <https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#reflect>
+macro_rules! reflect_string {
+    ($get:ident, $set:ident, $attr:literal) => {
+        fn $get(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+            Ok(super::attribute(this, $attr).unwrap_or_default())
+        }
+
+        fn $set(
+            _: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+            value: String,
+        ) -> Fallible<()> {
+            super::set_attribute(registry, this, $attr, &value);
+            Ok(())
+        }
+    };
+}
+
+/// A USVString attribute reflecting a URL: the value resolved against the
+/// document's base URL, or as written when it does not parse.
+macro_rules! reflect_url {
+    ($get:ident, $set:ident, $attr:literal) => {
+        fn $get(scope: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+            Ok(super::resources::url_attribute(scope, this, $attr))
+        }
+
+        fn $set(
+            _: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+            value: String,
+        ) -> Fallible<()> {
+            super::set_attribute(registry, this, $attr, &value);
+            Ok(())
+        }
+    };
+}
+
 mod activation;
 mod character_data;
 mod child_node;
@@ -14,6 +54,7 @@ mod hyperlink;
 mod metrics;
 mod node;
 mod parent_and_markup;
+mod reflect;
 mod resources;
 mod tree_helpers;
 

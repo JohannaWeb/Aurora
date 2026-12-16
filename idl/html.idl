@@ -24,7 +24,10 @@ interface HTMLLinkElement : HTMLElement {
   [CEReactions] attribute DOMString referrerPolicy;
   attribute boolean disabled;
 };
-interface HTMLMetaElement : HTMLElement {};
+interface HTMLMetaElement : HTMLElement {
+  [CEReactions] attribute DOMString name;
+  [CEReactions] attribute DOMString content;
+};
 interface HTMLStyleElement : HTMLElement {};
 interface HTMLBodyElement : HTMLElement {};
 interface HTMLHeadingElement : HTMLElement {};
@@ -46,7 +49,10 @@ interface HTMLSpanElement : HTMLElement {};
 interface HTMLBRElement : HTMLElement {};
 interface HTMLModElement : HTMLElement {};
 interface HTMLPictureElement : HTMLElement {};
-interface HTMLSourceElement : HTMLElement {};
+interface HTMLSourceElement : HTMLElement {
+  [CEReactions] attribute USVString src;
+  [CEReactions] attribute DOMString type;
+};
 // https://html.spec.whatwg.org/multipage/embedded-content.html#htmlimageelement
 interface HTMLImageElement : HTMLElement {
   [CEReactions] attribute DOMString alt;
@@ -59,14 +65,25 @@ interface HTMLImageElement : HTMLElement {
   readonly attribute unsigned long naturalHeight;
   readonly attribute boolean complete;
 };
-interface HTMLIFrameElement : HTMLElement {};
-interface HTMLEmbedElement : HTMLElement {};
-interface HTMLObjectElement : HTMLElement {};
+interface HTMLIFrameElement : HTMLElement {
+  [CEReactions] attribute USVString src;
+  [CEReactions] attribute DOMString name;
+};
+interface HTMLEmbedElement : HTMLElement {
+  [CEReactions] attribute USVString src;
+  [CEReactions] attribute DOMString type;
+};
+interface HTMLObjectElement : HTMLElement {
+  [CEReactions] attribute DOMString type;
+  [CEReactions] attribute DOMString name;
+};
 interface HTMLMediaElement : HTMLElement {};
 interface HTMLVideoElement : HTMLMediaElement {};
 interface HTMLAudioElement : HTMLMediaElement {};
 interface HTMLTrackElement : HTMLElement {};
-interface HTMLMapElement : HTMLElement {};
+interface HTMLMapElement : HTMLElement {
+  [CEReactions] attribute DOMString name;
+};
 interface HTMLAreaElement : HTMLElement {};
 HTMLAreaElement includes HTMLHyperlinkElementUtils;
 interface HTMLTableElement : HTMLElement {};
@@ -75,20 +92,31 @@ interface HTMLTableColElement : HTMLElement {};
 interface HTMLTableSectionElement : HTMLElement {};
 interface HTMLTableRowElement : HTMLElement {};
 interface HTMLTableCellElement : HTMLElement {};
-interface HTMLFormElement : HTMLElement {};
+interface HTMLFormElement : HTMLElement {
+  [CEReactions] attribute DOMString name;
+};
 interface HTMLLabelElement : HTMLElement {};
 interface HTMLInputElement : HTMLElement {
+  [CEReactions] attribute DOMString name;
+  [CEReactions] attribute DOMString type;
   [CEReactions] attribute DOMString defaultValue;
   [CEReactions] attribute [LegacyNullToEmptyString] DOMString value;
   [CEReactions] attribute boolean defaultChecked;
   [CEReactions] attribute boolean checked;
 };
-interface HTMLButtonElement : HTMLElement {};
-interface HTMLSelectElement : HTMLElement {};
+interface HTMLButtonElement : HTMLElement {
+  [CEReactions] attribute DOMString name;
+  [CEReactions] attribute DOMString type;
+  [CEReactions] attribute DOMString value;
+};
+interface HTMLSelectElement : HTMLElement {
+  [CEReactions] attribute DOMString name;
+};
 interface HTMLDataListElement : HTMLElement {};
 interface HTMLOptGroupElement : HTMLElement {};
 interface HTMLOptionElement : HTMLElement {};
 interface HTMLTextAreaElement : HTMLElement {
+  [CEReactions] attribute DOMString name;
   [CEReactions] attribute DOMString defaultValue;
   [CEReactions] attribute [LegacyNullToEmptyString] DOMString value;
 };
@@ -109,7 +137,9 @@ interface HTMLScriptElement : HTMLElement {
   [CEReactions] attribute DOMString? crossOrigin;
 };
 interface HTMLTemplateElement : HTMLElement {};
-interface HTMLSlotElement : HTMLElement {};
+interface HTMLSlotElement : HTMLElement {
+  [CEReactions] attribute DOMString name;
+};
 interface HTMLCanvasElement : HTMLElement {};
 
 // https://html.spec.whatwg.org/multipage/links.html#htmlhyperlinkelementutils

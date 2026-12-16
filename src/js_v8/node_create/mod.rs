@@ -86,35 +86,7 @@ pub(super) fn create_js_node<'s>(
             el.tag_name.eq_ignore_ascii_case("video") || el.tag_name.eq_ignore_ascii_case("audio");
         is_iframe = el.tag_name.eq_ignore_ascii_case("iframe");
         if el.tag_name != "#document-fragment" {
-            // tagName, localName, namespaceURI and prefix are on Element.prototype.
-            // Initial attribute snapshot for wrapper props. `<a>` and `<area>`
-            // get `href` from HTMLHyperlinkElementUtils on their prototype.
-            let hyperlink = matches!(el.tag_name.to_ascii_lowercase().as_str(), "a" | "area");
-            // `<input>` and `<textarea>` get `value` from their interface prototypes.
-            let input_or_textarea = el.tag_name.eq_ignore_ascii_case("input")
-                || el.tag_name.eq_ignore_ascii_case("textarea");
-            // `<img>` gets `src` from HTMLImageElement.prototype, `<script>`
-            // `src` and `type` from HTMLScriptElement.prototype, and `<link>`
-            // `href` and `type` from HTMLLinkElement.prototype.
-            let image = el.tag_name.eq_ignore_ascii_case("img");
-            let script = el.tag_name.eq_ignore_ascii_case("script");
-            let link = el.tag_name.eq_ignore_ascii_case("link");
-            for attr in ["href", "src", "type", "name", "value"] {
-                if (hyperlink && attr == "href")
-                    || (input_or_textarea && attr == "value")
-                    || (image && attr == "src")
-                    || (script && matches!(attr, "src" | "type"))
-                    || (link && matches!(attr, "href" | "type"))
-                {
-                    continue;
-                }
-                let val = el.attributes.get(attr).cloned().unwrap_or_default();
-                obj.set(
-                    scope,
-                    v8_str(scope, attr).into(),
-                    v8_str(scope, &val).into(),
-                );
-            }
+            // Members, reflected attributes included, are on the prototypes.
             let dataset = v8::Object::new(scope);
             for (name, value) in &el.attributes {
                 if let Some(key) = data_attr_to_dataset_key(name) {

@@ -10,7 +10,7 @@ use crate::js_v8::{image_load, script_load};
 use std::rc::Rc;
 
 /// Resolve a reflected URL against the document base, preserving invalid values.
-fn url_attribute(scope: Scope, this: &NodePtr, name: &str) -> String {
+pub(super) fn url_attribute(scope: Scope, this: &NodePtr, name: &str) -> String {
     let Some(value) = attribute(this, name) else {
         return String::new();
     };
