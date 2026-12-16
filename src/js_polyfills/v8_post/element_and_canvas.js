@@ -13,21 +13,16 @@
             el.removeEventListener = EventTarget.prototype.removeEventListener;
             el.dispatchEvent = EventTarget.prototype.dispatchEvent;
         }
-        el.animate = function(keyframes, options) {
-            var effect = new KeyframeEffect(el, keyframes, options);
-            return createAnimationStub(effect, document.timeline || null);
-        };
-        el.getAnimations = function() { return []; };
-        el.scrollIntoView = function() {};
-        el.scrollTo = function() {};
-        el.scrollBy = function() {};
         if (typeof el.click !== 'function') {
             el.click = performElementClick;
         }
-        el.releasePointerCapture = function() {};
-        el.setPointerCapture = function() {};
-        el.hasPointerCapture = function() { return false; };
     };
+    // <https://drafts.csswg.org/web-animations-1/#extensions-to-the-element-interface>
+    Element.prototype.animate = function animate(keyframes, options) {
+        var effect = new KeyframeEffect(this, keyframes, options);
+        return createAnimationStub(effect, document.timeline || null);
+    };
+    Element.prototype.getAnimations = function getAnimations() { return []; };
 
     // Canvas decoration — called from the native bridge for every <canvas>
     // wrapper. Stub 2D/WebGL contexts so probing code proceeds (no real pixels).

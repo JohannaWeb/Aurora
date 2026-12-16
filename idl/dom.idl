@@ -105,6 +105,10 @@ interface Element : Node {
   HTMLCollection getElementsByTagName(DOMString qualifiedName);
   HTMLCollection getElementsByClassName(DOMString classNames);
 
+};
+// CSSOM View and Pointer Events members of Element, as mixins so their
+// behaviour can live apart from the core DOM members.
+interface mixin ElementCSSOMView {
   // <https://drafts.csswg.org/cssom-view/#extension-to-the-element-interface>
   attribute unrestricted double scrollTop;
   attribute unrestricted double scrollLeft;
@@ -112,7 +116,20 @@ interface Element : Node {
   readonly attribute long scrollHeight;
   readonly attribute long clientWidth;
   readonly attribute long clientHeight;
+  // Aurora scrolls only the viewport, so these do nothing on other boxes.
+  undefined scrollIntoView(optional boolean arg);
+  undefined scroll(optional unrestricted double x = 0, optional unrestricted double y = 0);
+  undefined scrollTo(optional unrestricted double x = 0, optional unrestricted double y = 0);
+  undefined scrollBy(optional unrestricted double x = 0, optional unrestricted double y = 0);
 };
+interface mixin ElementPointerCapture {
+  // <https://w3c.github.io/pointerevents/#extensions-to-the-element-interface>
+  undefined setPointerCapture(long pointerId);
+  undefined releasePointerCapture(long pointerId);
+  boolean hasPointerCapture(long pointerId);
+};
+Element includes ElementCSSOMView;
+Element includes ElementPointerCapture;
 interface Attr : Node {};
 interface CharacterData : Node {
   attribute [LegacyNullToEmptyString] DOMString data;

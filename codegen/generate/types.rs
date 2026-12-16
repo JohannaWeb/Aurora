@@ -105,7 +105,14 @@ fn default_value(arg: &Argument, literal: &str) -> String {
             let n: f64 = n
                 .parse()
                 .unwrap_or_else(|_| panic!("{}: bad default {n}", arg.name));
-            wrap(arg, &format!("{n:?} as {}", base_type(&arg.ty.kind)))
+            // A typed literal (`0.0_f64`, `3_i32`) needs no cast.
+            let ty = base_type(&arg.ty.kind);
+            let literal = if ty.starts_with('f') {
+                format!("{n:?}_{ty}")
+            } else {
+                format!("{}_{ty}", n as i64)
+            };
+            wrap(arg, &literal)
         }
         (_, other) => panic!("{}: unsupported default {other}", arg.name),
     }

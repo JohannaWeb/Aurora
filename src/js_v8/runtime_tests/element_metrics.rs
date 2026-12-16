@@ -36,3 +36,24 @@ fn box_metrics_are_prototype_accessors_backed_by_layout() {
         Ok("true|true|true|0|TypeError|201|50|0|true".to_string())
     );
 }
+
+#[test]
+fn scroll_pointer_capture_and_animation_members_live_on_element_prototype() {
+    let mut runtime = super::super::V8Runtime::new(super::blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const el = document.createElement('div');
+                const names = ['scrollIntoView', 'scroll', 'scrollTo', 'scrollBy', 'animate',
+                    'getAnimations', 'setPointerCapture', 'releasePointerCapture', 'hasPointerCapture'];
+                const onProto = names.filter(n => typeof Element.prototype[n] === 'function').length;
+                const own = names.filter(n => Object.prototype.hasOwnProperty.call(el, n)).length;
+                el.scrollIntoView({ block: 'center' });
+                el.scrollTo({ top: 5 });
+                return [onProto, own, el.hasPointerCapture(1), el.getAnimations().length,
+                    typeof el.animate([], 100).play].join('|');
+            })()"#
+        ),
+        Ok("9|0|false|0|function".to_string())
+    );
+}
