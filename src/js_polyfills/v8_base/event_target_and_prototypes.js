@@ -160,7 +160,6 @@
     });
 
     globalThis.HTMLDocument = Document;
-    globalThis.Window = function Window() {};
     globalThis.NodeList = function NodeList() {};
     globalThis.HTMLCollection = function HTMLCollection() {};
     globalThis.NamedNodeMap = function NamedNodeMap() {};

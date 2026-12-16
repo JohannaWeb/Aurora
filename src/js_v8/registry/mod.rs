@@ -9,7 +9,6 @@ use std::rc::Rc;
 use crate::dom::NodePtr;
 use crate::render::SnapshotRebuildReason;
 
-type EventListeners = BTreeMap<u32, BTreeMap<String, Vec<v8::Global<v8::Function>>>>;
 type ComputedStyleKey = (usize, Option<crate::blitz_document::ComputedPseudo>, bool);
 
 pub(super) struct NodeRegistry {
@@ -32,7 +31,6 @@ pub(super) struct NodeRegistry {
     pub(super) viewport: RefCell<Option<Rc<RefCell<crate::layout::ViewportSize>>>>,
     render_document: RefCell<Option<Rc<RefCell<crate::blitz_document::BlitzDocument>>>>,
     pub(super) document: RefCell<Option<NodePtr>>,
-    pub(super) listeners: RefCell<EventListeners>,
     /// `MutationObserver` instances by observer id (callback + observer object).
     pub(super) mo_observers: RefCell<BTreeMap<u32, super::mutation_observer::MoObserver>>,
     /// Active `observe()` registrations and their pending records.
@@ -134,7 +132,6 @@ impl NodeRegistry {
             viewport: RefCell::new(None),
             render_document: RefCell::new(None),
             document: RefCell::new(None),
-            listeners: RefCell::new(BTreeMap::new()),
             mo_observers: RefCell::new(BTreeMap::new()),
             mo_entries: RefCell::new(Vec::new()),
             mo_next: RefCell::new(1),

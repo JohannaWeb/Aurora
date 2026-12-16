@@ -7,9 +7,8 @@ use super::super::capture::WindowCapture;
 use super::super::node_create::create_js_node;
 use super::super::registry::NodeRegistry;
 use super::callbacks::{
-    add_event_listener, console_log, dispatch_event_global, install_element_factories,
-    match_media_query, noop_callback, observe_intersections, observe_resizes, viewport_scroll_to,
-    viewport_view,
+    console_log, install_element_factories, match_media_query, noop_callback,
+    observe_intersections, observe_resizes, viewport_scroll_to, viewport_view,
 };
 use super::custom_elements::{
     ce_construction_stack_top_native, ce_define_native, ce_get_native,
@@ -125,25 +124,6 @@ pub(super) fn install_globals<'s>(
         "cancelAnimationFrame",
         1,
         cancel_animation_frame,
-    );
-
-    // Event listeners.
-    let add_event_listener_js = v8::FunctionTemplate::new(scope, add_event_listener)
-        .get_function(scope)
-        .expect("function template yields a function outside of a pending exception");
-    global.set(
-        scope,
-        v8_str(scope, "addEventListener").into(),
-        add_event_listener_js.into(),
-    );
-
-    let dispatch_event_js = v8::FunctionTemplate::new(scope, dispatch_event_global)
-        .get_function(scope)
-        .expect("function template yields a function outside of a pending exception");
-    global.set(
-        scope,
-        v8_str(scope, "dispatchEvent").into(),
-        dispatch_event_js.into(),
     );
 
     // Real MutationObserver (replaces the never-firing JS stub).

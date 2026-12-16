@@ -19,27 +19,6 @@ pub(super) fn console_log(
     println!("{}", output);
 }
 
-pub(super) fn add_event_listener(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut _retval: v8::ReturnValue,
-) {
-    let event_type = args.get(0).to_rust_string_lossy(scope);
-    let callback = args.get(1);
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(callback) else {
-        return;
-    };
-    let callback_global = v8::Global::new(scope, callback);
-
-    let Some(registry) = ctx_registry(scope) else {
-        return;
-    };
-
-    // For now, always register on document (id 0) if called on window/document stub.
-    // In a real implementation, we'd check 'this' to get the node id.
-    registry.add_event_listener(0, event_type, callback_global);
-}
-
 /// `window.dispatchEvent` / `document.dispatchEvent`: fire the document/window
 /// listeners (registered under id 0). Without this these were no-op polyfill
 /// stubs, so YouTube's document-level listeners (`yt-navigate-finish`, etc.)
@@ -113,34 +92,6 @@ pub(super) fn match_media_query(
         v8_str(scope, &media).into(),
     ];
     retval.set(v8::Array::new_with_elements(scope, &values).into());
-}
-
-pub(super) fn dispatch_event_global(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let event = args.get(0);
-    let Some(registry) = ctx_registry(scope) else {
-        return;
-    };
-
-    let mut event_type = String::new();
-    if let Some(event_obj) = event.to_object(scope) {
-        if let Some(t) = event_obj.get(scope, v8_str(scope, "type").into()) {
-            event_type = t.to_rust_string_lossy(scope);
-        }
-        let this = args.this();
-        event_obj.set(scope, v8_str(scope, "target").into(), this.into());
-        event_obj.set(scope, v8_str(scope, "currentTarget").into(), this.into());
-    }
-
-    let this = args.this();
-    for listener in registry.get_listeners(0, &event_type) {
-        let callback = v8::Local::new(scope, listener);
-        let _ = callback.call(scope, this.into(), &[event]);
-    }
-    retval.set(v8::Boolean::new(scope, true).into());
 }
 
 pub(super) fn install_element_factories(scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegistry) {

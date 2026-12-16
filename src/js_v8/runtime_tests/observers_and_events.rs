@@ -288,3 +288,27 @@ fn v8_dispatch_event_bubbles_to_ancestors_and_document() {
         Ok("false".to_string())
     );
 }
+
+#[test]
+fn window_has_the_webidl_prototype_chain() {
+    let mut runtime = V8Runtime::new(super::blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const chain = [];
+                for (let o = Object.getPrototypeOf(window); o; o = Object.getPrototypeOf(o)) {
+                    chain.push(Object.prototype.toString.call(o).slice(8, -1));
+                }
+                const own = ['addEventListener', 'removeEventListener', 'dispatchEvent',
+                    '__shady_native_addEventListener']
+                    .filter(n => Object.prototype.hasOwnProperty.call(window, n));
+                let fired = 0;
+                window.addEventListener('ping', () => fired++);
+                window.dispatchEvent(new Event('ping'));
+                return [chain.join('>'), window instanceof Window, window instanceof EventTarget,
+                    Object.prototype.toString.call(window), own.join(), fired].join('|');
+            })()"#
+        ),
+        Ok("Window>WindowProperties>EventTarget>Object|true|true|[object Window]||1".to_string())
+    );
+}

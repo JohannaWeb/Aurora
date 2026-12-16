@@ -47,6 +47,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<NodeRegist
     scope.get_current_context().set_slot(registry.clone());
     super::html_all_collection::install(scope);
     install_interfaces(scope, registry);
+    window_prototype_chain(scope, registry);
     hooks::install_hooks(scope);
     super::node_create::install_internals(scope);
 }
@@ -103,6 +104,27 @@ fn define_interface<'s>(
             v8::PropertyAttribute::DONT_ENUM,
         );
     template
+}
+
+/// Puts the global object on its WebIDL prototype chain: `window` ->
+/// `Window.prototype` -> the named properties object (`WindowProperties`)
+/// -> `EventTarget.prototype`, as in browsers.
+fn window_prototype_chain(scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegistry) {
+    let prototypes = registry.interface_prototypes.borrow();
+    let window = v8::Local::new(scope, prototypes.get("Window").expect("Window interface"));
+    let event_target = v8::Local::new(scope, prototypes.get("EventTarget").expect("EventTarget"));
+    drop(prototypes);
+    let properties = v8::Object::new(scope);
+    properties.set_prototype(scope, event_target.into());
+    properties.define_own_property(
+        scope,
+        v8::Symbol::get_to_string_tag(scope).into(),
+        v8_str(scope, "WindowProperties").into(),
+        v8::PropertyAttribute::READ_ONLY | v8::PropertyAttribute::DONT_ENUM,
+    );
+    window.set_prototype(scope, properties.into());
+    let global = scope.get_current_context().global(scope);
+    global.set_prototype(scope, window.into());
 }
 
 pub(super) fn set_prototype(

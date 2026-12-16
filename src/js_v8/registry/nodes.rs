@@ -14,34 +14,6 @@ impl NodeRegistry {
         id
     }
 
-    pub(in crate::js_v8) fn add_event_listener(
-        &self,
-        node_id: u32,
-        event_type: String,
-        callback: v8::Global<v8::Function>,
-    ) {
-        let mut listeners = self.listeners.borrow_mut();
-        listeners
-            .entry(node_id)
-            .or_default()
-            .entry(event_type)
-            .or_default()
-            .push(callback);
-    }
-
-    pub(in crate::js_v8) fn get_listeners(
-        &self,
-        node_id: u32,
-        event_type: &str,
-    ) -> Vec<v8::Global<v8::Function>> {
-        let listeners = self.listeners.borrow();
-        listeners
-            .get(&node_id)
-            .and_then(|l| l.get(event_type))
-            .cloned()
-            .unwrap_or_default()
-    }
-
     pub(in crate::js_v8) fn set_shared_state(
         &self,
         layout_tree: Rc<RefCell<crate::layout::LayoutTree>>,
@@ -61,7 +33,6 @@ impl NodeRegistry {
         self.wrappers.borrow_mut().clear();
         self.templates.borrow_mut().clear();
         self.interface_prototypes.borrow_mut().clear();
-        self.listeners.borrow_mut().clear();
         self.mo_observers.borrow_mut().clear();
         *self.all_collection.borrow_mut() = None;
         self.ce_registry.clear_v8_handles();

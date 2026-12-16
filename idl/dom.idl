@@ -1,6 +1,9 @@
 // DOM interfaces (https://dom.spec.whatwg.org/). Members are added as they
 // move onto the generated bindings; see idl/README.md.
 interface EventTarget {};
+// <https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-window-object>:
+// its members are still installed on the global object directly.
+interface Window : EventTarget {};
 dictionary GetRootNodeOptions {
   boolean composed = false;
 };
