@@ -43,6 +43,48 @@ macro_rules! reflect_url {
     };
 }
 
+/// A nullable DOMString attribute reflecting a content attribute: null
+/// when it is absent, and setting null removes it.
+macro_rules! reflect_nullable {
+    ($get:ident, $set:ident, $attr:literal) => {
+        fn $get(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
+            Ok(super::attribute(this, $attr))
+        }
+
+        fn $set(
+            _: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+            value: Option<String>,
+        ) -> Fallible<()> {
+            match value {
+                Some(value) => super::set_attribute(registry, this, $attr, &value),
+                None => super::remove_attribute(registry, this, $attr),
+            }
+            Ok(())
+        }
+    };
+}
+
+/// A boolean attribute reflecting a content attribute's presence.
+macro_rules! reflect_bool {
+    ($get:ident, $set:ident, $attr:literal) => {
+        fn $get(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<bool> {
+            Ok(super::attribute(this, $attr).is_some())
+        }
+
+        fn $set(
+            _: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+            value: bool,
+        ) -> Fallible<()> {
+            super::set_boolean_attribute(registry, this, $attr, value);
+            Ok(())
+        }
+    };
+}
+
 mod activation;
 mod character_data;
 mod child_node;
@@ -52,6 +94,7 @@ mod document_state;
 mod document_tree;
 mod element;
 mod focus;
+mod global_attributes;
 mod hyperlink;
 mod metrics;
 mod node;

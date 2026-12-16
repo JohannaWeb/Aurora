@@ -31,6 +31,8 @@ pub(super) fn tag_name_of(this: &NodePtr) -> String {
 }
 
 impl ElementMembers for Dom {
+    reflect_string!(slot, set_slot, "slot");
+
     /// <https://dom.spec.whatwg.org/#dom-element-namespaceuri>
     fn namespace_uri(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
         Ok(Some(

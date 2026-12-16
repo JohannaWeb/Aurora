@@ -28,6 +28,11 @@ impl NodeMembers for Dom {
         Ok(mutation::is_connected_to(&document(registry, this), this))
     }
 
+    /// <https://dom.spec.whatwg.org/#dom-node-baseuri>
+    fn base_uri(scope: Scope, _: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+        Ok(super::hyperlink::document_base_url(scope).map_or_else(String::new, String::from))
+    }
+
     /// <https://dom.spec.whatwg.org/#dom-node-ownerdocument>: null for a document.
     fn owner_document(
         _: Scope,

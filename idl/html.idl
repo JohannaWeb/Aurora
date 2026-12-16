@@ -6,6 +6,26 @@ interface HTMLElement : Element {
   readonly attribute long offsetHeight;
 };
 HTMLElement includes HTMLOrSVGElement;
+// <https://html.spec.whatwg.org/multipage/dom.html#htmlelement>: the
+// global attributes that reflect markup.
+interface mixin HTMLElementGlobalAttributes {
+  [CEReactions] attribute DOMString title;
+  [CEReactions] attribute DOMString lang;
+  [CEReactions] attribute boolean translate;
+  [CEReactions] attribute DOMString dir;
+  [CEReactions] attribute boolean inert;
+  [CEReactions] attribute DOMString accessKey;
+  [CEReactions] attribute boolean draggable;
+  [CEReactions] attribute boolean spellcheck;
+  [CEReactions] attribute DOMString autocapitalize;
+  [CEReactions] attribute boolean autofocus;
+  attribute DOMString nonce;
+  [CEReactions] attribute DOMString enterKeyHint;
+  [CEReactions] attribute DOMString inputMode;
+  [CEReactions] attribute DOMString contentEditable;
+  readonly attribute boolean isContentEditable;
+};
+HTMLElement includes HTMLElementGlobalAttributes;
 interface HTMLUnknownElement : HTMLElement {};
 interface HTMLHtmlElement : HTMLElement {};
 interface HTMLHeadElement : HTMLElement {};

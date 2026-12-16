@@ -98,3 +98,29 @@ fn fullscreen_style_sheets_fonts_and_timeline_live_on_document_prototype() {
         Ok("|true|||1|true|number|exitFullscreen|get styleSheets".to_string())
     );
 }
+
+#[test]
+fn global_attributes_and_aria_reflect_markup() {
+    let dom = Parser::new(
+        "<html><body><div id='p' translate='no' contenteditable><span id='s' title='t' dir='RTL' aria-label='x' slot='a'></span></div><img id='i'></body></html>",
+    )
+    .parse_document();
+    let mut runtime = V8Runtime::new(dom);
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const s = document.getElementById('s'), i = document.getElementById('i');
+                const out = [s.title, s.dir, s.ariaLabel, s.ariaHidden, s.slot, s.translate,
+                    s.isContentEditable, s.contentEditable, i.draggable, s.draggable, s.spellcheck,
+                    typeof s.baseURI];
+                s.ariaLabel = null; s.hidden = true; s.inert = true; s.nonce = 'n';
+                out.push(s.hasAttribute('aria-label'), s.hasAttribute('inert'), s.getAttribute('nonce'));
+                try { s.contentEditable = 'bogus'; } catch (e) { out.push(e.name); }
+                out.push(Object.getOwnPropertyNames(s).filter(n => n !== 'shadowRoot').length,
+                    'ariaLabel' in Element.prototype, 'title' in HTMLElement.prototype);
+                return out.join('|');
+            })()"#
+        ),
+        Ok("t|rtl|x||a|false|true|inherit|true|false|true|string|false|true|n|SyntaxError|0|true|true".to_string())
+    );
+}
