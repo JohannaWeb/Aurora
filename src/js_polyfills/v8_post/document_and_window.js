@@ -73,15 +73,10 @@
     // ShadyDOM saves "native" copies as __shady_native_* before patching; our
     // flat global has no EventTarget/Window prototype chain for it to harvest
     // from, so it skips the save and later calls land on undefined. Predefine.
+    // (The document's come from Document.prototype and EventTarget.prototype.)
     globalThis.__shady_native_addEventListener = globalThis.addEventListener;
     globalThis.__shady_native_removeEventListener = globalThis.removeEventListener;
     globalThis.__shady_native_dispatchEvent = globalThis.dispatchEvent;
-    document.__shady_native_addEventListener = document.addEventListener;
-    document.__shady_native_removeEventListener = document.removeEventListener;
-    document.__shady_native_dispatchEvent = document.dispatchEvent;
-    document.__shady_native_createElement = document.createElement;
-    document.__shady_native_createTextNode = document.createTextNode;
-    document.__shady_native_importNode = document.importNode;
     // The viewport's scroll position, shared with the window (CSSOM View).
     (function() {
         function position(index) {
