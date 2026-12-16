@@ -160,6 +160,11 @@ impl NodeRegistry {
         }
     }
 
+    /// The viewport's scroll position.
+    pub(in crate::js_v8) fn scroll_position(&self) -> (f64, f64) {
+        self.scroll.get()
+    }
+
     /// The viewport size in CSS pixels, without a render document `None`.
     pub(in crate::js_v8) fn viewport_size(&self) -> Option<(f32, f32)> {
         let render_document = self.render_document.borrow().as_ref().cloned()?;

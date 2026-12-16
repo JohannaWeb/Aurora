@@ -10,7 +10,7 @@ use crate::js_v8::tree::mutation;
 use super::document::{
     elements_by_class_name, elements_by_tag_name, parse_selectors, selector_root,
 };
-use super::{Dom, Scope, attribute, document, remove_attribute, set_attribute};
+use super::{Dom, Scope, attribute, document, metrics, remove_attribute, set_attribute};
 
 /// The `NS` forms ignore the namespace, as the hand-written ones did, until
 /// Aurora stores attribute namespaces.
@@ -31,6 +31,50 @@ pub(super) fn tag_name_of(this: &NodePtr) -> String {
 }
 
 impl ElementMembers for Dom {
+    fn scroll_top(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<f64> {
+        Ok(metrics::scroll_offset(registry, this, true))
+    }
+
+    fn set_scroll_top(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: f64,
+    ) -> Fallible<()> {
+        metrics::set_scroll_offset(registry, this, true, value);
+        Ok(())
+    }
+
+    fn scroll_left(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<f64> {
+        Ok(metrics::scroll_offset(registry, this, false))
+    }
+
+    fn set_scroll_left(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: f64,
+    ) -> Fallible<()> {
+        metrics::set_scroll_offset(registry, this, false, value);
+        Ok(())
+    }
+
+    fn scroll_width(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<i32> {
+        Ok(metrics::metric(registry, this, "scrollWidth"))
+    }
+
+    fn scroll_height(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<i32> {
+        Ok(metrics::metric(registry, this, "scrollHeight"))
+    }
+
+    fn client_width(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<i32> {
+        Ok(metrics::metric(registry, this, "clientWidth"))
+    }
+
+    fn client_height(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<i32> {
+        Ok(metrics::metric(registry, this, "clientHeight"))
+    }
+
     /// <https://dom.spec.whatwg.org/#dom-element-namespaceuri>
     fn namespace_uri(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
         Ok(Some(

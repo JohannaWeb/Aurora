@@ -32,11 +32,6 @@
     if (typeof document.elementFromPoint !== 'function') {
         document.elementFromPoint = function() { return null; };
     }
-    // The document's own elements get their wrappers before
-    // __aurora_decorate_element__ exists, so they need these separately.
-    [document.documentElement, document.head, document.body].forEach(function(el) {
-        if (el) installMetrics(el);
-    });
     document.scrollingElement = document.documentElement || null;
 
     // StyleSheetList and CSSStyleSheet wiring.

@@ -2,6 +2,7 @@ use crate::dom::{Node, NodePtr};
 
 use super::NodeData;
 use super::identity::{this_node, v8_str};
+use crate::js_v8::registry::NodeRegistry;
 
 /// Build a DOMRect-shaped object from the node's Blitz/Stylo layout (Phase 8.2).
 /// Falls back to an all-zero rect when the node isn't laid out (no render
@@ -103,9 +104,8 @@ fn is_root_element(node: &NodePtr) -> bool {
             .is_some_and(|parent| matches!(&*parent.borrow(), Node::Document { .. }))
 }
 
-/// Native bridge used by v8_post.js metric getters: returns the requested box
-/// metric from Blitz/Stylo layout, or 0 when the node is not laid out (so the
-/// JS fallback heuristic can take over).
+/// The bridge the ResizeObserver polyfill calls on the engine's private
+/// object: a layout metric by name, or 0 when the node is not laid out.
 pub(super) fn get_layout_metric(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
@@ -115,40 +115,40 @@ pub(super) fn get_layout_metric(
         return;
     };
     let name = args.get(0).to_rust_string_lossy(scope);
+    let value = layout_metric(&node_data.registry, &node_data.node, &name);
+    retval.set(v8::Number::new(scope, value).into());
+}
+
+/// A box metric of `node` from Blitz/Stylo layout by CSSOM View name, or 0
+/// when the node is not laid out. `rendered` is 1 for a rendered node.
+pub(in crate::js_v8) fn layout_metric(registry: &NodeRegistry, node: &NodePtr, name: &str) -> f64 {
     // The root element's client size is the viewport, not its box.
     // <https://drafts.csswg.org/cssom-view/#dom-element-clientwidth>
-    if matches!(name.as_str(), "clientWidth" | "clientHeight")
-        && is_root_element(&node_data.node)
-        && let Some((width, height)) = node_data.registry.viewport_size()
+    if matches!(name, "clientWidth" | "clientHeight")
+        && is_root_element(node)
+        && let Some((width, height)) = registry.viewport_size()
     {
-        let value = if name == "clientWidth" { width } else { height };
-        retval.set(v8::Number::new(scope, value as f64).into());
-        return;
+        return f64::from(if name == "clientWidth" { width } else { height });
     }
     // The root element's scroll size is the document's scrolling area.
     // <https://drafts.csswg.org/cssom-view/#dom-element-scrollheight>
-    if matches!(name.as_str(), "scrollWidth" | "scrollHeight")
-        && is_root_element(&node_data.node)
-        && let Some((width, height)) = node_data.registry.scrolling_area()
+    if matches!(name, "scrollWidth" | "scrollHeight")
+        && is_root_element(node)
+        && let Some((width, height)) = registry.scrolling_area()
     {
-        let value = if name == "scrollWidth" { width } else { height };
-        retval.set(v8::Number::new(scope, value as f64).into());
-        return;
+        return f64::from(if name == "scrollWidth" { width } else { height });
     }
     if name == "rendered" {
-        let rendered = node_data.registry.is_rendered(&node_data.node);
-        retval.set(v8::Integer::new(scope, rendered.into()).into());
-        return;
+        return f64::from(u8::from(registry.is_rendered(node)));
     }
-    let value = match node_data.registry.layout_metrics(&node_data.node) {
-        Some(m) => match name.as_str() {
-            "offsetWidth" | "clientWidth" | "scrollWidth" => m.width,
-            "offsetHeight" | "clientHeight" | "scrollHeight" => m.height,
-            "offsetLeft" | "x" | "left" => m.x,
-            "offsetTop" | "y" | "top" => m.y,
-            _ => 0.0,
-        },
-        None => 0.0,
+    let Some(m) = registry.layout_metrics(node) else {
+        return 0.0;
     };
-    retval.set(v8::Number::new(scope, value as f64).into());
+    f64::from(match name {
+        "offsetWidth" | "clientWidth" | "scrollWidth" => m.width,
+        "offsetHeight" | "clientHeight" | "scrollHeight" => m.height,
+        "offsetLeft" | "x" | "left" => m.x,
+        "offsetTop" | "y" | "top" => m.y,
+        _ => 0.0,
+    })
 }

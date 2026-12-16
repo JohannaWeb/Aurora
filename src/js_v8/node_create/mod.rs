@@ -16,6 +16,7 @@ use crate::js_v8::style_class::style;
 use crate::js_v8::templates::{self, TemplateKind};
 use crate::js_v8::tree::mutation;
 
+pub(super) use geometry::layout_metric;
 pub(super) use identity::{NODE_ID, private_key};
 pub(super) use identity::{
     child_nodes_of, inner_html_target, interface_for, is_document_fragment, node_from_js,
@@ -137,24 +138,6 @@ pub(super) fn create_js_node<'s>(
                 v8_str(scope, "shadowRoot").into(),
                 v8::null(scope).into(),
             );
-            for key in [
-                "offsetWidth",
-                "offsetHeight",
-                "offsetTop",
-                "offsetLeft",
-                "clientWidth",
-                "clientHeight",
-                "scrollWidth",
-                "scrollHeight",
-                "scrollTop",
-                "scrollLeft",
-            ] {
-                obj.set(
-                    scope,
-                    v8_str(scope, key).into(),
-                    v8::Number::new(scope, 0.0).into(),
-                );
-            }
             is_custom_element = el.tag_name.contains('-');
         }
         if el.tag_name.eq_ignore_ascii_case("template") {

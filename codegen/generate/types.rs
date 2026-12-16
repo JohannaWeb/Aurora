@@ -78,11 +78,9 @@ pub(super) fn convert(kind: &TypeKind) -> String {
         TypeKind::Float {
             double,
             unrestricted,
-        } => {
-            format!(
-                "conv::float(scope, v, {double}, {unrestricted}).map(|x| x as {})",
-                base_type(kind)
-            )
+        } if *double => format!("conv::float(scope, v, true, {unrestricted})"),
+        TypeKind::Float { unrestricted, .. } => {
+            format!("conv::float(scope, v, false, {unrestricted}).map(|x| x as f32)")
         }
         TypeKind::Interface(name) => format!("conv::interface(scope, registry, v, {name:?})"),
         TypeKind::Dictionary(name) => format!("convert_dictionary_{name}(scope, registry, v)"),

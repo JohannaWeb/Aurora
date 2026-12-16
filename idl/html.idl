@@ -1,4 +1,10 @@
-interface HTMLElement : Element {};
+// <https://drafts.csswg.org/cssom-view/#extensions-to-the-htmlelement-interface>
+interface HTMLElement : Element {
+  readonly attribute long offsetTop;
+  readonly attribute long offsetLeft;
+  readonly attribute long offsetWidth;
+  readonly attribute long offsetHeight;
+};
 HTMLElement includes HTMLOrSVGElement;
 interface HTMLUnknownElement : HTMLElement {};
 interface HTMLHtmlElement : HTMLElement {};

@@ -11,6 +11,7 @@ mod document;
 mod element;
 mod focus;
 mod hyperlink;
+mod metrics;
 mod node;
 mod parent_and_markup;
 mod resources;

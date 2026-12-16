@@ -13,7 +13,6 @@
             el.removeEventListener = EventTarget.prototype.removeEventListener;
             el.dispatchEvent = EventTarget.prototype.dispatchEvent;
         }
-        installMetrics(el);
         el.animate = function(keyframes, options) {
             var effect = new KeyframeEffect(el, keyframes, options);
             return createAnimationStub(effect, document.timeline || null);

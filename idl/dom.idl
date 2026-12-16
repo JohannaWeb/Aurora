@@ -104,6 +104,14 @@ interface Element : Node {
 
   HTMLCollection getElementsByTagName(DOMString qualifiedName);
   HTMLCollection getElementsByClassName(DOMString classNames);
+
+  // <https://drafts.csswg.org/cssom-view/#extension-to-the-element-interface>
+  attribute unrestricted double scrollTop;
+  attribute unrestricted double scrollLeft;
+  readonly attribute long scrollWidth;
+  readonly attribute long scrollHeight;
+  readonly attribute long clientWidth;
+  readonly attribute long clientHeight;
 };
 interface Attr : Node {};
 interface CharacterData : Node {

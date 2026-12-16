@@ -18,6 +18,7 @@ mod ce_stamping_and_polymer;
 mod dom_mutations_and_templates;
 mod dom_nodes_and_integrity;
 mod dom_queries_and_traversal;
+mod element_metrics;
 mod elements_svg_and_metrics;
 mod encoding_and_postmessage;
 mod fetch_and_xhr_binary_and_abort;
