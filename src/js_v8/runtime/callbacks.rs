@@ -215,21 +215,41 @@ pub(super) fn create_comment(
     retval.set(js_node.into());
 }
 
-/// Install a document-only method as an own property of the document wrapper.
-/// HTML's legacy factory function `new Audio(src)`: an `<audio>` element with
-/// `preload="auto"`, whose `prototype` is the intrinsic
-/// `HTMLAudioElement.prototype`.
-/// <https://html.spec.whatwg.org/multipage/media.html#dom-audio>
-pub(super) fn install_audio_factory<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRegistry) {
-    let template = v8::FunctionTemplate::builder(construct_audio)
+pub(super) fn install_element_factories(scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegistry) {
+    install_factory(
+        scope,
+        registry,
+        "Audio",
+        "HTMLAudioElement",
+        construct_audio,
+    );
+    install_factory(
+        scope,
+        registry,
+        "Image",
+        "HTMLImageElement",
+        construct_image,
+    );
+}
+
+/// HTML legacy factories share their prototype with the corresponding
+/// interface, including for elements created through document.createElement.
+fn install_factory(
+    scope: &mut v8::PinScope<'_, '_>,
+    registry: &NodeRegistry,
+    name: &str,
+    interface: &str,
+    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+) {
+    let template = v8::FunctionTemplate::builder(callback)
         .length(0)
         .build(scope);
-    template.set_class_name(v8_str(scope, "Audio"));
-    let function = template.get_function(scope).expect("Audio factory");
+    template.set_class_name(v8_str(scope, name));
+    let function = template.get_function(scope).expect("element factory");
     let prototype = registry
         .interface_prototypes
         .borrow()
-        .get("HTMLAudioElement")
+        .get(interface)
         .map(|p| v8::Local::new(scope, p));
     if let Some(prototype) = prototype {
         let fixed = v8::PropertyAttribute::READ_ONLY
@@ -245,12 +265,46 @@ pub(super) fn install_audio_factory<'s>(scope: &mut v8::PinScope<'s, '_>, regist
     let global = scope.get_current_context().global(scope);
     global.define_own_property(
         scope,
-        v8_str(scope, "Audio").into(),
+        v8_str(scope, name).into(),
         function.into(),
         v8::PropertyAttribute::DONT_ENUM,
     );
 }
 
+/// <https://html.spec.whatwg.org/multipage/embedded-content.html#dom-image>
+fn construct_image(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    if !args.is_construct_call() {
+        let message = v8_str(
+            scope,
+            "Failed to construct 'Image': Please use the 'new' operator.",
+        );
+        let error = v8::Exception::type_error(scope, message);
+        scope.throw_exception(error);
+        return;
+    }
+    let mut attributes = std::collections::BTreeMap::new();
+    for (i, name) in [(0, "width"), (1, "height")] {
+        let arg = args.get(i);
+        if !arg.is_undefined() {
+            let Some(value) = arg.uint32_value(scope) else {
+                return;
+            };
+            attributes.insert(name.to_string(), value.to_string());
+        }
+    }
+    let Some((registry, document)) = ctx_registry_and_document(scope) else {
+        return;
+    };
+    let node = Node::element_with_attributes("img", attributes, vec![]);
+    let js_node = create_js_node(scope, node, &registry, &document);
+    retval.set(js_node.into());
+}
+
+/// <https://html.spec.whatwg.org/multipage/media.html#dom-audio>
 fn construct_audio(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
@@ -281,6 +335,7 @@ fn construct_audio(
     retval.set(js_node.into());
 }
 
+/// Install a document-only method as an own property of the document wrapper.
 pub(super) fn document_method<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     document: v8::Local<'s, v8::Object>,

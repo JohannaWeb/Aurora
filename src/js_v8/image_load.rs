@@ -80,6 +80,34 @@ pub(super) fn natural_size(registry: &Rc<NodeRegistry>, node: &NodePtr) -> (u32,
         .unwrap_or_default()
 }
 
+/// <https://html.spec.whatwg.org/multipage/embedded-content-other.html#dimension-attributes>
+pub(super) fn dimensions(registry: &Rc<NodeRegistry>, node: &NodePtr) -> (u32, u32) {
+    if crate::dom::parent_ptr(node).is_some()
+        && registry.is_rendered(node)
+        && let Some(sizes) = registry.box_sizes(node)
+    {
+        let (width, height) = sizes.content_box;
+        return (width.round() as u32, height.round() as u32);
+    }
+
+    let (width, height) = natural_size(registry, node);
+    let node = node.borrow();
+    let Node::Element(el) = &*node else {
+        return (width, height);
+    };
+    let dimension = |name| {
+        let value = el.attributes.get(name)?.trim_ascii_start();
+        let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
+        let len = digits.bytes().take_while(u8::is_ascii_digit).count();
+        let number = digits[..len].parse::<u32>().ok()?;
+        (number == 0 || !value.starts_with('-')).then_some(number)
+    };
+    (
+        dimension("width").unwrap_or(width),
+        dimension("height").unwrap_or(height),
+    )
+}
+
 pub(super) fn has_pending(registry: &NodeRegistry) -> bool {
     registry
         .images

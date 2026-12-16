@@ -27,12 +27,20 @@ fn image_loads_fire_load_and_error() {
             return img;
         }
         // A 3x2 PNG, a GIF that is not one, and one whose src is removed again.
-        var ok = add('ok', 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAADElEQVR4nGNgIA4AAABUAAG5uxhVAAAAAElFTkSuQmCC');
+        var png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAADElEQVR4nGNgIA4AAABUAAG5uxhVAAAAAElFTkSuQmCC';
+        var ok = add('ok', png);
         add('broken', 'data:image/gif;base64,AAAA');
         add('removed', 'data:image/gif;base64,AAAA').removeAttribute('src');
         log.push('set ' + ok.complete);
         var empty = document.createElement('img');
         log.push('empty ' + empty.complete);
+
+        var detached = new Image(40);
+        var events = [];
+        detached.addEventListener('load', e => events.push(e.target === detached));
+        detached.onload = () => events.push(detached.isConnected, detached.complete,
+            detached.width, detached.height, detached.naturalWidth, detached.naturalHeight);
+        detached.src = png;
     "#,
         )
         .unwrap();
@@ -44,6 +52,33 @@ fn image_loads_fire_load_and_error() {
     assert_eq!(
         runtime.eval_to_string("log.slice().sort().join(' | ')"),
         Ok("broken error true 0 | empty true | ok load true 3x2 | ok onload | set false".into())
+    );
+    assert_eq!(
+        runtime.eval_to_string("events.join()"),
+        Ok("true,false,true,40,2,3,2".into())
+    );
+}
+
+#[test]
+fn rendered_image_dimensions_follow_the_content_box() {
+    let dom = blank_dom();
+    let render_doc = Rc::new(RefCell::new(
+        BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
+    ));
+    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc));
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const img = new Image(40, 20);
+                img.setAttribute('style', 'display:block;width:60px;height:30px;padding:5px;border:2px solid');
+                document.body.appendChild(img);
+                const out = [img.width, img.height];
+                img.style.display = 'none';
+                out.push(img.width, img.height);
+                return out.join();
+            })()"#
+        ),
+        Ok("60,30,40,20".into())
     );
 }
 

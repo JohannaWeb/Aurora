@@ -7,6 +7,60 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 #[test]
+fn v8_image_factory_creates_a_detached_dom_element() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_document_url("https://example.test/a/page");
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const img = new Image();
+                const proto = Object.getOwnPropertyDescriptor(Image, 'prototype');
+                const out = [img.localName, img.ownerDocument === document, img.isConnected,
+                    img instanceof Image, img instanceof HTMLImageElement,
+                    document.createElement('img') instanceof Image,
+                    proto.value === HTMLImageElement.prototype, proto.writable, proto.configurable,
+                    Image.name, Image.length, img.hasAttributes(), img.complete, img.width, img.height];
+                img.src = 'pic.png';
+                document.body.appendChild(img);
+                out.push(img.src, img.getAttribute('src'), document.body.lastChild === img);
+                try { Image(); } catch (e) { out.push(e.name); }
+                return out.join();
+            })()"#
+        ),
+        Ok(concat!(
+            "img,true,false,true,true,true,true,false,false,Image,0,false,true,0,0,",
+            "https://example.test/a/pic.png,pic.png,true,TypeError"
+        ).into())
+    );
+}
+
+#[test]
+fn v8_image_dimensions_convert_and_reflect() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const img = new Image('40.9', 20);
+                const out = [img.width, img.height, img.getAttribute('width'), img.getAttribute('height')];
+                const second = new Image(undefined, 0);
+                out.push(second.hasAttribute('width'), second.getAttribute('height'));
+                img.width = 12.5;
+                img.height = -1;
+                out.push(img.getAttribute('width'), img.getAttribute('height'));
+                img.setAttribute('width', ' +7px');
+                img.removeAttribute('height');
+                out.push(img.width, img.height);
+                try { new Image(Symbol()); } catch (e) { out.push(e.name); }
+                try { new Image(1, { valueOf() { throw new RangeError(); } }); }
+                catch (e) { out.push(e.name); }
+                return out.join();
+            })()"#
+        ),
+        Ok("40,20,40,20,false,0,12,0,7,0,TypeError,RangeError".into())
+    );
+}
+
+#[test]
 fn v8_image_attributes_reflect() {
     let mut runtime = V8Runtime::new(blank_dom());
     runtime.set_document_url("https://www.youtube.com/results");

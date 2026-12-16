@@ -23,6 +23,12 @@ fn url_attribute(scope: Scope, this: &NodePtr, name: &str) -> String {
 
 // --- HTMLImageElement ------------------------------------------------------
 
+/// Reflected unsigned long setters default to zero above the signed 32-bit limit.
+fn set_dimension(registry: &Rc<NodeRegistry>, this: &NodePtr, name: &str, value: u32) {
+    let value = i32::try_from(value).unwrap_or_default();
+    set_attribute(registry, this, name, &value.to_string());
+}
+
 impl HTMLImageElementMembers for Dom {
     fn alt(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
         Ok(attribute(this, "alt").unwrap_or_default())
@@ -80,6 +86,34 @@ impl HTMLImageElementMembers for Dom {
         value: String,
     ) -> Fallible<()> {
         set_attribute(registry, this, "sizes", &value);
+        Ok(())
+    }
+
+    fn width(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<u32> {
+        Ok(image_load::dimensions(registry, this).0)
+    }
+
+    fn set_width(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: u32,
+    ) -> Fallible<()> {
+        set_dimension(registry, this, "width", value);
+        Ok(())
+    }
+
+    fn height(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<u32> {
+        Ok(image_load::dimensions(registry, this).1)
+    }
+
+    fn set_height(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: u32,
+    ) -> Fallible<()> {
+        set_dimension(registry, this, "height", value);
         Ok(())
     }
 

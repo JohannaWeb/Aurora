@@ -11,7 +11,7 @@ use super::super::tree::mutation;
 use super::callbacks::{
     add_event_listener, console_log, create_comment, create_element, create_text_node,
     dispatch_event_global, document_method, element_from_point, get_element_by_id,
-    install_audio_factory, match_media_query, noop_callback, observe_intersections,
+    install_element_factories, match_media_query, noop_callback, observe_intersections,
     observe_resizes, viewport_scroll_to, viewport_view,
 };
 use super::custom_elements::{
@@ -66,7 +66,7 @@ pub(super) fn install_globals<'s>(
     document_method(scope, document_obj, "createComment", create_comment);
     document_method(scope, document_obj, "elementFromPoint", element_from_point);
     global.set(scope, v8_str(scope, "document").into(), document_obj.into());
-    install_audio_factory(scope, registry);
+    install_element_factories(scope, registry);
 
     // Native custom-element registry bindings.
     // Engine hooks go to the private object; web APIs onto the global.

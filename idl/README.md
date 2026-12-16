@@ -88,8 +88,11 @@ and attribute methods (`get`/`set`/`remove`/`has`/`toggle`
 `focus()` and `blur()` with `Document.activeElement` (one focused element per
 document, trusted focus/blur/focusin/focusout events, no sequential
 navigation yet; a click focuses the nearest focusable element);
-`HTMLImageElement`'s `alt`, `src`, `srcset` and `sizes` (reflected; no
-`srcset` selection yet); `HTMLScriptElement`'s `src`, `type`, `async`,
+`HTMLImageElement`'s `alt`, `src`, `srcset`, `sizes`, `width`, `height`,
+`naturalWidth`, `naturalHeight` and `complete` (no `srcset` selection yet).
+`new Image(width, height)` creates a detached `img` through the same native
+wrapper as `document.createElement('img')`.
+`HTMLScriptElement`'s `src`, `type`, `async`,
 `defer` and `crossOrigin` (reflected); `HTMLInputElement`'s `value` and `defaultValue` (the value is separate from
 the `value` attribute once set or typed into, and is not sanitized per type
 yet);

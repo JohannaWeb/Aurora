@@ -1,16 +1,4 @@
         (function() {
-            globalThis.Image = function Image(width, height) {
-                this.src = ''; this.width = width || 0; this.height = height || 0;
-                this.naturalWidth = 0; this.naturalHeight = 0; this.complete = false;
-                this.onload = null; this.onerror = null; this.crossOrigin = null;
-                this.decoding = 'auto'; this.loading = 'eager';
-                this.addEventListener = function(){}; this.removeEventListener = function(){};
-                this.decode = function(){ return Promise.resolve(); };
-            };
-            globalThis.Image.prototype = Object.create(
-                (typeof HTMLImageElement !== 'undefined') ? HTMLImageElement.prototype : Object.prototype
-            );
-
             // Subclasses initialize through this captured reference, never
             // through `globalThis.Event`: ShadyDOM replaces window.Event with a
             // wrapper that returns a fresh object, so `globalThis.Event.call(this)`
