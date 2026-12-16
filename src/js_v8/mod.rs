@@ -44,5 +44,6 @@ mod templates;
 mod tests_mirror_equivalence;
 mod text_encoding;
 mod tree;
+mod window_members;
 
 pub(crate) use runtime::V8Runtime;

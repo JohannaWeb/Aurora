@@ -57,3 +57,24 @@ fn event_subclasses_keep_their_fields_on_their_prototypes() {
         Ok("isTrusted|isTrusted|5|5|2|3|true|true|false|a|65|mouse|3|true|true|1|true|false|1|true|1".to_string())
     );
 }
+
+#[test]
+fn window_reports_its_position_bars_and_security() {
+    let mut runtime = V8Runtime::new(Parser::new("<html><body></body></html>").parse_document());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const d = Object.getOwnPropertyDescriptor(window, 'screenX');
+                const out = [window.screenX, window.screenTop, window.opener, typeof window.isSecureContext,
+                    toolbar.visible, String(menubar), toolbar === window.toolbar, toolbar !== menubar,
+                    d.get.name, typeof d.set, Object.getOwnPropertyNames(toolbar).length];
+                window.opener = 5;
+                let thrown = '';
+                try { new BarProp(); } catch (e) { thrown = e.name; }
+                out.push(window.opener, typeof Object.getOwnPropertyDescriptor(window, 'opener').value, thrown);
+                return out.join('|');
+            })()"#
+        ),
+        Ok("0|0||boolean|true|[object BarProp]|true|true|get screenX|function|0|5|number|TypeError".to_string())
+    );
+}

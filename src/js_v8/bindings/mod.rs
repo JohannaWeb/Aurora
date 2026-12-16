@@ -49,6 +49,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<NodeRegist
     install_interfaces(scope, registry);
     window_prototype_chain(scope, registry);
     super::event_handlers::install_on_window(scope);
+    super::window_members::install(scope);
     hooks::install_hooks(scope);
     super::node_create::install_internals(scope);
 }
