@@ -6,7 +6,7 @@ use tokio::task::AbortHandle;
 
 use super::headers::{extract_response_head, send_with_redirects};
 use super::transport::RUNTIME;
-use super::{HttpResponse, PollHead, ResponseHead, StreamChunk};
+use super::{CredentialsMode, HttpResponse, PollHead, ResponseHead, StreamChunk};
 use crate::fetch::{FetchError, authorize_http_url};
 use crate::identity::Capabilities;
 use url::Url;
@@ -171,6 +171,7 @@ pub fn start_streaming_request_with_capabilities(
     body: Option<Vec<u8>>,
     headers: Vec<(String, String)>,
     document_url: Option<String>,
+    credentials: CredentialsMode,
     capabilities: Capabilities,
 ) -> StreamingRequest {
     start_streaming_request_with_budget(
@@ -179,6 +180,7 @@ pub fn start_streaming_request_with_capabilities(
         body,
         headers,
         document_url,
+        credentials,
         capabilities,
         STREAM_BUFFER_BUDGET_BYTES,
     )
@@ -190,6 +192,7 @@ pub(super) fn start_streaming_request_with_budget(
     body: Option<Vec<u8>>,
     headers: Vec<(String, String)>,
     document_url: Option<String>,
+    credentials: CredentialsMode,
     capabilities: Capabilities,
     byte_budget: usize,
 ) -> StreamingRequest {
@@ -203,8 +206,9 @@ pub(super) fn start_streaming_request_with_budget(
         return StreamingRequest::from_ready(Err(err.to_string()));
     }
 
+    let include = credentials.allows(document_url.as_deref(), &parsed);
     if let Some(replayed) = crate::fetch::replay::serve(&method, &url, body.as_deref()) {
-        if let Ok(response) = &replayed {
+        if include && let Ok(response) = &replayed {
             crate::fetch::cookies::store_response_headers(&url, &response.headers);
         }
         return StreamingRequest::from_ready(replayed.map_err(|e| e.to_string()));
@@ -214,7 +218,7 @@ pub(super) fn start_streaming_request_with_budget(
     let stale = if recording {
         None
     } else {
-        match crate::fetch::cache::lookup(&method, &url, &headers) {
+        match crate::fetch::cache::lookup(&method, &url, &headers, include) {
             crate::fetch::cache::CacheLookup::Fresh(response) => {
                 return StreamingRequest::from_ready(Ok(response));
             }
@@ -241,6 +245,7 @@ pub(super) fn start_streaming_request_with_budget(
             body.as_deref(),
             &outgoing_headers,
             document_url.as_deref(),
+            credentials,
             &capabilities,
         )
         .await;
@@ -277,6 +282,7 @@ pub(super) fn start_streaming_request_with_budget(
                 &headers,
                 revalidate.entry,
                 &not_modified,
+                include,
             );
             let _ = tx
                 .send(StreamEvent::Headers(ResponseHead {
@@ -355,7 +361,7 @@ pub(super) fn start_streaming_request_with_budget(
                             headers: head.headers,
                             body: Arc::from(accumulated),
                         };
-                        crate::fetch::cache::store(&method, &url, &headers, &full);
+                        crate::fetch::cache::store(&method, &url, &headers, &full, include);
                     }
                     let _ = tx.send(StreamEvent::Done).await;
                     return;

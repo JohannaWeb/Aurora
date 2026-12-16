@@ -224,15 +224,21 @@ impl HttpCache {
     }
 }
 
-static CACHE: LazyLock<Mutex<HttpCache>> = LazyLock::new(|| Mutex::new(HttpCache::default()));
+// A credentialless request must not reuse a body or validators populated
+// by a credentialled request, including when a server omits Vary: Cookie.
+static CACHES: LazyLock<Mutex<[HttpCache; 2]>> = LazyLock::new(Mutex::default);
 
-pub(super) fn lookup(method: &str, url: &str, request_headers: &[(String, String)]) -> CacheLookup {
-    CACHE.lock().unwrap_or_else(PoisonError::into_inner).lookup(
-        method,
-        url,
-        request_headers,
-        Instant::now(),
-    )
+pub(super) fn lookup(
+    method: &str,
+    url: &str,
+    request_headers: &[(String, String)],
+    credentials: bool,
+) -> CacheLookup {
+    let mut caches = CACHES.lock().unwrap_or_else(PoisonError::into_inner);
+    if is_unsafe_method(method) {
+        caches[usize::from(!credentials)].remove(url);
+    }
+    caches[usize::from(credentials)].lookup(method, url, request_headers, Instant::now())
 }
 
 pub(super) fn store(
@@ -240,8 +246,9 @@ pub(super) fn store(
     url: &str,
     request_headers: &[(String, String)],
     response: &HttpResponse,
+    credentials: bool,
 ) {
-    CACHE.lock().unwrap_or_else(PoisonError::into_inner).store(
+    CACHES.lock().unwrap_or_else(PoisonError::into_inner)[usize::from(credentials)].store(
         method,
         url,
         request_headers,
@@ -255,9 +262,8 @@ pub(super) fn apply_not_modified(
     request_headers: &[(String, String)],
     cached: HttpResponse,
     not_modified: &HttpResponse,
+    credentials: bool,
 ) -> HttpResponse {
-    CACHE
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+    CACHES.lock().unwrap_or_else(PoisonError::into_inner)[usize::from(credentials)]
         .apply_not_modified(url, request_headers, cached, not_modified, Instant::now())
 }

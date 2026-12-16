@@ -149,6 +149,7 @@ fn streaming_backpressure_caps_queued_bytes_and_allows_concurrent_transfer() {
         None,
         Vec::new(),
         None,
+        super::CredentialsMode::Include,
         caps.clone(),
         budget,
     );

@@ -9,11 +9,13 @@ struct ActiveNetworkTask {
     stream: crate::fetch::http::StreamingRequest,
     request_url: String,
     initiator_url: Option<String>,
+    credentials: bool,
 }
 
 pub(super) fn apply_cors_to_headers(
     initiator_url: Option<&str>,
     request_url: &str,
+    credentials: bool,
     headers: &[(String, String)],
 ) -> Result<Vec<(String, String)>, String> {
     let Ok(parsed_req) = url::Url::parse(request_url) else {
@@ -23,14 +25,14 @@ pub(super) fn apply_cors_to_headers(
     crate::fetch::origin_policy::check_cors_response(
         parsed_init.as_ref(),
         &parsed_req,
-        false,
+        credentials,
         headers,
     )
     .map_err(|err| err.to_string())?;
     Ok(crate::fetch::origin_policy::filter_cors_response_headers(
         parsed_init.as_ref(),
         &parsed_req,
-        false,
+        credentials,
         headers,
     ))
 }
@@ -61,6 +63,7 @@ impl NetworkTasks {
         method: String,
         body: Option<Vec<u8>>,
         headers: Vec<(String, String)>,
+        credentials: crate::fetch::http::CredentialsMode,
     ) -> u32 {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
@@ -75,12 +78,15 @@ impl NetworkTasks {
         let doc_url = self.document_url();
         let capabilities = self.registry.capabilities.borrow().clone();
         let request_url = url.clone();
+        let include = url::Url::parse(&url)
+            .is_ok_and(|target| credentials.allows(doc_url.as_deref(), &target));
         let stream = crate::fetch::http::start_streaming_request_with_capabilities(
             url,
             method,
             body,
             headers,
             doc_url.clone(),
+            credentials,
             capabilities,
         );
         self.tasks.insert(
@@ -89,6 +95,7 @@ impl NetworkTasks {
                 stream,
                 request_url,
                 initiator_url: doc_url,
+                credentials: include,
             },
         );
         id
@@ -99,11 +106,13 @@ impl NetworkTasks {
         let head = task.stream.try_poll_head()?;
         let request_url = task.request_url.clone();
         let initiator_url = task.initiator_url.clone();
+        let credentials = task.credentials;
         let head = match head {
             crate::fetch::http::PollHead::Complete(Ok(mut response)) => {
                 match apply_cors_to_headers(
                     initiator_url.as_deref(),
                     &request_url,
+                    credentials,
                     &response.headers,
                 ) {
                     Ok(filtered) => {
@@ -117,6 +126,7 @@ impl NetworkTasks {
                 match apply_cors_to_headers(
                     initiator_url.as_deref(),
                     &request_url,
+                    credentials,
                     &response_head.headers,
                 ) {
                     Ok(filtered) => {

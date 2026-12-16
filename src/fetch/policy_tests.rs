@@ -6,7 +6,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::fetch::http::{
-    PollHead, fetch_response_with_capabilities, start_streaming_request_with_capabilities,
+    CredentialsMode, PollHead, fetch_response_with_capabilities,
+    start_streaming_request_with_capabilities,
 };
 use crate::fetch::{FetchError, fetch_bytes, fetch_string};
 use crate::html::Parser;
@@ -70,7 +71,15 @@ fn denied_http_fetches_never_touch_transport_or_warm_cache() {
             Err(FetchError::CapabilityDenied("network"))
         ));
         assert!(matches!(
-            fetch_response_with_capabilities(&url, "GET", None, &[], None, &caps),
+            fetch_response_with_capabilities(
+                &url,
+                "GET",
+                None,
+                &[],
+                None,
+                CredentialsMode::Include,
+                &caps
+            ),
             Err(FetchError::CapabilityDenied("network"))
         ));
         let mut stream = start_streaming_request_with_capabilities(
@@ -79,6 +88,7 @@ fn denied_http_fetches_never_touch_transport_or_warm_cache() {
             None,
             vec![],
             None,
+            CredentialsMode::Include,
             caps,
         );
         match stream.try_poll_head() {
@@ -157,9 +167,17 @@ fn redirect_to_file_scheme_is_blocked_by_policy() {
     let body = "HTTP/1.1 302 Found\r\nLocation: file:///etc/passwd\r\nContent-Length: 0\r\n\r\n";
     let (url, _hits, handle) = spawn_counting_server(body);
     let caps = Capabilities::all();
-    let err = fetch_response_with_capabilities(&url, "GET", None, &[], None, &caps)
-        .err()
-        .expect("redirect to file:// must fail");
+    let err = fetch_response_with_capabilities(
+        &url,
+        "GET",
+        None,
+        &[],
+        None,
+        CredentialsMode::Include,
+        &caps,
+    )
+    .err()
+    .expect("redirect to file:// must fail");
     assert!(
         matches!(err, FetchError::CapabilityDenied("workspace")),
         "{err:?}"

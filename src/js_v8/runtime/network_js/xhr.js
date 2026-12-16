@@ -19,6 +19,7 @@ globalThis.XMLHttpRequest = function() {
     this._inFlight = false;
     this._abortController = null;
     this._sendSeq = 0;
+    this.withCredentials = false;
 };
 globalThis.XMLHttpRequest.prototype._cancelInFlight = function() {
     this._sendSeq++;
@@ -229,7 +230,8 @@ globalThis.XMLHttpRequest.prototype.send = function(body) {
     if (this._async === false) {
         var result = null;
         try {
-            result = __aurora.__aurora_fetch_sync__(url, method, requestBody, requestHeaders);
+            result = __aurora.__aurora_fetch_sync__(url, method, requestBody, requestHeaders,
+                this.withCredentials ? 'include' : 'same-origin');
         } catch (error) {
             result = { ok: false, status: 0, error: String(error) };
         }
@@ -239,7 +241,8 @@ globalThis.XMLHttpRequest.prototype.send = function(body) {
     var ctrl = typeof AbortController === 'function' ? new AbortController() : null;
     this._inFlight = true;
     this._abortController = ctrl;
-    __aurora_request_async__(url, method, requestBody, requestHeaders, ctrl ? ctrl.signal : null).then(
+    __aurora_request_async__(url, method, requestBody, requestHeaders, ctrl ? ctrl.signal : null,
+        this.withCredentials ? 'include' : 'same-origin').then(
         finish,
         function(error) {
             if (seq !== self._sendSeq) return;

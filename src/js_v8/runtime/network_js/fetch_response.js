@@ -9,6 +9,8 @@ globalThis.fetch = function(url, options) {
     var requestHeaders = new Headers(url && typeof url === 'object' ? url.headers : null);
     __aurora_copy_headers__(requestHeaders, options && options.headers);
     var signal = (options && options.signal) || (url && typeof url === 'object' ? url.signal : null);
+    var credentials = String((options && options.credentials) ||
+        (url && typeof url === 'object' && url.credentials) || 'same-origin');
     function sendWithBody(bodyValue) {
         var requestBody = __aurora_request_body__(bodyValue);
         if (__aurora.__aurora_debug_youtube__) {
@@ -19,7 +21,8 @@ globalThis.fetch = function(url, options) {
             method,
             requestBody,
             __aurora_serialize_headers__(requestHeaders),
-            signal
+            signal,
+            credentials
         ).then(function(result) {
             if (result.ok) {
                 var status = result.status;
@@ -101,6 +104,7 @@ globalThis.Request = function(url, init) {
     this.headers = new Headers(url && url.headers);
     __aurora_copy_headers__(this.headers, init && init.headers);
     this.signal = (init && init.signal) || (url && url.signal) || null;
+    this.credentials = String((init && init.credentials) || (url && url.credentials) || 'same-origin');
 };
 function __aurora_read_stream_bytes__(stream) {
     var reader = stream.getReader();

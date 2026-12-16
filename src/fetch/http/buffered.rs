@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use super::HttpResponse;
 use super::headers::{extract_response_head, send_with_redirects};
 use super::transport::RUNTIME;
+use super::{CredentialsMode, HttpResponse};
 use crate::fetch::{FetchError, authorize_http_url};
 use crate::identity::Capabilities;
 use url::Url;
@@ -16,11 +16,20 @@ async fn send_buffered(
     body: Option<&[u8]>,
     headers: &[(String, String)],
     document_url: Option<&str>,
+    credentials: CredentialsMode,
     capabilities: &Capabilities,
     max_bytes: usize,
 ) -> Result<HttpResponse, FetchError> {
-    let (mut response, _final_url) =
-        send_with_redirects(url, method, body, headers, document_url, capabilities).await?;
+    let (mut response, _final_url) = send_with_redirects(
+        url,
+        method,
+        body,
+        headers,
+        document_url,
+        credentials,
+        capabilities,
+    )
+    .await?;
     let head = extract_response_head(&response);
 
     if let Some(content_len) = response.content_length()
@@ -70,6 +79,7 @@ pub fn fetch_shared_bytes_capped_with_capabilities(
         None,
         &[],
         None,
+        CredentialsMode::Include,
         capabilities,
         max_bytes,
     )?;
@@ -133,7 +143,15 @@ pub fn fetch_response_with_method(
     body: Option<&[u8]>,
     headers: &[(String, String)],
 ) -> Result<HttpResponse, FetchError> {
-    fetch_response_with_capabilities(url, method, body, headers, None, &Capabilities::all())
+    fetch_response_with_capabilities(
+        url,
+        method,
+        body,
+        headers,
+        None,
+        CredentialsMode::Include,
+        &Capabilities::all(),
+    )
 }
 
 /// Fetch a URL without converting HTTP error statuses into transport errors,
@@ -145,6 +163,7 @@ pub fn fetch_response_with_capabilities(
     body: Option<&[u8]>,
     headers: &[(String, String)],
     document_url: Option<&str>,
+    credentials: CredentialsMode,
     capabilities: &Capabilities,
 ) -> Result<HttpResponse, FetchError> {
     fetch_response_capped_with_capabilities(
@@ -153,6 +172,7 @@ pub fn fetch_response_with_capabilities(
         body,
         headers,
         document_url,
+        credentials,
         capabilities,
         DEFAULT_MAX_BUFFERED_BYTES,
     )
@@ -164,14 +184,16 @@ fn fetch_response_capped_with_capabilities(
     body: Option<&[u8]>,
     headers: &[(String, String)],
     document_url: Option<&str>,
+    credentials: CredentialsMode,
     capabilities: &Capabilities,
     max_bytes: usize,
 ) -> Result<HttpResponse, FetchError> {
     let parsed = Url::parse(url).map_err(|_| FetchError::InvalidUrl(url.to_string()))?;
     authorize_http_url(&parsed, capabilities)?;
+    let include = credentials.allows(document_url, &parsed);
 
     if let Some(replayed) = crate::fetch::replay::serve(method, url, body) {
-        if let Ok(response) = &replayed {
+        if include && let Ok(response) = &replayed {
             crate::fetch::cookies::store_response_headers(url, &response.headers);
         }
         return replayed;
@@ -183,13 +205,14 @@ fn fetch_response_capped_with_capabilities(
             body,
             headers,
             document_url,
+            credentials,
             capabilities,
             max_bytes,
         ));
         crate::fetch::recording::record(method, url, body, headers, &result);
         return result;
     }
-    let stale = match crate::fetch::cache::lookup(method, url, headers) {
+    let stale = match crate::fetch::cache::lookup(method, url, headers, include) {
         crate::fetch::cache::CacheLookup::Fresh(response) => return Ok(response),
         crate::fetch::cache::CacheLookup::Stale(revalidate) => Some(revalidate),
         crate::fetch::cache::CacheLookup::Miss => None,
@@ -204,6 +227,7 @@ fn fetch_response_capped_with_capabilities(
                 body,
                 &merged_headers,
                 document_url,
+                credentials,
                 capabilities,
                 max_bytes,
             ))
@@ -214,16 +238,23 @@ fn fetch_response_capped_with_capabilities(
             body,
             headers,
             document_url,
+            credentials,
             capabilities,
             max_bytes,
         )),
     };
     match (result, stale) {
-        (Ok(response), Some(revalidate)) if response.status == 304 => Ok(
-            crate::fetch::cache::apply_not_modified(url, headers, revalidate.entry, &response),
-        ),
+        (Ok(response), Some(revalidate)) if response.status == 304 => {
+            Ok(crate::fetch::cache::apply_not_modified(
+                url,
+                headers,
+                revalidate.entry,
+                &response,
+                include,
+            ))
+        }
         (Ok(response), _) => {
-            crate::fetch::cache::store(method, url, headers, &response);
+            crate::fetch::cache::store(method, url, headers, &response, include);
             Ok(response)
         }
         (Err(error), _) => Err(error),

@@ -5,8 +5,8 @@ use reqwest::header::{
 };
 use url::Url;
 
-use super::ResponseHead;
-use super::transport::{CLIENT, pace_async, ua_for};
+use super::transport::{client, pace_async, ua_for};
+use super::{CredentialsMode, ResponseHead};
 use crate::fetch::origin_policy::{FetchDestination, check_mixed_content};
 use crate::fetch::{FetchError, authorize_http_url};
 use crate::identity::Capabilities;
@@ -21,6 +21,7 @@ pub(super) async fn send_with_redirects(
     body: Option<&[u8]>,
     headers: &[(String, String)],
     document_url: Option<&str>,
+    credentials: CredentialsMode,
     capabilities: &Capabilities,
 ) -> Result<(reqwest::Response, Url), FetchError> {
     let mut current_url =
@@ -37,6 +38,7 @@ pub(super) async fn send_with_redirects(
     let mut current_method = method.to_string();
     let mut current_body: Option<Vec<u8>> = body.map(|b| b.to_vec());
     let mut current_headers = headers.to_vec();
+    let mut include_credentials = credentials.allows(document_url, &current_url);
 
     for hops in 0..=MAX_REDIRECTS {
         pace_async(current_url.as_str()).await;
@@ -46,6 +48,7 @@ pub(super) async fn send_with_redirects(
             current_body.as_deref(),
             &current_headers,
             document_url,
+            include_credentials,
         )
         .send()
         .await
@@ -76,6 +79,7 @@ pub(super) async fn send_with_redirects(
         .map_err(|_| FetchError::CapabilityDenied("mixed content blocked"))?;
 
         if current_url.origin() != next_url.origin() {
+            include_credentials = credentials == CredentialsMode::Include;
             current_headers.retain(|(name, _)| !name.eq_ignore_ascii_case("authorization"));
         }
         let drop_body_for_get = status == 303
@@ -140,11 +144,11 @@ pub(super) fn build_request(
     body: Option<&[u8]>,
     headers: &[(String, String)],
     document_url: Option<&str>,
+    include_credentials: bool,
 ) -> reqwest::RequestBuilder {
     let method = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
     let (origin, referer) = browser_origin_and_referer(url, &method, document_url);
-    // The client's cookie provider adds the jar's `Cookie` header.
-    let mut request = CLIENT
+    let mut request = client(include_credentials)
         .request(method.clone(), url)
         .header(ACCEPT, "text/html, text/css, */*")
         .header(USER_AGENT, ua_for(url));

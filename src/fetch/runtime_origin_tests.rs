@@ -17,6 +17,107 @@ fn runtime_with_profile(profile: ProfileContext, url: &str) -> V8Runtime {
 }
 
 #[test]
+fn script_requests_respect_credentials_in_both_directions() {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let base = format!("http://127.0.0.1:{port}/probe-{port}/");
+    let other = "http://127.0.0.1:1";
+    thread::spawn(move || {
+        for mut stream in server.incoming().take(7).flatten() {
+            let mut reader = std::io::BufReader::new(&mut stream);
+            let mut request = String::new();
+            while !request.ends_with("\r\n\r\n") {
+                if std::io::BufRead::read_line(&mut reader, &mut request).unwrap() == 0 {
+                    return;
+                }
+            }
+            let path = request.split_whitespace().nth(1).unwrap();
+            let name = path.rsplit('/').next().unwrap();
+            let allow = if name == "wild" { "*" } else { other };
+            let sent = request.lines().any(|line| {
+                line.to_ascii_lowercase().starts_with("cookie:") && line.contains("probe=1")
+            });
+            let body = if sent { "yes" } else { "no" };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: {allow}\r\n\
+                Access-Control-Allow-Credentials: true\r\nCache-Control: no-store\r\n\
+                Set-Cookie: {name}=1; Path=/probe-{port}/\r\nContent-Length: {}\r\n\
+                Connection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let mut rt = runtime_with_profile(ProfileContext::shared_default(), &base);
+    rt.execute("document.cookie='probe=1'").unwrap();
+    rt.execute(&format!(
+        r#"
+        const base = '{base}';
+        const calls = [];
+        async function send(path, options) {{
+            try {{ calls.push(await (await fetch(base + path, options)).text()); }}
+            catch {{ calls.push('blocked'); }}
+        }}
+        function sync(path, include) {{
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', base + path, false);
+            xhr.withCredentials = include;
+            xhr.send();
+            calls.push(xhr.responseText);
+        }}
+        (async () => {{
+            await send('local');
+            await send('omit', {{credentials: 'omit'}});
+        }})();
+    "#
+    ))
+    .unwrap();
+    let wait = |rt: &mut V8Runtime, n: &str| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while rt.eval_to_string("calls.length").unwrap() != n {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {n} responses"
+            );
+            rt.tick(Instant::now());
+            thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait(&mut rt, "2");
+    rt.set_document_url(other);
+    rt.execute(
+        r#"
+        (async () => {
+            await send('cross');
+            await send('explicit', {credentials: 'include'});
+            await send('wild', {credentials: 'include'});
+            sync('xhr', false);
+            sync('xhrinc', true);
+        })();
+    "#,
+    )
+    .unwrap();
+    wait(&mut rt, "7");
+    assert_eq!(
+        rt.eval_to_string("calls.join(',')").unwrap(),
+        "yes,no,no,yes,blocked,no,yes"
+    );
+    rt.set_document_url(&base);
+    assert_eq!(
+        rt.eval_to_string(
+            r#"
+        ['local', 'omit', 'cross', 'explicit', 'xhr', 'xhrinc']
+            .filter(name => document.cookie.includes(name + '=1')).join()
+    "#
+        )
+        .unwrap(),
+        "local,explicit,xhrinc"
+    );
+}
+
+#[test]
 fn v8_runtimes_isolate_cookies_and_local_storage_by_profile_and_share_within_profile() {
     let alice = ProfileContext::new("did:aurora:alice");
     let bob = ProfileContext::new("did:aurora:bob");

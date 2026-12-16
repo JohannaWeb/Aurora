@@ -1,7 +1,7 @@
 //! Async HTTP(S) transport on a single dedicated Tokio runtime thread.
 //!
-//! All live HTTP requests share one `reqwest::Client` (connection pool, TLS
-//! sessions, cookie jar) and one `"aurora-net"` runtime thread instead of
+//! Live HTTP requests share a connection pool per credentials flag and
+//! one `"aurora-net"` runtime thread instead of
 //! spawning an OS thread per request. Blocking callers (`fetch_bytes`, sync XHR,
 //! HTML loads) drive the same runtime via `block_on`; async JS `fetch` / XHR
 //! use [`start_streaming_request`] to receive headers and body chunks as they
@@ -27,6 +27,39 @@ pub use buffered::{
 };
 #[cfg(any(feature = "v8", test))]
 pub use stream::{StreamingRequest, start_streaming_request_with_capabilities};
+
+/// Fetch's credentials mode. With the default script mode a CORS request
+/// stays credentialless even if a redirect leads back to the original site.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(feature = "v8"), allow(dead_code))]
+pub(crate) enum CredentialsMode {
+    Omit,
+    SameOrigin,
+    Include,
+}
+
+impl CredentialsMode {
+    /// The mode named by a `RequestCredentials` string; anything else is
+    /// the default, `same-origin`.
+    #[cfg_attr(not(feature = "v8"), allow(dead_code))]
+    pub(crate) fn parse(value: &str) -> Self {
+        match value {
+            "omit" => Self::Omit,
+            "include" => Self::Include,
+            _ => Self::SameOrigin,
+        }
+    }
+
+    pub(crate) fn allows(self, document: Option<&str>, target: &url::Url) -> bool {
+        match self {
+            Self::Omit => false,
+            Self::Include => true,
+            Self::SameOrigin => document
+                .and_then(|url| url::Url::parse(url).ok())
+                .is_some_and(|doc| super::origin_policy::is_same_origin(&doc, target)),
+        }
+    }
+}
 
 /// Aurora's `User-Agent`, in Ladybird's form: the browser's own name and
 /// version, then a compatibility token, because sites gate their modern

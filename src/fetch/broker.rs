@@ -321,6 +321,7 @@ impl BrokerService {
             body_opt,
             headers,
             document_url,
+            super::http::CredentialsMode::SameOrigin,
             &self.capabilities,
         ) {
             Ok(resp) => BrokerResponse::FetchOk {

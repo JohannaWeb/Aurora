@@ -14,6 +14,8 @@ pub(super) fn aurora_fetch_sync(
         url::form_urlencoded::parse(encoded_headers.as_bytes())
             .map(|(name, value)| (name.into_owned(), value.into_owned()))
             .collect();
+    let credentials =
+        crate::fetch::http::CredentialsMode::parse(&args.get(4).to_rust_string_lossy(scope));
     let body_arg = body.as_deref();
     let debug_net = youtube_network_debug_enabled();
 
@@ -40,11 +42,15 @@ pub(super) fn aurora_fetch_sync(
         body_arg,
         &request_headers,
         doc_url.as_deref(),
+        credentials,
         &capabilities,
     )
     .map_err(|error| error.to_string())
     .and_then(|mut response| {
-        response.headers = apply_cors_to_headers(doc_url.as_deref(), &url, &response.headers)?;
+        let include = url::Url::parse(&url)
+            .is_ok_and(|target| credentials.allows(doc_url.as_deref(), &target));
+        response.headers =
+            apply_cors_to_headers(doc_url.as_deref(), &url, include, &response.headers)?;
         Ok(response)
     });
     if debug_net {
@@ -75,11 +81,15 @@ pub(super) fn aurora_fetch_start(
     let headers = url::form_urlencoded::parse(headers.as_bytes())
         .map(|(name, value)| (name.into_owned(), value.into_owned()))
         .collect();
+    let credentials =
+        crate::fetch::http::CredentialsMode::parse(&args.get(4).to_rust_string_lossy(scope));
 
     let Some(tasks) = ctx_network(scope) else {
         return;
     };
-    let id = tasks.borrow_mut().start(url, method, body, headers);
+    let id = tasks
+        .borrow_mut()
+        .start(url, method, body, headers, credentials);
     retval.set(v8::Integer::new(scope, id as i32).into());
 }
 

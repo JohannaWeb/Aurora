@@ -41,17 +41,31 @@ pub(super) static RUNTIME: LazyLock<tokio::runtime::Handle> = LazyLock::new(|| {
     rx.recv().expect("aurora-net runtime failed to start")
 });
 
-pub(super) static CLIENT: LazyLock<Client> = LazyLock::new(|| {
-    Client::builder()
+/// A client without a cookie provider neither sends nor stores cookies.
+pub(super) fn client(include_credentials: bool) -> &'static Client {
+    static CREDENTIALLED: LazyLock<Client> = LazyLock::new(|| build_client(true));
+    static ANONYMOUS: LazyLock<Client> = LazyLock::new(|| build_client(false));
+    if include_credentials {
+        &CREDENTIALLED
+    } else {
+        &ANONYMOUS
+    }
+}
+
+fn build_client(include_credentials: bool) -> Client {
+    let mut builder = Client::builder()
         .use_rustls_tls()
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent(AURORA_UA)
-        .cookie_provider(crate::fetch::cookies::JAR.clone())
+        .user_agent(AURORA_UA);
+    if include_credentials {
+        builder = builder.cookie_provider(crate::fetch::cookies::JAR.clone());
+    }
+    builder
         .connect_timeout(Duration::from_secs(10))
         .read_timeout(Duration::from_secs(30))
         .build()
         .expect("failed to build async HTTP client")
-});
+}
 
 // Per-host token bucket for Wikimedia: at most one outgoing request every
 // 150 ms so parallel asset fetches do not trigger 429s.
