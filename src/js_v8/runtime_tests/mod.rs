@@ -15,6 +15,7 @@ mod ce_native_reactions;
 mod ce_native_upgrade;
 mod ce_registry_and_lifecycle;
 mod ce_stamping_and_polymer;
+mod document_tree;
 mod dom_mutations_and_templates;
 mod dom_nodes_and_integrity;
 mod dom_queries_and_traversal;

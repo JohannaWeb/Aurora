@@ -75,6 +75,25 @@ interface Document : Node {
   attribute DOMString domain;
   attribute USVString cookie;
 };
+// Document's tree accessors and node factories, as a mixin so their
+// behaviour lives apart from the rest of Document.
+interface mixin DocumentTree {
+  readonly attribute Element? documentElement;
+  // <https://html.spec.whatwg.org/multipage/dom.html#dom-tree-accessors>
+  // (body is readonly here: Aurora does not replace the body yet).
+  readonly attribute HTMLElement? body;
+  readonly attribute HTMLElement? head;
+  [CEReactions] attribute DOMString title;
+
+  Element? getElementById(DOMString elementId);
+  [CEReactions, NewObject] Element createElement(DOMString localName);
+  [NewObject] Text createTextNode(DOMString data);
+  [NewObject] Comment createComment(DOMString data);
+
+  // <https://drafts.csswg.org/cssom-view/#extensions-to-the-document-interface>
+  Element? elementFromPoint(double x, double y);
+};
+Document includes DocumentTree;
 interface DocumentType : Node {};
 interface DocumentFragment : Node {};
 interface ShadowRoot : DocumentFragment {};

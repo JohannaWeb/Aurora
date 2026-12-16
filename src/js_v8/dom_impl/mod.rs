@@ -48,6 +48,7 @@ mod character_data;
 mod child_node;
 mod controls;
 mod document;
+mod document_tree;
 mod element;
 mod focus;
 mod hyperlink;

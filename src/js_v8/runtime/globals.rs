@@ -6,13 +6,10 @@ use crate::dom::NodePtr;
 use super::super::capture::WindowCapture;
 use super::super::node_create::create_js_node;
 use super::super::registry::NodeRegistry;
-use super::super::selectors::query;
-use super::super::tree::mutation;
 use super::callbacks::{
-    add_event_listener, console_log, create_comment, create_element, create_text_node,
-    dispatch_event_global, document_method, element_from_point, get_element_by_id,
-    install_element_factories, match_media_query, noop_callback, observe_intersections,
-    observe_resizes, viewport_scroll_to, viewport_view,
+    add_event_listener, console_log, dispatch_event_global, install_element_factories,
+    match_media_query, noop_callback, observe_intersections, observe_resizes, viewport_scroll_to,
+    viewport_view,
 };
 use super::custom_elements::{
     ce_construction_stack_top_native, ce_define_native, ce_get_native,
@@ -60,11 +57,6 @@ pub(super) fn install_globals<'s>(
     // the document-only entry points on top. Document members move to
     // generated bindings in P2.5.
     let document_obj = create_js_node(scope, document.clone(), registry, document);
-    document_method(scope, document_obj, "getElementById", get_element_by_id);
-    document_method(scope, document_obj, "createElement", create_element);
-    document_method(scope, document_obj, "createTextNode", create_text_node);
-    document_method(scope, document_obj, "createComment", create_comment);
-    document_method(scope, document_obj, "elementFromPoint", element_from_point);
     global.set(scope, v8_str(scope, "document").into(), document_obj.into());
     install_element_factories(scope, registry);
 
@@ -111,8 +103,6 @@ pub(super) fn install_globals<'s>(
         native_reactions.into(),
     );
 
-    install_document_structure(scope, global, document_obj, document, registry);
-
     super::super::navigator::install(scope, global);
     super::super::location::install(scope, global, registry);
     super::super::history::install(scope, global);
@@ -146,21 +136,11 @@ pub(super) fn install_globals<'s>(
         v8_str(scope, "addEventListener").into(),
         add_event_listener_js.into(),
     );
-    document_obj.set(
-        scope,
-        v8_str(scope, "addEventListener").into(),
-        add_event_listener_js.into(),
-    );
 
     let dispatch_event_js = v8::FunctionTemplate::new(scope, dispatch_event_global)
         .get_function(scope)
         .expect("function template yields a function outside of a pending exception");
     global.set(
-        scope,
-        v8_str(scope, "dispatchEvent").into(),
-        dispatch_event_js.into(),
-    );
-    document_obj.set(
         scope,
         v8_str(scope, "dispatchEvent").into(),
         dispatch_event_js.into(),
@@ -257,79 +237,4 @@ fn operation(
     let key = v8_str(scope, name);
     function.set_name(key);
     global.set(scope, key.into(), function.into());
-}
-
-fn install_document_structure<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    global: v8::Local<'s, v8::Object>,
-    document_obj: v8::Local<'s, v8::Object>,
-    document: &NodePtr,
-    registry: &Rc<NodeRegistry>,
-) {
-    // Set document structure fields
-    let bodies = registry
-        .collect_by_tag_dom("body", document)
-        .unwrap_or_else(|| {
-            let mut bodies = Vec::new();
-            query::collect_by_tag(document, "body", &mut bodies);
-            bodies
-        });
-    if let Some(body_node) = bodies.first() {
-        let js_body = create_js_node(scope, body_node.clone(), registry, document);
-        document_obj.set(scope, v8_str(scope, "body").into(), js_body.into());
-    }
-
-    let heads = registry
-        .collect_by_tag_dom("head", document)
-        .unwrap_or_else(|| {
-            let mut heads = Vec::new();
-            query::collect_by_tag(document, "head", &mut heads);
-            heads
-        });
-    if let Some(head_node) = heads.first() {
-        let js_head = create_js_node(scope, head_node.clone(), registry, document);
-        document_obj.set(scope, v8_str(scope, "head").into(), js_head.into());
-    }
-
-    let htmls = registry
-        .collect_by_tag_dom("html", document)
-        .unwrap_or_else(|| {
-            let mut htmls = Vec::new();
-            query::collect_by_tag(document, "html", &mut htmls);
-            htmls
-        });
-    if let Some(html_node) = htmls.first() {
-        let js_html = create_js_node(scope, html_node.clone(), registry, document);
-        document_obj.set(
-            scope,
-            v8_str(scope, "documentElement").into(),
-            js_html.into(),
-        );
-    } else {
-        let js_doc = create_js_node(scope, document.clone(), registry, document);
-        document_obj.set(
-            scope,
-            v8_str(scope, "documentElement").into(),
-            js_doc.into(),
-        );
-    }
-
-    document_obj.set(scope, v8_str(scope, "defaultView").into(), global.into());
-
-    // document.title
-    let titles = registry
-        .collect_by_tag_dom("title", document)
-        .unwrap_or_else(|| {
-            let mut titles = Vec::new();
-            query::collect_by_tag(document, "title", &mut titles);
-            titles
-        });
-    if let Some(title_node) = titles.first() {
-        let text = mutation::collect_text(title_node);
-        document_obj.set(
-            scope,
-            v8_str(scope, "title").into(),
-            v8_str(scope, &text).into(),
-        );
-    }
 }

@@ -96,12 +96,17 @@
             // (it doesn't yet at globals-install time).
             function ensureCreateElementPatch() {
                 if (patchedCreateElement) return;
-                if (typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+                if (typeof Document === 'undefined' || typeof Document.prototype.createElement !== 'function') return;
                 patchedCreateElement = true;
-                var orig = document.createElement.bind(document);
-                originalCreateElement = orig;
-                document.createElement = function(tagName, options) {
-                    var el = orig(tagName, options);
+                var native = Document.prototype.createElement;
+                originalCreateElement = function(tagName, options) {
+                    return native.call(document, tagName, options);
+                };
+                // Patched on the prototype, keeping the native name and
+                // length, so documents carry no own createElement.
+                Document.prototype.createElement = function createElement(tagName) {
+                    var options = arguments[1];
+                    var el = native.call(this, tagName, options);
                     if (String(tagName).indexOf('-') >= 0 && shouldTraceName(String(tagName))) trace('createElement ' + tagName);
                     rememberPending(el);
                     tryUpgrade(el, false);

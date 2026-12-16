@@ -1,10 +1,9 @@
 use blitz_dom::NodeId;
 use markup5ever::local_name;
 
-use crate::dom::{NodePtr, ShadowTreeBackend};
+use crate::dom::NodePtr;
 
 use super::BlitzDocument;
-use super::build::is_element_node;
 
 impl BlitzDocument {
     /// Walk up from the hit node looking for an `<a href="...">` ancestor.
@@ -21,13 +20,6 @@ impl BlitzDocument {
             }
             node_id = node.parent?;
         }
-    }
-
-    pub fn collect_by_tag_dom(&self, tag: &str, start: &NodePtr) -> Option<Vec<NodePtr>> {
-        let start_id = self.blitz_node_id_for_dom(start)?;
-        let mut out = Vec::new();
-        self.collect_by_tag_from_blitz(start_id, tag, start, &mut out);
-        Some(out)
     }
 
     pub fn hit_test_dom_node(&self, x: f32, y: f32) -> Option<NodePtr> {
@@ -117,29 +109,6 @@ impl BlitzDocument {
         (matches, media)
     }
 
-    fn collect_by_tag_from_blitz(
-        &self,
-        node_id: NodeId,
-        tag: &str,
-        start: &NodePtr,
-        out: &mut Vec<NodePtr>,
-    ) {
-        let Some(node) = self.inner.get_node(node_id) else {
-            return;
-        };
-        if let Some(element) = node.data.downcast_element()
-            && (tag == "*" || (*element.name.local).eq_ignore_ascii_case(tag))
-            && let Some(dom_node) = self.dom_node_for_blitz_id(node_id)
-            && is_element_node(&dom_node)
-            && query_can_see(start, &dom_node)
-        {
-            out.push(dom_node);
-        }
-        for child_id in node.children.iter().copied() {
-            self.collect_by_tag_from_blitz(child_id, tag, start, out);
-        }
-    }
-
     /// Updates Blitz hover (`:hover`) state at document coordinates `(x, y)`.
     /// Returns whether hover state or overlay scrollbars changed.
     pub fn set_hover_to(&mut self, x: f32, y: f32) -> bool {
@@ -198,18 +167,6 @@ impl BlitzDocument {
             self.needs_resolve = true;
         }
         changed
-    }
-}
-
-fn nearest_shadow_root(node: &NodePtr) -> Option<NodePtr> {
-    crate::dom::SyntheticShadowTreeBackend.nearest_shadow_root(node)
-}
-
-fn query_can_see(start: &NodePtr, found: &NodePtr) -> bool {
-    match (nearest_shadow_root(start), nearest_shadow_root(found)) {
-        (Some(start_root), Some(found_root)) => std::rc::Rc::ptr_eq(&start_root, &found_root),
-        (None, None) => true,
-        _ => false,
     }
 }
 

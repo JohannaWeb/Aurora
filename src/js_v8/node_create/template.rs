@@ -79,6 +79,10 @@ pub(in crate::js_v8) fn install_prototype_members(
             ],
         ),
         "ShadowRoot" => (vec![("host", get_shadow_host.map_fn_to(), None)], vec![]),
+        "Document" => (
+            vec![("defaultView", get_default_view.map_fn_to(), None)],
+            vec![],
+        ),
         _ => return,
     };
     for (name, getter, setter) in accessors {
@@ -119,4 +123,15 @@ pub(super) fn install_readonly_accessor<'s>(
         v8_str(scope, name).into(),
         v8::AccessorConfiguration::new(getter),
     );
+}
+
+/// <https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-document-defaultview>:
+/// the one window of the realm.
+fn get_default_view(
+    scope: &mut v8::PinScope<'_, '_>,
+    _: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    let global = scope.get_current_context().global(scope);
+    retval.set(global.into());
 }

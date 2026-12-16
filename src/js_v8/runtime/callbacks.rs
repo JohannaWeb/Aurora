@@ -2,7 +2,6 @@ use crate::dom::Node;
 
 use super::super::node_create::create_js_node;
 use super::super::registry::NodeRegistry;
-use super::super::selectors::query;
 use super::{ctx_registry, ctx_registry_and_document, v8_str};
 
 pub(super) fn console_log(
@@ -144,77 +143,6 @@ pub(super) fn dispatch_event_global(
     retval.set(v8::Boolean::new(scope, true).into());
 }
 
-pub(super) fn get_element_by_id(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let id = args.get(0).to_rust_string_lossy(scope);
-    let Some((registry, document)) = ctx_registry_and_document(scope) else {
-        return;
-    };
-
-    let node = query::find_by_id(&document, &id);
-    if let Some(node) = node {
-        let js_node = create_js_node(scope, node, &registry, &document);
-        retval.set(js_node.into());
-    } else {
-        retval.set(v8::null(scope).into());
-    }
-}
-
-pub(super) fn create_element(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let tag = args.get(0).to_rust_string_lossy(scope).to_lowercase();
-    let Some((registry, document)) = ctx_registry_and_document(scope) else {
-        return;
-    };
-
-    let is_script = tag == "script";
-    let node = Node::element(tag, vec![]);
-    if is_script {
-        super::super::script_load::created(&registry, &node);
-    }
-    let js_node = create_js_node(scope, node, &registry, &document);
-    retval.set(js_node.into());
-}
-
-pub(super) fn create_text_node(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let text = args.get(0).to_rust_string_lossy(scope);
-    let Some((registry, document)) = ctx_registry_and_document(scope) else {
-        return;
-    };
-
-    let node = Node::text(text);
-    let js_node = create_js_node(scope, node, &registry, &document);
-    retval.set(js_node.into());
-}
-
-/// `document.createComment(data)` — a real Comment node (`nodeType` 8).
-/// Frameworks use comments as insertion markers and check the node type, so
-/// this must not be approximated with a text node.
-pub(super) fn create_comment(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let text = args.get(0).to_rust_string_lossy(scope);
-    let Some((registry, document)) = ctx_registry_and_document(scope) else {
-        return;
-    };
-
-    let node = Node::comment(text);
-    let js_node = create_js_node(scope, node, &registry, &document);
-    retval.set(js_node.into());
-}
-
 pub(super) fn install_element_factories(scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegistry) {
     install_factory(
         scope,
@@ -333,45 +261,6 @@ fn construct_audio(
     let node = Node::element_with_attributes("audio", attributes, vec![]);
     let js_node = create_js_node(scope, node, &registry, &document);
     retval.set(js_node.into());
-}
-
-/// Install a document-only method as an own property of the document wrapper.
-pub(super) fn document_method<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    document: v8::Local<'s, v8::Object>,
-    name: &str,
-    callback: impl v8::MapFnTo<v8::FunctionCallback>,
-) {
-    let function = v8::FunctionTemplate::new(scope, callback)
-        .get_function(scope)
-        .expect("function template yields a function outside of a pending exception");
-    document.set(scope, v8_str(scope, name).into(), function.into());
-}
-
-/// `document.elementFromPoint(x, y)` — hit-tests the Blitz layout.
-pub(super) fn element_from_point(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let x = args.get(0).number_value(scope).unwrap_or(f64::NAN) as f32;
-    let y = args.get(1).number_value(scope).unwrap_or(f64::NAN) as f32;
-    let Some((registry, document)) = ctx_registry_and_document(scope) else {
-        return;
-    };
-
-    let hit = if x.is_finite() && y.is_finite() {
-        registry.hit_test(x, y)
-    } else {
-        None
-    };
-    match hit {
-        Some(node) => {
-            let js_node = create_js_node(scope, node, &registry, &document);
-            retval.set(js_node.into());
-        }
-        None => retval.set(v8::null(scope).into()),
-    }
 }
 
 pub(super) fn noop_callback(

@@ -79,17 +79,6 @@ impl NodeRegistry {
             .and_then(|doc| doc.borrow().dom_node_for_blitz_id(node_id))
     }
 
-    pub(in crate::js_v8) fn collect_by_tag_dom(
-        &self,
-        tag: &str,
-        start: &NodePtr,
-    ) -> Option<Vec<NodePtr>> {
-        self.render_document
-            .borrow()
-            .as_ref()
-            .and_then(|doc| doc.borrow().collect_by_tag_dom(tag, start))
-    }
-
     #[allow(dead_code)]
     pub(in crate::js_v8) fn sync_append_child_to_render_document(
         &self,

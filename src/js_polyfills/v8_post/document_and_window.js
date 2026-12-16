@@ -4,9 +4,6 @@
     // Route window/document events through the real JS EventTarget so listeners
     // added via addEventListener actually receive dispatched events (and
     // delegated/bubbling events from elements reach document/window).
-    document.addEventListener = EventTarget.prototype.addEventListener;
-    document.removeEventListener = EventTarget.prototype.removeEventListener;
-    document.dispatchEvent = EventTarget.prototype.dispatchEvent;
     document.readyState = 'loading';
     document.hidden = false;
     document.visibilityState = 'visible';
@@ -27,11 +24,6 @@
     document.execCommand = function() { return false; };
     document.hasFocus = function() { return false; };
     document.getSelection = function() { return null; };
-    // `document.elementFromPoint` is provided natively (hit-tests Blitz layout).
-    // Only install a null stub if the native binding is missing.
-    if (typeof document.elementFromPoint !== 'function') {
-        document.elementFromPoint = function() { return null; };
-    }
     document.scrollingElement = document.documentElement || null;
 
     // StyleSheetList and CSSStyleSheet wiring.
