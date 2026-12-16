@@ -7,14 +7,22 @@
 
 use super::node_create::v8_str;
 
-struct Internals(v8::Global<v8::Object>);
+struct Internals {
+    object: v8::Global<v8::Object>,
+    /// Ids of the engine's own scripts. Their functions are part of the
+    /// platform, so `Function.prototype.toString` reports them as native.
+    scripts: std::cell::RefCell<Vec<i32>>,
+}
 
 /// Creates the context's private object. Call once, before anything installs
 /// a hook.
 pub(crate) fn install(scope: &mut v8::PinScope<'_, '_>, context: v8::Local<v8::Context>) {
     let null = v8::null(scope).into();
     let object = v8::Object::with_prototype_and_properties(scope, null, &[], &[]);
-    context.set_slot(std::rc::Rc::new(Internals(v8::Global::new(scope, object))));
+    context.set_slot(std::rc::Rc::new(Internals {
+        object: v8::Global::new(scope, object),
+        scripts: Default::default(),
+    }));
 }
 
 /// The current context's private object.
@@ -23,7 +31,19 @@ pub(crate) fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::
         .get_current_context()
         .get_slot::<Internals>()
         .expect("engine internals are installed when the context is created");
-    v8::Local::new(scope, &slot.0)
+    v8::Local::new(scope, &slot.object)
+}
+
+/// Whether `function` was compiled from one of the engine's own scripts.
+pub(crate) fn is_engine_function(
+    scope: &mut v8::PinScope<'_, '_>,
+    function: v8::Local<v8::Function>,
+) -> bool {
+    let id = function.script_id();
+    scope
+        .get_current_context()
+        .get_slot::<Internals>()
+        .is_some_and(|slot| slot.scripts.borrow().contains(&id))
 }
 
 /// The value stored under `name`.
@@ -74,6 +94,12 @@ pub(crate) fn run_script(
     let function = v8::Script::compile(scope, code, None)
         .and_then(|script| script.run(scope))
         .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok());
+    if let (Some(function), Some(slot)) = (
+        function,
+        scope.get_current_context().get_slot::<Internals>(),
+    ) {
+        slot.scripts.borrow_mut().push(function.script_id());
+    }
     let internals = object(scope);
     let global = scope.get_current_context().global(scope);
     let ran =

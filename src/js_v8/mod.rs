@@ -15,6 +15,7 @@ mod determinism;
 mod dom_exception;
 mod dom_impl;
 mod form_associated;
+mod function_source;
 mod history;
 mod html_all_collection;
 mod image_load;
