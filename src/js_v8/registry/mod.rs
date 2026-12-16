@@ -51,6 +51,10 @@ pub(super) struct NodeRegistry {
     pub(super) ce_registry: super::custom_elements::CeRegistry,
     /// The document's focused element (`document.activeElement`), if any.
     pub(super) focused: RefCell<Option<NodePtr>>,
+    /// `document.readyState`: "loading", "interactive" or "complete".
+    pub(in crate::js_v8) ready_state: std::cell::Cell<&'static str>,
+    /// `document.currentScript`: the script element being run, if any.
+    pub(in crate::js_v8) current_script: RefCell<Option<NodePtr>>,
     /// Current values of `<input>` elements whose value was set or edited
     /// (HTML's "dirty value"), by node id; others show their `value` attribute.
     pub(super) input_values: RefCell<BTreeMap<u32, String>>,
@@ -140,6 +144,8 @@ impl NodeRegistry {
             computed_style_targets: RefCell::new(Vec::new()),
             ce_registry: super::custom_elements::CeRegistry::default(),
             focused: RefCell::new(None),
+            ready_state: std::cell::Cell::new("loading"),
+            current_script: RefCell::new(None),
             input_values: RefCell::new(BTreeMap::new()),
             input_checked: RefCell::new(BTreeMap::new()),
             scroll: std::cell::Cell::new((0.0, 0.0)),

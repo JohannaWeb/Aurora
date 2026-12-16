@@ -53,8 +53,24 @@
         globalThis[name] = Ctor;
     });
 
+    // Script-defined Document members go on Document.prototype, as a real
+    // document's do, with their WebIDL lengths: documents carry no own
+    // properties for them.
+    function defineDocumentMethods(methods, lengths) {
+        Object.keys(methods).forEach(function(name) {
+            var method = methods[name];
+            if (lengths && name in lengths) {
+                Object.defineProperty(method, 'length', { value: lengths[name], configurable: true });
+            }
+            Object.defineProperty(Document.prototype, name, {
+                value: method, writable: true, enumerable: true, configurable: true
+            });
+        });
+    }
+    var documentMethods = {};
+
     // Document factory and convenience shims over the native bridge.
-    document.createElementNS = function(ns, tag) {
+    documentMethods.createElementNS = function createElementNS(ns, tag) {
         var el = document.createElement(tag);
         var namespace = String(ns || '');
         if (/svg/i.test(namespace)) {
@@ -64,22 +80,22 @@
         return el;
     };
     // document.createComment is native (real Comment nodes, nodeType 8).
-    document.createDocumentFragment = function() {
+    documentMethods.createDocumentFragment = function createDocumentFragment() {
         var fragment = document.createElement('#document-fragment');
         if (typeof __aurora.__aurora_track_fragment__ === 'function') {
             try { __aurora.__aurora_track_fragment__(fragment); } catch (e) {}
         }
         return fragment;
     };
-    document.importNode = function(node, deep) {
+    documentMethods.importNode = function importNode(node, deep) {
         return node && typeof node.cloneNode === 'function' ? node.cloneNode(deep) : null;
     };
-    document.adoptNode = function(node) { return node; };
-    document.createEvent = function(kind) {
+    documentMethods.adoptNode = function adoptNode(node) { return node; };
+    documentMethods.createEvent = function createEvent(kind) {
         var Ctor = globalThis[kind] || globalThis.Event;
         return new Ctor('');
     };
-    document.createRange = function() {
+    documentMethods.createRange = function createRange() {
         return {
             selectNode: function() {}, selectNodeContents: function() {},
             setStart: function() {}, setEnd: function() {},
@@ -103,7 +119,7 @@
         SHOW_COMMENT: 128, SHOW_DOCUMENT: 256, SHOW_DOCUMENT_TYPE: 512,
         SHOW_DOCUMENT_FRAGMENT: 1024
     };
-    document.createTreeWalker = function(root, whatToShow, filter) {
+    documentMethods.createTreeWalker = function createTreeWalker(root, whatToShow, filter) {
         whatToShow = whatToShow === undefined ? 0xFFFFFFFF : whatToShow;
         function accepts(n) {
             if (!n || !n.nodeType) return false;
@@ -155,8 +171,9 @@
             }
         };
     };
-    document.createNodeIterator = function(root, whatToShow, filter) {
-        var walker = document.createTreeWalker(root, whatToShow, filter);
+    documentMethods.createNodeIterator = function createNodeIterator(root, whatToShow, filter) {
+        var walker = documentMethods.createTreeWalker(root, whatToShow, filter);
         return { root: root, nextNode: function() { return walker.nextNode(); }, previousNode: function() { return null; }, detach: function() {} };
     };
+    defineDocumentMethods(documentMethods, { importNode: 1, createTreeWalker: 1, createNodeIterator: 1 });
 

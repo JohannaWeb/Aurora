@@ -183,7 +183,7 @@ impl V8Runtime {
         for (node, source) in &ready {
             let loaded = match source {
                 Ok(source) => {
-                    self.call_ui_hook("__aurora_set_current_script__", node, &[]);
+                    *self.registry.current_script.borrow_mut() = Some(node.clone());
                     let url = self.inserted_script_url(node);
                     let result = match &url {
                         Some(url) => {
@@ -194,8 +194,7 @@ impl V8Runtime {
                     if let Err(error) = result {
                         log::warn!(target: "aurora::js", "inserted script threw: {error}");
                     }
-                    let _ =
-                        crate::js_engine::JsRuntime::execute(self, "document.currentScript = null");
+                    self.registry.current_script.borrow_mut().take();
                     true
                 }
                 Err(error) => {

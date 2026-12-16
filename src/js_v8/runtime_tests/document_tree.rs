@@ -46,3 +46,30 @@ fn setting_title_without_title_element_creates_one_in_head() {
         Ok("Made|title".to_string())
     );
 }
+
+#[test]
+fn document_state_and_script_members_live_on_document_prototype() {
+    let dom =
+        Parser::new("<html><head></head><body><input name='q'></body></html>").parse_document();
+    let mut runtime = V8Runtime::new(dom);
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const names = ['readyState', 'currentScript', 'hidden', 'visibilityState',
+                    'compatMode', 'characterSet', 'contentType', 'referrer', 'scrollingElement',
+                    'implementation', 'createElementNS', 'createDocumentFragment', 'importNode',
+                    'createEvent', 'createRange', 'createTreeWalker', 'createNodeIterator',
+                    'getElementsByName', 'write', 'hasFocus', 'getSelection'];
+                const own = names.filter(n => Object.prototype.hasOwnProperty.call(document, n));
+                const missing = names.filter(n => !(n in Document.prototype));
+                return [own.join(), missing.join(), document.readyState, document.currentScript,
+                    document.visibilityState, document.characterSet,
+                    document.scrollingElement === document.documentElement,
+                    document.implementation === document.implementation,
+                    document.createTreeWalker.length, document.createTreeWalker.name,
+                    document.getElementsByName('q').length].join('|');
+            })()"#
+        ),
+        Ok("||loading||visible|UTF-8|true|true|1|createTreeWalker|1".to_string())
+    );
+}

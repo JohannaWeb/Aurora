@@ -94,6 +94,24 @@ interface mixin DocumentTree {
   Element? elementFromPoint(double x, double y);
 };
 Document includes DocumentTree;
+
+// Document's state as the HTML and DOM specs expose it.
+interface mixin DocumentState {
+  readonly attribute DOMString compatMode;
+  readonly attribute DOMString characterSet;
+  readonly attribute DOMString charset; // legacy alias
+  readonly attribute DOMString inputEncoding; // legacy alias
+  readonly attribute DOMString contentType;
+  readonly attribute USVString referrer;
+  readonly attribute DOMString readyState;
+  readonly attribute HTMLElement? currentScript;
+  // <https://html.spec.whatwg.org/multipage/interaction.html#page-visibility>
+  readonly attribute boolean hidden;
+  readonly attribute DOMString visibilityState;
+  // <https://drafts.csswg.org/cssom-view/#dom-document-scrollingelement>
+  readonly attribute Element? scrollingElement;
+};
+Document includes DocumentState;
 interface DocumentType : Node {};
 interface DocumentFragment : Node {};
 interface ShadowRoot : DocumentFragment {};

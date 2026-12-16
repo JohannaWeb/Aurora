@@ -303,3 +303,23 @@ fn v8_lifecycle_events_reach_window_once() {
         Ok("1|1".to_string())
     );
 }
+
+#[test]
+fn v8_document_ready_state_follows_lifecycle() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(
+            r#"
+            globalThis.states = [document.readyState];
+            document.addEventListener('DOMContentLoaded', () => states.push(document.readyState));
+            window.addEventListener('load', () => states.push(document.readyState));
+            "#,
+        )
+        .unwrap();
+    runtime.fire_dom_content_loaded();
+    runtime.fire_load();
+    assert_eq!(
+        runtime.eval_to_string("states.join('|')"),
+        Ok("loading|interactive|complete".to_string())
+    );
+}

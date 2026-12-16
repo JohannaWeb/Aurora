@@ -1,30 +1,27 @@
-    document.getElementsByName = function(name) {
-        return document.querySelectorAll('[name="' + String(name) + '"]');
-    };
-    // Route window/document events through the real JS EventTarget so listeners
-    // added via addEventListener actually receive dispatched events (and
-    // delegated/bubbling events from elements reach document/window).
-    document.readyState = 'loading';
-    document.hidden = false;
-    document.visibilityState = 'visible';
-    document.currentScript = null;
-    document.compatMode = 'CSS1Compat';
-    document.characterSet = 'UTF-8';
-    document.referrer = '';
-    document.contentType = 'text/html';
-    document.implementation = {
+    // readyState, currentScript, visibility, encoding and scrollingElement
+    // are native (dom_impl/document_state.rs).
+    defineDocumentMethods({
+        getElementsByName: function getElementsByName(name) {
+            return document.querySelectorAll('[name="' + String(name) + '"]');
+        },
+        write: function write() {},
+        writeln: function writeln() {},
+        open: function open() { return document; },
+        close: function close() {},
+        execCommand: function execCommand(commandId) { return false; },
+        hasFocus: function hasFocus() { return false; },
+        getSelection: function getSelection() { return null; }
+    });
+    var documentImplementation = {
         hasFeature: function() { return true; },
         createHTMLDocument: function() { return document; },
         createDocumentType: function() { return null; }
     };
-    document.write = function() {};
-    document.writeln = function() {};
-    document.open = function() {};
-    document.close = function() {};
-    document.execCommand = function() { return false; };
-    document.hasFocus = function() { return false; };
-    document.getSelection = function() { return null; };
-    document.scrollingElement = document.documentElement || null;
+    Object.defineProperty(Document.prototype, 'implementation', {
+        get: Object.getOwnPropertyDescriptor({ get implementation() { return documentImplementation; } },
+            'implementation').get,
+        enumerable: true, configurable: true
+    });
 
     // StyleSheetList and CSSStyleSheet wiring.
     (function() {

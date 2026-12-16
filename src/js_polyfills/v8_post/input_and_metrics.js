@@ -133,10 +133,6 @@
         el.dispatchEvent(event);
     };
 
-    __aurora.__aurora_set_current_script__ = function(script) {
-        document.currentScript = script;
-    };
-
     function performElementClick() {
         if (this.hasAttribute && this.hasAttribute('disabled')) return;
         var event = new MouseEvent('click', {

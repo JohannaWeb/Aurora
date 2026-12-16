@@ -252,12 +252,12 @@ impl crate::js_engine::JsRuntime for V8Runtime {
     }
 
     fn fire_dom_content_loaded(&mut self) {
-        self.run_js_quiet("document.readyState = 'interactive';");
+        self.registry.ready_state.set("interactive");
         self.fire_lifecycle_event("DOMContentLoaded");
     }
 
     fn fire_load(&mut self) {
-        self.run_js_quiet("document.readyState = 'complete';");
+        self.registry.ready_state.set("complete");
         self.fire_lifecycle_event("load");
     }
 
