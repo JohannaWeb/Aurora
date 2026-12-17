@@ -15,8 +15,8 @@ function SourceBuffer(mediaSource, mimeType) {
     this._hasInit = false;
     this._pendingOp = null;
     this._cachedBuffered = null;
-    this.audioTracks = new AudioTrackList();
-    this.videoTracks = new VideoTrackList();
+    this._audioTracks = new AudioTrackList();
+    this._videoTracks = new VideoTrackList();
     this.textTracks = [];
     this.onupdatestart = null;
     this.onupdate = null;
@@ -206,6 +206,7 @@ SourceBuffer.prototype.appendBuffer = function(data) {
             }
             if (res.initReceived) {
                 var el = ms._mediaElement;
+                var elT = el ? mediaTracks(el) : null;
                 if (!self._hasInit) {
                     self._hasInit = true;
                     var newTracks = res.newTracks || [];
@@ -218,22 +219,22 @@ SourceBuffer.prototype.appendBuffer = function(data) {
                     for (var ti = 0; ti < newTracks.length; ti++) {
                         var info = newTracks[ti];
                         var tid = String(info.id);
-                        if (el && el.audioTracks && el.audioTracks.getTrackById(tid)) {
+                        if (elT && elT.audio.getTrackById(tid)) {
                             tid = String(nextUniqueTrackId++) + '-' + tid;
-                        } else if (el && el.videoTracks && el.videoTracks.getTrackById(tid)) {
+                        } else if (elT && elT.video.getTrackById(tid)) {
                             tid = String(nextUniqueTrackId++) + '-' + tid;
                         }
                         if (info.type === 'audio') {
                             var kindA = audioCount === 1 ? 'main' : '';
                             var at = new AudioTrack(tid, kindA, '', info.language || '', self);
-                            if (el && el.audioTracks) {
-                                at._mediaTrackList = el.audioTracks;
-                                if (el.audioTracks.length === 0) at._enabled = true;
-                                self.audioTracks._addTrack(at);
-                                el.audioTracks._addTrack(at);
+                            if (elT) {
+                                at._mediaTrackList = elT.audio;
+                                if (elT.audio.length === 0) at._enabled = true;
+                                self._audioTracks._addTrack(at);
+                                elT.audio._addTrack(at);
                             } else {
-                                at._enabled = self.audioTracks.length === 0;
-                                self.audioTracks._addTrack(at);
+                                at._enabled = self._audioTracks.length === 0;
+                                self._audioTracks._addTrack(at);
                             }
                         } else if (info.type === 'video') {
                             var kindV = videoCount === 1 ? 'main' : '';
@@ -241,14 +242,14 @@ SourceBuffer.prototype.appendBuffer = function(data) {
                             if (el && info.width > 0 && info.height > 0 && el.videoWidth === 0) {
                                 __aurora.__aurora_media_set_size__(el, info.width, info.height);
                             }
-                            if (el && el.videoTracks) {
-                                vt._mediaTrackList = el.videoTracks;
-                                if (el.videoTracks.length === 0) vt._selected = true;
-                                self.videoTracks._addTrack(vt);
-                                el.videoTracks._addTrack(vt);
+                            if (elT) {
+                                vt._mediaTrackList = elT.video;
+                                if (elT.video.length === 0) vt._selected = true;
+                                self._videoTracks._addTrack(vt);
+                                elT.video._addTrack(vt);
                             } else {
-                                vt._selected = self.videoTracks.length === 0;
-                                self.videoTracks._addTrack(vt);
+                                vt._selected = self._videoTracks.length === 0;
+                                self._videoTracks._addTrack(vt);
                             }
                         }
                     }

@@ -6,6 +6,11 @@ function queueEvent(target, name) {
     queueTask(function() { target.dispatchEvent(new Event(name)); }, 0);
 }
 
+// The element's track lists, kept by media_element_core.js.
+function mediaTracks(el) {
+    return __aurora.__aurora_media_tracks__ ? __aurora.__aurora_media_tracks__(el) : null;
+}
+
 function defineToStringTag(proto, name) {
     Object.defineProperty(proto, Symbol.toStringTag, {
         value: name,
@@ -175,8 +180,8 @@ Object.defineProperty(AudioTrack.prototype, 'enabled', {
         if (this._mediaTrackList) {
             queueEvent(this._mediaTrackList, 'change');
         }
-        if (this.sourceBuffer && this.sourceBuffer.audioTracks) {
-            queueEvent(this.sourceBuffer.audioTracks, 'change');
+        if (this.sourceBuffer && this.sourceBuffer._audioTracks) {
+            queueEvent(this.sourceBuffer._audioTracks, 'change');
         }
         if (this.sourceBuffer && this.sourceBuffer._mediaSource) {
             this.sourceBuffer._mediaSource._syncActiveSourceBuffers();
@@ -213,8 +218,8 @@ Object.defineProperty(VideoTrack.prototype, 'selected', {
         if (this._mediaTrackList) {
             queueEvent(this._mediaTrackList, 'change');
         }
-        if (this.sourceBuffer && this.sourceBuffer.videoTracks) {
-            queueEvent(this.sourceBuffer.videoTracks, 'change');
+        if (this.sourceBuffer && this.sourceBuffer._videoTracks) {
+            queueEvent(this.sourceBuffer._videoTracks, 'change');
         }
         if (this.sourceBuffer && this.sourceBuffer._mediaSource) {
             this.sourceBuffer._mediaSource._syncActiveSourceBuffers();

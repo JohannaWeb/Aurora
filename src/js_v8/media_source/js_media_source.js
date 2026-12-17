@@ -101,42 +101,43 @@ MediaSource.prototype.addSourceBuffer = function(type) {
 };
 
 SourceBuffer.prototype._removeAllTracks = function(el) {
+    var elT = el ? mediaTracks(el) : null;
     var removedEnabledAudio = false;
     var removedSelectedVideo = false;
-    var aItems = this.audioTracks._items.slice();
+    var aItems = this._audioTracks._items.slice();
     for (var i = 0; i < aItems.length; i++) {
         var at = aItems[i];
         if (at._enabled) removedEnabledAudio = true;
         at._enabled = false;
         at.sourceBuffer = null;
         at._mediaTrackList = null;
-        this.audioTracks._removeTrack(at);
-        if (el && el.audioTracks) el.audioTracks._removeTrack(at);
+        this._audioTracks._removeTrack(at);
+        if (elT) elT.audio._removeTrack(at);
     }
-    var vItems = this.videoTracks._items.slice();
+    var vItems = this._videoTracks._items.slice();
     for (var j = 0; j < vItems.length; j++) {
         var vt = vItems[j];
         if (vt._selected) removedSelectedVideo = true;
         vt._selected = false;
         vt.sourceBuffer = null;
         vt._mediaTrackList = null;
-        this.videoTracks._removeTrack(vt);
-        if (el && el.videoTracks) el.videoTracks._removeTrack(vt);
+        this._videoTracks._removeTrack(vt);
+        if (elT) elT.video._removeTrack(vt);
     }
-    if (removedEnabledAudio && el && el.audioTracks) {
-        queueEvent(el.audioTracks, 'change');
+    if (removedEnabledAudio && elT) {
+        queueEvent(elT.audio, 'change');
     }
-    if (removedSelectedVideo && el && el.videoTracks) {
-        queueEvent(el.videoTracks, 'change');
+    if (removedSelectedVideo && elT) {
+        queueEvent(elT.video, 'change');
     }
 };
 
 SourceBuffer.prototype._hasActiveTrack = function() {
-    for (var i = 0; i < this.audioTracks._items.length; i++) {
-        if (this.audioTracks._items[i]._enabled) return true;
+    for (var i = 0; i < this._audioTracks._items.length; i++) {
+        if (this._audioTracks._items[i]._enabled) return true;
     }
-    for (var j = 0; j < this.videoTracks._items.length; j++) {
-        if (this.videoTracks._items[j]._selected) return true;
+    for (var j = 0; j < this._videoTracks._items.length; j++) {
+        if (this._videoTracks._items[j]._selected) return true;
     }
     return false;
 };
@@ -310,10 +311,11 @@ MediaSource.prototype._detach = function() {
 
 globalThis.TimeRanges = TimeRanges;
 globalThis.TrackEvent = TrackEvent;
-globalThis.AudioTrack = AudioTrack;
-globalThis.VideoTrack = VideoTrack;
-globalThis.AudioTrackList = AudioTrackList;
-globalThis.VideoTrackList = VideoTrackList;
+// Chrome ships no AudioTrack/VideoTrack interfaces (they sit behind a
+// flag), so the lists stay engine-private: media elements get theirs here.
+__aurora.__aurora_new_media_tracks__ = function() {
+    return { audio: new AudioTrackList(), video: new VideoTrackList() };
+};
 globalThis.SourceBufferList = SourceBufferList;
 globalThis.SourceBuffer = SourceBuffer;
 globalThis.MediaSource = MediaSource;

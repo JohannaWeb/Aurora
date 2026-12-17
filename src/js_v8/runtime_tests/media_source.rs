@@ -263,3 +263,16 @@ fn v8_media_source_abort_order_and_live_seekable() {
         "0-8|6-12|0-8"
     );
 }
+
+#[test]
+fn media_surface_has_no_track_lists_chrome_does_not_ship() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"['AudioTrack', 'VideoTrack', 'AudioTrackList', 'VideoTrackList'].map(n => typeof globalThis[n])
+            .concat(['audioTracks', 'videoTracks', 'fastSeek'].map(n => n in HTMLMediaElement.prototype))
+            .concat(['audioTracks', 'videoTracks'].map(n => n in SourceBuffer.prototype), typeof TrackEvent).join()"#
+        ),
+        Ok("undefined,undefined,undefined,undefined,false,false,false,false,false,function".into())
+    );
+}

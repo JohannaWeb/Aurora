@@ -251,7 +251,6 @@
             mediaControl('pause', 0);
             fire('pause');
         };
-        m.fastSeek = function(t) { el.currentTime = Number(t) || 0; };
         m.addTextTrack = function(kind, label, lang) {
             var track = {
                 kind: kind || 'subtitles', label: label || '', language: lang || '',

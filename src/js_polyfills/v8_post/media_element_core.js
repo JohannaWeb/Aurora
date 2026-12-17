@@ -38,12 +38,11 @@
     if (globalThis.HTMLMediaElement) {
         defineMediaMembers(HTMLMediaElement.prototype, [
             'error', 'currentSrc', 'networkState', 'buffered', 'readyState', 'seeking',
-            'duration', 'paused', 'played', 'seekable', 'ended', 'audioTracks',
-            'videoTracks', 'textTracks'
+            'duration', 'paused', 'played', 'seekable', 'ended', 'textTracks'
         ], [
             'src', 'srcObject', 'crossOrigin', 'preload', 'currentTime', 'defaultPlaybackRate',
             'playbackRate', 'autoplay', 'loop', 'controls', 'volume', 'muted', 'defaultMuted'
-        ], ['load', 'canPlayType', 'fastSeek', 'play', 'pause', 'addTextTrack', 'captureStream']);
+        ], ['load', 'canPlayType', 'play', 'pause', 'addTextTrack', 'captureStream']);
         [['NETWORK_EMPTY', 0], ['NETWORK_IDLE', 1], ['NETWORK_LOADING', 2], ['NETWORK_NO_SOURCE', 3],
          ['HAVE_NOTHING', 0], ['HAVE_METADATA', 1], ['HAVE_CURRENT_DATA', 2],
          ['HAVE_FUTURE_DATA', 3], ['HAVE_ENOUGH_DATA', 4]].forEach(function(c) {
@@ -73,6 +72,10 @@
     __aurora.__aurora_media_set_size__ = function(el, width, height) {
         var members = mediaMembers.get(el);
         if (members) members.__set_size__(width, height);
+    };
+    __aurora.__aurora_media_tracks__ = function(el) {
+        var members = mediaMembers.get(el);
+        return members ? members.__tracks__ : null;
     };
     __aurora.__aurora_is_media_element__ = function(el) { return mediaMembers.has(el); };
     __aurora.__aurora_install_media_element__ = function(el) {
@@ -213,18 +216,7 @@
         });
 
         var seekGen = 0;
-        var audioTracks = typeof globalThis.AudioTrackList === 'function' ? new globalThis.AudioTrackList() : [];
-        var videoTracks = typeof globalThis.VideoTrackList === 'function' ? new globalThis.VideoTrackList() : [];
-        Object.defineProperty(m, 'audioTracks', {
-            get: function() { return audioTracks; },
-            enumerable: true,
-            configurable: true
-        });
-        Object.defineProperty(m, 'videoTracks', {
-            get: function() { return videoTracks; },
-            enumerable: true,
-            configurable: true
-        });
+        m.__tracks__ = __aurora.__aurora_new_media_tracks__();
 
         function isTimeBuffered(t) {
             if (!attachedMediaSource) return true;
