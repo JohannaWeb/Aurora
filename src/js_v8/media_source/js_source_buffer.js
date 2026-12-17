@@ -3,80 +3,80 @@
 // ---------------------------------------------------------------
 var nextSourceBufferId = 1;
 var nextUniqueTrackId = 1;
-function SourceBuffer(mediaSource, mimeType) {
-    this._id = nextSourceBufferId++;
-    this._mediaSource = mediaSource;
-    this._mimeType = mimeType;
-    this._mode = 'segments';
-    this._updating = false;
-    this._timestampOffset = 0;
-    this._appendWindowStart = 0;
-    this._appendWindowEnd = Infinity;
-    this._hasInit = false;
-    this._pendingOp = null;
-    this._cachedBuffered = null;
-    this._audioTracks = new AudioTrackList();
-    this._videoTracks = new VideoTrackList();
-    this.textTracks = [];
-    this.onupdatestart = null;
-    this.onupdate = null;
-    this.onupdateend = null;
-    this.onerror = null;
-    this.onabort = null;
+function SourceBuffer() {
+    illegalConstructor();
+}
+function makeSourceBuffer(mediaSource, mimeType) {
+    return make(SourceBuffer, {
+        id: nextSourceBufferId++,
+        mediaSource: mediaSource,
+        mimeType: mimeType,
+        mode: 'segments',
+        updating: false,
+        timestampOffset: 0,
+        appendWindowStart: 0,
+        appendWindowEnd: Infinity,
+        hasInit: false,
+        pendingOp: null,
+        cachedBuffered: null,
+        audioTracks: new AudioTrackList(),
+        videoTracks: new VideoTrackList()
+    });
 }
 SourceBuffer.prototype = Object.create(EventTarget.prototype);
 SourceBuffer.prototype.constructor = SourceBuffer;
 defineToStringTag(SourceBuffer.prototype, 'SourceBuffer');
+defineHandlers(SourceBuffer.prototype, ['onupdatestart', 'onupdate', 'onupdateend', 'onerror', 'onabort']);
 
 function requireAttachedNotUpdating(sb, method) {
-    if (!sb._mediaSource) {
+    if (!slot(sb).mediaSource) {
         throw new DOMException('Failed to execute \'' + method + '\' on \'SourceBuffer\': This SourceBuffer has been removed from the parent media source.', 'InvalidStateError');
     }
-    if (sb._updating) {
+    if (slot(sb).updating) {
         throw new DOMException('Failed to execute \'' + method + '\' on \'SourceBuffer\': This SourceBuffer is still processing an append or remove.', 'InvalidStateError');
     }
 }
 
-SourceBuffer.prototype._getRanges = function() {
-    if (!this._mediaSource || !this._mediaSource._mediaElement) return [];
-    return __aurora.__aurora_mse_sb_buffered__(this._mediaSource._mediaElement, this._id) || [];
-};
+function bufferedRanges(sb) {
+    if (!slot(sb).mediaSource || !slot(slot(sb).mediaSource).mediaElement) return [];
+    return __aurora.__aurora_mse_sb_buffered__(slot(slot(sb).mediaSource).mediaElement, slot(sb).id) || [];
+}
 
 Object.defineProperty(SourceBuffer.prototype, 'mode', {
-    get: function() { return this._mode; },
+    get: function() { return slot(this).mode; },
     set: function(v) {
         var s = String(v);
         if (s !== 'segments' && s !== 'sequence') {
             return;
         }
         requireAttachedNotUpdating(this, 'mode');
-        if (this._mediaSource._readyState === 'ended') {
-            this._mediaSource._reopen();
+        if (slot(slot(this).mediaSource).readyState === 'ended') {
+            reopen(slot(this).mediaSource);
         }
-        if (this._mediaSource._mediaElement) {
-            var ok = __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'mode', s);
+        if (slot(slot(this).mediaSource).mediaElement) {
+            var ok = __aurora.__aurora_mse_sb_set_prop__(slot(slot(this).mediaSource).mediaElement, slot(this).id, 'mode', s);
             if (!ok) {
                 throw new DOMException('Failed to set \'mode\' on \'SourceBuffer\': Cannot change mode while parsing a media segment.', 'InvalidStateError');
             }
         }
-        this._mode = s;
+        slot(this).mode = s;
     },
     enumerable: true,
     configurable: true
 });
 Object.defineProperty(SourceBuffer.prototype, 'updating', {
-    get: function() { return this._updating; },
+    get: function() { return slot(this).updating; },
     enumerable: true,
     configurable: true
 });
 Object.defineProperty(SourceBuffer.prototype, 'buffered', {
     get: function() {
-        if (!this._mediaSource) {
+        if (!slot(this).mediaSource) {
             throw new DOMException('This SourceBuffer has been removed from the parent media source.', 'InvalidStateError');
         }
-        var next = normalizeRanges(this._getRanges());
-        if (this._cachedBuffered) {
-            var prev = this._cachedBuffered._ranges;
+        var next = normalizeRanges(bufferedRanges(this));
+        if (slot(this).cachedBuffered) {
+            var prev = slot(slot(this).cachedBuffered).ranges;
             if (prev.length === next.length) {
                 var same = true;
                 for (var i = 0; i < prev.length; i++) {
@@ -85,63 +85,63 @@ Object.defineProperty(SourceBuffer.prototype, 'buffered', {
                         break;
                     }
                 }
-                if (same) return this._cachedBuffered;
+                if (same) return slot(this).cachedBuffered;
             }
         }
-        this._cachedBuffered = new TimeRanges(next);
-        return this._cachedBuffered;
+        slot(this).cachedBuffered = makeTimeRanges(next);
+        return slot(this).cachedBuffered;
     },
     enumerable: true,
     configurable: true
 });
 Object.defineProperty(SourceBuffer.prototype, 'timestampOffset', {
-    get: function() { return this._timestampOffset; },
+    get: function() { return slot(this).timestampOffset; },
     set: function(v) {
         var n = Number(v);
         if (!isFinite(n)) throw new TypeError('timestampOffset must be finite');
         requireAttachedNotUpdating(this, 'timestampOffset');
-        if (this._mediaSource._readyState === 'ended') {
-            this._mediaSource._reopen();
+        if (slot(slot(this).mediaSource).readyState === 'ended') {
+            reopen(slot(this).mediaSource);
         }
-        if (this._mediaSource._mediaElement) {
-            var ok = __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'timestampOffset', n);
+        if (slot(slot(this).mediaSource).mediaElement) {
+            var ok = __aurora.__aurora_mse_sb_set_prop__(slot(slot(this).mediaSource).mediaElement, slot(this).id, 'timestampOffset', n);
             if (!ok) {
                 throw new DOMException('Failed to set \'timestampOffset\' on \'SourceBuffer\': Cannot change timestampOffset while parsing a media segment.', 'InvalidStateError');
             }
         }
-        this._timestampOffset = n;
+        slot(this).timestampOffset = n;
     },
     enumerable: true,
     configurable: true
 });
 Object.defineProperty(SourceBuffer.prototype, 'appendWindowStart', {
-    get: function() { return this._appendWindowStart; },
+    get: function() { return slot(this).appendWindowStart; },
     set: function(v) {
         var n = Number(v);
-        if (!isFinite(n) || n < 0 || n >= this._appendWindowEnd) {
+        if (!isFinite(n) || n < 0 || n >= slot(this).appendWindowEnd) {
             throw new TypeError('Invalid appendWindowStart');
         }
         requireAttachedNotUpdating(this, 'appendWindowStart');
-        if (this._mediaSource._mediaElement) {
-            __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowStart', n);
+        if (slot(slot(this).mediaSource).mediaElement) {
+            __aurora.__aurora_mse_sb_set_prop__(slot(slot(this).mediaSource).mediaElement, slot(this).id, 'appendWindowStart', n);
         }
-        this._appendWindowStart = n;
+        slot(this).appendWindowStart = n;
     },
     enumerable: true,
     configurable: true
 });
 Object.defineProperty(SourceBuffer.prototype, 'appendWindowEnd', {
-    get: function() { return this._appendWindowEnd; },
+    get: function() { return slot(this).appendWindowEnd; },
     set: function(v) {
         var n = Number(v);
-        if (isNaN(n) || n <= this._appendWindowStart) {
+        if (isNaN(n) || n <= slot(this).appendWindowStart) {
             throw new TypeError('Invalid appendWindowEnd');
         }
         requireAttachedNotUpdating(this, 'appendWindowEnd');
-        if (this._mediaSource._mediaElement) {
-            __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowEnd', n);
+        if (slot(slot(this).mediaSource).mediaElement) {
+            __aurora.__aurora_mse_sb_set_prop__(slot(slot(this).mediaSource).mediaElement, slot(this).id, 'appendWindowEnd', n);
         }
-        this._appendWindowEnd = n;
+        slot(this).appendWindowEnd = n;
     },
     enumerable: true,
     configurable: true
@@ -164,37 +164,37 @@ SourceBuffer.prototype.appendBuffer = function(data) {
     } else {
         throw new TypeError('Failed to execute \'appendBuffer\' on \'SourceBuffer\': parameter 1 is not of type \'(ArrayBuffer or ArrayBufferView)\'.');
     }
-    var ms = this._mediaSource;
-    if (ms._readyState === 'ended') {
-        ms._reopen();
+    var ms = slot(this).mediaSource;
+    if (slot(ms).readyState === 'ended') {
+        reopen(ms);
     }
     // W3C MSE §3.5.4 Prepare Append + §3.5.12 Coded Frame Eviction
-    if (ms._mediaElement) {
-        var hasSpace = __aurora.__aurora_mse_sb_prepare_append__(ms._mediaElement, this._id, bytes.byteLength);
+    if (slot(ms).mediaElement) {
+        var hasSpace = __aurora.__aurora_mse_sb_prepare_append__(slot(ms).mediaElement, slot(this).id, bytes.byteLength);
         if (!hasSpace) {
             throw new DOMException('Failed to execute \'appendBuffer\' on \'SourceBuffer\': The SourceBuffer is full, and cannot free space to append additional buffers.', 'QuotaExceededError');
         }
     }
-    this._updating = true;
+    slot(this).updating = true;
     var op = { aborted: false };
-    this._pendingOp = op;
+    slot(this).pendingOp = op;
     var self = this;
 
     queueEvent(this, 'updatestart');
     queueTask(function() {
-        if (op.aborted || !self._mediaSource) return;
+        if (op.aborted || !slot(self).mediaSource) return;
 
-        var res = ms._mediaElement
-            ? __aurora.__aurora_mse_sb_append__(ms._mediaElement, self._id, bytes)
+        var res = slot(ms).mediaElement
+            ? __aurora.__aurora_mse_sb_append__(slot(ms).mediaElement, slot(self).id, bytes)
             : null;
 
         if (res && res.appendError) {
             // W3C MSE §3.5.3 Append Error Algorithm
-            self._updating = false;
-            self._pendingOp = null;
+            slot(self).updating = false;
+            slot(self).pendingOp = null;
             queueEvent(self, 'error');
             queueEvent(self, 'updateend');
-            if (ms._readyState === 'open') {
+            if (slot(ms).readyState === 'open') {
                 ms.endOfStream('decode');
             }
             return;
@@ -202,13 +202,13 @@ SourceBuffer.prototype.appendBuffer = function(data) {
 
         if (res) {
             if (res.timestampOffsetUpdated && typeof res.timestampOffset === 'number' && isFinite(res.timestampOffset)) {
-                self._timestampOffset = res.timestampOffset;
+                slot(self).timestampOffset = res.timestampOffset;
             }
             if (res.initReceived) {
-                var el = ms._mediaElement;
+                var el = slot(ms).mediaElement;
                 var elT = el ? mediaTracks(el) : null;
-                if (!self._hasInit) {
-                    self._hasInit = true;
+                if (!slot(self).hasInit) {
+                    slot(self).hasInit = true;
                     var newTracks = res.newTracks || [];
                     var audioCount = 0;
                     var videoCount = 0;
@@ -228,13 +228,13 @@ SourceBuffer.prototype.appendBuffer = function(data) {
                             var kindA = audioCount === 1 ? 'main' : '';
                             var at = new AudioTrack(tid, kindA, '', info.language || '', self);
                             if (elT) {
-                                at._mediaTrackList = elT.audio;
-                                if (elT.audio.length === 0) at._enabled = true;
-                                self._audioTracks._addTrack(at);
-                                elT.audio._addTrack(at);
+                                slot(at).mediaTrackList = elT.audio;
+                                if (elT.audio.length === 0) slot(at).enabled = true;
+                                addTrack(slot(self).audioTracks, at);
+                                addTrack(elT.audio, at);
                             } else {
-                                at._enabled = self._audioTracks.length === 0;
-                                self._audioTracks._addTrack(at);
+                                slot(at).enabled = slot(self).audioTracks.length === 0;
+                                addTrack(slot(self).audioTracks, at);
                             }
                         } else if (info.type === 'video') {
                             var kindV = videoCount === 1 ? 'main' : '';
@@ -243,32 +243,32 @@ SourceBuffer.prototype.appendBuffer = function(data) {
                                 __aurora.__aurora_media_set_size__(el, info.width, info.height);
                             }
                             if (elT) {
-                                vt._mediaTrackList = elT.video;
-                                if (elT.video.length === 0) vt._selected = true;
-                                self._videoTracks._addTrack(vt);
-                                elT.video._addTrack(vt);
+                                slot(vt).mediaTrackList = elT.video;
+                                if (elT.video.length === 0) slot(vt).selected = true;
+                                addTrack(slot(self).videoTracks, vt);
+                                addTrack(elT.video, vt);
                             } else {
-                                vt._selected = self._videoTracks.length === 0;
-                                self._videoTracks._addTrack(vt);
+                                slot(vt).selected = slot(self).videoTracks.length === 0;
+                                addTrack(slot(self).videoTracks, vt);
                             }
                         }
                     }
-                    ms._syncActiveSourceBuffers();
+                    syncActiveSourceBuffers(ms);
                 }
-                if (isNaN(ms._duration)) {
-                    ms._duration = (typeof res.initDuration === 'number' && res.initDuration > 0)
+                if (isNaN(slot(ms).duration)) {
+                    slot(ms).duration = (typeof res.initDuration === 'number' && res.initDuration > 0)
                         ? res.initDuration
                         : Infinity;
                 }
             }
-            if (typeof res.highestEnd === 'number' && isFinite(ms._duration) && res.highestEnd > ms._duration) {
-                ms._duration = res.highestEnd;
+            if (typeof res.highestEnd === 'number' && isFinite(slot(ms).duration) && res.highestEnd > slot(ms).duration) {
+                slot(ms).duration = res.highestEnd;
             }
         }
 
-        self._updating = false;
-        self._pendingOp = null;
-        ms._notifyElementUpdate(self._hasInit);
+        slot(self).updating = false;
+        slot(self).pendingOp = null;
+        notifyElementUpdate(ms, slot(self).hasInit);
         queueEvent(self, 'update');
         queueEvent(self, 'updateend');
     });
@@ -279,56 +279,56 @@ SourceBuffer.prototype.remove = function(start, end) {
     var e = +end;
     if (!isFinite(s)) throw new TypeError('remove start must be finite');
     requireAttachedNotUpdating(this, 'remove');
-    var duration = this._mediaSource.duration;
+    var duration = slot(this).mediaSource.duration;
     if (isNaN(duration) || s < 0 || s > duration || isNaN(e) || e <= s) {
         throw new TypeError('Failed to execute \'remove\' on \'SourceBuffer\': Invalid remove range.');
     }
-    var ms = this._mediaSource;
-    if (ms._readyState === 'ended') {
-        ms._reopen();
+    var ms = slot(this).mediaSource;
+    if (slot(ms).readyState === 'ended') {
+        reopen(ms);
     }
-    this._updating = true;
+    slot(this).updating = true;
     var op = { removing: true, aborted: false };
-    this._pendingOp = op;
+    slot(this).pendingOp = op;
     var self = this;
 
     queueEvent(this, 'updatestart');
     queueTask(function() {
-        if (op.aborted || !self._mediaSource) return;
+        if (op.aborted || !slot(self).mediaSource) return;
 
-        if (ms._mediaElement) {
-            __aurora.__aurora_mse_sb_remove_range__(ms._mediaElement, self._id, s, e);
+        if (slot(ms).mediaElement) {
+            __aurora.__aurora_mse_sb_remove_range__(slot(ms).mediaElement, slot(self).id, s, e);
         }
 
-        self._updating = false;
-        self._pendingOp = null;
-        ms._notifyElementUpdate(self._hasInit);
+        slot(self).updating = false;
+        slot(self).pendingOp = null;
+        notifyElementUpdate(ms, slot(self).hasInit);
         queueEvent(self, 'update');
         queueEvent(self, 'updateend');
     });
 };
 
 SourceBuffer.prototype.abort = function() {
-    if (!this._mediaSource || this._mediaSource._readyState !== 'open') {
+    if (!slot(this).mediaSource || slot(slot(this).mediaSource).readyState !== 'open') {
         throw new DOMException('Failed to execute \'abort\' on \'SourceBuffer\': The parent media source is not open.', 'InvalidStateError');
     }
-    if (this._pendingOp && this._pendingOp.removing) {
+    if (slot(this).pendingOp && slot(this).pendingOp.removing) {
         throw new DOMException('Range removal is in progress.', 'InvalidStateError');
     }
-    if (this._updating) {
-        if (this._pendingOp) this._pendingOp.aborted = true;
-        this._pendingOp = null;
-        this._updating = false;
+    if (slot(this).updating) {
+        if (slot(this).pendingOp) slot(this).pendingOp.aborted = true;
+        slot(this).pendingOp = null;
+        slot(this).updating = false;
         queueEvent(this, 'abort');
         queueEvent(this, 'updateend');
     }
-    if (this._mediaSource._mediaElement) {
-        __aurora.__aurora_mse_sb_abort__(this._mediaSource._mediaElement, this._id);
-        __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowStart', 0);
-        __aurora.__aurora_mse_sb_set_prop__(this._mediaSource._mediaElement, this._id, 'appendWindowEnd', Infinity);
+    if (slot(slot(this).mediaSource).mediaElement) {
+        __aurora.__aurora_mse_sb_abort__(slot(slot(this).mediaSource).mediaElement, slot(this).id);
+        __aurora.__aurora_mse_sb_set_prop__(slot(slot(this).mediaSource).mediaElement, slot(this).id, 'appendWindowStart', 0);
+        __aurora.__aurora_mse_sb_set_prop__(slot(slot(this).mediaSource).mediaElement, slot(this).id, 'appendWindowEnd', Infinity);
     }
-    this._appendWindowStart = 0;
-    this._appendWindowEnd = Infinity;
+    slot(this).appendWindowStart = 0;
+    slot(this).appendWindowEnd = Infinity;
 };
 
 SourceBuffer.prototype.changeType = function(type) {
@@ -340,14 +340,14 @@ SourceBuffer.prototype.changeType = function(type) {
     if (!MediaSource.isTypeSupported(mime)) {
         throw new DOMException('Failed to execute \'changeType\' on \'SourceBuffer\': The type provided (\'' + mime + '\') is unsupported.', 'NotSupportedError');
     }
-    if (this._mediaSource._readyState === 'ended') {
-        this._mediaSource._reopen();
+    if (slot(slot(this).mediaSource).readyState === 'ended') {
+        reopen(slot(this).mediaSource);
     }
-    if (this._mediaSource._mediaElement) {
-        var ok = __aurora.__aurora_mse_sb_change_type__(this._mediaSource._mediaElement, this._id, mime);
+    if (slot(slot(this).mediaSource).mediaElement) {
+        var ok = __aurora.__aurora_mse_sb_change_type__(slot(slot(this).mediaSource).mediaElement, slot(this).id, mime);
         if (!ok) {
             throw new DOMException('Failed to execute \'changeType\' on \'SourceBuffer\': The type provided (\'' + mime + '\') is unsupported.', 'NotSupportedError');
         }
     }
-    this._mimeType = mime;
+    slot(this).mimeType = mime;
 };

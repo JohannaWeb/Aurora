@@ -276,3 +276,26 @@ fn media_surface_has_no_track_lists_chrome_does_not_ship() {
         Ok("undefined,undefined,undefined,undefined,false,false,false,false,false,function".into())
     );
 }
+
+#[test]
+fn media_source_objects_keep_their_state_private() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+        const ms = new MediaSource(), out = [];
+        out.push(Object.getOwnPropertyNames(ms).length, Object.getOwnPropertyNames(ms.sourceBuffers).length);
+        for (const I of [MediaSource, SourceBuffer, SourceBufferList, TimeRanges])
+            out.push(Object.getOwnPropertyNames(I.prototype).filter(n => n.startsWith('_')).length);
+        for (const I of [SourceBuffer, SourceBufferList, TimeRanges])
+            try { new I(); out.push('constructed'); } catch (e) { out.push(e.constructor.name); }
+        ms.onsourceopen = 5;
+        const d = Object.getOwnPropertyDescriptor(MediaSource.prototype, 'onsourceopen');
+        out.push(String(ms.onsourceopen), typeof d.get, ms.sourceBuffers === ms.sourceBuffers);
+        try { MediaSource.prototype.readyState; } catch (e) { out.push(e.constructor.name); }
+        return out.join();
+    })()"#
+        ),
+        Ok("0,0,0,0,0,0,TypeError,TypeError,TypeError,null,function,true,TypeError".into())
+    );
+}

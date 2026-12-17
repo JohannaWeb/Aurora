@@ -6,6 +6,37 @@ function queueEvent(target, name) {
     queueTask(function() { target.dispatchEvent(new Event(name)); }, 0);
 }
 
+// Engine-private state of the MSE objects. Chrome's carry no own
+// properties, so neither do these: each object's state lives here.
+var slots = new WeakMap();
+function slot(obj) {
+    var state = slots.get(obj);
+    if (!state) throw new TypeError('Illegal invocation');
+    return state;
+}
+// An instance of an interface pages cannot construct, with its state.
+function make(Ctor, state) {
+    var obj = Object.create(Ctor.prototype);
+    slots.set(obj, state);
+    return obj;
+}
+function illegalConstructor() {
+    throw new TypeError('Illegal constructor');
+}
+// `on<event>` handler attributes, stored with the object's state
+// ([LegacyTreatNonObjectAsNull]).
+function defineHandlers(proto, names) {
+    names.forEach(function(name) {
+        var d = Object.getOwnPropertyDescriptor({
+            get [name]() { var v = slot(this)[name]; return v === undefined ? null : v; },
+            set [name](v) {
+                slot(this)[name] = (typeof v === 'function' || (typeof v === 'object' && v !== null)) ? v : null;
+            }
+        }, name);
+        Object.defineProperty(proto, name, { get: d.get, set: d.set, enumerable: true, configurable: true });
+    });
+}
+
 // The element's track lists, kept by media_element_core.js.
 function mediaTracks(el) {
     return __aurora.__aurora_media_tracks__ ? __aurora.__aurora_media_tracks__(el) : null;
@@ -58,80 +89,86 @@ function intersectRanges(a, b) {
 // ---------------------------------------------------------------
 // TimeRanges
 // ---------------------------------------------------------------
-function TimeRanges(ranges) {
-    this._ranges = normalizeRanges(ranges);
+function TimeRanges() {
+    illegalConstructor();
+}
+function makeTimeRanges(ranges) {
+    return make(TimeRanges, { ranges: normalizeRanges(ranges) });
 }
 defineToStringTag(TimeRanges.prototype, 'TimeRanges');
 Object.defineProperty(TimeRanges.prototype, 'length', {
-    get: function() { return this._ranges.length; },
+    get: function() { return slot(this).ranges.length; },
     enumerable: true,
     configurable: true
 });
 TimeRanges.prototype.start = function(index) {
     var i = Number(index);
-    if (!isFinite(i) || i < 0 || Math.floor(i) >= this._ranges.length) {
+    if (!isFinite(i) || i < 0 || Math.floor(i) >= slot(this).ranges.length) {
         throw new DOMException('Failed to execute \'start\' on \'TimeRanges\': The index provided (' + index + ') is out of range.', 'IndexSizeError');
     }
-    return this._ranges[Math.floor(i)][0];
+    return slot(this).ranges[Math.floor(i)][0];
 };
 TimeRanges.prototype.end = function(index) {
     var i = Number(index);
-    if (!isFinite(i) || i < 0 || Math.floor(i) >= this._ranges.length) {
+    if (!isFinite(i) || i < 0 || Math.floor(i) >= slot(this).ranges.length) {
         throw new DOMException('Failed to execute \'end\' on \'TimeRanges\': The index provided (' + index + ') is out of range.', 'IndexSizeError');
     }
-    return this._ranges[Math.floor(i)][1];
+    return slot(this).ranges[Math.floor(i)][1];
 };
 
 // ---------------------------------------------------------------
 // SourceBufferList
 // ---------------------------------------------------------------
 function SourceBufferList() {
-    this._items = [];
-    this.onaddsourcebuffer = null;
-    this.onremovesourcebuffer = null;
+    illegalConstructor();
+}
+function makeSourceBufferList() {
+    return make(SourceBufferList, { items: [] });
 }
 SourceBufferList.prototype = Object.create(EventTarget.prototype);
 SourceBufferList.prototype.constructor = SourceBufferList;
 defineToStringTag(SourceBufferList.prototype, 'SourceBufferList');
+defineHandlers(SourceBufferList.prototype, ['onaddsourcebuffer', 'onremovesourcebuffer']);
 Object.defineProperty(SourceBufferList.prototype, 'length', {
-    get: function() { return this._items.length; },
+    get: function() { return slot(this).items.length; },
     enumerable: true,
     configurable: true
 });
-SourceBufferList.prototype._syncIndices = function(prevLen) {
-    var len = this._items.length;
+// Mirror a list's items as its indexed properties.
+function syncIndices(list, prevLen) {
+    var len = slot(list).items.length;
     for (var i = 0; i < len; i++) {
-        this[i] = this._items[i];
+        list[i] = slot(list).items[i];
     }
     for (var j = len; j < prevLen; j++) {
-        delete this[j];
+        delete list[j];
     }
-};
-SourceBufferList.prototype._add = function(sb) {
-    var prev = this._items.length;
-    this._items.push(sb);
+}
+function listAdd(list, sb) {
+    var prev = slot(list).items.length;
+    slot(list).items.push(sb);
     // Both lists follow SourceBuffer creation order, including late activation.
-    this._items.sort(function(a, b) { return a._id - b._id; });
-    this._syncIndices(prev);
-    queueEvent(this, 'addsourcebuffer');
-};
-SourceBufferList.prototype._remove = function(sb) {
-    var idx = this._items.indexOf(sb);
+    slot(list).items.sort(function(a, b) { return slot(a).id - slot(b).id; });
+    syncIndices(list, prev);
+    queueEvent(list, 'addsourcebuffer');
+}
+function listRemove(list, sb) {
+    var idx = slot(list).items.indexOf(sb);
     if (idx < 0) return false;
-    var prev = this._items.length;
-    this._items.splice(idx, 1);
-    this._syncIndices(prev);
-    queueEvent(this, 'removesourcebuffer');
+    var prev = slot(list).items.length;
+    slot(list).items.splice(idx, 1);
+    syncIndices(list, prev);
+    queueEvent(list, 'removesourcebuffer');
     return true;
-};
-SourceBufferList.prototype._clear = function() {
-    var prev = this._items.length;
-    this._items.length = 0;
-    this._syncIndices(prev);
-    if (prev) queueEvent(this, 'removesourcebuffer');
-};
+}
+function listClear(list) {
+    var prev = slot(list).items.length;
+    slot(list).items.length = 0;
+    syncIndices(list, prev);
+    if (prev) queueEvent(list, 'removesourcebuffer');
+}
 SourceBufferList.prototype[Symbol.iterator] = function() {
-    var items = this._items.slice();
+    var items = slot(this).items.slice();
     var idx = 0;
     return {
         next: function() {
@@ -167,24 +204,23 @@ function AudioTrack(id, kind, label, language, sourceBuffer) {
     this.label = label || '';
     this.language = language || '';
     this.sourceBuffer = sourceBuffer || null;
-    this._enabled = false;
-    this._mediaTrackList = null;
+    slots.set(this, { enabled: false, mediaTrackList: null });
 }
 defineToStringTag(AudioTrack.prototype, 'AudioTrack');
 Object.defineProperty(AudioTrack.prototype, 'enabled', {
-    get: function() { return this._enabled; },
+    get: function() { return slot(this).enabled; },
     set: function(v) {
         var next = !!v;
-        if (next === this._enabled) return;
-        this._enabled = next;
-        if (this._mediaTrackList) {
-            queueEvent(this._mediaTrackList, 'change');
+        if (next === slot(this).enabled) return;
+        slot(this).enabled = next;
+        if (slot(this).mediaTrackList) {
+            queueEvent(slot(this).mediaTrackList, 'change');
         }
-        if (this.sourceBuffer && this.sourceBuffer._audioTracks) {
-            queueEvent(this.sourceBuffer._audioTracks, 'change');
+        if (this.sourceBuffer && slot(this.sourceBuffer).audioTracks) {
+            queueEvent(slot(this.sourceBuffer).audioTracks, 'change');
         }
-        if (this.sourceBuffer && this.sourceBuffer._mediaSource) {
-            this.sourceBuffer._mediaSource._syncActiveSourceBuffers();
+        if (this.sourceBuffer && slot(this.sourceBuffer).mediaSource) {
+            syncActiveSourceBuffers(slot(this.sourceBuffer).mediaSource);
         }
     },
     enumerable: true,
@@ -197,32 +233,31 @@ function VideoTrack(id, kind, label, language, sourceBuffer) {
     this.label = label || '';
     this.language = language || '';
     this.sourceBuffer = sourceBuffer || null;
-    this._selected = false;
-    this._mediaTrackList = null;
+    slots.set(this, { selected: false, mediaTrackList: null });
 }
 defineToStringTag(VideoTrack.prototype, 'VideoTrack');
 Object.defineProperty(VideoTrack.prototype, 'selected', {
-    get: function() { return this._selected; },
+    get: function() { return slot(this).selected; },
     set: function(v) {
         var next = !!v;
-        if (next === this._selected) return;
-        if (next && this._mediaTrackList) {
-            var list = this._mediaTrackList._items;
+        if (next === slot(this).selected) return;
+        if (next && slot(this).mediaTrackList) {
+            var list = slot(slot(this).mediaTrackList).items;
             for (var i = 0; i < list.length; i++) {
-                if (list[i] !== this && list[i]._selected) {
-                    list[i]._selected = false;
+                if (list[i] !== this && slot(list[i]).selected) {
+                    slot(list[i]).selected = false;
                 }
             }
         }
-        this._selected = next;
-        if (this._mediaTrackList) {
-            queueEvent(this._mediaTrackList, 'change');
+        slot(this).selected = next;
+        if (slot(this).mediaTrackList) {
+            queueEvent(slot(this).mediaTrackList, 'change');
         }
-        if (this.sourceBuffer && this.sourceBuffer._videoTracks) {
-            queueEvent(this.sourceBuffer._videoTracks, 'change');
+        if (this.sourceBuffer && slot(this.sourceBuffer).videoTracks) {
+            queueEvent(slot(this.sourceBuffer).videoTracks, 'change');
         }
-        if (this.sourceBuffer && this.sourceBuffer._mediaSource) {
-            this.sourceBuffer._mediaSource._syncActiveSourceBuffers();
+        if (this.sourceBuffer && slot(this.sourceBuffer).mediaSource) {
+            syncActiveSourceBuffers(slot(this.sourceBuffer).mediaSource);
         }
     },
     enumerable: true,
@@ -234,15 +269,15 @@ function installTrackListProto(Ctor, tag, isVideo) {
     Ctor.prototype.constructor = Ctor;
     defineToStringTag(Ctor.prototype, tag);
     Object.defineProperty(Ctor.prototype, 'length', {
-        get: function() { return this._items.length; },
+        get: function() { return slot(this).items.length; },
         enumerable: true,
         configurable: true
     });
     if (isVideo) {
         Object.defineProperty(Ctor.prototype, 'selectedIndex', {
             get: function() {
-                for (var i = 0; i < this._items.length; i++) {
-                    if (this._items[i]._selected) return i;
+                for (var i = 0; i < slot(this).items.length; i++) {
+                    if (slot(slot(this).items[i]).selected) return i;
                 }
                 return -1;
             },
@@ -250,35 +285,15 @@ function installTrackListProto(Ctor, tag, isVideo) {
             configurable: true
         });
     }
-    Ctor.prototype._syncIndices = function(prevLen) {
-        var len = this._items.length;
-        for (var i = 0; i < len; i++) this[i] = this._items[i];
-        for (var j = len; j < prevLen; j++) delete this[j];
-    };
     Ctor.prototype.getTrackById = function(id) {
         var key = String(id);
-        for (var i = 0; i < this._items.length; i++) {
-            if (this._items[i].id === key) return this._items[i];
+        for (var i = 0; i < slot(this).items.length; i++) {
+            if (slot(this).items[i].id === key) return slot(this).items[i];
         }
         return null;
     };
-    Ctor.prototype._addTrack = function(track) {
-        var prev = this._items.length;
-        this._items.push(track);
-        this._syncIndices(prev);
-        queueTrackEvent(this, 'addtrack', track);
-    };
-    Ctor.prototype._removeTrack = function(track) {
-        var idx = this._items.indexOf(track);
-        if (idx < 0) return false;
-        var prev = this._items.length;
-        this._items.splice(idx, 1);
-        this._syncIndices(prev);
-        queueTrackEvent(this, 'removetrack', track);
-        return true;
-    };
     Ctor.prototype[Symbol.iterator] = function() {
-        var items = this._items.slice();
+        var items = slot(this).items.slice();
         var idx = 0;
         return {
             next: function() {
@@ -288,9 +303,24 @@ function installTrackListProto(Ctor, tag, isVideo) {
         };
     };
 }
+function addTrack(list, track) {
+    var prev = slot(list).items.length;
+    slot(list).items.push(track);
+    syncIndices(list, prev);
+    queueTrackEvent(list, 'addtrack', track);
+}
+function removeTrack(list, track) {
+    var idx = slot(list).items.indexOf(track);
+    if (idx < 0) return false;
+    var prev = slot(list).items.length;
+    slot(list).items.splice(idx, 1);
+    syncIndices(list, prev);
+    queueTrackEvent(list, 'removetrack', track);
+    return true;
+}
 
 function AudioTrackList() {
-    this._items = [];
+    slots.set(this, { items: [] });
     this.onchange = null;
     this.onaddtrack = null;
     this.onremovetrack = null;
@@ -298,7 +328,7 @@ function AudioTrackList() {
 installTrackListProto(AudioTrackList, 'AudioTrackList', false);
 
 function VideoTrackList() {
-    this._items = [];
+    slots.set(this, { items: [] });
     this.onchange = null;
     this.onaddtrack = null;
     this.onremovetrack = null;

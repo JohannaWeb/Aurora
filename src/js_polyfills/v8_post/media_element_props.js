@@ -74,14 +74,14 @@
         });
         Object.defineProperty(m, 'buffered', {
             get: function() {
-                if (attachedMediaSource) return attachedMediaSource._computeBuffered();
-                return new TimeRanges([]);
+                if (attachedMediaSource) return __aurora.__aurora_mse__.buffered(attachedMediaSource);
+                return __aurora.__aurora_mse__.timeRanges([]);
             },
             configurable: true,
             enumerable: true
         });
         Object.defineProperty(m, 'played', {
-            get: function() { return new TimeRanges(state.currentTime > 0 ? [[0, state.currentTime]] : []); },
+            get: function() { return __aurora.__aurora_mse__.timeRanges(state.currentTime > 0 ? [[0, state.currentTime]] : []); },
             configurable: true,
             enumerable: true
         });
@@ -89,17 +89,17 @@
             get: function() {
                 if (attachedMediaSource) {
                     var duration = attachedMediaSource.duration;
-                    if (isNaN(duration)) return new TimeRanges([]);
-                    if (isFinite(duration)) return new TimeRanges([[0, duration]]);
-                    var buffered = attachedMediaSource._computeBuffered();
-                    var live = attachedMediaSource._liveSeekableRange;
-                    if (!buffered.length) return new TimeRanges(live ? [live] : []);
+                    if (isNaN(duration)) return __aurora.__aurora_mse__.timeRanges([]);
+                    if (isFinite(duration)) return __aurora.__aurora_mse__.timeRanges([[0, duration]]);
+                    var buffered = __aurora.__aurora_mse__.buffered(attachedMediaSource);
+                    var live = __aurora.__aurora_mse__.liveSeekableRange(attachedMediaSource);
+                    if (!buffered.length) return __aurora.__aurora_mse__.timeRanges(live ? [live] : []);
                     var end = buffered.end(buffered.length - 1);
-                    return new TimeRanges([live
+                    return __aurora.__aurora_mse__.timeRanges([live
                         ? [Math.min(live[0], buffered.start(0)), Math.max(live[1], end)]
                         : [0, end]]);
                 }
-                return new TimeRanges(isFinite(state.duration) && state.duration > 0 ? [[0, state.duration]] : []);
+                return __aurora.__aurora_mse__.timeRanges(isFinite(state.duration) && state.duration > 0 ? [[0, state.duration]] : []);
             },
             configurable: true,
             enumerable: true

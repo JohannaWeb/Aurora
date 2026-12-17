@@ -1,8 +1,5 @@
     // Media decoration — HTMLMediaElement state wired to MediaSource
     // Extensions (via blob: URL or srcObject) and plain URL fallback.
-    if (typeof __aurora.__aurora_TimeRanges__ !== 'function') {
-        __aurora.__aurora_TimeRanges__ = globalThis.TimeRanges;
-    }
     var scheduleMediaTask = globalThis.setTimeout;
     // Each media element's members live in an engine-private table; the
     // HTMLMediaElement/HTMLVideoElement prototypes delegate to it, so the
@@ -139,7 +136,7 @@
             if (attachedMediaSource) {
                 var prev = attachedMediaSource;
                 attachedMediaSource = null;
-                try { prev._detach(); } catch (e) {}
+                try { __aurora.__aurora_mse__.detach(prev); } catch (e) {}
                 state.videoWidth = 0;
                 state.videoHeight = 0;
             }
@@ -165,7 +162,7 @@
             scheduleMediaTask(function() {
                 if (myGen !== attachGen) return;
                 attachedMediaSource = ms;
-                var ok = ms._attachToElement(el);
+                var ok = __aurora.__aurora_mse__.attach(ms, el);
                 if (!ok) {
                     attachedMediaSource = null;
                     state.error = new globalThis.MediaError(4, 'MediaSource is already attached to another media element');
@@ -220,7 +217,7 @@
 
         function isTimeBuffered(t) {
             if (!attachedMediaSource) return true;
-            var buf = attachedMediaSource._computeBuffered();
+            var buf = __aurora.__aurora_mse__.buffered(attachedMediaSource);
             var isEnded = attachedMediaSource.readyState === 'ended';
             if (t <= 0.001 && buf.length > 0 && buf.start(0) < 0.25 && buf.end(0) > buf.start(0)) {
                 return true;
@@ -364,7 +361,7 @@
                     if (attachedMediaSource) {
                         var ms = attachedMediaSource;
                         attachedMediaSource = null;
-                        ms._detach();
+                        __aurora.__aurora_mse__.detach(ms);
                     }
                 } else {
                     var code = (kind === 'network') ? 2 : 3;
