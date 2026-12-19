@@ -59,3 +59,16 @@ pub(super) fn incumbent_context<'s>(scope: &v8::PinScope<'s, '_>) -> v8::Local<'
         context.unwrap_or_else(|| scope.get_current_context())
     }
 }
+
+/// Reuse the WindowProxy while replacing the Window it points to.
+#[cfg(not(windows))]
+pub(super) fn detach_global(context: v8::Local<v8::Context>) {
+    unsafe extern "C" {
+        #[link_name = "_ZN2v87Context12DetachGlobalEv"]
+        fn detach(context: *const v8::Context);
+    }
+
+    // SAFETY: context is a live V8 Context in its entered isolate. The proxy
+    // is immediately passed to Context::new with its original global template.
+    unsafe { detach(&*context) }
+}

@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{V8Runtime, frames, messages};
+use super::{V8Runtime, frame_scripts, frames, messages};
 
 impl crate::js_engine::EventLoopScheduler for V8Runtime {
     fn tick(&mut self, now: Instant) -> bool {
@@ -14,19 +14,20 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
             | self.update_resize_observations();
         let mut active = delivered;
         let _entered = self.entered();
-        if frames::has_pending_loads(&self.registry) {
-            v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
-            active |= frames::deliver_load_events(scope, &self.registry);
-        }
         active |= messages::deliver(&mut self.isolate, &self.context, &self.window);
         active |= Self::run_timers(&mut self.isolate, &self.context, &self.window, now);
         for frame in frames::descendants(&self.registry) {
+            active |= frame_scripts::run(&mut self.isolate, &frame);
             if frames::has_pending_loads(&frame.registry) {
                 v8::scope_with_context!(let scope, &mut self.isolate, &frame.context);
                 active |= frames::deliver_load_events(scope, &frame.registry);
             }
             active |= messages::deliver(&mut self.isolate, &frame.context, &frame.window);
             active |= Self::run_timers(&mut self.isolate, &frame.context, &frame.window, now);
+        }
+        if frames::has_pending_loads(&self.registry) {
+            v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+            active |= frames::deliver_load_events(scope, &self.registry);
         }
         active
     }

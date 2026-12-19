@@ -102,7 +102,7 @@ fn unsupported_frame_origins_do_not_expose_the_parent_document() {
     let mut runtime = V8Runtime::new(blank_dom());
     assert_eq!(
         runtime.eval_to_string(
-            r#"['sandbox','src','srcdoc'].every(key => {
+            r#"['sandbox','src'].every(key => {
             const f = document.createElement('iframe');
             f.setAttribute(key, key === 'src' ? 'https://other.invalid/' : '');
             document.body.appendChild(f);
@@ -290,5 +290,46 @@ fn frame_insertion_queues_load_and_exposes_a_live_frame_list() {
         "#
         ),
         Ok("a,b|true|true".into())
+    );
+}
+
+#[test]
+#[cfg(not(windows))]
+fn srcdoc_replaces_the_document_and_keeps_the_window_proxy() {
+    use crate::js_engine::{EventLoopScheduler, NavigationHost};
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_document_url("https://frames.test/dir/page");
+    assert_eq!(
+        runtime.eval_to_string(r#"
+            const frame = document.createElement('iframe');
+            const loadLog = [];
+            frame.onload = () => loadLog.push(frame.contentDocument.URL);
+            document.body.append(frame);
+            const view = frame.contentWindow;
+            const oldDocument = view.document;
+            const oldArray = view.Array;
+            view.expando = true;
+            frame.srcdoc = '<p id="marker">Hello</p><script>window.scriptRan = document.currentScript.tagName;</script>';
+            frame.src = 'https://other.invalid';
+            view === frame.contentWindow && view.document !== oldDocument && view.Array !== oldArray &&
+                view.expando === undefined && view.document.getElementById('marker').textContent === 'Hello' &&
+                view.document.baseURI === document.baseURI && view.document.URL === 'about:srcdoc';
+        "#),
+        Ok("true".into())
+    );
+    runtime.tick(crate::clock::now());
+    assert_eq!(
+        runtime.eval_to_string("[view.scriptRan, view.document.readyState, ...loadLog].join('|')"),
+        Ok("SCRIPT|complete|about:srcdoc".into())
+    );
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"
+            frame.removeAttribute('src');
+            frame.removeAttribute('srcdoc');
+            view === frame.contentWindow && view.document.URL === 'about:blank';
+        "#
+        ),
+        Ok("true".into())
     );
 }

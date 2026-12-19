@@ -140,6 +140,12 @@
         __aurora.__aurora_trust_event__(event);
         globalThis.dispatchEvent(event);
     };
+    __aurora.__aurora_iframe_readiness__ = function(type) {
+        var isDocumentEvent = type === 'DOMContentLoaded';
+        var event = new Event(type, { bubbles: isDocumentEvent });
+        __aurora.__aurora_trust_event__(event);
+        (isDocumentEvent ? document : globalThis).dispatchEvent(event);
+    };
     globalThis.getSelection = function() { return null; };
     globalThis.reportError = function() {};
 

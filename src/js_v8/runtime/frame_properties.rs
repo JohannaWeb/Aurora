@@ -6,6 +6,19 @@ use crate::dom::{Node, NodePtr};
 use super::{NodeRegistry, frames::Frame, v8_str};
 
 pub(super) fn new_context<'s>(scope: &mut v8::PinScope<'s, '_, ()>) -> v8::Local<'s, v8::Context> {
+    let template = global_template(scope);
+    v8::Context::new(
+        scope,
+        v8::ContextOptions {
+            global_template: Some(template),
+            ..Default::default()
+        },
+    )
+}
+
+pub(super) fn global_template<'s>(
+    scope: &mut v8::PinScope<'s, '_, ()>,
+) -> v8::Local<'s, v8::ObjectTemplate> {
     let template = v8::ObjectTemplate::new(scope);
     template.set_indexed_property_handler(
         v8::IndexedPropertyHandlerConfiguration::new()
@@ -21,13 +34,7 @@ pub(super) fn new_context<'s>(scope: &mut v8::PinScope<'s, '_, ()>) -> v8::Local
                     | v8::PropertyHandlerFlags::ONLY_INTERCEPT_STRINGS,
             ),
     );
-    v8::Context::new(
-        scope,
-        v8::ContextOptions {
-            global_template: Some(template),
-            ..Default::default()
-        },
-    )
+    template
 }
 
 pub(super) fn install_length(scope: &mut v8::PinScope<'_, '_>, global: v8::Local<v8::Object>) {

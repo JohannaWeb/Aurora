@@ -6,6 +6,7 @@ mod encoding;
 mod event_loop;
 mod fetch_bridge;
 mod frame_properties;
+mod frame_scripts;
 pub(super) mod frames;
 mod globals;
 mod hooks;
