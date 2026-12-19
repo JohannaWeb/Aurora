@@ -38,6 +38,7 @@ mod selectors;
 pub(crate) mod storage;
 mod streams;
 mod style_class;
+mod subtle_crypto;
 #[cfg(test)]
 mod teardown_tests;
 mod templates;

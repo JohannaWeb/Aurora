@@ -42,6 +42,7 @@ mod reflected_attributes;
 mod resources_image_and_link;
 mod shady_compat;
 mod storage_url_and_document;
+mod subtle_crypto;
 
 fn blank_dom() -> crate::dom::NodePtr {
     Parser::new("<html><body></body></html>").parse_document()

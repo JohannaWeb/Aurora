@@ -46,6 +46,18 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         .build(scope);
     proto.set(v8_str(scope, "randomUUID").into(), random_uuid_fn.into());
 
+    super::subtle_crypto::install(scope, global);
+    let subtle_getter = {
+        use v8::MapFnTo;
+        crate::js_v8::bindings::function(scope, get_subtle.map_fn_to(), "get subtle", 0)
+    };
+    proto.set_accessor_property(
+        v8_str(scope, "subtle").into(),
+        Some(subtle_getter),
+        None,
+        v8::PropertyAttribute::NONE,
+    );
+
     proto.set_with_attr(
         v8::Symbol::get_to_string_tag(scope).into(),
         class_name.into(),
@@ -94,6 +106,21 @@ fn require_crypto(scope: &mut v8::PinScope<'_, '_>, this: v8::Local<v8::Object>)
         scope.throw_exception(err);
     }
     is_valid
+}
+
+/// <https://w3c.github.io/webcrypto/#dom-crypto-subtle>: the realm's one
+/// SubtleCrypto object.
+fn get_subtle(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    if !require_crypto(scope, args.this()) {
+        return;
+    }
+    if let Some(subtle) = super::subtle_crypto::subtle(scope) {
+        retval.set(subtle.into());
+    }
 }
 
 fn is_integer_typed_array(value: v8::Local<v8::Value>) -> bool {

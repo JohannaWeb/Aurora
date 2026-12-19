@@ -334,6 +334,7 @@ dependencies = [
  "pollster 0.4.0",
  "precomputed-hash",
  "reqwest",
+ "ring",
  "rustls",
  "rustybuzz",
  "selectors 0.38.0",
