@@ -36,3 +36,18 @@ pub(super) fn poll_requests(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<Node
     }
     progressed
 }
+
+pub(super) fn frame_source(node: &NodePtr) -> Option<Source> {
+    let borrowed = node.borrow();
+    let Node::Element(el) = &*borrowed else {
+        return None;
+    };
+    if let Some(html) = el.attributes.get("srcdoc") {
+        return Some(Source::Srcdoc(html.clone()));
+    }
+    let blank = el
+        .attributes
+        .get("src")
+        .is_none_or(|src| src.trim().is_empty() || src.trim().eq_ignore_ascii_case("about:blank"));
+    blank.then_some(Source::Blank)
+}

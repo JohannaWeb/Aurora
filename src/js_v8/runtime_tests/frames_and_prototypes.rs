@@ -102,12 +102,12 @@ fn unsupported_frame_origins_do_not_expose_the_parent_document() {
     let mut runtime = V8Runtime::new(blank_dom());
     assert_eq!(
         runtime.eval_to_string(
-            r#"['sandbox','src'].every(key => {
+            r#"(() => {
             const f = document.createElement('iframe');
-            f.setAttribute(key, key === 'src' ? 'https://other.invalid/' : '');
+            f.src = 'https://other.invalid/';
             document.body.appendChild(f);
             return f.contentDocument === null && f.contentWindow === null;
-        })"#
+        })()"#
         ),
         Ok("true".into())
     );

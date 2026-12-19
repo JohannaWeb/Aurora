@@ -80,6 +80,12 @@ pub(in crate::js_v8) fn install<'s>(
         let _ = session_obj.set_prototype(scope, proto_val);
     }
 
+    if registry.frame_policy.opaque_origin {
+        for name in ["localStorage", "sessionStorage"] {
+            super::super::window_members::readonly(scope, global, name, opaque_storage);
+        }
+        return;
+    }
     global.set(
         scope,
         v8_str(scope, "localStorage").into(),
@@ -103,6 +109,18 @@ pub(in crate::js_v8) fn install<'s>(
             session_instance: v8::Global::new(scope, session_obj),
             session_backing: StorageBacking::Session(session_map),
         }));
+}
+
+fn opaque_storage(
+    scope: &mut v8::PinScope<'_, '_>,
+    _: v8::FunctionCallbackArguments,
+    _: v8::ReturnValue,
+) {
+    super::super::dom_exception::throw_dom_exception(
+        scope,
+        "SecurityError",
+        "Storage is unavailable for an opaque origin",
+    );
 }
 
 fn install_proto_method(

@@ -7,6 +7,7 @@ use crate::html::Parser;
 use crate::js_v8::node_create::{create_js_node, this_interface};
 use crate::js_v8::tree::mutation::is_connected_to;
 
+use super::frame_policy::FramePolicy;
 use super::{NetworkTasks, NodeRegistry, WindowCapture, bootstrap, v8_str};
 
 pub(in crate::js_v8) struct Frame {
@@ -82,6 +83,9 @@ fn contents(
     let frames = data.registry.frames.borrow();
     let Some(frame) = frames.get(&id) else { return };
     let value = if document {
+        if frame.registry.frame_policy.opaque_origin {
+            return;
+        }
         v8::Local::new(scope, &frame.document)
     } else {
         v8::Local::new(scope, &frame.context).global(scope)
@@ -138,7 +142,7 @@ pub(in crate::js_v8) fn activate_pending(
         if !is_connected_to(&document, &node) {
             continue;
         }
-        let source = frame_source(&node).or_else(|| {
+        let source = super::frame_navigation::frame_source(&node).or_else(|| {
             let target = super::frame_navigation::frame_url(registry, &node)?;
             let request = crate::fetch::http::frame::FrameLoad::start(
                 target,
@@ -167,11 +171,12 @@ pub(super) fn install_frame(
     node: NodePtr,
     source: Source,
 ) {
+    let policy = registry.frame_policy.for_element(&node);
     if registry
         .frames
         .borrow()
         .get(&id)
-        .is_some_and(|frame| frame.source == source)
+        .is_some_and(|frame| frame.source == source && frame.registry.frame_policy == policy)
     {
         return;
     }
@@ -186,31 +191,13 @@ pub(super) fn install_frame(
         element,
         source,
         previous.as_deref(),
+        policy,
     ));
     registry
         .frame_loads
         .borrow_mut()
         .push((id, Rc::downgrade(&frame)));
     registry.frames.borrow_mut().insert(id, frame);
-}
-
-fn frame_source(node: &NodePtr) -> Option<Source> {
-    let borrowed = node.borrow();
-    let Node::Element(el) = &*borrowed else {
-        return None;
-    };
-    // These documents require an opaque or otherwise separately checked origin.
-    if el.attributes.contains_key("sandbox") {
-        return None;
-    }
-    if let Some(html) = el.attributes.get("srcdoc") {
-        return Some(Source::Srcdoc(html.clone()));
-    }
-    let blank = el
-        .attributes
-        .get("src")
-        .is_none_or(|src| src.trim().is_empty() || src.trim().eq_ignore_ascii_case("about:blank"));
-    blank.then_some(Source::Blank)
 }
 
 pub(super) fn deliver_load_events(
@@ -266,14 +253,20 @@ fn create_frame(
     element: v8::Local<v8::Object>,
     source: Source,
     previous: Option<&Frame>,
+    policy: FramePolicy,
 ) -> Frame {
     let document = source.parse();
     let mut registry = NodeRegistry::with_profile(parent.profile.clone());
+    registry.frame_policy = policy;
     if !matches!(source, Source::Url(_, _)) {
-        registry.creator_url = Some(parent.origin_url());
+        registry.creator_url = Some(parent.base_url());
     }
     let registry = Rc::new(registry);
-    *registry.capabilities.borrow_mut() = parent.capabilities.borrow().clone();
+    *registry.capabilities.borrow_mut() = if policy.opaque_origin {
+        crate::identity::Capabilities::sandboxed()
+    } else {
+        parent.capabilities.borrow().clone()
+    };
     *registry.document.borrow_mut() = Some(document.clone());
     registry
         .native_ce_reactions
@@ -287,7 +280,9 @@ fn create_frame(
             "loading"
         });
     let mut capture = WindowCapture::new();
-    if let Some(owner) = super::ctx_window(scope) {
+    if !policy.opaque_origin
+        && let Some(owner) = super::ctx_window(scope)
+    {
         capture.session = owner.borrow().session.clone();
         capture.storage = owner.borrow().storage.clone();
     }
@@ -322,8 +317,14 @@ fn create_frame(
             ..Default::default()
         },
     );
-    // The initial blank document inherits its creator's origin.
-    context.set_security_token(owner.get_security_token(scope));
+    if !policy.opaque_origin {
+        context.set_security_token(owner.get_security_token(scope));
+    } else {
+        // Use a fresh token even when Context::new recycles a global proxy.
+        let token = v8::Object::new(scope);
+        context.set_security_token(token.into());
+    }
+    context.set_allow_generation_from_strings(policy.scripts_allowed);
     let scope = &mut v8::ContextScope::new(scope, context);
     context.set_slot(top.clone());
     bootstrap::initialize_window(scope, &document, &registry, &window, &network);
@@ -331,9 +332,14 @@ fn create_frame(
     let top = v8::Local::new(scope, &top.0);
     global.set(scope, v8_str(scope, "parent").into(), parent_global.into());
     global.set(scope, v8_str(scope, "top").into(), top.into());
-    global.set(scope, v8_str(scope, "frameElement").into(), element.into());
+    let element = if policy.opaque_origin {
+        v8::null(scope).into()
+    } else {
+        element.into()
+    };
+    global.set(scope, v8_str(scope, "frameElement").into(), element);
     let wrapper = create_js_node(scope, document.clone(), &registry, &document);
-    if !matches!(source, Source::Blank) {
+    if policy.scripts_allowed && !matches!(source, Source::Blank) {
         super::frame_scripts::prepare(&registry, &document);
     }
     Frame {

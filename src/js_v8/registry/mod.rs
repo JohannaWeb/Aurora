@@ -95,6 +95,7 @@ pub(super) struct NodeRegistry {
     /// An initial about:blank frame inherits its creator's base and origin
     /// while keeping its own document URL.
     pub(super) creator_url: Option<url::Url>,
+    pub(super) frame_policy: super::runtime::frame_policy::FramePolicy,
     pub(super) history: RefCell<super::history::HistoryState>,
     /// Cached `[SameObject]` `document.all` collection wrapper.
     pub(super) all_collection: RefCell<Option<v8::Global<v8::Object>>>,
@@ -121,6 +122,13 @@ pub(super) struct NodeRegistry {
 
 impl NodeRegistry {
     pub(super) fn origin_url(&self) -> url::Url {
+        if self.frame_policy.opaque_origin {
+            return url::Url::parse("about:blank").expect("opaque origin URL");
+        }
+        self.base_url()
+    }
+
+    pub(super) fn base_url(&self) -> url::Url {
         self.creator_url
             .clone()
             .unwrap_or_else(|| self.url.borrow().clone())
@@ -175,6 +183,7 @@ impl NodeRegistry {
             scripts: RefCell::new(super::script_load::Scripts::default()),
             pending_navigation: RefCell::new(None),
             creator_url: None,
+            frame_policy: Default::default(),
             url: RefCell::new(url::Url::parse("about:blank").expect("about:blank parses")),
             history: RefCell::new(super::history::HistoryState::default()),
             all_collection: RefCell::new(None),

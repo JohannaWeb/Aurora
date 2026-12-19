@@ -26,6 +26,7 @@ mod event_shape;
 mod fetch_and_xhr_binary_and_abort;
 mod fetch_and_xhr_headers;
 mod fetch_streaming;
+mod frame_sandbox;
 mod frames_and_prototypes;
 mod function_source;
 mod inline_inserted_scripts;

@@ -123,6 +123,9 @@ pub(super) fn src_set(registry: &Rc<NodeRegistry>, node: &NodePtr) {
 }
 
 fn prepare(registry: &Rc<NodeRegistry>, node: &NodePtr) {
+    if !registry.frame_policy.scripts_allowed {
+        return;
+    }
     let id = registry.register(node.clone());
     let Some(non_blocking) = registry.scripts.borrow().unstarted.get(&id).copied() else {
         return;
