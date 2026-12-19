@@ -8,6 +8,7 @@ mod bindings;
 mod bindings_tests;
 mod capture;
 mod crypto;
+mod css_namespace;
 #[cfg(test)]
 mod css_tests;
 mod custom_elements;

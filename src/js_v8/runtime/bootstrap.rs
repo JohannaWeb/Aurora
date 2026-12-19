@@ -97,12 +97,11 @@ fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRe
     // EventTarget members/queueMicrotask that event_constructors and
     // custom_elements build on; v8_post wires document-dependent
     // pieces and primes the custom-element registry.
-    let bootstrap_blocks: [(&str, &str); 5] = [
+    let bootstrap_blocks: [(&str, &str); 4] = [
         ("v8-base", polyfills::V8_BASE_JS),
         ("event-constructors", polyfills::EVENT_CONSTRUCTORS_JS),
         ("trusted-types", polyfills::TRUSTED_TYPES_JS),
         ("custom-elements", polyfills::CUSTOM_ELEMENTS_JS),
-        ("css-stub", polyfills::CSS_STUB_JS),
     ];
     registry.ce_registry.set_bootstrap_phase(true);
     for (label, source) in bootstrap_blocks {

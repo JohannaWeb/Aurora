@@ -53,8 +53,6 @@ pub(super) const CUSTOM_ELEMENTS_JS: &str = concat!(
     include_str!("../../js_polyfills/custom_elements/registry_and_exports.js"),
 );
 
-pub(super) const CSS_STUB_JS: &str = include_str!("../../js_polyfills/css_stub.js");
-
 pub(super) const V8_POST_JS: &str = concat!(
     include_str!("../../js_polyfills/v8_post/events_and_tree_walker.js"),
     "\n",

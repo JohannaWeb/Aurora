@@ -171,6 +171,7 @@ pub(super) fn install_globals<'s>(
     );
 
     super::super::crypto::install(scope, global);
+    super::super::css_namespace::install(scope, global);
     super::super::screen::install(scope, global);
     super::super::performance::install(scope, global, registry);
 
