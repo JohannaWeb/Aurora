@@ -12,6 +12,7 @@ use super::node_create::v8_str;
 use super::registry::NodeRegistry;
 use crate::dom::{Node, NodePtr};
 use std::rc::Rc;
+use v8::MapFnTo;
 
 /// HTML elements whose `name` attribute participates in `HTMLAllCollection`
 /// named lookup alongside `id` on any element.
@@ -249,6 +250,7 @@ fn create_all_collection<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, 
                     | v8::PropertyHandlerFlags::HAS_NO_SIDE_EFFECT,
             ),
     );
+    super::v8_ext::make_callable_and_undetectable(template, handlers::legacy_call.map_fn_to());
     let obj = template
         .new_instance(scope)
         .expect("HTMLAllCollection instantiation failed");

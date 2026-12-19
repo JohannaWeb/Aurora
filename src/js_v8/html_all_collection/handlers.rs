@@ -3,6 +3,8 @@ use super::{
 };
 use crate::js_v8::bindings::ToJs;
 use crate::js_v8::node_create::v8_str;
+use crate::js_v8::registry::NodeRegistry;
+use std::rc::Rc;
 
 pub(super) fn get_length(
     scope: &mut v8::PinScope<'_, '_>,
@@ -19,12 +21,34 @@ pub(super) fn get_length(
 pub(super) fn item(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
-    mut rv: v8::ReturnValue,
+    rv: v8::ReturnValue,
 ) {
     let Some(registry) = require_all_collection(scope, &args) else {
         return;
     };
-    if args.length() == 0 {
+    item_steps(scope, &registry, &args, rv);
+}
+
+/// The legacy caller: `document.all(nameOrIndex)` behaves like `item()`.
+/// It has no `this` check, as calling the collection never passes one.
+pub(super) fn legacy_call(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    rv: v8::ReturnValue,
+) {
+    let Some(registry) = context_registry(scope) else {
+        return;
+    };
+    item_steps(scope, &registry, &args, rv);
+}
+
+fn item_steps(
+    scope: &mut v8::PinScope<'_, '_>,
+    registry: &Rc<NodeRegistry>,
+    args: &v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
+    if args.length() == 0 || args.get(0).is_undefined() {
         rv.set(v8::null(scope).into());
         return;
     }
@@ -33,15 +57,15 @@ pub(super) fn item(
     };
     let key = key_str.to_rust_string_lossy(scope);
     if let Some(idx) = array_index(&key) {
-        let val = all_elements(&registry)
+        let val = all_elements(registry)
             .into_iter()
             .nth(idx)
-            .map(|node| node.to_js(scope, &registry))
+            .map(|node| node.to_js(scope, registry))
             .unwrap_or_else(|| v8::null(scope).into());
         rv.set(val);
         return;
     }
-    let val = named_value(scope, &registry, &key).unwrap_or_else(|| v8::null(scope).into());
+    let val = named_value(scope, registry, &key).unwrap_or_else(|| v8::null(scope).into());
     rv.set(val);
 }
 

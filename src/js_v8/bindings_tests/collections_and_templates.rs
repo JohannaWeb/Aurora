@@ -78,6 +78,28 @@ fn document_all_collection_exposes_same_object_and_live_lookups() {
 }
 
 #[test]
+fn document_all_is_undetectable_and_callable() {
+    let mut runtime = runtime();
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+        const box = document.createElement('div');
+        box.innerHTML = '<p id="callme"></p>';
+        document.body.appendChild(box);
+        const all = document.all;
+        return [
+            typeof all, !all, all == null, all == undefined, all === undefined,
+            all ? 'truthy' : 'falsy', (all ?? 'nullish') === all,
+            typeof all.length, all('callme').id, all(0) === document.documentElement,
+            all() === null, all('missing') === null,
+        ].join('|');
+    })()"#
+        ),
+        Ok("undefined|true|true|true|false|falsy|true|number|callme|true|true|true".into())
+    );
+}
+
+#[test]
 fn template_contents_remain_inert_until_cloned() {
     let mut runtime = runtime();
     assert_eq!(
