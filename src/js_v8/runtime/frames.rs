@@ -254,6 +254,7 @@ pub(super) fn descendants(registry: &NodeRegistry) -> impl Iterator<Item = Rc<Fr
 
 impl Drop for Frame {
     fn drop(&mut self) {
+        self.window.borrow_mut().messages.clear();
         self.window.borrow_mut().timers.clear();
         self.window.borrow_mut().animation_frames.clear();
         self.registry.frames.borrow_mut().clear();

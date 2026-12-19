@@ -135,25 +135,10 @@
     globalThis.blur = function() {};
     globalThis.confirm = function() { return false; };
     globalThis.prompt = function() { return null; };
-    globalThis.postMessage = function(message, targetOrigin, transfer) {
-        var opts = (targetOrigin && typeof targetOrigin === 'object') ? targetOrigin : null;
-        var originArg = opts ? (opts.targetOrigin != null ? String(opts.targetOrigin) : '/') : (targetOrigin != null ? String(targetOrigin) : '*');
-        var ports = (opts && Array.isArray(opts.transfer)) ? opts.transfer.slice()
-            : (Array.isArray(transfer) ? transfer.slice() : []);
-        var curOrigin = (globalThis.location && globalThis.location.origin) ? String(globalThis.location.origin) : 'null';
-        if (originArg !== '*' && originArg !== '/' && originArg !== curOrigin) {
-            return;
-        }
-        setTimeout(function() {
-            var ev = typeof MessageEvent === 'function'
-                ? new MessageEvent('message', { data: message, origin: curOrigin, source: globalThis, ports: ports })
-                : { type: 'message', data: message, origin: curOrigin, source: globalThis, ports: ports };
-            if (typeof globalThis.dispatchEvent === 'function') {
-                globalThis.dispatchEvent(ev);
-            } else if (typeof globalThis.onmessage === 'function') {
-                globalThis.onmessage(ev);
-            }
-        }, 0);
+    __aurora.__aurora_deliver_message__ = function(type, data, origin, source) {
+        var event = new MessageEvent(type, { data: data, origin: origin, source: source, ports: [] });
+        __aurora.__aurora_trust_event__(event);
+        globalThis.dispatchEvent(event);
     };
     globalThis.getSelection = function() { return null; };
     globalThis.reportError = function() {};

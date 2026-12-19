@@ -105,6 +105,7 @@ pub(super) fn install_globals<'s>(
     super::super::history::install(scope, global);
 
     // Timer and rAF support.
+    operation(scope, global, "postMessage", 1, super::messages::post);
     operation(scope, global, "setTimeout", 1, set_timeout);
     operation(scope, global, "setInterval", 1, set_interval);
     operation(scope, global, "clearTimeout", 0, clear_timer);

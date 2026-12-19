@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{V8Runtime, frames};
+use super::{V8Runtime, frames, messages};
 
 impl crate::js_engine::EventLoopScheduler for V8Runtime {
     fn tick(&mut self, now: Instant) -> bool {
@@ -18,12 +18,14 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
             v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
             active |= frames::deliver_load_events(scope, &self.registry);
         }
+        active |= messages::deliver(&mut self.isolate, &self.context, &self.window);
         active |= Self::run_timers(&mut self.isolate, &self.context, &self.window, now);
         for frame in frames::descendants(&self.registry) {
             if frames::has_pending_loads(&frame.registry) {
                 v8::scope_with_context!(let scope, &mut self.isolate, &frame.context);
                 active |= frames::deliver_load_events(scope, &frame.registry);
             }
+            active |= messages::deliver(&mut self.isolate, &frame.context, &frame.window);
             active |= Self::run_timers(&mut self.isolate, &frame.context, &frame.window, now);
         }
         active
@@ -86,7 +88,11 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
 
     fn next_deadline(&self) -> Option<Instant> {
         let next = |window: &std::cell::RefCell<super::WindowCapture>| {
-            window.borrow().timers.values().map(|t| t.deadline).min()
+            let window = window.borrow();
+            if !window.messages.is_empty() {
+                return Some(crate::clock::now());
+            }
+            window.timers.values().map(|t| t.deadline).min()
         };
         next(&self.window)
             .into_iter()

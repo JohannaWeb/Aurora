@@ -10,6 +10,7 @@ pub(super) mod frames;
 mod globals;
 mod hooks;
 mod host_traits;
+pub(super) mod messages;
 mod network;
 mod pointer_move;
 mod polyfills;
@@ -212,6 +213,7 @@ impl Drop for V8Runtime {
             let _ = ctx.remove_slot::<RefCell<WindowCapture>>();
             let _ = ctx.remove_slot::<RefCell<NetworkTasks>>();
         }
+        self.window.borrow_mut().messages.clear();
         self.window.borrow_mut().timers.clear();
         self.window.borrow_mut().animation_frames.clear();
         self.network_tasks.borrow_mut().clear();

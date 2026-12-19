@@ -40,3 +40,22 @@ pub(super) fn make_callable_and_undetectable(
     #[cfg(windows)]
     let _ = (template, callback);
 }
+
+/// HTML's incumbent realm identifies the sender of a cross-window call.
+#[cfg(not(windows))]
+pub(super) fn incumbent_context<'s>(scope: &v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Context> {
+    unsafe extern "C" {
+        #[link_name = "_ZN2v87Isolate19GetIncumbentContextEv"]
+        fn get_incumbent_context(isolate: v8::UnsafeRawIsolatePtr) -> *mut v8::Context;
+    }
+
+    // SAFETY: This scope belongs to the current isolate. The V8 150 C++ ABI
+    // returns a Local as a single nullable handle, the same representation
+    // used by rusty_v8's Context bindings. The handle is scoped to this call.
+    unsafe {
+        let isolate: &v8::Isolate = scope.as_ref();
+        let handle = get_incumbent_context(isolate.as_raw_isolate_ptr());
+        let context: Option<v8::Local<'s, v8::Context>> = std::mem::transmute(handle);
+        context.unwrap_or_else(|| scope.get_current_context())
+    }
+}

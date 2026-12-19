@@ -76,8 +76,19 @@ pub(in crate::js_v8) fn structured_serialize(
     scope: &mut v8::PinScope<'_, '_>,
     value: v8::Local<v8::Value>,
 ) -> Option<Vec<u8>> {
+    serialize_with_buffers(scope, value, &[])
+}
+
+pub(super) fn serialize_with_buffers(
+    scope: &mut v8::PinScope<'_, '_>,
+    value: v8::Local<v8::Value>,
+    buffers: &[v8::Local<v8::ArrayBuffer>],
+) -> Option<Vec<u8>> {
     let context = scope.get_current_context();
     let serializer = v8::ValueSerializer::new(scope, Box::new(StructuredClone));
+    for (index, buffer) in buffers.iter().enumerate() {
+        serializer.transfer_array_buffer(index as u32, *buffer);
+    }
     serializer.write_header();
     (serializer.write_value(context, value) == Some(true)).then(|| serializer.release())
 }
@@ -88,10 +99,22 @@ pub(in crate::js_v8) fn structured_deserialize<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     data: &[u8],
 ) -> Option<v8::Local<'s, v8::Value>> {
+    deserialize_with_buffers(scope, data, &[])
+}
+
+pub(super) fn deserialize_with_buffers<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    data: &[u8],
+    buffers: &[v8::SharedRef<v8::BackingStore>],
+) -> Option<v8::Local<'s, v8::Value>> {
     let context = scope.get_current_context();
     let deserializer = v8::ValueDeserializer::new(scope, Box::new(StructuredClone), data);
     if deserializer.read_header(context) != Some(true) {
         return None;
+    }
+    for (index, backing_store) in buffers.iter().enumerate() {
+        let buffer = v8::ArrayBuffer::with_backing_store(scope, backing_store);
+        deserializer.transfer_array_buffer(index as u32, buffer);
     }
     deserializer.read_value(context)
 }

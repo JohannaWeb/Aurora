@@ -11,6 +11,7 @@ pub struct TimerEntry {
 }
 
 pub struct WindowCapture {
+    pub(super) messages: std::collections::VecDeque<super::runtime::messages::PostedMessage>,
     pub timers: BTreeMap<u32, TimerEntry>,
     pub animation_frames: BTreeMap<u32, v8::Global<v8::Function>>,
     pub next_timer_id: u32,
@@ -23,6 +24,7 @@ pub struct WindowCapture {
 impl WindowCapture {
     pub fn new() -> Self {
         Self {
+            messages: Default::default(),
             timers: BTreeMap::new(),
             animation_frames: BTreeMap::new(),
             next_timer_id: 1,

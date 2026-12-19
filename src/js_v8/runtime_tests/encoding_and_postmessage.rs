@@ -219,3 +219,56 @@ fn navigator_names_aurora_with_a_chrome_compatibility_token() {
     );
     assert!(crate::fetch::http::USER_AGENT.starts_with(&expected));
 }
+
+#[test]
+#[cfg(not(windows))]
+fn window_messages_clone_between_realms_and_preserve_the_sender() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_document_url("https://messages.test/path");
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"
+            const iframe = document.createElement('iframe');
+            document.body.appendChild(iframe);
+            const child = iframe.contentWindow;
+            const replies = [];
+            window.onmessage = event => replies.push([
+                event.data, event.source === child, event.origin, event.isTrusted
+            ]);
+            child.eval(`
+                window.onmessage = event => {
+                    parent.postMessage([
+                        event.source === parent, event.origin, event.data.count,
+                        event.data instanceof Object, event.data.bytes[0]
+                    ]);
+                };
+            `);
+            const bytes = new Uint8Array([37]);
+            const data = {count: 1, bytes};
+            child.postMessage(data, { transfer: [bytes.buffer] });
+            data.count = 2;
+            child.postMessage('blocked', 'https://other.invalid');
+            replies.length === 0 && bytes.byteLength === 0;
+        "#
+        ),
+        Ok("true".into())
+    );
+    runtime.tick(crate::clock::now());
+    runtime.tick(crate::clock::now());
+    assert_eq!(
+        runtime.eval_to_string("JSON.stringify(replies)"),
+        Ok(
+            r#"[[[true,"https://messages.test",1,true,37],true,"https://messages.test",true]]"#
+                .into()
+        )
+    );
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"
+            [() => child.postMessage(() => {}), () => child.postMessage(null, 'bad url')]
+                .map(send => { try { send(); } catch (error) { return error.name; } }).join('|')
+        "#
+        ),
+        Ok("DataCloneError|SyntaxError".into())
+    );
+}
