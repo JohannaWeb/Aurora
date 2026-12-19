@@ -1,7 +1,7 @@
 use reqwest::Method;
 use reqwest::header::{
-    ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION, ORIGIN, REFERER,
-    USER_AGENT,
+    ACCEPT, ACCEPT_LANGUAGE, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION,
+    ORIGIN, REFERER, USER_AGENT,
 };
 use url::Url;
 
@@ -152,6 +152,12 @@ pub(super) fn build_request(
         .request(method.clone(), url)
         .header(ACCEPT, "text/html, text/css, */*")
         .header(USER_AGENT, ua_for(url));
+    let page_sets_language = headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("accept-language"));
+    if !page_sets_language {
+        request = request.header(ACCEPT_LANGUAGE, super::accept_language());
+    }
     if let Some(origin) = origin {
         request = request.header(ORIGIN, origin);
     }

@@ -235,3 +235,23 @@ fn buffered_fetch_aborts_when_response_exceeds_byte_cap() {
     );
     let _ = server.join();
 }
+
+#[test]
+fn requests_send_accept_language_matching_navigator_languages() {
+    use super::headers::build_request;
+    let header = |headers: &[(String, String)]| {
+        let request = build_request("https://example.com/", "GET", None, headers, None, false)
+            .build()
+            .expect("request");
+        request
+            .headers()
+            .get_all(reqwest::header::ACCEPT_LANGUAGE)
+            .iter()
+            .map(|value| value.to_str().unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(super::LANGUAGES, ["en-US", "en"]);
+    assert_eq!(header(&[]), ["en-US,en;q=0.9"]);
+    let page = [("Accept-Language".to_string(), "fr".to_string())];
+    assert_eq!(header(&page), ["fr"]);
+}

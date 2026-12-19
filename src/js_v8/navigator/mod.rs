@@ -17,6 +17,7 @@ use v8::MapFnTo;
 
 use super::location::{accessor, interface_template};
 use super::node_create::v8_str;
+use crate::fetch::http::LANGUAGES;
 
 /// The `Navigator` object, for brand checks, and its `languages` array,
 /// which is the same frozen array on every read until the languages change.
@@ -63,9 +64,6 @@ const ATTRIBUTES: [(&str, Value); 17] = [
 
 /// Attributes holding one object each, in [`object_get`]'s `data` order.
 const OBJECTS: [&str; 2] = ["connection", "mediaCapabilities"];
-
-/// The user's preferred languages, most preferred first.
-const LANGUAGES: [&str; 2] = ["en-US", "en"];
 
 pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s, v8::Object>) {
     let template = interface_template(scope, "Navigator");

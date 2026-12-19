@@ -74,6 +74,25 @@ pub(crate) const USER_AGENT: &str = concat!(
     " Chrome/146.0.0.0 AppleWebKit/537.36 Safari/537.36"
 );
 
+/// The user's preferred languages, most preferred first: exposed as
+/// `navigator.languages` and sent as `Accept-Language`, which browsers keep
+/// consistent.
+pub(crate) const LANGUAGES: [&str; 2] = ["en-US", "en"];
+
+/// `Accept-Language` for [`LANGUAGES`], weighted the way Chrome does
+/// (`en-US,en;q=0.9`).
+pub(crate) fn accept_language() -> String {
+    LANGUAGES
+        .iter()
+        .enumerate()
+        .map(|(index, language)| match index {
+            0 => (*language).to_string(),
+            _ => format!("{language};q={:.1}", 1.0 - 0.1 * index as f64),
+        })
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 /// An HTTP response before browser-facing status handling is applied.
 ///
 /// `fetch_bytes_with_method` keeps the historical Aurora behavior of turning
