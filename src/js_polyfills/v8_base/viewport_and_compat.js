@@ -145,18 +145,6 @@
         return vv;
     })();
 
-    globalThis.Screen = function Screen() {
-        this.colorDepth = 24; this.pixelDepth = 24;
-        this.orientation = { angle: 0, type: 'landscape-primary', onchange: null };
-    };
-    [['width', 0, 1440], ['height', 1, 1024], ['availWidth', 0, 1440], ['availHeight', 1, 1024]].forEach(function(entry) {
-        Object.defineProperty(globalThis.Screen.prototype, entry[0], {
-            get: function() { return viewportMetric(entry[1], entry[2]); },
-            enumerable: true, configurable: true
-        });
-    });
-    globalThis.screen = new globalThis.Screen();
-
     var playerContextDefaults = {
         WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_WATCH: {
             contextId: 'WEB_PLAYER_CONTEXT_CONFIG_ID_KEVLAR_WATCH',

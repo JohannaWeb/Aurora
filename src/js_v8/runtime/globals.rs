@@ -171,6 +171,7 @@ pub(super) fn install_globals<'s>(
     );
 
     super::super::crypto::install(scope, global);
+    super::super::screen::install(scope, global);
     super::super::performance::install(scope, global, registry);
 
     install_global_fn!("__aurora_view__", viewport_view);

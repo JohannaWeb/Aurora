@@ -137,15 +137,24 @@ fn v8_supports_document_structure_and_screen() {
         Ok("#document".to_string())
     );
 
-    // screen stub — desktop dimensions (matches the 1440x1024 viewport the V8
-    // bootstrap reports so sites like YouTube take their desktop layout path).
+    // The screen is a 1920x1080 display, not the window.
     assert_eq!(
-        runtime.eval_to_string("screen.width"),
-        Ok("1440".to_string())
-    );
-    assert_eq!(
-        runtime.eval_to_string("screen.height"),
-        Ok("1024".to_string())
+        runtime.eval_to_string(
+            r#"(() => {
+                let constructs = 'no';
+                try { new Screen(); } catch (e) { constructs = e.name; }
+                const o = screen.orientation;
+                return [
+                    screen instanceof Screen, screen === window.screen,
+                    Object.prototype.toString.call(screen),
+                    screen.width, screen.height, screen.availWidth, screen.availHeight,
+                    screen.availLeft, screen.availTop, screen.colorDepth, screen.pixelDepth,
+                    screen.isExtended, Object.keys(screen).length, constructs,
+                    o === screen.orientation, o instanceof ScreenOrientation, o.type, o.angle,
+                ].join('|');
+            })()"#
+        ),
+        Ok("true|true|[object Screen]|1920|1080|1920|1080|0|0|24|24|false|0|TypeError|true|true|landscape-primary|0".to_string())
     );
 }
 

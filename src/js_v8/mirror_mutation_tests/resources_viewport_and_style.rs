@@ -156,7 +156,7 @@ fn window_resize_updates_viewport_globals_events_and_match_media() {
     assert_eq!(
         runtime.eval_to_string("log.join(' | ')"),
         Ok(
-            "init:800x600/800x600/screen:800x600/vv:800x600/wide:false:(min-width: 900px)\
+            "init:800x600/800x600/screen:1920x1080/vv:800x600/wide:false:(min-width: 900px)\
             /portrait:false/light:true/multi:false/invalid:false:not all/box:100"
                 .into()
         )

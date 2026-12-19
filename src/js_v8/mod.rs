@@ -33,6 +33,7 @@ mod registry;
 mod runtime;
 #[cfg(test)]
 mod runtime_tests;
+mod screen;
 mod script_load;
 mod selectors;
 pub(crate) mod storage;
