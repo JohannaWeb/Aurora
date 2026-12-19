@@ -151,7 +151,23 @@ fn constructor(
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
 ) {
-    if args.data().to_rust_string_lossy(scope) != "HTMLElement" {
+    // Of the generated interfaces only EventTarget (`new EventTarget()`, and
+    // `super()` from classes extending it) and HTMLElement (custom elements'
+    // `super()`) are constructible. The others have no constructor in their
+    // IDL, so, as in browsers, calling one throws.
+    let name = args.data().to_rust_string_lossy(scope);
+    if name == "EventTarget" && args.is_construct_call() {
+        return;
+    }
+    if name != "HTMLElement" {
+        let message = if name == "EventTarget" {
+            "Failed to construct 'EventTarget': Please use the 'new' operator."
+        } else {
+            "Illegal constructor"
+        };
+        let message = v8_str(scope, message);
+        let error = v8::Exception::type_error(scope, message);
+        scope.throw_exception(error);
         return;
     }
     let hook = crate::js_v8::internals::get(scope, "__aurora_construct_html_element__");

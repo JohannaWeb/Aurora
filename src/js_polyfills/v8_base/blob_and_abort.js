@@ -128,7 +128,6 @@
         }
 
         function AbortSignal() {
-            EventTarget.call(this);
             this.aborted = false;
             this.reason = undefined;
             this.onabort = null;

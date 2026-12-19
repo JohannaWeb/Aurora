@@ -218,3 +218,28 @@ fn generated_constants_are_on_interface_and_prototype() {
         Ok("1|3|12|16|false|true|false".into())
     );
 }
+
+#[test]
+fn interfaces_without_a_constructor_throw_illegal_constructor() {
+    let mut runtime = runtime();
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+        const thrown = Ctor => {
+            try { new Ctor(); return 'constructed'; } catch (e) { return e.name + ': ' + e.message; }
+        };
+        const illegal = [Node, Element, CharacterData, Attr, ShadowRoot, HTMLDocument,
+            HTMLDivElement, HTMLMediaElement, HTMLUnknownElement, SVGElement]
+            .map(thrown).every(r => r === 'TypeError: Illegal constructor');
+        class Custom extends HTMLElement {}
+        customElements.define('x-legal', Custom);
+        class Target extends EventTarget {}
+        let plainCall = '';
+        try { EventTarget(); } catch (e) { plainCall = e.name; }
+        return [illegal, new Custom().localName, new EventTarget() instanceof EventTarget,
+            new Target() instanceof EventTarget, plainCall].join('|');
+    })()"#
+        ),
+        Ok("true|x-legal|true|true|TypeError".into())
+    );
+}
