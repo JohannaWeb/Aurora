@@ -1,0 +1,6 @@
+// WebGL 1 and 2 (https://registry.khronos.org/webgl/specs/latest/).
+// Aurora has no WebGL implementation: `canvas.getContext('webgl')` returns
+// null, as in a browser whose GPU access is blocked, but the interfaces
+// exist, as they do there. Their members come with an implementation.
+interface WebGLRenderingContext {};
+interface WebGL2RenderingContext {};

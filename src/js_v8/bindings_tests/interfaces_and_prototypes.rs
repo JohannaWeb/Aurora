@@ -243,3 +243,28 @@ fn interfaces_without_a_constructor_throw_illegal_constructor() {
         Ok("true|x-legal|true|true|TypeError".into())
     );
 }
+
+#[test]
+fn webgl_interfaces_exist_without_contexts() {
+    let mut runtime = runtime();
+    let result = runtime.eval_to_string(
+        r#"
+        let constructs = 'no';
+        try { new WebGLRenderingContext(); } catch (e) { constructs = e.name; }
+        const canvas = document.createElement('canvas');
+        [
+            typeof WebGLRenderingContext,
+            typeof WebGL2RenderingContext,
+            Object.keys(window).includes('WebGLRenderingContext'),
+            String(WebGLRenderingContext.prototype),
+            constructs,
+            canvas.getContext('webgl'),
+            canvas.getContext('webgl2'),
+        ].join('|')
+        "#,
+    );
+    assert_eq!(
+        result,
+        Ok("function|function|false|[object WebGLRenderingContext]|TypeError||".to_string())
+    );
+}
