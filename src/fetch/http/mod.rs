@@ -10,6 +10,8 @@
 use std::sync::Arc;
 
 mod buffered;
+#[cfg(feature = "v8")]
+pub(crate) mod frame;
 mod headers;
 #[cfg(any(feature = "v8", test))]
 mod stream;

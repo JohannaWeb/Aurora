@@ -20,16 +20,17 @@ pub(in crate::js_v8) struct Frame {
 }
 
 #[derive(PartialEq, Eq)]
-enum Source {
+pub(super) enum Source {
     Blank,
     Srcdoc(String),
+    Url(url::Url, String),
 }
 
 impl Source {
     fn parse(&self) -> NodePtr {
         let html = match self {
             Self::Blank => "<html><head></head><body></body></html>",
-            Self::Srcdoc(html) => html,
+            Self::Srcdoc(html) | Self::Url(_, html) => html,
         };
         Parser::new(html).parse_document()
     }
@@ -38,6 +39,7 @@ impl Source {
         match self {
             Self::Blank => "about:blank",
             Self::Srcdoc(_) => "about:srcdoc",
+            Self::Url(url, _) => url.as_str(),
         }
     }
 }
@@ -112,6 +114,7 @@ pub(in crate::js_v8) fn connected(registry: &NodeRegistry, roots: &[NodePtr]) {
 
 pub(in crate::js_v8) fn source_changed(registry: &NodeRegistry, node: &NodePtr, id: u32) {
     if matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "iframe") {
+        registry.frame_requests.borrow_mut().remove(&id);
         registry.pending_frames.borrow_mut().push(id);
     }
 }
@@ -135,29 +138,60 @@ pub(in crate::js_v8) fn activate_pending(
         if !is_connected_to(&document, &node) {
             continue;
         }
-        let source = frame_source(&node);
-        let Some(source) = source else {
+        let source = frame_source(&node).or_else(|| {
+            let target = super::frame_navigation::frame_url(registry, &node)?;
+            let request = crate::fetch::http::frame::FrameLoad::start(
+                target,
+                registry.origin_url(),
+                registry.capabilities.borrow().clone(),
+            );
+            registry.frame_requests.borrow_mut().insert(id, request);
+            if registry.frames.borrow().contains_key(&id) {
+                None
+            } else {
+                Some(Source::Blank)
+            }
+        });
+        if let Some(source) = source {
+            install_frame(scope, registry, id, node, source);
+        } else if !registry.frame_requests.borrow().contains_key(&id) {
             registry.frames.borrow_mut().remove(&id);
-            continue;
-        };
-        if registry
-            .frames
-            .borrow()
-            .get(&id)
-            .is_some_and(|frame| frame.source == source)
-        {
-            continue;
         }
-        let previous = registry.frames.borrow_mut().remove(&id);
-        let element = create_js_node(scope, node, registry, &document);
-        let frame = create_frame(scope, registry, element, source, previous.as_deref());
-        let frame = Rc::new(frame);
-        registry
-            .frame_loads
-            .borrow_mut()
-            .push((id, Rc::downgrade(&frame)));
-        registry.frames.borrow_mut().insert(id, frame);
     }
+}
+
+pub(super) fn install_frame(
+    scope: &mut v8::PinScope<'_, '_>,
+    registry: &Rc<NodeRegistry>,
+    id: u32,
+    node: NodePtr,
+    source: Source,
+) {
+    if registry
+        .frames
+        .borrow()
+        .get(&id)
+        .is_some_and(|frame| frame.source == source)
+    {
+        return;
+    }
+    let Some(document) = registry.document.borrow().clone() else {
+        return;
+    };
+    let previous = registry.frames.borrow_mut().remove(&id);
+    let element = create_js_node(scope, node, registry, &document);
+    let frame = Rc::new(create_frame(
+        scope,
+        registry,
+        element,
+        source,
+        previous.as_deref(),
+    ));
+    registry
+        .frame_loads
+        .borrow_mut()
+        .push((id, Rc::downgrade(&frame)));
+    registry.frames.borrow_mut().insert(id, frame);
 }
 
 fn frame_source(node: &NodePtr) -> Option<Source> {
@@ -184,6 +218,7 @@ pub(super) fn deliver_load_events(
     registry: &Rc<NodeRegistry>,
 ) -> bool {
     activate_pending(scope, registry);
+    let progressed = super::frame_navigation::poll_requests(scope, registry);
     let loads = std::mem::take(&mut *registry.frame_loads.borrow_mut());
     let Some(hook) = super::super::internals::hook(scope, "__aurora_fire_load_event__") else {
         return false;
@@ -194,7 +229,9 @@ pub(super) fn deliver_load_events(
         let Some(frame) = frame.upgrade() else {
             continue;
         };
-        if frame.registry.ready_state.get() != "complete" {
+        if registry.frame_requests.borrow().contains_key(&id)
+            || frame.registry.ready_state.get() != "complete"
+        {
             registry
                 .frame_loads
                 .borrow_mut()
@@ -214,11 +251,13 @@ pub(super) fn deliver_load_events(
         }
         delivered = true;
     }
-    delivered
+    delivered || progressed
 }
 
 pub(super) fn has_pending_loads(registry: &NodeRegistry) -> bool {
-    !registry.pending_frames.borrow().is_empty() || !registry.frame_loads.borrow().is_empty()
+    !registry.pending_frames.borrow().is_empty()
+        || !registry.frame_loads.borrow().is_empty()
+        || !registry.frame_requests.borrow().is_empty()
 }
 
 fn create_frame(
@@ -230,7 +269,9 @@ fn create_frame(
 ) -> Frame {
     let document = source.parse();
     let mut registry = NodeRegistry::with_profile(parent.profile.clone());
-    registry.creator_url = Some(parent.origin_url());
+    if !matches!(source, Source::Url(_, _)) {
+        registry.creator_url = Some(parent.origin_url());
+    }
     let registry = Rc::new(registry);
     *registry.capabilities.borrow_mut() = parent.capabilities.borrow().clone();
     *registry.document.borrow_mut() = Some(document.clone());
@@ -292,7 +333,7 @@ fn create_frame(
     global.set(scope, v8_str(scope, "top").into(), top.into());
     global.set(scope, v8_str(scope, "frameElement").into(), element.into());
     let wrapper = create_js_node(scope, document.clone(), &registry, &document);
-    if matches!(source, Source::Srcdoc(_)) {
+    if !matches!(source, Source::Blank) {
         super::frame_scripts::prepare(&registry, &document);
     }
     Frame {
@@ -309,11 +350,16 @@ fn create_frame(
 /// Removal (including removal of an ancestor) discards the association even
 /// when no script reads the getters between removal and reinsertion.
 pub(in crate::js_v8) fn disconnect(registry: &NodeRegistry, removed: &NodePtr) {
-    registry.frames.borrow_mut().retain(|id, _| {
+    let survives = |id| {
         registry
-            .lookup(*id)
+            .lookup(id)
             .is_some_and(|node| !is_connected_to(removed, &node))
-    });
+    };
+    registry.frames.borrow_mut().retain(|id, _| survives(*id));
+    registry
+        .frame_requests
+        .borrow_mut()
+        .retain(|id, _| survives(*id));
 }
 
 /// Snapshot weak references so callbacks may remove themselves, siblings or
@@ -333,6 +379,7 @@ impl Drop for Frame {
         self.window.borrow_mut().messages.clear();
         self.window.borrow_mut().timers.clear();
         self.window.borrow_mut().animation_frames.clear();
+        self.registry.frame_requests.borrow_mut().clear();
         self.registry.frames.borrow_mut().clear();
     }
 }

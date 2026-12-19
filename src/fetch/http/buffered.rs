@@ -20,7 +20,7 @@ async fn send_buffered(
     capabilities: &Capabilities,
     max_bytes: usize,
 ) -> Result<HttpResponse, FetchError> {
-    let (mut response, _final_url) = send_with_redirects(
+    let (response, _final_url) = send_with_redirects(
         url,
         method,
         body,
@@ -30,6 +30,13 @@ async fn send_buffered(
         capabilities,
     )
     .await?;
+    read_buffered(response, max_bytes).await
+}
+
+pub(super) async fn read_buffered(
+    mut response: reqwest::Response,
+    max_bytes: usize,
+) -> Result<HttpResponse, FetchError> {
     let head = extract_response_head(&response);
 
     if let Some(content_len) = response.content_length()
