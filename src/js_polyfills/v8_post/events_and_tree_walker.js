@@ -39,10 +39,6 @@
         }
         return fragment;
     };
-    documentMethods.importNode = function importNode(node, deep) {
-        return node && typeof node.cloneNode === 'function' ? node.cloneNode(deep) : null;
-    };
-    documentMethods.adoptNode = function adoptNode(node) { return node; };
     documentMethods.createEvent = function createEvent(kind) {
         var Ctor = globalThis[kind] || globalThis.Event;
         return new Ctor('');
@@ -127,5 +123,5 @@
         var walker = documentMethods.createTreeWalker(root, whatToShow, filter);
         return { root: root, nextNode: function() { return walker.nextNode(); }, previousNode: function() { return null; }, detach: function() {} };
     };
-    defineDocumentMethods(documentMethods, { importNode: 1, createTreeWalker: 1, createNodeIterator: 1 });
+    defineDocumentMethods(documentMethods, { createTreeWalker: 1, createNodeIterator: 1 });
 

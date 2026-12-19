@@ -39,3 +39,27 @@ fn sandbox_separates_opaque_origins_and_blocks_scripts_without_permission() {
         Ok("true".into())
     );
 }
+
+#[test]
+fn import_node_copies_into_the_target_document_and_adopt_node_detaches() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(r#"
+            const iframe = document.createElement('iframe');
+            document.body.append(iframe);
+            const child = iframe.contentDocument;
+            const source = child.createElement('article');
+            source.innerHTML = '<p>text</p><template><span>inert</span></template>';
+            child.body.append(source);
+            const shallow = document.importNode(source);
+            const deep = document.importNode(source, true);
+            const stays = source.parentNode === child.body && source.ownerDocument === child;
+            child.adoptNode(source);
+            shallow.childNodes.length === 0 && deep.ownerDocument === document &&
+                deep.firstChild.ownerDocument === document && deep.firstChild.textContent === 'text' &&
+                deep.lastChild.content.firstChild.textContent === 'inert' && deep instanceof HTMLElement &&
+                stays && source.parentNode === null && source.ownerDocument === child;
+        "#),
+        Ok("true".into())
+    );
+}

@@ -54,7 +54,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>, global: v8::Local<v8::Ob
     window_members::readonly(scope, global, "customElements", window_registry);
 }
 
-pub(super) fn type_error(scope: &mut v8::PinScope<'_, '_>, message: &str) {
+pub(in crate::js_v8) fn type_error(scope: &mut v8::PinScope<'_, '_>, message: &str) {
     let message = v8_str(scope, message);
     let error = v8::Exception::type_error(scope, message);
     scope.throw_exception(error);

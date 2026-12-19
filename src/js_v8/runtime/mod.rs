@@ -1,6 +1,7 @@
 mod bootstrap;
 mod callbacks;
 mod ce_interface;
+pub(super) use ce_interface::type_error;
 mod custom_elements;
 mod encoding;
 mod event_loop;

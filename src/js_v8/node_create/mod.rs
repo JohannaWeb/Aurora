@@ -2,6 +2,7 @@ mod accessors;
 mod adjacent;
 mod attributes;
 mod dataset;
+mod document_transfer;
 mod geometry;
 mod identity;
 mod internals;

@@ -9,6 +9,7 @@ use super::accessors::{
 use super::adjacent::{insert_adjacent_element, insert_adjacent_html, insert_adjacent_text};
 use super::attributes::get_attributes;
 use super::dataset::get_dataset;
+use super::document_transfer::{adopt_node, import_node};
 use super::geometry::{get_bounding_client_rect, get_client_rects};
 use super::identity::v8_str;
 use super::internals::{attach_internals, form_reset};
@@ -95,7 +96,10 @@ pub(in crate::js_v8) fn install_prototype_members(
         "ShadowRoot" => (vec![("host", get_shadow_host.map_fn_to(), None)], vec![]),
         "Document" => (
             vec![("defaultView", get_default_view.map_fn_to(), None)],
-            vec![],
+            vec![
+                ("importNode", import_node.map_fn_to(), 1),
+                ("adoptNode", adopt_node.map_fn_to(), 1),
+            ],
         ),
         _ => return,
     };
