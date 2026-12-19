@@ -186,7 +186,6 @@
         configurable: true
     });
 
-    globalThis.HTMLDocument = Document;
     globalThis.NodeList = function NodeList() {};
     globalThis.HTMLCollection = function HTMLCollection() {};
     globalThis.NamedNodeMap = function NamedNodeMap() {};

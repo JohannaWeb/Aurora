@@ -7,7 +7,7 @@ fn generated_interfaces_brand_parsed_and_created_nodes() {
         runtime.eval_to_string(
             r#"(() => {
         const nodes = [
-            [document, Document], [document.documentElement, HTMLHtmlElement],
+            [document, HTMLDocument], [document.documentElement, HTMLHtmlElement],
             [document.head, HTMLHeadElement], [document.body, HTMLBodyElement],
             [document.getElementById('parsed'), HTMLDivElement],
             [document.createElement('div'), HTMLDivElement],
@@ -55,7 +55,9 @@ fn generated_constructor_and_prototype_inheritance_matches_idl() {
         const prototype = Object.getOwnPropertyDescriptor(HTMLDivElement, 'prototype');
         return tag.value === 'HTMLDivElement' && !tag.writable && !tag.enumerable && tag.configurable
             && iface.writable && !iface.enumerable && iface.configurable
-            && !prototype.writable && !prototype.configurable && HTMLDocument === Document;
+            && !prototype.writable && !prototype.configurable
+            && Object.getPrototypeOf(HTMLDocument.prototype) === Document.prototype
+            && Object.getPrototypeOf(document) === HTMLDocument.prototype;
     })()"#), Ok("true".into()));
 }
 
@@ -107,7 +109,7 @@ fn document_has_a_single_wrapper() {
             p.ownerDocument === document,
             document.body.parentNode.parentNode === document,
             document.nodeType, document.nodeName,
-            Object.getPrototypeOf(document) === Document.prototype,
+            Object.getPrototypeOf(document) === HTMLDocument.prototype && document instanceof Document,
             typeof document.createElement, typeof document.getElementById,
             typeof document.elementFromPoint,
         ].join('|');

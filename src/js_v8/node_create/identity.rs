@@ -76,7 +76,7 @@ pub(in crate::js_v8) fn interface_for(node: &NodePtr) -> &'static str {
         Node::Element(_) => "DocumentFragment",
         Node::Text(_) => "Text",
         Node::Comment(_) => "Comment",
-        Node::Document { .. } => "Document",
+        Node::Document { .. } => "HTMLDocument",
     }
 }
 

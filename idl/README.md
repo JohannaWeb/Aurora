@@ -13,8 +13,7 @@ reviewed 2026-11-15, not complete or unmodified upstream IDL files.
 Generated code builds V8 FunctionTemplates, inherits their prototypes, installs
 interface objects and `Symbol.toStringTag`, and maps tags to classes. The
 registry retains intrinsic prototypes, so replacing a global constructor cannot
-change the class of newly created DOM wrappers. `HTMLDocument` is the legacy
-alias of `Document`.
+change the class of newly created DOM wrappers.
 
 ## Supported IDL (P2.2)
 

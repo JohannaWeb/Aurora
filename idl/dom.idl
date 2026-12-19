@@ -79,6 +79,11 @@ interface Document : Node {
   attribute DOMString domain;
   attribute USVString cookie;
 };
+
+// HTML: every document Aurora creates is an HTML document.
+interface HTMLDocument : Document {
+};
+
 // Document's tree accessors and node factories, as a mixin so their
 // behaviour lives apart from the rest of Document.
 interface mixin DocumentTree {
