@@ -16,6 +16,7 @@ mod dom_exception;
 mod dom_impl;
 mod event_handlers;
 mod form_associated;
+mod function_shape;
 mod function_source;
 mod history;
 mod html_all_collection;

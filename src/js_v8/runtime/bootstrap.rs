@@ -115,7 +115,7 @@ fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRe
         log::warn!(target: "aurora::js", "[JS] bootstrap v8-post failed: {e}");
     }
     registry.ce_registry.set_bootstrap_phase(false);
-    super::super::function_source::name_engine_functions(scope);
+    super::super::function_shape::normalize(scope);
 
     if crate::fetch::replay::start_time_ms().is_some() {
         let clock_ms = v8::FunctionTemplate::new(scope, super::super::determinism::clock_ms)
