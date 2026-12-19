@@ -16,6 +16,7 @@ use super::internals::{attach_internals, form_reset};
 use super::shadow::{attach_shadow, get_root_mode, get_shadow_root};
 use super::slots::{assigned_elements, assigned_nodes, get_assigned_slot};
 use crate::js_v8::runtime::frames::{get_content_document, get_content_window};
+use crate::js_v8::runtime::scoped_elements::get_registry;
 
 type Accessor = (
     &'static str,
@@ -35,6 +36,7 @@ pub(in crate::js_v8) fn install_prototype_members(
         "Element" => (
             vec![
                 ("assignedSlot", get_assigned_slot.map_fn_to(), None),
+                ("customElementRegistry", get_registry.map_fn_to(), None),
                 ("shadowRoot", get_shadow_root.map_fn_to(), None),
                 ("outerHTML", get_outer_html.map_fn_to(), None),
                 ("classList", get_classlist.map_fn_to(), None),
@@ -102,11 +104,15 @@ pub(in crate::js_v8) fn install_prototype_members(
             vec![
                 ("host", get_shadow_host.map_fn_to(), None),
                 ("mode", get_root_mode.map_fn_to(), None),
+                ("customElementRegistry", get_registry.map_fn_to(), None),
             ],
             vec![],
         ),
         "Document" => (
-            vec![("defaultView", get_default_view.map_fn_to(), None)],
+            vec![
+                ("defaultView", get_default_view.map_fn_to(), None),
+                ("customElementRegistry", get_registry.map_fn_to(), None),
+            ],
             vec![
                 ("importNode", import_node.map_fn_to(), 1),
                 ("adoptNode", adopt_node.map_fn_to(), 1),

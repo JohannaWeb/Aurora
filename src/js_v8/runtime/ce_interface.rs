@@ -32,6 +32,11 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>, global: v8::Local<v8::Ob
         ("getName", get_name.map_fn_to(), 1),
         ("whenDefined", when_defined.map_fn_to(), 1),
         ("upgrade", upgrade.map_fn_to(), 1),
+        (
+            "initialize",
+            super::scoped_elements::initialize.map_fn_to(),
+            1,
+        ),
     ] {
         let operation = bindings::function(scope, callback, name, length);
         proto.set(v8_str(scope, name).into(), operation.into());
@@ -88,12 +93,21 @@ fn construct(
     scoped.push(Rc::default());
 }
 
-fn registry(
+pub(super) fn window_instance(scope: &mut v8::PinScope<'_, '_>) -> Option<v8::Global<v8::Object>> {
+    Some(
+        scope
+            .get_current_context()
+            .get_slot::<Registries>()?
+            .window
+            .clone(),
+    )
+}
+
+pub(super) fn resolve_registry(
     scope: &mut v8::PinScope<'_, '_>,
-    args: &v8::FunctionCallbackArguments,
+    this: v8::Local<v8::Object>,
 ) -> Option<Rc<CeRegistry>> {
     let slot = scope.get_current_context().get_slot::<Registries>()?;
-    let this = args.this();
     if this == v8::Local::new(scope, &slot.window) {
         return Some(ctx_registry(scope)?.ce_registry.clone());
     }
@@ -107,6 +121,16 @@ fn registry(
             .borrow()
             .get(id.uint32_value(scope)? as usize)
             .cloned();
+    }
+    None
+}
+
+pub(super) fn registry(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: &v8::FunctionCallbackArguments,
+) -> Option<Rc<CeRegistry>> {
+    if let Some(registry) = resolve_registry(scope, args.this()) {
+        return Some(registry);
     }
     templates::throw_illegal_invocation(scope);
     None
@@ -123,11 +147,15 @@ fn define(
     let Some(name) = custom_elements::register(scope, &ce, &args) else {
         return;
     };
-    if ctx_registry(scope).is_some_and(|r| Rc::ptr_eq(&r.ce_registry, &ce))
-        && let Some(hook) = internals::hook(scope, "__aurora_ce_registered__")
-    {
-        let name = v8_str(scope, &name);
-        hook.call(scope, args.this().into(), &[name.into(), args.get(1)]);
+    if let Some(owner) = ctx_registry(scope) {
+        if Rc::ptr_eq(&owner.ce_registry, &ce) {
+            if let Some(hook) = internals::hook(scope, "__aurora_ce_registered__") {
+                let name = v8_str(scope, &name);
+                hook.call(scope, args.this().into(), &[name.into(), args.get(1)]);
+            }
+        } else {
+            super::scoped_elements::upgrade_defined(scope, &owner, &ce, &name);
+        }
     }
 }
 
@@ -213,13 +241,14 @@ fn upgrade(
     let Some(owner) = ctx_registry(scope) else {
         return;
     };
-    if node_create::node_from_js(scope, args.get(0), &owner).is_none() {
+    let Some(root) = node_create::node_from_js(scope, args.get(0), &owner) else {
         return type_error(scope, "Expected a Node");
-    }
-    // Aurora currently associates DOM trees only with the window registry.
-    if Rc::ptr_eq(&owner.ce_registry, &ce)
-        && let Some(hook) = internals::hook(scope, "__aurora_ce_upgrade_tree__")
-    {
-        hook.call(scope, args.this().into(), &[args.get(0)]);
+    };
+    if Rc::ptr_eq(&owner.ce_registry, &ce) {
+        if let Some(hook) = internals::hook(scope, "__aurora_ce_upgrade_tree__") {
+            hook.call(scope, args.this().into(), &[args.get(0)]);
+        }
+    } else {
+        super::scoped_elements::upgrade_tree(scope, &owner, &ce, &root);
     }
 }

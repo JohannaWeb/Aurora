@@ -18,6 +18,7 @@ pub(super) mod messages;
 mod network;
 mod pointer_move;
 mod polyfills;
+pub(super) mod scoped_elements;
 mod timers;
 
 use std::cell::RefCell;

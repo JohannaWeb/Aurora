@@ -50,6 +50,8 @@ pub(super) struct NodeRegistry {
     computed_style_targets: RefCell<Vec<super::style_class::computed_style::ComputedStyleTarget>>,
     /// Native mirror of the JS `customElements` registry (Phase 1 of the native
     /// custom-element-reaction plan). Populated from `customElements.define`.
+    pub(super) scoped_registries:
+        RefCell<BTreeMap<u32, Option<super::runtime::scoped_elements::Selection>>>,
     pub(super) ce_registry: Rc<super::custom_elements::CeRegistry>,
     /// The document's focused element (`document.activeElement`), if any.
     pub(super) focused: RefCell<Option<NodePtr>>,
@@ -164,6 +166,7 @@ impl NodeRegistry {
             snapshot_rebuild_reason: RefCell::new(None),
             computed_style_ids: RefCell::new(BTreeMap::new()),
             computed_style_targets: RefCell::new(Vec::new()),
+            scoped_registries: RefCell::default(),
             ce_registry: Rc::default(),
             focused: RefCell::new(None),
             ready_state: std::cell::Cell::new("loading"),

@@ -74,6 +74,9 @@ pub(super) fn attach_shadow(
         return crate::js_v8::runtime::type_error(scope, "ShadowRoot mode must be open or closed");
     }
 
+    let Some(ce) = options.get(scope, v8_str(scope, "customElementRegistry").into()) else {
+        return;
+    };
     if matches!(&*node_data.node.borrow(), crate::dom::Node::Element(el) if el.shadow_root.is_some())
     {
         crate::js_v8::dom_exception::throw_dom_exception(
@@ -83,7 +86,18 @@ pub(super) fn attach_shadow(
         );
         return;
     }
-    let shadow_root = crate::dom::SyntheticShadowTreeBackend.attach_shadow(&node_data.node, &mode);
+    let shadow_root = crate::dom::Node::document_fragment(Vec::new());
+    if !ce.is_undefined()
+        && !crate::js_v8::runtime::scoped_elements::set_from_value(
+            scope,
+            &node_data.registry,
+            &shadow_root,
+            ce,
+        )
+    {
+        return;
+    }
+    crate::dom::SyntheticShadowTreeBackend.adopt_shadow_root(&node_data.node, &shadow_root);
     let _mutation_result = mutation::apply_dom_mutation(
         &node_data.registry,
         mutation::DomMutation::AttachShadow {

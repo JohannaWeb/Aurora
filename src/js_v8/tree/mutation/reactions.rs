@@ -3,6 +3,7 @@ use crate::dom::{Node, NodePtr};
 use crate::js_v8::custom_elements::{self, CeState};
 use crate::js_v8::form_associated;
 use crate::js_v8::registry::NodeRegistry;
+use crate::js_v8::runtime::scoped_elements;
 use std::rc::Rc;
 
 /// Which lifecycle callback a subtree walk enqueues.
@@ -57,7 +58,9 @@ fn enqueue_lifecycle_reactions(
             // not enqueue them a second time.
             let upgraded = matches!(phase, LifecyclePhase::Connected)
                 && custom_elements::try_upgrade_element(registry, &node, true);
-            if let Some(definition) = registry.ce_registry.lookup(&tag).filter(|_| !upgraded) {
+            if let Some(definition) =
+                scoped_elements::definition(registry, &node, &tag).filter(|_| !upgraded)
+            {
                 match phase {
                     LifecyclePhase::Connected => {
                         let id = registry.register(node.clone());
@@ -66,9 +69,9 @@ fn enqueue_lifecycle_reactions(
                                 id,
                                 callback.clone(),
                                 Vec::new(),
-                                true,
+                                scoped_elements::is_global(registry, &node),
                             );
-                        } else {
+                        } else if scoped_elements::is_global(registry, &node) {
                             // Defined, but the prototype had no
                             // connectedCallback to capture: YouTube's
                             // controller-extraction shells keep the
@@ -180,7 +183,7 @@ pub(super) fn enqueue_attribute_changed_reaction(
         Node::Element(el) => el.tag_name.clone(),
         _ => return,
     };
-    let definition = match registry.ce_registry.lookup(&tag) {
+    let definition = match scoped_elements::definition(registry, node, &tag) {
         Some(definition) => definition,
         None => return,
     };

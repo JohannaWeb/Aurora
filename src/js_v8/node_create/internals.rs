@@ -30,7 +30,13 @@ pub(super) fn attach_internals<'s>(
         _ => String::new(),
     };
     let ce = &node_data.registry.ce_registry;
-    if !ce.is_form_associated(&tag) {
+    if !crate::js_v8::runtime::scoped_elements::definition(
+        &node_data.registry,
+        &node_data.node,
+        &tag,
+    )
+    .is_some_and(|definition| definition.form_associated)
+    {
         throw_named_error(
             scope,
             "NotSupportedError",

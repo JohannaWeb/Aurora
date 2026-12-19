@@ -240,6 +240,11 @@ pub(crate) fn apply_dom_mutation(
                 enqueue_disconnected_reactions(registry, old);
             }
             let new_children = children.clone();
+            crate::js_v8::runtime::scoped_elements::inherit_for_fragment(
+                registry,
+                node,
+                &new_children,
+            );
             let changed = match &mut *node.borrow_mut() {
                 Node::Element(el) => {
                     el.children = children;

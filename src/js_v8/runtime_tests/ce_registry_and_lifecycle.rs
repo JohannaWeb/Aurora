@@ -246,3 +246,54 @@ fn v8_moving_a_custom_element_disconnects_then_reconnects_it() {
         .join(" "))
     );
 }
+
+#[test]
+fn scoped_registries_initialize_unassigned_elements_and_keep_definitions_separate() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(r#"(() => {
+            const registry = new CustomElementRegistry();
+            const calls = [];
+            class GlobalBox extends HTMLElement {}
+            class ScopedBox extends HTMLElement {
+                constructor() { super(); calls.push('construct'); }
+                connectedCallback() { calls.push('connect'); }
+            }
+            customElements.define('x-scope-box', GlobalBox);
+            registry.define('x-scope-box', ScopedBox);
+            const el = document.createElement('x-scope-box', {customElementRegistry: null});
+            if (el.customElementRegistry !== null || el instanceof GlobalBox) return 'unassigned';
+            const over = document.createElement('div');
+            over.append(el);
+            registry.initialize(over);
+            if (!(el instanceof ScopedBox) || el.customElementRegistry !== registry) return 'initialize';
+            document.body.append(over);
+            const direct = document.createElement('x-scope-box', {customElementRegistry: registry});
+            return [direct instanceof ScopedBox, document.createElement('x-scope-box') instanceof GlobalBox,
+                calls.join(',')].join('|');
+        })()"#),
+        Ok("true|true|construct,connect,construct".into())
+    );
+}
+
+#[test]
+fn shadow_fragment_parsing_uses_its_scoped_registry() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(r#"(() => {
+            const registry = new CustomElementRegistry();
+            const host = document.createElement('div');
+            document.body.append(host);
+            const root = host.attachShadow({mode:'open', customElementRegistry: registry});
+            root.innerHTML = '<x-shadow-box></x-shadow-box>';
+            const el = root.firstChild;
+            class Box extends HTMLElement {
+                connectedCallback() { this.connected = true; }
+            }
+            registry.define('x-shadow-box', Box);
+            return root.customElementRegistry === registry && el.customElementRegistry === registry &&
+                el instanceof Box && el.connected && customElements.get('x-shadow-box') === undefined;
+        })()"#),
+        Ok("true".into())
+    );
+}

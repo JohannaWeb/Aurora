@@ -80,6 +80,14 @@ pub(super) fn install_globals<'s>(
     );
     super::ce_interface::install(scope, global);
     install_global_fn!(
+        "__aurora_ce_for_node_is_global__",
+        super::scoped_elements::is_global_for_node
+    );
+    install_global_fn!(
+        "__aurora_ce_create_with_registry__",
+        super::scoped_elements::create_with_registry
+    );
+    install_global_fn!(
         "__aurora_ce_construction_stack_top_native",
         ce_construction_stack_top_native
     );

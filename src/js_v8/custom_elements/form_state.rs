@@ -79,10 +79,4 @@ impl CeRegistry {
     pub(crate) fn set_form_disabled(&self, node_id: u32, disabled: bool) {
         self.form_disabled.borrow_mut().insert(node_id, disabled);
     }
-
-    /// Whether the element's definition opted into form association.
-    pub(crate) fn is_form_associated(&self, name: &str) -> bool {
-        self.lookup(name)
-            .is_some_and(|definition| definition.form_associated)
-    }
 }

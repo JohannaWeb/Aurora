@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use crate::dom::{Node, NodePtr};
 use crate::js_v8::registry::NodeRegistry;
+use crate::js_v8::runtime::scoped_elements;
 
 use super::definitions::{CeDefinition, CeState, is_valid_custom_element_name};
 use super::invoke::{after_construct_hook, invoke_reaction};
@@ -135,7 +136,9 @@ pub(super) fn run_upgrade_constructor(
         .set_element_state_on(&node, node_id, CeState::Custom);
 
     if !already_upgraded {
-        if let Some(hook) = after_construct_hook(scope) {
+        if scoped_elements::is_global(registry, &node)
+            && let Some(hook) = after_construct_hook(scope)
+        {
             let ctor = v8::Local::new(scope, &definition.constructor);
             let _ = hook.call(scope, wrapper.into(), &[ctor.into()]);
         }
@@ -178,7 +181,7 @@ pub(super) fn run_upgrade_constructor(
                 Reaction::Callback {
                     callback: callback.clone(),
                     args: Vec::new(),
-                    native_connect: true,
+                    native_connect: scoped_elements::is_global(registry, &node),
                 },
             ),
             // No prototype connectedCallback to capture: the lifecycle may
@@ -222,7 +225,7 @@ pub(in crate::js_v8) fn try_upgrade_element(
     if !is_valid_custom_element_name(&tag) {
         return false;
     }
-    let Some(definition) = registry.ce_registry.lookup(&tag) else {
+    let Some(definition) = scoped_elements::definition(registry, node, &tag) else {
         return false;
     };
     let node_id = registry.register(node.clone());
@@ -266,7 +269,7 @@ pub(in crate::js_v8) fn upgrade_element_now(
     if !is_valid_custom_element_name(&tag) {
         return false;
     }
-    let Some(definition) = registry.ce_registry.lookup(&tag) else {
+    let Some(definition) = scoped_elements::definition(registry, node, &tag) else {
         return false;
     };
     let node_id = registry.register(node.clone());
@@ -311,7 +314,7 @@ pub(in crate::js_v8) fn enqueue_adopted_reactions(
         if let Some(tag) = tag {
             let node_id = registry.register(node.clone());
             if matches!(registry.ce_registry.element_state(node_id), CeState::Custom)
-                && let Some(definition) = registry.ce_registry.lookup(&tag)
+                && let Some(definition) = scoped_elements::definition(registry, &node, &tag)
                 && let Some(callback) = &definition.adopted
             {
                 registry.ce_registry.enqueue_adopted(

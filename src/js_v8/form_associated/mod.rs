@@ -163,7 +163,8 @@ pub(crate) fn sync_form_association(
     node: &NodePtr,
     tag: &str,
 ) {
-    let Some(definition) = registry.ce_registry.lookup(tag) else {
+    let Some(definition) = crate::js_v8::runtime::scoped_elements::definition(registry, node, tag)
+    else {
         return;
     };
     if !definition.form_associated {
@@ -202,7 +203,8 @@ pub(crate) fn sync_form_association(
 /// Called *before* the subtree is detached, like the disconnected walk, so the
 /// element's stored owner is still the one it is losing.
 pub(crate) fn clear_form_association(registry: &Rc<NodeRegistry>, node: &NodePtr, tag: &str) {
-    let Some(definition) = registry.ce_registry.lookup(tag) else {
+    let Some(definition) = crate::js_v8::runtime::scoped_elements::definition(registry, node, tag)
+    else {
         return;
     };
     if !definition.form_associated {
@@ -280,7 +282,9 @@ pub(crate) fn enqueue_reset_reactions(registry: &Rc<NodeRegistry>, form: &NodePt
         let Some(tag) = tag_of(&element) else {
             continue;
         };
-        let Some(definition) = registry.ce_registry.lookup(&tag) else {
+        let Some(definition) =
+            crate::js_v8::runtime::scoped_elements::definition(registry, &element, &tag)
+        else {
             continue;
         };
         if !definition.form_associated {

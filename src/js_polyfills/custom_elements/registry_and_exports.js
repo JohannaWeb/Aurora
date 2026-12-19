@@ -1,7 +1,7 @@
             function rememberPending(el) {
                 if (!el || el.nodeType !== 1) return;
                 var name = el.localName || (el.tagName ? el.tagName.toLowerCase() : '');
-                if (!shouldTrack(name)) return;
+                if (!shouldTrack(name) || !__aurora.__aurora_ce_for_node_is_global__(el)) return;
                 trackCustomElement(el);
                 if (getDefinition(name)) {
                     // Template stamping exposes detached clones through childNodes
@@ -86,7 +86,9 @@
                         all = root.querySelectorAll('*');
                     }
                     if (all && typeof all.length === 'number') {
-                        for (var i = 0; i < all.length; i++) { tryUpgrade(all[i], true); }
+                        for (var i = 0; i < all.length; i++) {
+                            if (__aurora.__aurora_ce_for_node_is_global__(all[i])) tryUpgrade(all[i], true);
+                        }
                     }
                 } catch (e) {}
             }
@@ -106,6 +108,10 @@
                 // length, so documents carry no own createElement.
                 Document.prototype.createElement = function createElement(tagName) {
                     var options = arguments[1];
+                    var selected = options && options.customElementRegistry;
+                    if (options && selected !== undefined) {
+                        return __aurora.__aurora_ce_create_with_registry__.call(this, tagName, selected);
+                    }
                     var el = native.call(this, tagName, options);
                     if (String(tagName).indexOf('-') >= 0 && shouldTraceName(String(tagName))) trace('createElement ' + tagName);
                     rememberPending(el);
