@@ -47,21 +47,13 @@ impl NodeMembers for Dom {
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-parentnode>
-    fn parent_node(
-        _: Scope,
-        registry: &Rc<NodeRegistry>,
-        this: &NodePtr,
-    ) -> Fallible<Option<NodePtr>> {
-        Ok(parent_of(registry, &document(registry, this), this))
+    fn parent_node(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<NodePtr>> {
+        Ok(parent_of(this))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-parentelement>
-    fn parent_element(
-        _: Scope,
-        registry: &Rc<NodeRegistry>,
-        this: &NodePtr,
-    ) -> Fallible<Option<NodePtr>> {
-        Ok(parent_of(registry, &document(registry, this), this).filter(|p| node_type(p) == 1))
+    fn parent_element(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<NodePtr>> {
+        Ok(parent_of(this).filter(|p| node_type(p) == 1))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-childnodes>, as a fresh array
@@ -103,31 +95,15 @@ impl NodeMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-node-previoussibling>
     fn previous_sibling(
         _: Scope,
-        registry: &Rc<NodeRegistry>,
+        _: &Rc<NodeRegistry>,
         this: &NodePtr,
     ) -> Fallible<Option<NodePtr>> {
-        Ok(sibling_of(
-            registry,
-            &document(registry, this),
-            this,
-            -1,
-            false,
-        ))
+        Ok(sibling_of(this, -1, false))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-nextsibling>
-    fn next_sibling(
-        _: Scope,
-        registry: &Rc<NodeRegistry>,
-        this: &NodePtr,
-    ) -> Fallible<Option<NodePtr>> {
-        Ok(sibling_of(
-            registry,
-            &document(registry, this),
-            this,
-            1,
-            false,
-        ))
+    fn next_sibling(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<NodePtr>> {
+        Ok(sibling_of(this, 1, false))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-contains>
@@ -174,15 +150,14 @@ impl NodeMembers for Dom {
     /// shadow root's host continues the walk).
     fn get_root_node(
         _: Scope,
-        registry: &Rc<NodeRegistry>,
+        _: &Rc<NodeRegistry>,
         this: &NodePtr,
         options: GetRootNodeOptions,
     ) -> Fallible<NodePtr> {
         use crate::dom::ShadowTreeBackend;
-        let document = document(registry, this);
         let mut root = this.clone();
         loop {
-            while let Some(parent) = parent_of(registry, &document, &root) {
+            while let Some(parent) = parent_of(&root) {
                 root = parent;
             }
             match crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(&root) {
@@ -234,7 +209,7 @@ impl NodeMembers for Dom {
     /// Aurora has no Attr nodes, so the attribute steps never apply.
     fn compare_document_position(
         _: Scope,
-        registry: &Rc<NodeRegistry>,
+        _: &Rc<NodeRegistry>,
         this: &NodePtr,
         other: NodePtr,
     ) -> Fallible<u16> {
@@ -247,9 +222,8 @@ impl NodeMembers for Dom {
         if Rc::ptr_eq(this, &other) {
             return Ok(0);
         }
-        let document = document(registry, this);
-        let this_chain = ancestors_from_root(registry, &document, this);
-        let other_chain = ancestors_from_root(registry, &document, &other);
+        let this_chain = ancestors_from_root(this);
+        let other_chain = ancestors_from_root(&other);
         if !Rc::ptr_eq(&this_chain[0], &other_chain[0]) {
             // Different trees: disconnected, ordered consistently by address.
             let order = if Rc::as_ptr(&other) < Rc::as_ptr(this) {

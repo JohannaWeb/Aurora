@@ -34,14 +34,13 @@ pub(in crate::js_v8) fn request_navigation(
     }
 }
 
-pub(super) fn form_owner(registry: &NodeRegistry, node: &NodePtr) -> Option<NodePtr> {
-    let document = document(registry, node);
-    let mut current = parent_of(registry, &document, node);
+pub(super) fn form_owner(node: &NodePtr) -> Option<NodePtr> {
+    let mut current = parent_of(node);
     while let Some(candidate) = current {
         if local_name(&candidate) == "form" {
             return Some(candidate);
         }
-        current = parent_of(registry, &document, &candidate);
+        current = parent_of(&candidate);
     }
     None
 }
@@ -188,7 +187,7 @@ pub(in crate::js_v8) fn implicit_submission(
     registry: &Rc<NodeRegistry>,
     field: &NodePtr,
 ) {
-    let Some(form) = form_owner(registry, field) else {
+    let Some(form) = form_owner(field) else {
         return;
     };
     let mut controls = Vec::new();
@@ -197,14 +196,9 @@ pub(in crate::js_v8) fn implicit_submission(
     submit_form(scope, registry, &form, default_button.as_ref());
 }
 
-fn activation_parent(
-    registry: &NodeRegistry,
-    document: &NodePtr,
-    node: &NodePtr,
-) -> Option<NodePtr> {
+fn activation_parent(node: &NodePtr) -> Option<NodePtr> {
     use crate::dom::ShadowTreeBackend;
-    parent_of(registry, document, node)
-        .or_else(|| crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(node))
+    parent_of(node).or_else(|| crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(node))
 }
 
 fn find_labeled_control(doc: &NodePtr, label: &NodePtr) -> Option<NodePtr> {
@@ -295,7 +289,7 @@ fn activate_inner(scope: Scope, registry: &Rc<NodeRegistry>, target: &NodePtr, a
             return;
         }
         if is_submit_button(&candidate) {
-            if let Some(form) = form_owner(registry, &candidate) {
+            if let Some(form) = form_owner(&candidate) {
                 submit_form(scope, registry, &form, Some(&candidate));
             }
             return;
@@ -337,7 +331,7 @@ fn activate_inner(scope: Scope, registry: &Rc<NodeRegistry>, target: &NodePtr, a
             activate_anchor(scope, registry, &doc, &href);
             return;
         }
-        current = activation_parent(registry, &doc, &candidate);
+        current = activation_parent(&candidate);
     }
 }
 

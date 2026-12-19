@@ -13,7 +13,7 @@ use crate::js_v8::tree::{mutation, navigation};
 use super::child_node::nodes_into_a_node;
 use super::document::{parse_selectors, selector_root};
 use super::tree_helpers::insert;
-use super::{Dom, Scope, document, element_children};
+use super::{Dom, Scope, element_children};
 
 impl ParentNodeMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-parentnode-prepend>
@@ -153,31 +153,19 @@ impl NonDocumentTypeChildNodeMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-nondocumenttypechildnode-previouselementsibling>
     fn previous_element_sibling(
         _: Scope,
-        registry: &Rc<NodeRegistry>,
+        _: &Rc<NodeRegistry>,
         this: &NodePtr,
     ) -> Fallible<Option<NodePtr>> {
-        Ok(sibling_of(
-            registry,
-            &document(registry, this),
-            this,
-            -1,
-            true,
-        ))
+        Ok(sibling_of(this, -1, true))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-nondocumenttypechildnode-nextelementsibling>
     fn next_element_sibling(
         _: Scope,
-        registry: &Rc<NodeRegistry>,
+        _: &Rc<NodeRegistry>,
         this: &NodePtr,
     ) -> Fallible<Option<NodePtr>> {
-        Ok(sibling_of(
-            registry,
-            &document(registry, this),
-            this,
-            1,
-            true,
-        ))
+        Ok(sibling_of(this, 1, true))
     }
 }
 

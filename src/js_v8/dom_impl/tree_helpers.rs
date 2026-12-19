@@ -126,13 +126,9 @@ fn finish_text_run(registry: &Rc<NodeRegistry>, first: &NodePtr, joined: String)
 }
 
 /// `node` and its ancestors, root first.
-pub(super) fn ancestors_from_root(
-    registry: &NodeRegistry,
-    document: &NodePtr,
-    node: &NodePtr,
-) -> Vec<NodePtr> {
+pub(super) fn ancestors_from_root(node: &NodePtr) -> Vec<NodePtr> {
     let mut chain = vec![node.clone()];
-    while let Some(parent) = parent_of(registry, document, chain.last().unwrap()) {
+    while let Some(parent) = parent_of(chain.last().unwrap()) {
         chain.push(parent);
     }
     chain.reverse();

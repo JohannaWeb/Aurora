@@ -1,4 +1,3 @@
-use super::document;
 use super::tree_helpers::insert;
 use super::{Dom, Scope};
 use crate::dom::Node;
@@ -58,19 +57,13 @@ fn given_nodes(nodes: &[NodeOrString]) -> Vec<NodePtr> {
 
 /// The first sibling of `this` in direction `step` (-1 before, 1 after) that
 /// is not one of `excluded`.
-fn viable_sibling(
-    registry: &Rc<NodeRegistry>,
-    this: &NodePtr,
-    step: i32,
-    excluded: &[NodePtr],
-) -> Option<NodePtr> {
-    let document = document(registry, this);
-    let mut current = sibling_of(registry, &document, this, step, false);
+fn viable_sibling(this: &NodePtr, step: i32, excluded: &[NodePtr]) -> Option<NodePtr> {
+    let mut current = sibling_of(this, step, false);
     while let Some(node) = current {
         if !excluded.iter().any(|n| Rc::ptr_eq(n, &node)) {
             return Some(node);
         }
-        current = sibling_of(registry, &document, &node, step, false);
+        current = sibling_of(&node, step, false);
     }
     None
 }
@@ -83,15 +76,15 @@ impl ChildNodeMembers for Dom {
         this: &NodePtr,
         nodes: Vec<NodeOrString>,
     ) -> Fallible<()> {
-        let Some(parent) = parent_of(registry, &document(registry, this), this) else {
+        let Some(parent) = parent_of(this) else {
             return Ok(());
         };
-        let previous = viable_sibling(registry, this, -1, &given_nodes(&nodes));
+        let previous = viable_sibling(this, -1, &given_nodes(&nodes));
         let Some(node) = nodes_into_a_node(registry, nodes)? else {
             return Ok(());
         };
         let reference = match previous {
-            Some(previous) => sibling_of(registry, &document(registry, this), &previous, 1, false),
+            Some(previous) => sibling_of(&previous, 1, false),
             None => navigation::first_child(&parent, false),
         };
         insert(scope, registry, &parent, &node, |parent, node| {
@@ -110,10 +103,10 @@ impl ChildNodeMembers for Dom {
         this: &NodePtr,
         nodes: Vec<NodeOrString>,
     ) -> Fallible<()> {
-        let Some(parent) = parent_of(registry, &document(registry, this), this) else {
+        let Some(parent) = parent_of(this) else {
             return Ok(());
         };
-        let next = viable_sibling(registry, this, 1, &given_nodes(&nodes));
+        let next = viable_sibling(this, 1, &given_nodes(&nodes));
         let Some(node) = nodes_into_a_node(registry, nodes)? else {
             return Ok(());
         };
@@ -133,14 +126,12 @@ impl ChildNodeMembers for Dom {
         this: &NodePtr,
         nodes: Vec<NodeOrString>,
     ) -> Fallible<()> {
-        let document = document(registry, this);
-        let Some(parent) = parent_of(registry, &document, this) else {
+        let Some(parent) = parent_of(this) else {
             return Ok(());
         };
-        let next = viable_sibling(registry, this, 1, &given_nodes(&nodes));
+        let next = viable_sibling(this, 1, &given_nodes(&nodes));
         let node = nodes_into_a_node(registry, nodes)?;
-        let still_child =
-            parent_of(registry, &document, this).is_some_and(|p| Rc::ptr_eq(&p, &parent));
+        let still_child = parent_of(this).is_some_and(|p| Rc::ptr_eq(&p, &parent));
         match node {
             Some(node) if still_child => insert(scope, registry, &parent, &node, |parent, node| {
                 mutation::DomMutation::ReplaceChild {
@@ -172,7 +163,7 @@ impl ChildNodeMembers for Dom {
 
     /// <https://dom.spec.whatwg.org/#dom-childnode-remove>
     fn remove(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<()> {
-        if let Some(parent) = parent_of(registry, &document(registry, this), this) {
+        if let Some(parent) = parent_of(this) {
             mutation::apply_dom_mutation(
                 registry,
                 mutation::DomMutation::RemoveChild {

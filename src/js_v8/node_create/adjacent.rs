@@ -6,17 +6,11 @@ use super::NodeData;
 use super::identity::{node_from_js, parent_of, parsed_html_nodes, sibling_of, this_node};
 
 fn find_parent_for_node(node_data: &NodeData) -> Option<NodePtr> {
-    parent_of(&node_data.registry, &node_data.document, &node_data.node)
+    parent_of(&node_data.node)
 }
 
 fn sibling_for_node(node_data: &NodeData, delta: i32, elements_only: bool) -> Option<NodePtr> {
-    sibling_of(
-        &node_data.registry,
-        &node_data.document,
-        &node_data.node,
-        delta,
-        elements_only,
-    )
+    sibling_of(&node_data.node, delta, elements_only)
 }
 
 fn insert_nodes_at_position(

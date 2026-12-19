@@ -10,7 +10,7 @@ use crate::js_v8::tree::mutation;
 use super::document::{
     elements_by_class_name, elements_by_tag_name, parse_selectors, selector_root,
 };
-use super::{Dom, Scope, attribute, document, remove_attribute, set_attribute};
+use super::{Dom, Scope, attribute, remove_attribute, set_attribute};
 
 /// The `NS` forms ignore the namespace, as the hand-written ones did, until
 /// Aurora stores attribute namespaces.
@@ -215,13 +215,13 @@ impl ElementMembers for Dom {
         selectors: String,
     ) -> Fallible<Option<NodePtr>> {
         let parsed = parse_selectors(&selectors)?;
-        let (root, document) = (selector_root(registry, this), document(registry, this));
+        let root = selector_root(registry, this);
         let mut current = Some(this.clone());
         while let Some(node) = current.filter(|n| node_type(n) == 1) {
             if query::matches_any(&node, &parsed, &root) {
                 return Ok(Some(node));
             }
-            current = parent_of(registry, &document, &node);
+            current = parent_of(&node);
         }
         Ok(None)
     }

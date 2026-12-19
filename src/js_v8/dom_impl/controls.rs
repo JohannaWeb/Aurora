@@ -130,7 +130,7 @@ pub(super) fn set_input_checked(registry: &Rc<NodeRegistry>, node: &NodePtr, che
         && input_type(node) == "radio"
         && let Some(name) = attribute(node, "name").filter(|n| !n.is_empty())
     {
-        let radio_form = form_owner(registry, node);
+        let radio_form = form_owner(node);
         let root = radio_form
             .clone()
             .unwrap_or_else(|| document(registry, node));
@@ -140,7 +140,7 @@ pub(super) fn set_input_checked(registry: &Rc<NodeRegistry>, node: &NodePtr, che
             if Rc::ptr_eq(&other, node) {
                 continue;
             }
-            let same_group = match (&radio_form, form_owner(registry, &other)) {
+            let same_group = match (&radio_form, form_owner(&other)) {
                 (Some(a), Some(b)) => Rc::ptr_eq(a, &b),
                 (None, None) => true,
                 _ => false,

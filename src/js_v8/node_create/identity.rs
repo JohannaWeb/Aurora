@@ -165,11 +165,7 @@ pub(in crate::js_v8) fn track_fragment_children(
 }
 
 /// The node's parent, or `None` for roots and shadow roots.
-pub(in crate::js_v8) fn parent_of(
-    registry: &NodeRegistry,
-    document: &NodePtr,
-    node: &NodePtr,
-) -> Option<NodePtr> {
+pub(in crate::js_v8) fn parent_of(node: &NodePtr) -> Option<NodePtr> {
     // Per DOM semantics DocumentFragment.parentNode and ShadowRoot.parentNode
     // are null. More importantly, do not feed the host back-pointer through
     // `query::find_parent`: a shadow root or template content fragment is
@@ -179,36 +175,23 @@ pub(in crate::js_v8) fn parent_of(
     if is_document_fragment(node) || crate::dom::SyntheticShadowTreeBackend.is_shadow_root(node) {
         return None;
     }
-    if let Some(parent) = crate::dom::parent_ptr(node)
-        && query::find_parent(&parent, node).is_some()
-    {
-        return Some(parent);
-    }
-    if let Some(parent) = query::find_parent(document, node) {
-        return Some(parent);
-    }
-
-    for root in registry.registered_nodes() {
-        if Rc::ptr_eq(&root, document) || Rc::ptr_eq(&root, node) {
-            continue;
-        }
-        if let Some(parent) = query::find_parent(&root, node) {
-            return Some(parent);
-        }
-    }
-    None
+    // The back-pointer is authoritative (see `query::find_parent`): no pointer
+    // means no parent. `find_parent` checks the pointer, and rescans under it
+    // and repairs it if a move left it stale. Searching other roots cannot
+    // find more: a node without a pointer is a miss from every root, and
+    // collecting the registry for that cost O(nodes) per `parentNode` read.
+    let parent = crate::dom::parent_ptr(node)?;
+    query::find_parent(&parent, node)
 }
 
 /// The sibling `delta` positions away (negative: before), optionally
 /// counting only elements.
 pub(in crate::js_v8) fn sibling_of(
-    registry: &NodeRegistry,
-    document: &NodePtr,
     node: &NodePtr,
     delta: i32,
     elements_only: bool,
 ) -> Option<NodePtr> {
-    let parent = crate::dom::parent_ptr(node).or_else(|| parent_of(registry, document, node))?;
+    let parent = crate::dom::parent_ptr(node)?;
     let kids = child_nodes_of(&parent);
     let pos = kids
         .iter()

@@ -56,10 +56,6 @@ impl NodeRegistry {
         self.nodes.borrow().get(&id).cloned()
     }
 
-    pub(in crate::js_v8) fn registered_nodes(&self) -> Vec<NodePtr> {
-        self.nodes.borrow().values().cloned().collect()
-    }
-
     pub(in crate::js_v8) fn lookup_js_wrapper<'s>(
         &self,
         scope: &mut v8::PinScope<'s, '_>,
