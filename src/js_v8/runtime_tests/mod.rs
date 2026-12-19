@@ -27,6 +27,7 @@ mod fetch_and_xhr_binary_and_abort;
 mod fetch_and_xhr_headers;
 mod fetch_streaming;
 mod function_source;
+mod inline_inserted_scripts;
 mod input_activation_and_handlers;
 mod input_focus_and_forms;
 mod input_pointer_move;

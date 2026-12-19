@@ -2,10 +2,13 @@
 //! order unless `async`), then `load` or `error` fired at them.
 //!
 //! <https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element>,
-//! for external classic scripts only. Parser-inserted scripts are run by the
-//! page loader instead, and innerHTML never runs scripts, so only elements
-//! made with `createElement("script")` start here. Not covered yet: inline
-//! script-created scripts, module scripts, and clones of unstarted scripts.
+//! for classic scripts. Parser-inserted scripts are run by the page loader
+//! instead, and innerHTML never runs scripts, so only elements made with
+//! `createElement("script")` start here. External ones load and run later;
+//! inline ones run during the insertion that connected them (see
+//! [`run_inline`]). Not covered yet: module scripts, clones of unstarted
+//! scripts, and inline scripts that get their text from a `textContent` or
+//! `text` assignment after being connected empty.
 
 use super::registry::NodeRegistry;
 use super::tree::mutation::is_connected_to;
@@ -21,6 +24,9 @@ pub(super) struct Scripts {
     unstarted: BTreeMap<u32, bool>,
     /// Started external scripts, in the order they started.
     loading: Vec<LoadingScript>,
+    /// Started inline scripts, for the inserting call to run before it
+    /// returns.
+    inline: Vec<NodePtr>,
 }
 
 struct LoadingScript {
@@ -39,6 +45,19 @@ impl LoadingScript {
 
 fn is_script(node: &NodePtr) -> bool {
     matches!(&*node.borrow(), Node::Element(el) if el.tag_name.eq_ignore_ascii_case("script"))
+}
+
+fn child_text(node: &NodePtr) -> String {
+    let Node::Element(el) = &*node.borrow() else {
+        return String::new();
+    };
+    el.children
+        .iter()
+        .filter_map(|child| match &*child.borrow() {
+            Node::Text(text) => Some(text.content.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 fn attribute(node: &NodePtr, name: &str) -> Option<String> {
@@ -78,6 +97,12 @@ pub(super) fn async_set(registry: &Rc<NodeRegistry>, node: &NodePtr) {
 /// Call after inserting `roots`: starts the scripts among them and their
 /// descendants that became connected.
 pub(super) fn inserted(registry: &Rc<NodeRegistry>, roots: &[NodePtr]) {
+    // A script's children changed: one connected empty may now have text.
+    for root in roots {
+        if let Some(parent) = crate::dom::parent_ptr(root).filter(is_script) {
+            prepare(registry, &parent);
+        }
+    }
     let mut stack: Vec<NodePtr> = roots.iter().rev().cloned().collect();
     while let Some(node) = stack.pop() {
         if is_script(&node) {
@@ -110,6 +135,12 @@ fn prepare(registry: &Rc<NodeRegistry>, node: &NodePtr) {
         return;
     }
     let Some(src) = attribute(node, "src") else {
+        // An inline script with no text stays unstarted until it gets some.
+        if !child_text(node).is_empty() {
+            let mut scripts = registry.scripts.borrow_mut();
+            scripts.unstarted.remove(&id);
+            scripts.inline.push(node.clone());
+        }
         return;
     };
     registry.scripts.borrow_mut().unstarted.remove(&id);
@@ -122,6 +153,31 @@ fn prepare(registry: &Rc<NodeRegistry>, node: &NodePtr) {
         load,
         in_order,
     });
+}
+
+/// Runs the inline scripts that the last insertion started, in tree order,
+/// each as `document.currentScript` and named by the document's URL. Their
+/// exceptions are logged and do not reach the inserting call.
+pub(super) fn run_inline(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<NodeRegistry>) {
+    loop {
+        let next = {
+            let mut scripts = registry.scripts.borrow_mut();
+            (!scripts.inline.is_empty()).then(|| scripts.inline.remove(0))
+        };
+        let Some(node) = next else {
+            return;
+        };
+        let source = child_text(&node);
+        let url = super::location::url(registry).to_string();
+        let previous = registry.current_script.replace(Some(node));
+        {
+            v8::tc_scope!(let scope, scope);
+            if let Err(error) = super::runtime::compile_and_run_at(scope, &source, Some(&url)) {
+                log::warn!(target: "aurora::js", "inserted inline script threw: {error}");
+            }
+        }
+        *registry.current_script.borrow_mut() = previous;
+    }
 }
 
 pub(super) fn has_pending(registry: &NodeRegistry) -> bool {
