@@ -43,7 +43,10 @@ TEST_DIRS = [
     "dom/events",
     "custom-elements",
     "shadow-dom",
+    "html/browsers/the-window-object",
+    "html/semantics/embedded-content/the-iframe-element",
     "html/webappapis/timers",
+    "webmessaging",
     "media-source",
 ]
 SUPPORT_DIRS = ["resources", "common", "interfaces", "media", "encrypted-media/util"]
@@ -110,14 +113,14 @@ def discover(root: Path, filters: list) -> list:
             if not path.is_file() or SKIP_PARTS & set(rel.split("/")[:-1]):
                 continue
             name = path.name
-            if "-manual" in name or name.endswith("-ref.html"):
+            if "-manual" in name or name.endswith(("-ref.html", "-ref.htm")):
                 continue
             if name.endswith(".any.js") or name.endswith(".window.js"):
                 source = path.read_text(errors="replace")
                 if name.endswith(".any.js") and not runs_in_window(parse_meta(source)):
                     continue
                 found.append(rel[: -len(".js")] + ".html")
-            elif name.endswith(".html") and "/resources/testharness.js" in path.read_text(errors="replace"):
+            elif name.endswith((".html", ".htm")) and "/resources/testharness.js" in path.read_text(errors="replace"):
                 found.append(rel)
     if filters:
         found = [t for t in found if any(t.startswith(f.rstrip("/")) for f in filters)]

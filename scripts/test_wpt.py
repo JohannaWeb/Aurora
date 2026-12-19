@@ -87,6 +87,16 @@ class DiscoverTests(unittest.TestCase):
             self.assertEqual(wpt.discover(root, ["dom/nodes/c"]), ["dom/nodes/c.any.html"])
 
 
+    def test_discovers_legacy_messaging_harness_pages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path in ("message.htm", "message-ref.htm"):
+                file = root / "webmessaging" / path
+                file.parent.mkdir(exist_ok=True)
+                file.write_text('<script src="/resources/testharness.js"></script>')
+            self.assertEqual(wpt.discover(root, ["webmessaging"]), ["webmessaging/message.htm"])
+
+
 class CompareTests(unittest.TestCase):
     def setUp(self):
         self.expected = wpt.to_expectations({
