@@ -40,6 +40,49 @@ impl HTMLSourceElementMembers for Dom {
 impl HTMLIFrameElementMembers for Dom {
     reflect_url!(src, set_src, "src");
     reflect_string!(name, set_name, "name");
+    reflect_string!(srcdoc, set_srcdoc, "srcdoc");
+    reflect_string!(allow, set_allow, "allow");
+    reflect_bool!(allow_fullscreen, set_allow_fullscreen, "allowfullscreen");
+    reflect_string!(width, set_width, "width");
+    reflect_string!(height, set_height, "height");
+
+    fn loading(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(enumerated(this, "loading", &["eager", "lazy"], "eager"))
+    }
+
+    fn set_loading(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: String,
+    ) -> Fallible<()> {
+        set_attribute(registry, this, "loading", &value);
+        Ok(())
+    }
+
+    fn referrer_policy(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        const POLICIES: &[&str] = &[
+            "no-referrer",
+            "no-referrer-when-downgrade",
+            "origin",
+            "origin-when-cross-origin",
+            "same-origin",
+            "strict-origin",
+            "strict-origin-when-cross-origin",
+            "unsafe-url",
+        ];
+        Ok(enumerated(this, "referrerpolicy", POLICIES, ""))
+    }
+
+    fn set_referrer_policy(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        value: String,
+    ) -> Fallible<()> {
+        set_attribute(registry, this, "referrerpolicy", &value);
+        Ok(())
+    }
 }
 
 impl HTMLEmbedElementMembers for Dom {

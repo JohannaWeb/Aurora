@@ -46,16 +46,7 @@ impl V8Runtime {
         let context = {
             v8::scope!(let scope, &mut isolate);
 
-            // Create a global template and bind some basic globals.
-            let global_template = v8::ObjectTemplate::new(scope);
-
-            let context = v8::Context::new(
-                scope,
-                v8::ContextOptions {
-                    global_template: Some(global_template),
-                    ..Default::default()
-                },
-            );
+            let context = super::frame_properties::new_context(scope);
             let scope = &mut v8::ContextScope::new(scope, context);
 
             initialize_window(scope, &document, &registry, &window, &network_tasks);
@@ -95,6 +86,8 @@ pub(super) fn initialize_window(
     let global = context.global(scope);
     install_globals(scope, global, document, registry, window);
     run_bootstrap_scripts(scope, registry);
+    super::frame_properties::install_length(scope, global);
+    super::frames::connected(registry, std::slice::from_ref(document));
 }
 
 fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRegistry) {

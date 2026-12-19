@@ -49,30 +49,137 @@ fn contents(
     if !is_connected_to(&data.document, &data.node) {
         return;
     }
-    // Never give an opaque sandbox a same-origin Window. Navigation of
-    // external URLs and srcdoc parsing need their own origin checks.
-    let supported = matches!(&*data.node.borrow(), Node::Element(el)
-        if !el.attributes.contains_key("sandbox")
-        && !el.attributes.contains_key("srcdoc")
-        && el.attributes.get("src").is_none_or(|src|
-            src.trim().is_empty() || src.trim().eq_ignore_ascii_case("about:blank")));
-    if !supported {
+    let Some(id) = data.registry.node_id(&data.node) else {
         return;
-    }
-
-    let id = data.registry.register(data.node);
-    if !data.registry.frames.borrow().contains_key(&id) {
-        let frame = create_frame(scope, &data.registry, args.this());
-        data.registry.frames.borrow_mut().insert(id, Rc::new(frame));
-    }
+    };
     let frames = data.registry.frames.borrow();
-    let frame = &frames[&id];
+    let Some(frame) = frames.get(&id) else { return };
     let value = if document {
         v8::Local::new(scope, &frame.document)
     } else {
         v8::Local::new(scope, &frame.context).global(scope)
     };
     retval.set(value.into());
+}
+
+/// Collect insertion work while the DOM mutation has no access to V8.
+pub(in crate::js_v8) fn connected(registry: &NodeRegistry, roots: &[NodePtr]) {
+    let Some(document) = registry.document.borrow().clone() else {
+        return;
+    };
+    let mut pending = registry.pending_frames.borrow_mut();
+    let mut stack: Vec<_> = roots.iter().rev().cloned().collect();
+    while let Some(node) = stack.pop() {
+        let borrowed = node.borrow();
+        match &*borrowed {
+            Node::Element(el) => {
+                if el.tag_name == "iframe" && is_connected_to(&document, &node) {
+                    pending.push(registry.register(node.clone()));
+                }
+                stack.extend(el.children.iter().rev().cloned());
+                stack.extend(el.shadow_root.iter().cloned());
+            }
+            Node::Document { children, .. } => stack.extend(children.iter().rev().cloned()),
+            _ => {}
+        }
+    }
+}
+
+pub(in crate::js_v8) fn source_changed(registry: &NodeRegistry, node: &NodePtr, id: u32) {
+    if matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "iframe") {
+        registry.frames.borrow_mut().remove(&id);
+        registry.pending_frames.borrow_mut().push(id);
+    }
+}
+
+/// Finish post-connection steps before returning control to page script.
+pub(in crate::js_v8) fn activate_pending(
+    scope: &mut v8::PinScope<'_, '_>,
+    registry: &Rc<NodeRegistry>,
+) {
+    if registry.pending_frames.borrow().is_empty() {
+        return;
+    }
+    let Some(document) = registry.document.borrow().clone() else {
+        return;
+    };
+    let pending = std::mem::take(&mut *registry.pending_frames.borrow_mut());
+    for id in pending {
+        if registry.frames.borrow().contains_key(&id) {
+            continue;
+        }
+        let Some(node) = registry.lookup(id) else {
+            continue;
+        };
+        if !is_connected_to(&document, &node) {
+            continue;
+        }
+        let Some(frame) = activate(scope, registry, &document, node) else {
+            continue;
+        };
+        let frame = Rc::new(frame);
+        registry
+            .frame_loads
+            .borrow_mut()
+            .push((id, Rc::downgrade(&frame)));
+        registry.frames.borrow_mut().insert(id, frame);
+    }
+}
+
+fn activate(
+    scope: &mut v8::PinScope<'_, '_>,
+    registry: &Rc<NodeRegistry>,
+    document: &NodePtr,
+    node: NodePtr,
+) -> Option<Frame> {
+    // Never give an opaque sandbox a same-origin Window. Navigation of
+    // external URLs and srcdoc parsing need their own origin checks.
+    let supported = matches!(&*node.borrow(), Node::Element(el)
+        if !el.attributes.contains_key("sandbox")
+        && !el.attributes.contains_key("srcdoc")
+        && el.attributes.get("src").is_none_or(|src|
+            src.trim().is_empty() || src.trim().eq_ignore_ascii_case("about:blank")));
+    if !supported {
+        return None;
+    }
+
+    let element = create_js_node(scope, node, registry, document);
+    Some(create_frame(scope, registry, element))
+}
+
+pub(super) fn deliver_load_events(
+    scope: &mut v8::PinScope<'_, '_>,
+    registry: &Rc<NodeRegistry>,
+) -> bool {
+    activate_pending(scope, registry);
+    let loads = std::mem::take(&mut *registry.frame_loads.borrow_mut());
+    let Some(hook) = super::super::internals::hook(scope, "__aurora_fire_load_event__") else {
+        return false;
+    };
+    let global = scope.get_current_context().global(scope);
+    let mut delivered = false;
+    for (id, frame) in loads {
+        if frame.strong_count() == 0 {
+            continue;
+        }
+        let Some(element) = registry.lookup_js_wrapper(scope, id) else {
+            continue;
+        };
+        v8::tc_scope!(let scope, scope);
+        let loaded = v8::Boolean::new(scope, true);
+        if hook
+            .call(scope, global.into(), &[element.into(), loaded.into()])
+            .is_none()
+        {
+            log::warn!(target: "aurora::js", "iframe load: {}", super::exception_message(scope, "threw"));
+        }
+        delivered = true;
+    }
+    delivered
+}
+
+pub(super) fn has_pending_loads(registry: &NodeRegistry) -> bool {
+    !registry.pending_frames.borrow().is_empty() || !registry.frame_loads.borrow().is_empty()
 }
 
 fn create_frame(
@@ -103,7 +210,7 @@ fn create_frame(
     let top = owner
         .get_slot::<Top>()
         .unwrap_or_else(|| Rc::new(Top(v8::Global::new(scope, parent_global))));
-    let context = v8::Context::new(scope, Default::default());
+    let context = super::frame_properties::new_context(scope);
     // The initial blank document inherits its creator's origin.
     context.set_security_token(owner.get_security_token(scope));
     let scope = &mut v8::ContextScope::new(scope, context);

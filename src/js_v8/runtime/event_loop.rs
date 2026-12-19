@@ -14,8 +14,16 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
             | self.update_resize_observations();
         let mut active = delivered;
         let _entered = self.entered();
+        if frames::has_pending_loads(&self.registry) {
+            v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+            active |= frames::deliver_load_events(scope, &self.registry);
+        }
         active |= Self::run_timers(&mut self.isolate, &self.context, &self.window, now);
         for frame in frames::descendants(&self.registry) {
+            if frames::has_pending_loads(&frame.registry) {
+                v8::scope_with_context!(let scope, &mut self.isolate, &frame.context);
+                active |= frames::deliver_load_events(scope, &frame.registry);
+            }
             active |= Self::run_timers(&mut self.isolate, &frame.context, &frame.window, now);
         }
         active
@@ -87,7 +95,10 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
     }
 
     fn has_pending_loads(&self) -> bool {
-        super::super::image_load::has_pending(&self.registry)
+        frames::has_pending_loads(&self.registry)
+            || frames::descendants(&self.registry)
+                .any(|frame| frames::has_pending_loads(&frame.registry))
+            || super::super::image_load::has_pending(&self.registry)
             || super::super::link_load::has_pending(&self.registry)
             || super::super::script_load::has_pending(&self.registry)
             || super::super::media_source::has_pending_decodes(&self.registry)

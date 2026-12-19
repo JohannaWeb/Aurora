@@ -159,6 +159,7 @@ fn prepare(registry: &Rc<NodeRegistry>, node: &NodePtr) {
 /// each as `document.currentScript` and named by the document's URL. Their
 /// exceptions are logged and do not reach the inserting call.
 pub(super) fn run_inline(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<NodeRegistry>) {
+    super::runtime::frames::activate_pending(scope, registry);
     loop {
         let next = {
             let mut scripts = registry.scripts.borrow_mut();

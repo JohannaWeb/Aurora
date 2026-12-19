@@ -87,7 +87,14 @@ interface HTMLImageElement : HTMLElement {
 };
 interface HTMLIFrameElement : HTMLElement {
   [CEReactions] attribute USVString src;
+  [CEReactions] attribute DOMString srcdoc;
   [CEReactions] attribute DOMString name;
+  [CEReactions] attribute DOMString allow;
+  [CEReactions] attribute boolean allowFullscreen;
+  [CEReactions] attribute DOMString width;
+  [CEReactions] attribute DOMString height;
+  [CEReactions] attribute DOMString referrerPolicy;
+  [CEReactions] attribute DOMString loading;
 };
 interface HTMLEmbedElement : HTMLElement {
   [CEReactions] attribute USVString src;

@@ -250,3 +250,45 @@ fn failed_lifecycle_lookup_does_not_register_a_partial_definition() {
         Ok("true".into())
     );
 }
+
+#[test]
+fn frame_insertion_queues_load_and_exposes_a_live_frame_list() {
+    use crate::js_engine::{EventLoopScheduler, NavigationHost};
+    let dom = crate::html::Parser::new("<iframe name='parsed'></iframe>").parse_document();
+    let mut runtime = V8Runtime::new(dom);
+    runtime.set_document_url("https://frames.test/index.html");
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"
+            const events = [];
+            const a = document.querySelector('iframe');
+            a.onload = e => events.push(e.isTrusted ? 'a' : 'untrusted');
+            const b = document.createElement('iframe');
+            b.name = 'second';
+            b.onload = () => events.push('b');
+            document.body.prepend(b);
+            const c = document.createElement('iframe');
+            c.onload = () => events.push('removed');
+            document.body.append(c);
+            c.remove();
+            window.length === 2 && window[0] === b.contentWindow && window[1] === window.parsed &&
+                frames.second === window[0] && (0 in window) && (1 in window) && !(2 in window) &&
+                a.contentWindow.origin === 'https://frames.test' && events.length === 0;
+        "#
+        ),
+        Ok("true".into())
+    );
+    assert!(runtime.tick(crate::clock::now()));
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"
+            const loaded = events.join(',');
+            b.name = 'renamed';
+            const named = window.second === undefined && window.renamed === window[0];
+            b.remove();
+            loaded + '|' + named + '|' + (length === 1 && window[0] === window.parsed);
+        "#
+        ),
+        Ok("a,b|true|true".into())
+    );
+}

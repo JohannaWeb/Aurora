@@ -23,6 +23,7 @@ impl<'a, 's, 'p> Drop for CeReactionsGuard<'a, 's, 'p> {
         // caller continue using `scope` for the rest of the JS callback while
         // still restoring the CEReactions stack at the boundary end.
         let scope = unsafe { &mut *self.scope };
+        crate::js_v8::runtime::frames::activate_pending(scope, self.registry);
         self.registry
             .ce_registry
             .pop_and_restore_reactions_stack(scope, self.registry);

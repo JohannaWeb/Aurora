@@ -16,6 +16,8 @@ pub(super) struct NodeRegistry {
     /// Reverse map: Rc pointer address → node ID.
     reverse_nodes: RefCell<BTreeMap<usize, u32>>,
     pub(super) frames: RefCell<BTreeMap<u32, Rc<super::runtime::frames::Frame>>>,
+    pub(super) pending_frames: RefCell<Vec<u32>>,
+    pub(super) frame_loads: RefCell<Vec<(u32, std::rc::Weak<super::runtime::frames::Frame>)>>,
     wrappers: RefCell<BTreeMap<u32, v8::Global<v8::Object>>>,
     /// Shared object templates, built on first use (see `templates`).
     pub(super) templates:
@@ -133,6 +135,8 @@ impl NodeRegistry {
             nodes: RefCell::new(BTreeMap::new()),
             reverse_nodes: RefCell::new(BTreeMap::new()),
             frames: RefCell::default(),
+            pending_frames: RefCell::default(),
+            frame_loads: RefCell::default(),
             wrappers: RefCell::new(BTreeMap::new()),
             templates: RefCell::new(BTreeMap::new()),
             interface_prototypes: RefCell::new(BTreeMap::new()),

@@ -63,9 +63,7 @@ pub(super) fn apply_attribute_edit(
     enqueue_attribute_changed_reaction(registry, node, name, old_value.clone(), new_value.cloned());
     form_associated::sync_after_attribute_change(registry, node, name);
     if matches!(name, "src" | "srcdoc" | "sandbox") {
-        // A change of frame source or origin policy invalidates its current
-        // blank document, even if the new URL cannot be loaded yet.
-        registry.frames.borrow_mut().remove(&target_id);
+        crate::js_v8::runtime::frames::source_changed(registry, node, target_id);
     }
     if name == "src" {
         image_load::src_changed(registry, node);

@@ -5,6 +5,7 @@ mod custom_elements;
 mod encoding;
 mod event_loop;
 mod fetch_bridge;
+mod frame_properties;
 pub(super) mod frames;
 mod globals;
 mod hooks;
@@ -160,6 +161,7 @@ impl V8Runtime {
         let _entered = self.entered();
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);
+        frames::activate_pending(scope, &self.registry);
         let source = serde_json::to_string(source).expect("a string serializes");
         let wrapped = format!("(function (__aurora) {{ return eval({source}); }})");
         let code = v8_str(scope, &wrapped);
@@ -259,6 +261,9 @@ pub(super) fn compile_and_run_at(
     source: &str,
     url: Option<&str>,
 ) -> Result<String, String> {
+    if let Some(registry) = ctx_registry(scope) {
+        frames::activate_pending(scope, &registry);
+    }
     let code = v8::String::new(scope, source)
         .ok_or_else(|| "script source exceeds V8 string limits".to_string())?;
     let origin = url.and_then(|url| v8::String::new(scope, url)).map(|name| {

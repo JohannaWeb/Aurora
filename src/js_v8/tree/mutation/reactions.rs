@@ -147,6 +147,7 @@ pub(super) fn enqueue_reactions_for_move(registry: &Rc<NodeRegistry>, node: &Nod
 
 /// Enqueue `connectedCallback` reactions for a freshly-inserted subtree.
 pub(super) fn enqueue_connected_reactions(registry: &Rc<NodeRegistry>, inserted: &[NodePtr]) {
+    crate::js_v8::runtime::frames::connected(registry, inserted);
     enqueue_lifecycle_reactions(registry, inserted, LifecyclePhase::Connected);
 }
 

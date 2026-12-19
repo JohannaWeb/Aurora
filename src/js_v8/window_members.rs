@@ -111,7 +111,7 @@ fn read_data(
 }
 
 /// [Replaceable]: the assigned value becomes an own data property.
-fn replace(
+pub(super) fn replace(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     _: v8::ReturnValue,
