@@ -13,8 +13,8 @@ use super::document_transfer::{adopt_node, import_node};
 use super::geometry::{get_bounding_client_rect, get_client_rects};
 use super::identity::v8_str;
 use super::internals::{attach_internals, form_reset};
-use super::shadow::{attach_shadow, get_shadow_root};
-use super::slots::{assigned_elements, assigned_nodes};
+use super::shadow::{attach_shadow, get_root_mode, get_shadow_root};
+use super::slots::{assigned_elements, assigned_nodes, get_assigned_slot};
 use crate::js_v8::runtime::frames::{get_content_document, get_content_window};
 
 type Accessor = (
@@ -34,6 +34,7 @@ pub(in crate::js_v8) fn install_prototype_members(
     let (accessors, operations): (Vec<Accessor>, Vec<Operation>) = match interface {
         "Element" => (
             vec![
+                ("assignedSlot", get_assigned_slot.map_fn_to(), None),
                 ("shadowRoot", get_shadow_root.map_fn_to(), None),
                 ("outerHTML", get_outer_html.map_fn_to(), None),
                 ("classList", get_classlist.map_fn_to(), None),
@@ -93,7 +94,17 @@ pub(in crate::js_v8) fn install_prototype_members(
                 ("assignedElements", assigned_elements.map_fn_to(), 0),
             ],
         ),
-        "ShadowRoot" => (vec![("host", get_shadow_host.map_fn_to(), None)], vec![]),
+        "Text" => (
+            vec![("assignedSlot", get_assigned_slot.map_fn_to(), None)],
+            vec![],
+        ),
+        "ShadowRoot" => (
+            vec![
+                ("host", get_shadow_host.map_fn_to(), None),
+                ("mode", get_root_mode.map_fn_to(), None),
+            ],
+            vec![],
+        ),
         "Document" => (
             vec![("defaultView", get_default_view.map_fn_to(), None)],
             vec![

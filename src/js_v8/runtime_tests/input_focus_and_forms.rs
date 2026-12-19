@@ -59,7 +59,7 @@ fn v8_window_clicks_dispatch_the_pointer_and_mouse_sequence() {
             "host:click",
             // Spec: retargeted to `host` outside the shadow tree. The JS
             // EventTarget does not retarget yet (prs.md P2.7).
-            "document:click:inner:true:true:1,2",
+            "document:click:host:true:true:1,2",
         ]
         .join(" ")
     );

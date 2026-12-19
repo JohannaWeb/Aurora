@@ -104,6 +104,30 @@
             invokeHandlerProperty(node, event, state);
         }
     }
+    var getRootNode = Node.prototype.getRootNode;
+    var ShadowRootPrototype = ShadowRoot.prototype;
+    var shadowMode = Object.getOwnPropertyDescriptor(ShadowRootPrototype, 'mode').get;
+    var shadowHost = Object.getOwnPropertyDescriptor(ShadowRootPrototype, 'host').get;
+    function isShadowRoot(node) {
+        return node != null && ShadowRootPrototype.isPrototypeOf(node);
+    }
+    function rootOf(node) {
+        return node instanceof Node ? getRootNode.call(node) : null;
+    }
+    function closedRoots(root) {
+        var roots = [];
+        for (; isShadowRoot(root); root = rootOf(shadowHost.call(root))) {
+            if (shadowMode.call(root) === 'closed') roots.push(root);
+        }
+        return roots;
+    }
+    function invokePath(path, index, event, state, capture) {
+        var entry = path[index];
+        state.target = entry.target;
+        state.currentTarget = entry.node;
+        state.closedRoots = entry.closed;
+        invokeListeners(entry.node, event, state, capture, entry.atTarget ? 2 : capture ? 1 : 3);
+    }
     EventTarget.prototype.dispatchEvent = function dispatchEvent(event) {
         var state = __aurora.__aurora_event_state__(event);
         if (!state) {
@@ -112,48 +136,58 @@
         if (state.dispatching) {
             throw new DOMException("Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched.", 'InvalidStateError');
         }
-        // Build the propagation path: target up through ancestors, crossing a
-        // shadow boundary through ShadowRoot.host for composed events, then
-        // document and window (the two globals where delegated listeners live).
         var path = [];
-        var n = this;
-        var guard = 0;
-        while (n && guard++ < 8192) {
-            path.push(n);
-            var parent = n.parentNode || null;
-            if (!parent && state.composed && n.nodeType === 11 && n.host) parent = n.host;
-            n = parent;
+        var node = this;
+        var target = node;
+        var targetRoot = rootOf(node);
+        var treeRoot = targetRoot;
+        var originalRoot = targetRoot;
+        var closed = closedRoots(treeRoot);
+        while (node && path.length < 8192) {
+            path.push({ node: node, target: target, atTarget: node === target, closed: closed });
+            if (node === document) {
+                node = globalThis;
+                closed = [];
+            } else if (isShadowRoot(node)) {
+                if (!state.composed && node === originalRoot) break;
+                var host = shadowHost.call(node);
+                treeRoot = rootOf(host);
+                closed = closedRoots(treeRoot);
+                if (node === targetRoot) {
+                    target = host;
+                    targetRoot = treeRoot;
+                }
+                node = host;
+            } else {
+                var slot = __aurora.__aurora_assigned_slot__.call(node);
+                if (slot) {
+                    treeRoot = rootOf(slot);
+                    closed = closedRoots(treeRoot);
+                }
+                node = slot || node.parentNode || null;
+            }
         }
-        var isDomNode = this && typeof this === 'object' && this.nodeType !== undefined;
-        if (isDomNode && typeof document !== 'undefined' && path.indexOf(document) < 0) path.push(document);
-        if ((isDomNode || this === globalThis) && typeof window !== 'undefined' && path.indexOf(window) < 0) path.push(window);
 
         state.dispatching = true;
-        state.target = this;
         state.path = path;
         try {
-            // Capture phase: root -> target.
-            for (var i = path.length - 1; i >= 1; i--) {
-                invokeListeners(path[i], event, state, true, 1);
-                if (state.stop) break;
+            for (var i = path.length - 1; i > 0 && !state.stop; i--) {
+                invokePath(path, i, event, state, true);
             }
-            // Target phase.
             if (!state.stop) {
-                invokeListeners(path[0], event, state, true, 2);
-                if (!state.immediateStop) invokeListeners(path[0], event, state, false, 2);
+                invokePath(path, 0, event, state, true);
+                if (!state.immediateStop) invokePath(path, 0, event, state, false);
             }
-            // Bubble phase: target+1 -> root (only if the event bubbles).
-            if (state.bubbles) {
-                for (var j = 1; j < path.length; j++) {
-                    if (state.stop) break;
-                    invokeListeners(path[j], event, state, false, 3);
-                }
+            for (var j = 1; j < path.length && !state.stop; j++) {
+                if (state.bubbles || path[j].atTarget) invokePath(path, j, event, state, false);
             }
         } finally {
             state.dispatching = false;
             state.eventPhase = 0;
             state.currentTarget = null;
+            state.target = isShadowRoot(targetRoot) ? null : target;
             state.path = [];
+            state.closedRoots = [];
             state.stop = state.immediateStop = false;
         }
         return !state.defaultPrevented;

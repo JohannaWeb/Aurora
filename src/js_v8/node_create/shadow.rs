@@ -5,6 +5,31 @@ use super::create_js_node;
 use super::identity::{private_key, this_interface, v8_str};
 
 const OPEN_ROOT: &str = "aurora.openShadowRoot";
+const ROOT_MODE: &str = "aurora.shadowRootMode";
+
+pub(super) fn root_is_closed(
+    scope: &mut v8::PinScope<'_, '_>,
+    root: v8::Local<v8::Object>,
+) -> bool {
+    let key = private_key(scope, ROOT_MODE);
+    root.get_private(scope, key)
+        .is_some_and(|mode| mode.strict_equals(v8_str(scope, "closed").into()))
+}
+
+pub(super) fn get_root_mode(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    if this_interface(scope, &args, "ShadowRoot").is_some() {
+        let mode = if root_is_closed(scope, args.this()) {
+            "closed"
+        } else {
+            "open"
+        };
+        retval.set(v8_str(scope, mode).into());
+    }
+}
 
 pub(super) fn get_shadow_root(
     scope: &mut v8::PinScope<'_, '_>,
@@ -35,17 +60,19 @@ pub(super) fn attach_shadow(
         return;
     };
 
-    let opts = args
-        .get(0)
-        .to_object(scope)
-        .filter(|_| args.get(0).is_object());
-    let mode = opts
-        .and_then(|opts| {
-            opts.get(scope, v8_str(scope, "mode").into())
-                .filter(|v| v.is_string())
-                .map(|v| v.to_rust_string_lossy(scope))
-        })
-        .unwrap_or_else(|| "open".to_string());
+    let Some(options) = args.get(0).to_object(scope) else {
+        return;
+    };
+    let Some(mode) = options
+        .get(scope, v8_str(scope, "mode").into())
+        .and_then(|value| value.to_string(scope))
+    else {
+        return;
+    };
+    let mode = mode.to_rust_string_lossy(scope);
+    if !matches!(mode.as_str(), "open" | "closed") {
+        return crate::js_v8::runtime::type_error(scope, "ShadowRoot mode must be open or closed");
+    }
 
     if matches!(&*node_data.node.borrow(), crate::dom::Node::Element(el) if el.shadow_root.is_some())
     {
@@ -71,11 +98,9 @@ pub(super) fn attach_shadow(
     let key = super::identity::private_key(scope, super::identity::NODE_ID);
     let value = v8::Integer::new(scope, shadow_id as i32);
     sr.set_private(scope, key, value.into());
-    sr.set(
-        scope,
-        v8_str(scope, "mode").into(),
-        v8_str(scope, &mode).into(),
-    );
+    let mode_key = private_key(scope, ROOT_MODE);
+    let mode_value = v8_str(scope, &mode);
+    sr.set_private(scope, mode_key, mode_value.into());
     sr.set(
         scope,
         v8_str(scope, "delegatesFocus").into(),

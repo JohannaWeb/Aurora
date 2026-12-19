@@ -159,6 +159,11 @@ pub(super) fn call_global_hook(
 /// private `__aurora` object: called with the wrapper as `this`.
 pub(super) fn install_internals(scope: &mut v8::PinScope<'_, '_>) {
     use crate::js_v8::internals::set_fn;
+    set_fn(
+        scope,
+        "__aurora_assigned_slot__",
+        slots::assigned_slot_for_event,
+    );
     set_fn(scope, "__aurora_metric__", geometry::get_layout_metric);
     set_fn(scope, "__aurora_box_sizes__", geometry::get_box_sizes);
     set_fn(scope, "__aurora_style_of__", style_of);

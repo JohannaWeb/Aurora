@@ -81,3 +81,65 @@ pub(super) fn assigned_elements(
         .collect();
     retval.set(nodes_to_js_array(scope, elements, &node_data).into());
 }
+
+/// Match a slottable to the first slot of that name in its parent's shadow tree.
+fn find_slot(node: &NodePtr) -> Option<(NodePtr, NodePtr)> {
+    let name = match &*node.borrow() {
+        Node::Text(_) => String::new(),
+        Node::Element(el) if el.tag_name != "#document-fragment" => {
+            el.attributes.get("slot").cloned().unwrap_or_default()
+        }
+        _ => return None,
+    };
+    let host = crate::dom::parent_ptr(node)?;
+    let shadow = host.borrow().as_element()?.shadow_root.clone()?;
+    let mut stack = vec![shadow.clone()];
+    while let Some(node) = stack.pop() {
+        let borrowed = node.borrow();
+        let Some(el) = borrowed.as_element() else {
+            continue;
+        };
+        if el.tag_name == "slot"
+            && el
+                .attributes
+                .get("name")
+                .map(String::as_str)
+                .unwrap_or_default()
+                == name
+        {
+            return Some((shadow, node.clone()));
+        }
+        stack.extend(el.children.iter().rev().cloned());
+    }
+    None
+}
+
+pub(super) fn get_assigned_slot(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    let Some(data) = this_node(scope, &args) else {
+        return;
+    };
+    retval.set_null();
+    if let Some((root, slot)) = find_slot(&data.node) {
+        let wrapper = create_js_node(scope, root, &data.registry, &data.document);
+        if !super::shadow::root_is_closed(scope, wrapper) {
+            retval.set(create_js_node(scope, slot, &data.registry, &data.document).into());
+        }
+    }
+}
+
+/// Event dispatch must traverse a slot even when its shadow tree is closed.
+pub(super) fn assigned_slot_for_event(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    if let Some(data) = crate::js_v8::templates::node_handle(scope, args.this())
+        && let Some((_, slot)) = find_slot(&data.node)
+    {
+        retval.set(create_js_node(scope, slot, &data.registry, &data.document).into());
+    }
+}

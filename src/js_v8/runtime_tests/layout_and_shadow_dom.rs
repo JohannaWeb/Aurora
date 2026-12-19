@@ -204,10 +204,6 @@ fn v8_shadow_slot_distribution_assigns_light_children_to_slots() {
 }
 
 #[test]
-#[ignore = "composed-path shadow semantics are unsupported: composedPath() does \
-            not yet model the shadow-root boundary between a shadow child and \
-            its host. Tracked for native shadow semantics (Phase 4 follow-up)."]
-
 fn v8_composed_path_includes_shadow_root_between_child_and_host() {
     let mut runtime = V8Runtime::new(blank_dom());
     // Intended native behavior: a composed event dispatched inside a shadow tree
@@ -231,5 +227,52 @@ fn v8_composed_path_includes_shadow_root_between_child_and_host() {
             })()"#
         ),
         Ok("true|true".to_string())
+    );
+}
+
+#[test]
+fn shadow_event_paths_retarget_and_hide_closed_trees() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(r#"(() => {
+            const host = document.createElement('div');
+            document.body.append(host);
+            const root = host.attachShadow({mode: 'closed'});
+            const inner = document.createElement('button');
+            root.append(inner);
+            const seen = [];
+            root.addEventListener('check', e => seen.push(e.target === inner && e.composedPath().includes(root)));
+            host.addEventListener('check', e => seen.push(
+                e.target === host && e.eventPhase === Event.AT_TARGET &&
+                e.composedPath()[0] === host && !e.composedPath().includes(inner)
+            ));
+            document.addEventListener('check', e => seen.push(e.target === host));
+            inner.dispatchEvent(new Event('check', {bubbles: true}));
+            inner.dispatchEvent(new Event('check', {bubbles: true, composed: true}));
+            return seen.join(',');
+        })()"#),
+        Ok("true,true,true,true".into())
+    );
+}
+
+#[test]
+fn slotted_events_visit_the_slot_and_keep_the_light_dom_target() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(r#"(() => {
+            const host = document.createElement('div');
+            document.body.append(host);
+            const root = host.attachShadow({mode: 'open'});
+            const slot = document.createElement('slot');
+            root.append(slot);
+            const text = document.createTextNode('light');
+            host.append(text);
+            const seen = [];
+            slot.addEventListener('check', e => seen.push(e.target === text && e.composedPath()[1] === slot));
+            host.addEventListener('check', e => seen.push(e.target === text));
+            text.dispatchEvent(new Event('check', {bubbles: true}));
+            return [text.assignedSlot === slot, ...seen].join(',');
+        })()"#),
+        Ok("true,true,true".into())
     );
 }

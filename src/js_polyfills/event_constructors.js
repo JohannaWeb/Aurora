@@ -96,7 +96,12 @@
                     function(value) { if (!value) cancel(stateOf(this)); }
                 ]
             }, {
-                composedPath: function composedPath() { return stateOf(this).path.slice(); },
+                composedPath: function composedPath() {
+                    var state = stateOf(this);
+                    return state.path.filter(function(entry) {
+                        return entry.closed.every(function(root) { return state.closedRoots.indexOf(root) !== -1; });
+                    }).map(function(entry) { return entry.node; });
+                },
                 stopPropagation: function stopPropagation() { stateOf(this).stop = true; },
                 stopImmediatePropagation: function stopImmediatePropagation() {
                     var state = stateOf(this);
