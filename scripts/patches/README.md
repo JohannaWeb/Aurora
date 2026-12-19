@@ -18,6 +18,7 @@ at those trees. A tree whose series is unchanged is left alone, so running
 | `blitz-paint-0.3.0-beta.7` | 1 | `<body>`'s overflow propagates to the viewport (CSS Overflow 3 §3.3) |
 | `stylo-0.25.0` | 2 | An unstyled element is not `display: none` (stylo#387); Servo mode implements the Media Queries 4/5 features it lacked (`display-mode`, `color-gamut`, `dynamic-range`, `forced-colors`, `scripting`, ...) |
 | `stylo_atoms-0.25.0` | 1 | Atoms for those media feature names |
+| `fontique-0.14.0` | 1 | Fallback answers for untracked script/locale pairs (Latin with any `lang`) are cached instead of re-asking fontconfig under a global lock on every text run |
 
 Each patch's commit message says why it exists, how it is tested, and when to
 drop it. `scripts/vendor_patches.py status` lists the series and the newest

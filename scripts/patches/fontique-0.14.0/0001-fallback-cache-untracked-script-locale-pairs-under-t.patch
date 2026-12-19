@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sat, 19 Dec 2026 12:46:14 +0000
+Subject: [PATCH] fallback: cache untracked script/locale pairs under the
+ script default
+
+FallbackMap only stores tracked script/locale pairs; every Latin pair is
+untracked, so for a page with lang="en" the answer to each fallback
+query was dropped, and each miss of the one-entry fallback cache ran
+FcFontMatch again under the shared SystemFonts lock. On YouTube's watch
+page that was ~800 FcFontMatch calls (~325 ms) in the first seconds,
+serialized across blitz's parallel inline-layout threads.
+
+An untracked locale does not change the fallback, so look up (and store)
+the script's default key instead.
+
+Tested: Aurora on the YouTube watch page with an LD_PRELOAD FcFontMatch
+counter: 808 calls / 325 ms before, 25 calls / 11 ms after; blitz
+pconstruct time ~820 ms -> ~60 ms.
+
+Drop when fontique caches untracked keys itself.
+
+diff --git a/src/collection/mod.rs b/src/collection/mod.rs
+index a4e6940..b413621 100644
+--- a/src/collection/mod.rs
++++ b/src/collection/mod.rs
+@@ -443,7 +443,18 @@ impl Inner {
+         &mut self,
+         key: impl Into<FallbackKey>,
+     ) -> impl Iterator<Item = FamilyId> + '_ + Clone {
+-        let selector = key.into();
++        let selector: FallbackKey = key.into();
++        // `FallbackMap` stores only tracked script/locale pairs, and most are
++        // untracked (Latin with any locale, for one). Their answer was never
++        // stored, so every miss of the one-entry cache below queried the
++        // system again, under the shared `SystemFonts` lock. A locale that is
++        // not tracked does not change the fallback, so use the script's
++        // default key, which is stored.
++        let selector = if selector.is_tracked() {
++            selector
++        } else {
++            FallbackKey::new(selector.script(), None)
++        };
+         let script = selector.script();
+         let lang_key = selector.locale();
+         // Sync the collection and resets the fallback cache if another handle changed the shared

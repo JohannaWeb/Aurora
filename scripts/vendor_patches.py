@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build Aurora's patched copies of vendored crates from crates.io sources.
 
-Aurora carries changes to a few crates (blitz-dom, blitz-paint, stylo). They
+Aurora carries changes to a few crates (blitz-dom, blitz-paint, stylo, fontique). They
 are not checked in as forks; each crate has a patch series instead:
 
     scripts/patches/<crate>-<version>/0001-<subject>.patch, 0002-..., ...
