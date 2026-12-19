@@ -1,4 +1,5 @@
 use crate::dom::Node;
+use crate::js_v8::custom_elements::CeRegistry;
 
 use super::super::dom_exception::throw_dom_exception;
 use super::super::node_create::create_js_node;
@@ -11,107 +12,104 @@ fn read_proto_callback(
     scope: &mut v8::PinScope<'_, '_>,
     proto: v8::Local<'_, v8::Object>,
     name: &str,
-) -> Option<v8::Global<v8::Function>> {
-    let key = v8_str(scope, name);
-    let val = proto.get(scope, key.into())?;
-    if val.is_function() {
-        let func = v8::Local::<v8::Function>::try_from(val).ok()?;
-        Some(v8::Global::new(scope, func))
-    } else {
-        None
+) -> Option<Option<v8::Global<v8::Function>>> {
+    let val = proto.get(scope, v8_str(scope, name).into())?;
+    if val.is_undefined() {
+        return Some(None);
     }
+    let Ok(func) = v8::Local::<v8::Function>::try_from(val) else {
+        super::ce_interface::type_error(scope, "Expected a lifecycle callback");
+        return None;
+    };
+    Some(Some(v8::Global::new(scope, func)))
 }
 
-/// `__aurora_ce_define_native(name, ctor)` — mirror a `customElements.define`
-/// call into the native registry (Phase 1). Reads the constructor's
-/// `observedAttributes` and prototype lifecycle callbacks once, at definition
-/// time, the way Ladybird's `CustomElementDefinition` captures them.
+/// Internal registration without the compatibility upgrade hook.
 pub(super) fn ce_define_native(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
-    mut _retval: v8::ReturnValue,
+    _: v8::ReturnValue,
 ) {
-    let name = args.get(0).to_rust_string_lossy(scope);
-    let ctor_val = args.get(1);
-    if name.is_empty() || !ctor_val.is_function() {
-        return;
+    if let Some(registry) = ctx_registry(scope) {
+        register(scope, &registry.ce_registry, &args);
     }
-    let ctor_obj = match v8::Local::<v8::Object>::try_from(ctor_val) {
-        Ok(obj) => obj,
-        Err(_) => return,
-    };
-    let constructor = match v8::Local::<v8::Function>::try_from(ctor_val) {
-        Ok(func) => v8::Global::new(scope, func),
-        Err(_) => return,
-    };
+}
 
-    // observedAttributes: a static array on the constructor.
+pub(super) fn register(
+    scope: &mut v8::PinScope<'_, '_>,
+    ce: &CeRegistry,
+    args: &v8::FunctionCallbackArguments,
+) -> Option<String> {
+    let name = args.get(0).to_string(scope)?.to_rust_string_lossy(scope);
+    let ctor_val = args.get(1);
+    let Ok(func) = v8::Local::<v8::Function>::try_from(ctor_val) else {
+        super::ce_interface::type_error(scope, "Expected a custom element constructor");
+        return None;
+    };
+    let ctor_obj: v8::Local<v8::Object> = func.into();
+    let constructor = v8::Global::new(scope, func);
+    if ce.definition_is_running() {
+        throw_dom_exception(
+            scope,
+            "NotSupportedError",
+            "A definition is already running",
+        );
+        return None;
+    }
+    if let Err(error) = ce.validate_define(scope, &name, &constructor) {
+        throw_dom_exception(scope, error.exception_name(), &error.message(&name));
+        return None;
+    }
+
+    ce.set_definition_is_running(true);
+    let definition = read_definition(scope, ce, name.clone(), ctor_obj, constructor);
+    ce.set_definition_is_running(false);
+    ce.define(definition?);
+    if let Some(resolver) = ce.take_when_defined(&name) {
+        let resolver = v8::Local::new(scope, resolver);
+        resolver.resolve(scope, ctor_val);
+    }
+    Some(name)
+}
+
+fn read_definition(
+    scope: &mut v8::PinScope<'_, '_>,
+    ce: &CeRegistry,
+    name: String,
+    ctor_obj: v8::Local<v8::Object>,
+    constructor: v8::Global<v8::Function>,
+) -> Option<super::super::custom_elements::CeDefinition> {
+    let proto = ctor_obj.get(scope, v8_str(scope, "prototype").into())?;
+    let Ok(proto) = v8::Local::<v8::Object>::try_from(proto) else {
+        super::ce_interface::type_error(scope, "Expected an object prototype");
+        return None;
+    };
+    let connected = read_proto_callback(scope, proto, "connectedCallback")?;
+    let disconnected = read_proto_callback(scope, proto, "disconnectedCallback")?;
+    let adopted = read_proto_callback(scope, proto, "adoptedCallback")?;
+    let attribute_changed = read_proto_callback(scope, proto, "attributeChangedCallback")?;
     let mut observed_attributes = std::collections::HashSet::new();
-    let observed_key = v8_str(scope, "observedAttributes");
-    if let Some(observed_val) = ctor_obj.get(scope, observed_key.into())
-        && observed_val.is_array()
-        && let Ok(arr) = v8::Local::<v8::Array>::try_from(observed_val)
-    {
-        for i in 0..arr.length() {
-            if let Some(item) = arr.get_index(scope, i) {
+    if attribute_changed.is_some() {
+        let observed = ctor_obj.get(scope, v8_str(scope, "observedAttributes").into())?;
+        if let Ok(arr) = v8::Local::<v8::Array>::try_from(observed) {
+            for i in 0..arr.length() {
+                let item = arr.get_index(scope, i)?.to_string(scope)?;
                 observed_attributes.insert(item.to_rust_string_lossy(scope));
             }
         }
     }
 
-    // Lifecycle callbacks live on the constructor's prototype.
-    let proto_key = v8_str(scope, "prototype");
-    let proto = ctor_obj
-        .get(scope, proto_key.into())
-        .and_then(|p| v8::Local::<v8::Object>::try_from(p).ok());
-    let (
-        connected,
-        disconnected,
-        adopted,
-        attribute_changed,
-        form_associated_callback,
-        form_disabled_callback,
-        form_reset_callback,
-        form_state_restore_callback,
-    ) = match proto {
-        Some(proto) => (
-            read_proto_callback(scope, proto, "connectedCallback"),
-            read_proto_callback(scope, proto, "disconnectedCallback"),
-            read_proto_callback(scope, proto, "adoptedCallback"),
-            read_proto_callback(scope, proto, "attributeChangedCallback"),
-            read_proto_callback(scope, proto, "formAssociatedCallback"),
-            read_proto_callback(scope, proto, "formDisabledCallback"),
-            read_proto_callback(scope, proto, "formResetCallback"),
-            read_proto_callback(scope, proto, "formStateRestoreCallback"),
-        ),
-        None => (None, None, None, None, None, None, None, None),
-    };
-
     let form_associated = ctor_obj
-        .get(scope, v8_str(scope, "formAssociated").into())
-        .is_some_and(|v| v.is_true());
+        .get(scope, v8_str(scope, "formAssociated").into())?
+        .is_true();
+    let form_associated_callback = read_proto_callback(scope, proto, "formAssociatedCallback")?;
+    let form_disabled_callback = read_proto_callback(scope, proto, "formDisabledCallback")?;
+    let form_reset_callback = read_proto_callback(scope, proto, "formResetCallback")?;
+    let form_state_restore_callback =
+        read_proto_callback(scope, proto, "formStateRestoreCallback")?;
 
-    let Some(registry) = ctx_registry(scope) else {
-        return;
-    };
-    let ce = &registry.ce_registry;
-
-    if ce.definition_is_running() {
-        throw_dom_exception(
-            scope,
-            "NotSupportedError",
-            "customElements.define was re-entered from a constructor",
-        );
-        return;
-    }
-    if let Err(error) = ce.validate_define(scope, &name, &constructor) {
-        throw_dom_exception(scope, error.exception_name(), &error.message(&name));
-        return;
-    }
-
-    ce.set_definition_is_running(true);
-    ce.define(super::super::custom_elements::CeDefinition {
-        name: name.clone(),
+    Some(super::super::custom_elements::CeDefinition {
+        name,
         constructor,
         connected,
         disconnected,
@@ -124,78 +122,7 @@ pub(super) fn ce_define_native(
         form_reset_callback,
         form_state_restore_callback,
         provisional: ce.bootstrap_phase(),
-    });
-    ce.set_definition_is_running(false);
-
-    // Settle any whenDefined(name) promises now that the name resolves.
-    let resolvers = ce.take_when_defined(&name);
-    if !resolvers.is_empty() {
-        let ctor_value: v8::Local<v8::Value> = ctor_val;
-        for resolver in resolvers {
-            let resolver = v8::Local::new(scope, resolver);
-            resolver.resolve(scope, ctor_value);
-        }
-    }
-}
-
-/// `__aurora_ce_get_native(name)` — the registered constructor for a name, or
-/// `undefined`. Backs `customElements.get`.
-pub(super) fn ce_get_native<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    args: v8::FunctionCallbackArguments<'s>,
-    mut retval: v8::ReturnValue,
-) {
-    let name = args.get(0).to_rust_string_lossy(scope);
-    let Some(registry) = ctx_registry(scope) else {
-        return;
-    };
-    match registry.ce_registry.lookup(&name) {
-        Some(definition) => {
-            let ctor = v8::Local::new(scope, &definition.constructor);
-            retval.set(ctor.into());
-        }
-        None => retval.set(v8::undefined(scope).into()),
-    }
-}
-
-/// `__aurora_ce_when_defined_native(name)` — a promise that settles when the
-/// name is defined. Resolves immediately if it already is; rejects with a
-/// SyntaxError for an invalid name, per spec.
-pub(super) fn ce_when_defined_native<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    args: v8::FunctionCallbackArguments<'s>,
-    mut retval: v8::ReturnValue,
-) {
-    let name = args.get(0).to_rust_string_lossy(scope);
-    let Some(registry) = ctx_registry(scope) else {
-        return;
-    };
-    let Some(resolver) = v8::PromiseResolver::new(scope) else {
-        return;
-    };
-    let promise = resolver.get_promise(scope);
-    retval.set(promise.into());
-
-    if !super::super::custom_elements::is_valid_custom_element_name(&name) {
-        if let Some(error) = super::super::dom_exception::create(
-            scope,
-            "SyntaxError",
-            "not a valid custom element name",
-        ) {
-            resolver.reject(scope, error);
-        }
-        return;
-    }
-    match registry.ce_registry.lookup(&name) {
-        Some(definition) => {
-            let ctor = v8::Local::new(scope, &definition.constructor);
-            resolver.resolve(scope, ctor.into());
-        }
-        None => {
-            let global = v8::Global::new(scope, resolver);
-            registry.ce_registry.push_when_defined(&name, global);
-        }
-    }
+    })
 }
 
 /// `__aurora_ce_construction_stack_top_native()` — the element the running

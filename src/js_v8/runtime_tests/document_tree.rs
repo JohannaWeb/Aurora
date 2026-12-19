@@ -116,7 +116,7 @@ fn global_attributes_and_aria_reflect_markup() {
                 s.ariaLabel = null; s.hidden = true; s.inert = true; s.nonce = 'n';
                 out.push(s.hasAttribute('aria-label'), s.hasAttribute('inert'), s.getAttribute('nonce'));
                 try { s.contentEditable = 'bogus'; } catch (e) { out.push(e.name); }
-                out.push(Object.getOwnPropertyNames(s).filter(n => n !== 'shadowRoot').length,
+                out.push(Object.getOwnPropertyNames(s).length,
                     'ariaLabel' in Element.prototype, 'title' in HTMLElement.prototype);
                 return out.join('|');
             })()"#

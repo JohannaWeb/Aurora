@@ -81,7 +81,9 @@ fn tagged_id(
     obj: v8::Local<v8::Object>,
     expected_tag: NativeTag,
 ) -> Option<u32> {
-    if obj.internal_field_count() < FIELD_COUNT {
+    if obj.internal_field_count() < FIELD_COUNT
+        || obj.get_creation_context(scope)? != scope.get_current_context()
+    {
         return None;
     }
     let stored: v8::Local<v8::Value> = obj.get_internal_field(scope, TAG_FIELD)?.try_into().ok()?;
@@ -92,7 +94,7 @@ fn tagged_id(
     id_val.uint32_value(scope)
 }
 
-fn throw_illegal_invocation(scope: &mut v8::PinScope<'_, '_>) {
+pub(super) fn throw_illegal_invocation(scope: &mut v8::PinScope<'_, '_>) {
     let message = v8::String::new(scope, "Illegal invocation").expect("string allocation");
     let error = v8::Exception::type_error(scope, message);
     scope.throw_exception(error);

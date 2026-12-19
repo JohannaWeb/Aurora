@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::V8Runtime;
+use super::{V8Runtime, frames};
 
 impl crate::js_engine::EventLoopScheduler for V8Runtime {
     fn tick(&mut self, now: Instant) -> bool {
@@ -12,104 +12,51 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
             | self.fire_scroll_event()
             | self.update_intersections()
             | self.update_resize_observations();
-        let ready = self.ready_timers(now);
-        if ready.is_empty() {
-            return delivered;
+        let mut active = delivered;
+        let _entered = self.entered();
+        active |= Self::run_timers(&mut self.isolate, &self.context, &self.window, now);
+        for frame in frames::descendants(&self.registry) {
+            active |= Self::run_timers(&mut self.isolate, &frame.context, &frame.window, now);
         }
-
-        {
-            let _entered = self.entered();
-            v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
-            let context = v8::Local::new(scope, &self.context);
-            let global = context.global(scope);
-
-            for (_, id) in ready {
-                v8::tc_scope!(let scope, scope);
-                // Release the borrow before calling script. A running interval
-                // stays in the map so clearTimeout/clearInterval can stop it.
-                let (callback, args) = {
-                    let mut window = self.window.borrow_mut();
-                    let Some(entry) = window.timers.get(&id) else {
-                        continue;
-                    };
-                    let callback = v8::Local::new(scope, &entry.callback);
-                    let args: Vec<_> = entry
-                        .arguments
-                        .iter()
-                        .map(|arg| v8::Local::new(scope, arg))
-                        .collect();
-                    if entry.interval.is_none() {
-                        window.timers.remove(&id);
-                    }
-                    (callback, args)
-                };
-                if callback.call(scope, global.into(), &args).is_none() {
-                    log::warn!(target: "aurora::js", "timer: {}", super::exception_message(scope, "threw"));
-                }
-                if let Some(entry) = self.window.borrow_mut().timers.get_mut(&id)
-                    && let Some(interval) = entry.interval
-                {
-                    entry.deadline = crate::clock::now().max(now) + interval;
-                }
-            }
-        }
-
-        true
+        active
     }
 
     fn deliver_mutation_records(&mut self) -> bool {
-        // Custom-element reactions are microtasks too; drain them first since a
-        // `connectedCallback` can mutate the DOM and queue MutationObserver
-        // records that should be delivered in the same checkpoint.
-        let reactions = self.drain_custom_element_reactions();
-        if !super::super::mutation_observer::has_pending(&self.registry) {
-            return reactions;
+        let mut delivered = self.drain_custom_element_reactions();
+        if super::super::mutation_observer::has_pending(&self.registry) {
+            let _entered = self.entered();
+            v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+            delivered |= super::super::mutation_observer::deliver(scope, &self.registry);
         }
-        let _entered = self.entered();
-        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
-        super::super::mutation_observer::deliver(scope, &self.registry) || reactions
+        for frame in frames::descendants(&self.registry) {
+            let registry = &frame.registry;
+            if registry.ce_registry.has_pending_reactions()
+                || super::super::mutation_observer::has_pending(registry)
+            {
+                let _entered = self.entered();
+                v8::scope_with_context!(let scope, &mut self.isolate, &frame.context);
+                delivered |= super::super::custom_elements::drain_reactions(scope, registry);
+                delivered |= super::super::mutation_observer::deliver(scope, registry);
+            }
+        }
+        delivered
     }
 
     fn has_animation_frame_callbacks(&self) -> bool {
         !self.window.borrow().animation_frames.is_empty()
+            || frames::descendants(&self.registry)
+                .any(|frame| !frame.window.borrow().animation_frames.is_empty())
     }
 
     fn drain_animation_frame_callbacks(&mut self, now: Instant) -> bool {
-        let handles: Vec<_> = self
-            .window
-            .borrow()
-            .animation_frames
-            .keys()
-            .copied()
-            .collect();
-        if handles.is_empty() {
-            return false;
-        }
-
         let _entered = self.entered();
-        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
-        let receiver = v8::undefined(scope);
-        let timestamp = now
-            .duration_since(self.window.borrow().time_origin)
-            .as_secs_f64()
-            * 1000.0;
-        let ts_val = v8::Number::new(scope, timestamp);
-
-        for id in handles {
-            let Some(callback) = self.window.borrow_mut().animation_frames.remove(&id) else {
-                continue;
-            };
-            v8::tc_scope!(let scope, scope);
-            let callback = v8::Local::new(scope, callback);
-            if callback
-                .call(scope, receiver.into(), &[ts_val.into()])
-                .is_none()
-            {
-                log::warn!(target: "aurora::js", "animation frame: {}", super::exception_message(scope, "threw"));
-            }
+        let mut active =
+            Self::run_animation_frames(&mut self.isolate, &self.context, &self.window, now);
+        for frame in frames::descendants(&self.registry) {
+            active |=
+                Self::run_animation_frames(&mut self.isolate, &frame.context, &frame.window, now);
         }
-
-        true
+        active
     }
 
     fn perform_style_and_layout(&mut self) -> bool {
@@ -130,11 +77,12 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        self.window
-            .borrow()
-            .timers
-            .values()
-            .map(|t| t.deadline)
+        let next = |window: &std::cell::RefCell<super::WindowCapture>| {
+            window.borrow().timers.values().map(|t| t.deadline).min()
+        };
+        next(&self.window)
+            .into_iter()
+            .chain(frames::descendants(&self.registry).filter_map(|f| next(&f.window)))
             .min()
     }
 
@@ -153,5 +101,93 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
         let _entered = self.entered();
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         super::super::media_source::advance_players(scope, &self.registry, now)
+    }
+}
+
+impl V8Runtime {
+    fn run_timers(
+        isolate: &mut v8::OwnedIsolate,
+        context: &v8::Global<v8::Context>,
+        window: &std::cell::RefCell<super::WindowCapture>,
+        now: Instant,
+    ) -> bool {
+        let ready = Self::ready_timers(window, now);
+        if ready.is_empty() {
+            return false;
+        }
+
+        {
+            v8::scope_with_context!(let scope, &mut *isolate, context);
+            let context = v8::Local::new(scope, context);
+            let global = context.global(scope);
+
+            for (_, id) in ready {
+                v8::tc_scope!(let scope, scope);
+                // Release the borrow before calling script. A running interval
+                // stays in the map so clearTimeout/clearInterval can stop it.
+                let (callback, args) = {
+                    let mut window = window.borrow_mut();
+                    let Some(entry) = window.timers.get(&id) else {
+                        continue;
+                    };
+                    let callback = v8::Local::new(scope, &entry.callback);
+                    let args: Vec<_> = entry
+                        .arguments
+                        .iter()
+                        .map(|arg| v8::Local::new(scope, arg))
+                        .collect();
+                    if entry.interval.is_none() {
+                        window.timers.remove(&id);
+                    }
+                    (callback, args)
+                };
+                if callback.call(scope, global.into(), &args).is_none() {
+                    log::warn!(target: "aurora::js", "timer: {}", super::exception_message(scope, "threw"));
+                }
+                if let Some(entry) = window.borrow_mut().timers.get_mut(&id)
+                    && let Some(interval) = entry.interval
+                {
+                    entry.deadline = crate::clock::now().max(now) + interval;
+                }
+            }
+        }
+
+        true
+    }
+
+    fn run_animation_frames(
+        isolate: &mut v8::OwnedIsolate,
+        context: &v8::Global<v8::Context>,
+        window: &std::cell::RefCell<super::WindowCapture>,
+        now: Instant,
+    ) -> bool {
+        let handles: Vec<_> = window.borrow().animation_frames.keys().copied().collect();
+        if handles.is_empty() {
+            return false;
+        }
+
+        v8::scope_with_context!(let scope, &mut *isolate, context);
+        let receiver = v8::undefined(scope);
+        let timestamp = now
+            .duration_since(window.borrow().time_origin)
+            .as_secs_f64()
+            * 1000.0;
+        let ts_val = v8::Number::new(scope, timestamp);
+
+        for id in handles {
+            let Some(callback) = window.borrow_mut().animation_frames.remove(&id) else {
+                continue;
+            };
+            v8::tc_scope!(let scope, scope);
+            let callback = v8::Local::new(scope, callback);
+            if callback
+                .call(scope, receiver.into(), &[ts_val.into()])
+                .is_none()
+            {
+                log::warn!(target: "aurora::js", "animation frame: {}", super::exception_message(scope, "threw"));
+            }
+        }
+
+        true
     }
 }

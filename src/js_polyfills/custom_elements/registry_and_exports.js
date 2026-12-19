@@ -114,14 +114,9 @@
                 };
             }
 
-            globalThis.customElements = {
-                define: function(name, ctor, opts) {
-                // Validation and registration are native. Errors propagate to
-                // the caller unchanged, which is what makes Rust the registry
-                // of record rather than a mirror.
-                if (typeof __aurora.__aurora_ce_define_native === 'function') {
-                    __aurora.__aurora_ce_define_native(name, ctor);
-                }
+            // Native registration has succeeded. Finish the compatibility
+            // bookkeeping and upgrade elements waiting for this definition.
+            __aurora.__aurora_ce_registered__ = function(name, ctor) {
                 if (shouldTraceName(name)) trace('define ' + name);
                 ceLogName('define', name, 'defineCtor=' + ceCtorTag(ctor) +
                     ' ctorChain=' + ceChain(ctor && ctor.prototype) +
@@ -137,29 +132,8 @@
                 }
                 probeCustomElementState(name, null, ctor);
                 flushPending(name);
-            },
-                get: function(name) {
-                    if (typeof __aurora.__aurora_ce_get_native === 'function') {
-                        return __aurora.__aurora_ce_get_native(name);
-                    }
-                    var definition = getDefinition(name);
-                    return definition ? definition.ctor : undefined;
-                },
-                whenDefined: function(name) {
-                    if (typeof __aurora.__aurora_ce_when_defined_native === 'function') {
-                        return __aurora.__aurora_ce_when_defined_native(name);
-                    }
-                    var definition = getDefinition(name);
-                    return definition
-                        ? Promise.resolve(definition.ctor)
-                        : new Promise(function() {});
-                },
-                upgrade: function(root) {
-                    if (__aurora.__aurora_debug_youtube__) trace('customElements.upgrade');
-                    upgradeTree(root);
-                },
-                __aurora_track_custom_element__: function(el) { rememberPending(el); }
             };
+            __aurora.__aurora_ce_upgrade_tree__ = upgradeTree;
 
             // Wire on-* event handler attributes in the stamped subtree to
             // instance methods on the host element. Runs once after ready().

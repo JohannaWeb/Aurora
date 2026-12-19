@@ -7,8 +7,11 @@ use super::{V8Runtime, exception_message};
 
 impl V8Runtime {
     /// Snapshot due handles so each callback can still cancel a later one.
-    pub(super) fn ready_timers(&self, now: Instant) -> Vec<(Instant, u32)> {
-        let window = self.window.borrow();
+    pub(super) fn ready_timers(
+        window: &std::cell::RefCell<super::WindowCapture>,
+        now: Instant,
+    ) -> Vec<(Instant, u32)> {
+        let window = window.borrow();
         let mut ready: Vec<_> = window
             .timers
             .iter()

@@ -26,6 +26,26 @@ pub(in crate::js_v8) fn this_node(
     templates::node_receiver(scope, args.this())
 }
 
+/// Verify the receiver of a hand-written Web IDL member.
+pub(in crate::js_v8) fn this_interface(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: &v8::FunctionCallbackArguments,
+    interface: &str,
+) -> Option<NodeData> {
+    let data = this_node(scope, args)?;
+    if crate::js_v8::bindings::implements(interface_for(&data.node), interface)
+        && data
+            .registry
+            .node_id(&data.node)
+            .and_then(|id| data.registry.lookup_js_wrapper(scope, id))
+            == Some(args.this())
+    {
+        return Some(data);
+    }
+    templates::throw_illegal_invocation(scope);
+    None
+}
+
 /// The node behind a wrapper accessor's holder; throws if there is none.
 pub(super) fn holder_node(
     scope: &mut v8::PinScope<'_, '_>,
@@ -127,6 +147,10 @@ pub(in crate::js_v8) fn node_from_js(
         return None;
     }
     let obj = val.to_object(scope)?;
+    // Numeric node IDs are local to the wrapper's realm.
+    if obj.get_creation_context(scope)? != scope.get_current_context() {
+        return None;
+    }
     if let Some(id) = templates::node_id(scope, obj) {
         return registry.lookup(id);
     }

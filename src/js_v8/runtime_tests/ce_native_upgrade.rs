@@ -1,5 +1,5 @@
 use super::blank_dom;
-use crate::js_engine::{EventLoopScheduler, JsRuntime};
+use crate::js_engine::EventLoopScheduler;
 use crate::js_v8::V8Runtime;
 
 /// Genuine native-first upgrade for a `class ... extends HTMLElement`
@@ -286,14 +286,14 @@ fn v8_native_reactions_drive_polymer_controller_connected_callback() {
 fn v8_never_connected_custom_element_stops_retrying() {
     let mut runtime = V8Runtime::new(blank_dom());
     runtime
-        .execute(
+        .eval_with_internals(
             r#"
             globalThis.connected = 0;
             customElements.define('x-never-connected', class extends HTMLElement {
                 connectedCallback() { connected++; }
             });
             globalThis.el = document.createElement('x-never-connected');
-            customElements.__aurora_track_custom_element__(el);
+            __aurora.__aurora_track_custom_element__(el);
             "#,
         )
         .unwrap();

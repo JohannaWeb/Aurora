@@ -30,7 +30,7 @@ pub(super) fn send_beacon(
         return;
     };
     let url = url.to_rust_string_lossy(scope);
-    let document_url = registry.url.borrow().clone();
+    let document_url = registry.origin_url();
     let Ok(url) = document_url.join(&url) else {
         throw_type_error(scope, "Invalid URL");
         return;

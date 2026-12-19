@@ -129,7 +129,7 @@ fn v8_shadydom_logical_roots_and_stamps_are_not_adopted_or_redirected() {
                 child.__dataHost = host;
                 logicalRoot.appendChild(child);
                 host.root = logicalRoot;
-                customElements.__aurora_track_custom_element__(child);
+                __aurora.__aurora_track_custom_element__(child);
 
                 const shadyAttachType = typeof host.__shady_attachShadow;
 

@@ -12,7 +12,7 @@ use std::rc::Rc;
 /// The document's URL. `<base href>` is not applied yet.
 pub(super) fn document_base_url(scope: Scope) -> Option<url::Url> {
     let registry = scope.get_current_context().get_slot::<NodeRegistry>()?;
-    Some(crate::js_v8::location::url(&registry))
+    Some(registry.origin_url())
 }
 
 /// The element's url: its `href` attribute parsed against the document's

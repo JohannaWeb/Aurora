@@ -21,7 +21,7 @@ pub(super) enum StorageBacking {
 impl StorageBacking {
     fn current_origin(&self) -> Option<String> {
         match self {
-            Self::Local { registry, .. } => origin_key(&registry.url.borrow()),
+            Self::Local { registry, .. } => origin_key(&registry.origin_url()),
             Self::Session(_) => None,
         }
     }

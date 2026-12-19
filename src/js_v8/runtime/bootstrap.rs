@@ -58,18 +58,7 @@ impl V8Runtime {
             );
             let scope = &mut v8::ContextScope::new(scope, context);
 
-            // Context-owned native state: dropped automatically when the
-            // context/isolate tears down (and explicitly released in `Drop`).
-            context.set_slot(registry.clone());
-            context.set_slot(window.clone());
-            context.set_slot(network_tasks.clone());
-
-            super::super::internals::install(scope, context);
-            super::super::function_source::install(scope, context);
-            let global = context.global(scope);
-            install_globals(scope, global, &document, &registry, &window);
-            run_bootstrap_scripts(scope, &registry);
-
+            initialize_window(scope, &document, &registry, &window, &network_tasks);
             v8::Global::new(scope, context)
         };
         // Leave the isolate un-entered at rest; every V8-touching method
@@ -84,6 +73,28 @@ impl V8Runtime {
             document,
         }
     }
+}
+
+/// Install the same bindings and bootstrap scripts in every Window realm.
+pub(super) fn initialize_window(
+    scope: &mut v8::PinScope<'_, '_>,
+    document: &NodePtr,
+    registry: &Rc<NodeRegistry>,
+    window: &Rc<RefCell<WindowCapture>>,
+    network_tasks: &Rc<RefCell<NetworkTasks>>,
+) {
+    let context = scope.get_current_context();
+    // Context-owned native state: dropped automatically when the
+    // context/isolate tears down (and explicitly released in `Drop`).
+    context.set_slot(registry.clone());
+    context.set_slot(window.clone());
+    context.set_slot(network_tasks.clone());
+
+    super::super::internals::install(scope, context);
+    super::super::function_source::install(scope, context);
+    let global = context.global(scope);
+    install_globals(scope, global, document, registry, window);
+    run_bootstrap_scripts(scope, registry);
 }
 
 fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRegistry) {

@@ -21,7 +21,7 @@ pub(super) use geometry::layout_metric;
 pub(super) use identity::{NODE_ID, private_key};
 pub(super) use identity::{
     child_nodes_of, inner_html_target, interface_for, is_document_fragment, node_from_js,
-    node_name, node_type, parent_of, parsed_html_nodes, sibling_of, this_node,
+    node_name, node_type, parent_of, parsed_html_nodes, sibling_of, this_interface, this_node,
     track_fragment_children, v8_str,
 };
 pub(super) use template::install_prototype_members;
@@ -79,20 +79,12 @@ pub(super) fn create_js_node<'s>(
     let mut is_custom_element = false;
     let mut is_canvas = false;
     let mut is_media = false;
-    let mut is_iframe = false;
     let mut template_content: Option<NodePtr> = None;
     if let Node::Element(el) = &*node.borrow() {
         is_canvas = el.tag_name.eq_ignore_ascii_case("canvas");
         is_media =
             el.tag_name.eq_ignore_ascii_case("video") || el.tag_name.eq_ignore_ascii_case("audio");
-        is_iframe = el.tag_name.eq_ignore_ascii_case("iframe");
         if el.tag_name != "#document-fragment" {
-            // Members, reflected attributes included, are on the prototypes.
-            obj.set(
-                scope,
-                v8_str(scope, "shadowRoot").into(),
-                v8::null(scope).into(),
-            );
             is_custom_element = el.tag_name.contains('-');
         }
         if el.tag_name.eq_ignore_ascii_case("template") {
@@ -102,19 +94,6 @@ pub(super) fn create_js_node<'s>(
                     .unwrap_or_else(|| Node::document_fragment(Vec::new())),
             );
         }
-    }
-
-    if is_iframe {
-        let context = scope.get_current_context();
-        let global = context.global(scope);
-        if let Some(document_value) = global.get(scope, v8_str(scope, "document").into()) {
-            obj.set(
-                scope,
-                v8_str(scope, "contentDocument").into(),
-                document_value,
-            );
-        }
-        obj.set(scope, v8_str(scope, "contentWindow").into(), global.into());
     }
 
     if let Some(content) = template_content {

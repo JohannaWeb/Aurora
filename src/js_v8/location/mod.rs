@@ -131,7 +131,7 @@ pub(super) fn install<'s>(
         scope,
         global,
         "origin",
-        callbacks::origin_get.map_fn_to(),
+        callbacks::window_origin_get.map_fn_to(),
         Some(callbacks::replace_own.map_fn_to()),
         None,
         true,

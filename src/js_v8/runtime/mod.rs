@@ -1,9 +1,11 @@
 mod bootstrap;
 mod callbacks;
+mod ce_interface;
 mod custom_elements;
 mod encoding;
 mod event_loop;
 mod fetch_bridge;
+pub(super) mod frames;
 mod globals;
 mod hooks;
 mod host_traits;

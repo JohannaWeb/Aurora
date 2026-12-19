@@ -186,7 +186,7 @@ fn v8_preserves_registered_lifecycle_after_constructor_replaces_prototype() {
                 customElements.define('x-proto-swap', XProtoSwap);
                 const el = document.createElement('x-proto-swap');
                 document.body.appendChild(el);
-                customElements.__aurora_track_custom_element__(el);
+                __aurora.__aurora_track_custom_element__(el);
                 return [connected, typeof el.connectedCallback, el.isConnected].join('|');
             })()"#,
         ),

@@ -15,6 +15,7 @@ pub(super) struct NodeRegistry {
     pub(super) nodes: RefCell<BTreeMap<u32, NodePtr>>,
     /// Reverse map: Rc pointer address → node ID.
     reverse_nodes: RefCell<BTreeMap<usize, u32>>,
+    pub(super) frames: RefCell<BTreeMap<u32, Rc<super::runtime::frames::Frame>>>,
     wrappers: RefCell<BTreeMap<u32, v8::Global<v8::Object>>>,
     /// Shared object templates, built on first use (see `templates`).
     pub(super) templates:
@@ -46,7 +47,7 @@ pub(super) struct NodeRegistry {
     computed_style_targets: RefCell<Vec<super::style_class::computed_style::ComputedStyleTarget>>,
     /// Native mirror of the JS `customElements` registry (Phase 1 of the native
     /// custom-element-reaction plan). Populated from `customElements.define`.
-    pub(super) ce_registry: super::custom_elements::CeRegistry,
+    pub(super) ce_registry: Rc<super::custom_elements::CeRegistry>,
     /// The document's focused element (`document.activeElement`), if any.
     pub(super) focused: RefCell<Option<NodePtr>>,
     /// `document.readyState`: "loading", "interactive" or "complete".
@@ -88,6 +89,9 @@ pub(super) struct NodeRegistry {
     pub(super) pending_navigation: RefCell<Option<String>>,
     /// The document's URL (`location`, `document.URL`).
     pub(super) url: RefCell<url::Url>,
+    /// An initial about:blank frame inherits its creator's base and origin
+    /// while keeping its own document URL.
+    pub(super) creator_url: Option<url::Url>,
     pub(super) history: RefCell<super::history::HistoryState>,
     /// Cached `[SameObject]` `document.all` collection wrapper.
     pub(super) all_collection: RefCell<Option<v8::Global<v8::Object>>>,
@@ -113,6 +117,12 @@ pub(super) struct NodeRegistry {
 }
 
 impl NodeRegistry {
+    pub(super) fn origin_url(&self) -> url::Url {
+        self.creator_url
+            .clone()
+            .unwrap_or_else(|| self.url.borrow().clone())
+    }
+
     #[cfg(test)]
     pub(super) fn new() -> Self {
         Self::with_profile(crate::fetch::profile::ProfileContext::shared_default())
@@ -122,6 +132,7 @@ impl NodeRegistry {
         Self {
             nodes: RefCell::new(BTreeMap::new()),
             reverse_nodes: RefCell::new(BTreeMap::new()),
+            frames: RefCell::default(),
             wrappers: RefCell::new(BTreeMap::new()),
             templates: RefCell::new(BTreeMap::new()),
             interface_prototypes: RefCell::new(BTreeMap::new()),
@@ -139,7 +150,7 @@ impl NodeRegistry {
             snapshot_rebuild_reason: RefCell::new(None),
             computed_style_ids: RefCell::new(BTreeMap::new()),
             computed_style_targets: RefCell::new(Vec::new()),
-            ce_registry: super::custom_elements::CeRegistry::default(),
+            ce_registry: Rc::default(),
             focused: RefCell::new(None),
             ready_state: std::cell::Cell::new("loading"),
             current_script: RefCell::new(None),
@@ -157,6 +168,7 @@ impl NodeRegistry {
             links: RefCell::new(BTreeMap::new()),
             scripts: RefCell::new(super::script_load::Scripts::default()),
             pending_navigation: RefCell::new(None),
+            creator_url: None,
             url: RefCell::new(url::Url::parse("about:blank").expect("about:blank parses")),
             history: RefCell::new(super::history::HistoryState::default()),
             all_collection: RefCell::new(None),

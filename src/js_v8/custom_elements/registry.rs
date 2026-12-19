@@ -106,7 +106,7 @@ pub(crate) struct CeRegistry {
     /// The definition each upgraded element was upgraded with.
     element_definitions: RefCell<BTreeMap<u32, Rc<CeDefinition>>>,
     /// Pending `customElements.whenDefined(name)` resolvers, by name.
-    when_defined: RefCell<BTreeMap<String, Vec<v8::Global<v8::PromiseResolver>>>>,
+    when_defined: RefCell<BTreeMap<String, v8::Global<v8::PromiseResolver>>>,
     /// The construction stack, per the HTML spec: elements currently being
     /// upgraded. The `HTMLElement` constructor pops from here instead of
     /// allocating a fresh element.
@@ -226,21 +226,29 @@ impl CeRegistry {
             .insert(node_id, definition);
     }
 
-    /// Park a `whenDefined(name)` resolver until the name is defined.
+    pub(crate) fn name_for(
+        &self,
+        scope: &mut v8::PinScope<'_, '_>,
+        ctor: v8::Local<v8::Function>,
+    ) -> Option<String> {
+        self.definitions.borrow().iter().find_map(|(name, def)| {
+            (v8::Local::new(scope, &def.constructor) == ctor).then(|| name.clone())
+        })
+    }
+
+    /// The HTML promise map has one pending promise per name.
+    pub(crate) fn pending_definition(&self, name: &str) -> Option<v8::Global<v8::PromiseResolver>> {
+        self.when_defined.borrow().get(name).cloned()
+    }
+
     pub(crate) fn push_when_defined(&self, name: &str, resolver: v8::Global<v8::PromiseResolver>) {
         self.when_defined
             .borrow_mut()
-            .entry(name.to_string())
-            .or_default()
-            .push(resolver);
+            .insert(name.to_string(), resolver);
     }
 
-    /// Take the resolvers waiting on `name`, to settle them after a define.
-    pub(crate) fn take_when_defined(&self, name: &str) -> Vec<v8::Global<v8::PromiseResolver>> {
-        self.when_defined
-            .borrow_mut()
-            .remove(name)
-            .unwrap_or_default()
+    pub(crate) fn take_when_defined(&self, name: &str) -> Option<v8::Global<v8::PromiseResolver>> {
+        self.when_defined.borrow_mut().remove(name)
     }
 
     /// Push an element onto the construction stack ahead of running its

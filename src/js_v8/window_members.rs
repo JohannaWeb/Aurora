@@ -45,7 +45,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
 }
 
 /// Defines `name` on `global` as a getter-only accessor.
-fn readonly(
+pub(super) fn readonly(
     scope: &mut v8::PinScope<'_, '_>,
     global: v8::Local<v8::Object>,
     name: &str,
@@ -188,7 +188,7 @@ fn is_secure_context(
         retval.set_bool(false);
         return;
     };
-    retval.set_bool(potentially_trustworthy(&super::location::url(&registry)));
+    retval.set_bool(potentially_trustworthy(&registry.origin_url()));
 }
 
 fn potentially_trustworthy(url: &url::Url) -> bool {

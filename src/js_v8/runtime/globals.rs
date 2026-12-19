@@ -11,9 +11,8 @@ use super::callbacks::{
     observe_intersections, observe_resizes, viewport_scroll_to, viewport_view,
 };
 use super::custom_elements::{
-    ce_construction_stack_top_native, ce_define_native, ce_get_native,
-    ce_has_pending_connected_reaction_native, ce_is_defined_native, ce_state_native,
-    ce_upgrade_candidates_native, ce_upgrade_now_native, ce_when_defined_native,
+    ce_construction_stack_top_native, ce_define_native, ce_has_pending_connected_reaction_native,
+    ce_is_defined_native, ce_state_native, ce_upgrade_candidates_native, ce_upgrade_now_native,
 };
 use super::encoding::{atob, btoa, structured_clone};
 use super::fetch_bridge::{
@@ -79,8 +78,7 @@ pub(super) fn install_globals<'s>(
         "__aurora_ce_upgrade_candidates_native",
         ce_upgrade_candidates_native
     );
-    install_global_fn!("__aurora_ce_get_native", ce_get_native);
-    install_global_fn!("__aurora_ce_when_defined_native", ce_when_defined_native);
+    super::ce_interface::install(scope, global);
     install_global_fn!(
         "__aurora_ce_construction_stack_top_native",
         ce_construction_stack_top_native

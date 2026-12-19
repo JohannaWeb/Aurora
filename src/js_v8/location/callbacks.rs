@@ -113,6 +113,18 @@ fn component_index(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallback
     args.data().int32_value(scope).unwrap_or(0)
 }
 
+/// Window.origin reflects the document origin, which can differ from
+/// location.origin for an initial about:blank frame.
+pub(super) fn window_origin_get(
+    scope: &mut v8::PinScope<'_, '_>,
+    _: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
+    if let Some(registry) = scope.get_current_context().get_slot::<NodeRegistry>() {
+        rv.set(v8_str(scope, &url::quirks::origin(&registry.origin_url())).into());
+    }
+}
+
 pub(super) fn origin_get(
     scope: &mut v8::PinScope<'_, '_>,
     _: v8::FunctionCallbackArguments,

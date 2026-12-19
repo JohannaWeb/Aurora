@@ -12,8 +12,9 @@ use super::dataset::get_dataset;
 use super::geometry::{get_bounding_client_rect, get_client_rects};
 use super::identity::v8_str;
 use super::internals::{attach_internals, form_reset};
-use super::shadow::attach_shadow;
+use super::shadow::{attach_shadow, get_shadow_root};
 use super::slots::{assigned_elements, assigned_nodes};
+use crate::js_v8::runtime::frames::{get_content_document, get_content_window};
 
 type Accessor = (
     &'static str,
@@ -32,6 +33,7 @@ pub(in crate::js_v8) fn install_prototype_members(
     let (accessors, operations): (Vec<Accessor>, Vec<Operation>) = match interface {
         "Element" => (
             vec![
+                ("shadowRoot", get_shadow_root.map_fn_to(), None),
                 ("outerHTML", get_outer_html.map_fn_to(), None),
                 ("classList", get_classlist.map_fn_to(), None),
                 ("attributes", get_attributes.map_fn_to(), None),
@@ -72,11 +74,15 @@ pub(in crate::js_v8) fn install_prototype_members(
         "SVGElement" => (vec![("dataset", get_dataset.map_fn_to(), None)], vec![]),
         "HTMLFormElement" => (vec![], vec![("reset", form_reset.map_fn_to(), 0)]),
         "HTMLIFrameElement" => (
-            vec![(
-                "sandbox",
-                get_sandbox.map_fn_to(),
-                Some(set_sandbox.map_fn_to()),
-            )],
+            vec![
+                ("contentWindow", get_content_window.map_fn_to(), None),
+                ("contentDocument", get_content_document.map_fn_to(), None),
+                (
+                    "sandbox",
+                    get_sandbox.map_fn_to(),
+                    Some(set_sandbox.map_fn_to()),
+                ),
+            ],
             vec![],
         ),
         "HTMLSlotElement" => (

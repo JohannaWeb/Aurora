@@ -1,0 +1,154 @@
+//! Initial same-origin about:blank documents. No frame navigation or fetching
+//! happens here. A child shares the isolate, but has its own global and DOM.
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use crate::dom::{Node, NodePtr};
+use crate::html::Parser;
+use crate::js_v8::node_create::{create_js_node, this_interface};
+use crate::js_v8::tree::mutation::is_connected_to;
+
+use super::{NetworkTasks, NodeRegistry, WindowCapture, bootstrap, v8_str};
+
+pub(in crate::js_v8) struct Frame {
+    pub(super) context: v8::Global<v8::Context>,
+    pub(super) window: Rc<RefCell<WindowCapture>>,
+    pub(super) registry: Rc<NodeRegistry>,
+    document: v8::Global<v8::Object>,
+}
+
+// Read the actual top-level WindowProxy, independent of expando properties.
+struct Top(v8::Global<v8::Object>);
+
+pub(in crate::js_v8) fn get_content_window(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    contents(scope, args, &mut retval, false);
+}
+
+pub(in crate::js_v8) fn get_content_document(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    contents(scope, args, &mut retval, true);
+}
+
+fn contents(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    retval: &mut v8::ReturnValue,
+    document: bool,
+) {
+    let Some(data) = this_interface(scope, &args, "HTMLIFrameElement") else {
+        return;
+    };
+    retval.set_null();
+    if !is_connected_to(&data.document, &data.node) {
+        return;
+    }
+    // Never give an opaque sandbox a same-origin Window. Navigation of
+    // external URLs and srcdoc parsing need their own origin checks.
+    let supported = matches!(&*data.node.borrow(), Node::Element(el)
+        if !el.attributes.contains_key("sandbox")
+        && !el.attributes.contains_key("srcdoc")
+        && el.attributes.get("src").is_none_or(|src|
+            src.trim().is_empty() || src.trim().eq_ignore_ascii_case("about:blank")));
+    if !supported {
+        return;
+    }
+
+    let id = data.registry.register(data.node);
+    if !data.registry.frames.borrow().contains_key(&id) {
+        let frame = create_frame(scope, &data.registry, args.this());
+        data.registry.frames.borrow_mut().insert(id, Rc::new(frame));
+    }
+    let frames = data.registry.frames.borrow();
+    let frame = &frames[&id];
+    let value = if document {
+        v8::Local::new(scope, &frame.document)
+    } else {
+        v8::Local::new(scope, &frame.context).global(scope)
+    };
+    retval.set(value.into());
+}
+
+fn create_frame(
+    scope: &mut v8::PinScope<'_, '_>,
+    parent: &NodeRegistry,
+    element: v8::Local<v8::Object>,
+) -> Frame {
+    let document = Parser::new("<html><head></head><body></body></html>").parse_document();
+    let mut registry = NodeRegistry::with_profile(parent.profile.clone());
+    registry.creator_url = Some(parent.origin_url());
+    let registry = Rc::new(registry);
+    *registry.capabilities.borrow_mut() = parent.capabilities.borrow().clone();
+    *registry.document.borrow_mut() = Some(document.clone());
+    registry
+        .native_ce_reactions
+        .set(parent.native_ce_reactions.get());
+    registry.ready_state.set("complete");
+    let mut capture = WindowCapture::new();
+    if let Some(owner) = super::ctx_window(scope) {
+        capture.session = owner.borrow().session.clone();
+        capture.storage = owner.borrow().storage.clone();
+    }
+    let window = Rc::new(RefCell::new(capture));
+    let network = Rc::new(RefCell::new(NetworkTasks::new(registry.clone())));
+
+    let owner = scope.get_current_context();
+    let parent_global = owner.global(scope);
+    let top = owner
+        .get_slot::<Top>()
+        .unwrap_or_else(|| Rc::new(Top(v8::Global::new(scope, parent_global))));
+    let context = v8::Context::new(scope, Default::default());
+    // The initial blank document inherits its creator's origin.
+    context.set_security_token(owner.get_security_token(scope));
+    let scope = &mut v8::ContextScope::new(scope, context);
+    context.set_slot(top.clone());
+    bootstrap::initialize_window(scope, &document, &registry, &window, &network);
+    let global = context.global(scope);
+    let top = v8::Local::new(scope, &top.0);
+    global.set(scope, v8_str(scope, "parent").into(), parent_global.into());
+    global.set(scope, v8_str(scope, "top").into(), top.into());
+    global.set(scope, v8_str(scope, "frameElement").into(), element.into());
+    let wrapper = create_js_node(scope, document.clone(), &registry, &document);
+    Frame {
+        context: v8::Global::new(scope, context),
+        window,
+        registry,
+        document: v8::Global::new(scope, wrapper),
+    }
+}
+
+/// Removal (including removal of an ancestor) discards the association even
+/// when no script reads the getters between removal and reinsertion.
+pub(in crate::js_v8) fn disconnect(registry: &NodeRegistry, removed: &NodePtr) {
+    registry.frames.borrow_mut().retain(|id, _| {
+        registry
+            .lookup(*id)
+            .is_some_and(|node| !is_connected_to(removed, &node))
+    });
+}
+
+/// Snapshot weak references so callbacks may remove themselves, siblings or
+/// ancestors without holding a borrow of the frame tree across script.
+pub(super) fn descendants(registry: &NodeRegistry) -> impl Iterator<Item = Rc<Frame>> + use<> {
+    let mut frames = Vec::new();
+    let mut pending: Vec<_> = registry.frames.borrow().values().cloned().collect();
+    while let Some(frame) = pending.pop() {
+        pending.extend(frame.registry.frames.borrow().values().cloned());
+        frames.push(Rc::downgrade(&frame));
+    }
+    frames.into_iter().filter_map(|frame| frame.upgrade())
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        self.window.borrow_mut().timers.clear();
+        self.window.borrow_mut().animation_frames.clear();
+        self.registry.frames.borrow_mut().clear();
+    }
+}

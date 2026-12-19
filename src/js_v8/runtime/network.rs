@@ -53,7 +53,7 @@ impl NetworkTasks {
     }
 
     pub(super) fn document_url(&self) -> Option<String> {
-        let url = self.registry.url.borrow();
+        let url = self.registry.origin_url();
         matches!(url.scheme(), "http" | "https").then(|| url.as_str().to_string())
     }
 

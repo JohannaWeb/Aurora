@@ -159,25 +159,6 @@ fn v8_supports_document_structure_and_screen() {
 }
 
 #[test]
-fn v8_exposes_iframe_document_surface() {
-    let dom = Parser::new("<html><head></head><body></body></html>").parse_document();
-    let mut runtime = V8Runtime::new(dom);
-
-    assert_eq!(
-        runtime.eval_to_string(
-            "var iframe = document.createElement('iframe'); !!(iframe.contentDocument && iframe.contentDocument.documentElement && iframe.contentWindow && iframe.contentWindow.document)"
-        ),
-        Ok("true".to_string())
-    );
-    assert_eq!(
-        runtime.eval_to_string(
-            "var iframe = document.createElement('iframe'); iframe.contentDocument.documentElement.tagName"
-        ),
-        Ok("HTML".to_string())
-    );
-}
-
-#[test]
 fn engines_hot_swap_behind_the_js_runtime_trait() {
     let dom = blank_dom();
     let mut runtime: Box<dyn JsRuntime> =

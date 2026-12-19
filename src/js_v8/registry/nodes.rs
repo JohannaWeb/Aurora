@@ -30,6 +30,7 @@ impl NodeRegistry {
     /// Release every `v8::Global` handle owned by this registry before the
     /// isolate is disposed during `V8Runtime::drop`.
     pub(in crate::js_v8) fn clear_v8_handles(&self) {
+        self.frames.borrow_mut().clear();
         self.wrappers.borrow_mut().clear();
         self.templates.borrow_mut().clear();
         self.interface_prototypes.borrow_mut().clear();
