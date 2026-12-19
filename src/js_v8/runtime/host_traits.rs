@@ -172,7 +172,11 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         compile_and_run_at(scope, script, Some(url)).map(|_| ())
     }
 
-    fn set_current_script(&mut self, _script: Option<&NodePtr>) {}
+    /// The parser runs each of its scripts as `document.currentScript`, the
+    /// same slot `run_inserted_scripts` sets for inserted ones.
+    fn set_current_script(&mut self, script: Option<&NodePtr>) {
+        *self.registry.current_script.borrow_mut() = script.cloned();
+    }
 
     fn set_shared_state(
         &mut self,

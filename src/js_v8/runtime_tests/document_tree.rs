@@ -124,3 +124,22 @@ fn global_attributes_and_aria_reflect_markup() {
         Ok("t|rtl|x||a|false|true|inherit|true|false|true|string|false|true|n|SyntaxError|0|true|true".to_string())
     );
 }
+
+#[test]
+fn parser_scripts_run_as_document_current_script() {
+    use crate::js_engine::JsRuntime;
+    let dom = Parser::new("<html><head><script id='s1'></script></head><body></body></html>")
+        .parse_document();
+    let script = crate::js_v8::tree::traversal::find_by_id(&dom, "s1").expect("script element");
+    let mut runtime = V8Runtime::new(dom);
+    runtime.set_current_script(Some(&script));
+    let during = runtime.eval_to_string(
+        "[document.currentScript.id, document.currentScript === document.getElementById('s1')].join('|')",
+    );
+    runtime.set_current_script(None);
+    assert_eq!(during, Ok("s1|true".to_string()));
+    assert_eq!(
+        runtime.eval_to_string("String(document.currentScript)"),
+        Ok("null".to_string())
+    );
+}
