@@ -255,3 +255,30 @@ fn requests_send_accept_language_matching_navigator_languages() {
     let page = [("Accept-Language".to_string(), "fr".to_string())];
     assert_eq!(header(&page), ["fr"]);
 }
+
+#[test]
+fn requests_accept_anything_unless_the_caller_says_otherwise() {
+    use super::headers::build_request;
+    let accept = |headers: &[(String, String)]| {
+        let request = build_request("https://example.com/", "GET", None, headers, None, false)
+            .build()
+            .expect("request");
+        request
+            .headers()
+            .get_all(reqwest::header::ACCEPT)
+            .iter()
+            .map(|value| value.to_str().unwrap_or_default().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(accept(&[]), ["*/*"]);
+    let navigation = [(
+        "Accept".to_string(),
+        super::buffered::DOCUMENT_ACCEPT.to_string(),
+    )];
+    assert_eq!(
+        accept(&navigation),
+        ["text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"]
+    );
+    let page = [("accept".to_string(), "application/json".to_string())];
+    assert_eq!(accept(&page), ["application/json"]);
+}

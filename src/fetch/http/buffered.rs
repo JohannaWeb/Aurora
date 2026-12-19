@@ -73,11 +73,36 @@ pub fn fetch_shared_bytes_capped_with_capabilities(
     capabilities: &Capabilities,
     max_bytes: usize,
 ) -> Result<Arc<[u8]>, FetchError> {
+    fetch_ok_body(url, &[], capabilities, max_bytes)
+}
+
+/// The `Accept` header of a navigation request
+/// (<https://fetch.spec.whatwg.org/#document-accept-header-value>).
+pub(crate) const DOCUMENT_ACCEPT: &str =
+    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8";
+
+/// Fetch a document for navigation under `capabilities`, as UTF-8 text.
+pub fn fetch_document_with_capabilities(
+    url: &str,
+    capabilities: &Capabilities,
+) -> Result<String, FetchError> {
+    let headers = [("Accept".to_string(), DOCUMENT_ACCEPT.to_string())];
+    let bytes = fetch_ok_body(url, &headers, capabilities, DEFAULT_MAX_BUFFERED_BYTES)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The body of a successful GET of `url`, at most `max_bytes` long.
+fn fetch_ok_body(
+    url: &str,
+    headers: &[(String, String)],
+    capabilities: &Capabilities,
+    max_bytes: usize,
+) -> Result<Arc<[u8]>, FetchError> {
     let response = fetch_response_capped_with_capabilities(
         url,
         "GET",
         None,
-        &[],
+        headers,
         None,
         CredentialsMode::Include,
         capabilities,

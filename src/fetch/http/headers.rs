@@ -150,8 +150,15 @@ pub(super) fn build_request(
     let (origin, referer) = browser_origin_and_referer(url, &method, document_url);
     let mut request = client(include_credentials)
         .request(method.clone(), url)
-        .header(ACCEPT, "text/html, text/css, */*")
         .header(USER_AGENT, ua_for(url));
+    // A request's default `Accept` is `*/*` (Fetch §4.1 "fetch", step 12);
+    // navigations set their own.
+    let caller_sets_accept = headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("accept"));
+    if !caller_sets_accept {
+        request = request.header(ACCEPT, "*/*");
+    }
     let page_sets_language = headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("accept-language"));

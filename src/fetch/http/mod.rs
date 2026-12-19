@@ -22,8 +22,8 @@ mod tests;
 pub use buffered::fetch_response_with_method;
 pub use buffered::{
     fetch_bytes_capped_with_capabilities, fetch_bytes_with_capabilities,
-    fetch_response_with_capabilities, fetch_shared_bytes_with_capabilities,
-    fetch_string_with_capabilities,
+    fetch_document_with_capabilities, fetch_response_with_capabilities,
+    fetch_shared_bytes_with_capabilities, fetch_string_with_capabilities,
 };
 #[cfg(any(feature = "v8", test))]
 pub use stream::{StreamingRequest, start_streaming_request_with_capabilities};

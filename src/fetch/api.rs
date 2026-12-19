@@ -5,8 +5,15 @@ use std::sync::Arc;
 use super::FetchError;
 use super::capability::{AuthorizedTarget, authorize_url};
 
+/// Fetch a document to navigate to: like [`fetch_string`], but an HTTP
+/// request is a navigation request, with its `Accept` header.
 pub fn fetch_html(url: &str, identity: &Identity) -> Result<String, FetchError> {
-    fetch_string(url, identity)
+    match authorize_url(url, &identity.capabilities)? {
+        AuthorizedTarget::Http(parsed) => {
+            super::http::fetch_document_with_capabilities(parsed.as_str(), &identity.capabilities)
+        }
+        _ => fetch_string(url, identity),
+    }
 }
 
 pub fn fetch_string(url: &str, identity: &Identity) -> Result<String, FetchError> {
