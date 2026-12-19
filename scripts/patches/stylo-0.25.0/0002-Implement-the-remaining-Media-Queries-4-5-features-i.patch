@@ -1,0 +1,298 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sat, 19 Dec 2026 09:46:14 +0000
+Subject: [PATCH] Implement the remaining Media Queries 4/5 features in Servo
+ mode
+
+Servo mode knew 19 media features. Every query for display-mode,
+color-gamut, dynamic-range, video-dynamic-range, forced-colors,
+inverted-colors, overflow-block, overflow-inline, update, scripting,
+color, color-index, monochrome or grid evaluated to false, so
+`matchMedia('(display-mode: browser)').matches` was false where every
+browser says true, and sites that read these features (YouTube reports
+its display mode to its servers) saw an impossible device.
+
+The features follow Gecko's definitions and answer for a 24-bit sRGB
+screen in a browser tab: display-mode browser, color 8, monochrome,
+color-index and grid 0, color-gamut srgb, standard dynamic range,
+forced-colors from the device, no inverted colors, scripting enabled,
+and fast scrolling updates except for print. Needs the atoms from the
+stylo_atoms patch.
+
+Tested by Aurora's match_media_answers_desktop_screen_features. Drop
+once upstream Servo mode implements these features.
+
+diff --git a/servo/media_features.rs b/servo/media_features.rs
+index 45fe968..8033428 100644
+--- a/servo/media_features.rs
++++ b/servo/media_features.rs
+@@ -5,12 +5,14 @@
+ //! Servo's media feature list and evaluator.
+
+ use crate::derives::*;
++use crate::media_queries::MediaType;
+ use crate::queries::feature::{AllowsRanges, Evaluator, FeatureFlags, QueryFeatureDescription};
+ use crate::queries::values::{
+     Orientation, PrefersColorScheme, PrefersContrast, PrefersReducedMotion,
+     PrefersReducedTransparency,
+ };
+ use crate::values::computed::{CSSPixelLength, Context, Ratio, Resolution};
++use crate::values::specified::color::ForcedColors;
+ use std::fmt::Debug;
+
+ /// https://drafts.csswg.org/mediaqueries-4/#width
+@@ -198,8 +200,164 @@ fn eval_aspect_ratio(context: &Context) -> Ratio {
+     Ratio::new(size.width.0 as f32, size.height.0 as f32)
+ }
+
++/// Values for the display-mode media feature.
++#[derive(Clone, Copy, Debug, FromPrimitive, Parse, PartialEq, ToCss)]
++#[repr(u8)]
++enum DisplayMode {
++    Browser = 0,
++    MinimalUi,
++    Standalone,
++    Fullscreen,
++}
++
++/// https://w3c.github.io/manifest/#the-display-mode-media-feature
++fn eval_display_mode(_: &Context, query_value: Option<DisplayMode>) -> bool {
++    // Servo has no installed web apps, so pages always show in a browser tab.
++    query_value.is_none_or(|value| value == DisplayMode::Browser)
++}
++
++/// https://drafts.csswg.org/mediaqueries-4/#grid
++fn eval_grid(_: &Context) -> bool {
++    false
++}
++
++/// https://drafts.csswg.org/mediaqueries-4/#color
++fn eval_color(_: &Context) -> i32 {
++    // Bits per color component of a common 24-bit display.
++    8
++}
++
++/// https://drafts.csswg.org/mediaqueries-4/#color-index
++fn eval_color_index(_: &Context) -> i32 {
++    0
++}
++
++/// https://drafts.csswg.org/mediaqueries-4/#monochrome
++fn eval_monochrome(_: &Context) -> i32 {
++    0
++}
++
++/// Values for the color-gamut media feature, narrowest first.
++#[derive(Clone, Copy, Debug, FromPrimitive, Parse, PartialEq, PartialOrd, ToCss)]
++#[repr(u8)]
++enum ColorGamut {
++    Srgb,
++    P3,
++    Rec2020,
++}
++
++/// https://drafts.csswg.org/mediaqueries-4/#color-gamut
++fn eval_color_gamut(_: &Context, query_value: Option<ColorGamut>) -> bool {
++    query_value.is_some_and(|value| value <= ColorGamut::Srgb)
++}
++
++/// Values for the dynamic-range and video-dynamic-range media features.
++#[derive(Clone, Copy, Debug, FromPrimitive, Parse, PartialEq, PartialOrd, ToCss)]
++#[repr(u8)]
++enum DynamicRange {
++    Standard,
++    High,
++}
++
++/// https://drafts.csswg.org/mediaqueries-5/#dynamic-range
++fn eval_dynamic_range(_: &Context, query_value: Option<DynamicRange>) -> bool {
++    query_value.is_some_and(|value| value <= DynamicRange::Standard)
++}
++
++/// https://drafts.csswg.org/mediaqueries-5/#forced-colors
++fn eval_forced_colors(context: &Context, query_value: Option<ForcedColors>) -> bool {
++    let forced = context.device().forced_colors();
++    match query_value {
++        Some(value) => value == forced,
++        None => forced != ForcedColors::None,
++    }
++}
++
++#[derive(Clone, Copy, Debug, FromPrimitive, Parse, ToCss)]
++#[repr(u8)]
++enum InvertedColors {
++    None,
++    Inverted,
++}
++
++/// https://drafts.csswg.org/mediaqueries-5/#inverted
++fn eval_inverted_colors(_: &Context, query_value: Option<InvertedColors>) -> bool {
++    matches!(query_value, Some(InvertedColors::None))
++}
++
++/// Whether the device scrolls overflowing content rather than paginating it.
++fn scrolls(context: &Context) -> bool {
++    context.device().media_type() != MediaType::print()
++}
++
++#[derive(Clone, Copy, Debug, FromPrimitive, Parse, ToCss)]
++#[repr(u8)]
++enum OverflowBlock {
++    None,
++    Scroll,
++    Paged,
++}
++
++/// https://drafts.csswg.org/mediaqueries-4/#mf-overflow-block
++fn eval_overflow_block(context: &Context, query_value: Option<OverflowBlock>) -> bool {
++    match query_value {
++        None => true,
++        Some(OverflowBlock::None) => false,
++        Some(OverflowBlock::Scroll) => scrolls(context),
++        Some(OverflowBlock::Paged) => !scrolls(context),
++    }
++}
++
++#[derive(Clone, Copy, Debug, FromPrimitive, Parse, ToCss)]
++#[repr(u8)]
++enum OverflowInline {
++    None,
++    Scroll,
++}
++
++/// https://drafts.csswg.org/mediaqueries-4/#mf-overflow-inline
++fn eval_overflow_inline(context: &Context, query_value: Option<OverflowInline>) -> bool {
++    match query_value {
++        None => scrolls(context),
++        Some(OverflowInline::None) => !scrolls(context),
++        Some(OverflowInline::Scroll) => scrolls(context),
++    }
++}
++
++#[derive(Clone, Copy, Debug, FromPrimitive, Parse, ToCss)]
++#[repr(u8)]
++enum Update {
++    None,
++    Slow,
++    Fast,
++}
++
++/// https://drafts.csswg.org/mediaqueries-4/#update
++fn eval_update(context: &Context, query_value: Option<Update>) -> bool {
++    match query_value {
++        None => scrolls(context),
++        Some(Update::None) => !scrolls(context),
++        Some(Update::Slow) => false,
++        Some(Update::Fast) => scrolls(context),
++    }
++}
++
++#[derive(Clone, Copy, Debug, FromPrimitive, Parse, ToCss)]
++#[repr(u8)]
++enum Scripting {
++    None,
++    InitialOnly,
++    Enabled,
++}
++
++/// https://drafts.csswg.org/mediaqueries-5/#scripting
++fn eval_scripting(_: &Context, query_value: Option<Scripting>) -> bool {
++    // Servo always runs script.
++    matches!(query_value, None | Some(Scripting::Enabled))
++}
++
+ /// A list with all the media features that Servo supports.
+-pub static MEDIA_FEATURES: [QueryFeatureDescription; 19] = [
++pub static MEDIA_FEATURES: [QueryFeatureDescription; 33] = [
+     feature!(
+         atom!("width"),
+         AllowsRanges::Yes,
+@@ -317,4 +475,88 @@ pub static MEDIA_FEATURES: [QueryFeatureDescription; 19] = [
+         ),
+         FeatureFlags::empty(),
+     ),
++    feature!(
++        atom!("display-mode"),
++        AllowsRanges::No,
++        keyword_evaluator!(eval_display_mode, DisplayMode),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("grid"),
++        AllowsRanges::No,
++        Evaluator::BoolInteger(eval_grid),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("color"),
++        AllowsRanges::Yes,
++        Evaluator::Integer(eval_color),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("color-index"),
++        AllowsRanges::Yes,
++        Evaluator::Integer(eval_color_index),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("monochrome"),
++        AllowsRanges::Yes,
++        Evaluator::Integer(eval_monochrome),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("color-gamut"),
++        AllowsRanges::No,
++        keyword_evaluator!(eval_color_gamut, ColorGamut),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("dynamic-range"),
++        AllowsRanges::No,
++        keyword_evaluator!(eval_dynamic_range, DynamicRange),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("video-dynamic-range"),
++        AllowsRanges::No,
++        keyword_evaluator!(eval_dynamic_range, DynamicRange),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("forced-colors"),
++        AllowsRanges::No,
++        keyword_evaluator!(eval_forced_colors, ForcedColors),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("inverted-colors"),
++        AllowsRanges::No,
++        keyword_evaluator!(eval_inverted_colors, InvertedColors),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("overflow-block"),
++        AllowsRanges::No,
++        keyword_evaluator!(eval_overflow_block, OverflowBlock),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("overflow-inline"),
++        AllowsRanges::No,
++        keyword_evaluator!(eval_overflow_inline, OverflowInline),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("update"),
++        AllowsRanges::No,
++        keyword_evaluator!(eval_update, Update),
++        FeatureFlags::empty(),
++    ),
++    feature!(
++        atom!("scripting"),
++        AllowsRanges::No,
++        keyword_evaluator!(eval_scripting, Scripting),
++        FeatureFlags::empty(),
++    ),
+ ];

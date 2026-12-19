@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sat, 19 Dec 2026 09:46:14 +0000
+Subject: [PATCH] Add atoms for the media features Servo mode lacks
+
+Servo mode's static atoms lack the names of the media features that
+only Gecko mode implemented, so the stylo patch that adds them to Servo
+mode cannot name them with atom!().
+
+Tested by Aurora's match_media_answers_desktop_screen_features. Drop
+once upstream Servo mode implements these features.
+
+diff --git a/static_atoms.txt b/static_atoms.txt
+index 2b8f40f..17d832d 100644
+--- a/static_atoms.txt
++++ b/static_atoms.txt
+@@ -222,3 +222,16 @@ webkitTransitionEnd
+ webkitTransitionRun
+ week
+ width
++color-gamut
++color-index
++display-mode
++dynamic-range
++forced-colors
++grid
++inverted-colors
++monochrome
++overflow-block
++overflow-inline
++scripting
++update
++video-dynamic-range

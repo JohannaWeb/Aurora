@@ -104,5 +104,6 @@ dioxus-ssr = "0.7.9"
 # transitive one. See scripts/patches/README.md.
 [patch.crates-io]
 stylo = { path = "target/vendor-patched/stylo-0.25.0" }
+stylo_atoms = { path = "target/vendor-patched/stylo_atoms-0.25.0" }
 blitz-dom = { path = "target/vendor-patched/blitz-dom-0.3.0-beta.7" }
 blitz-paint = { path = "target/vendor-patched/blitz-paint-0.3.0-beta.7" }
