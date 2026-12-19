@@ -259,6 +259,32 @@ fn v8_drains_raf_scheduled_from_timer_then_zero_timer() {
 }
 
 #[test]
+fn zero_delay_timer_chain_runs_within_one_turn() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(
+            r#"
+            globalThis.steps = 0;
+            new MutationObserver(() => { globalThis.observed = steps; })
+                .observe(document.documentElement, { attributes: true });
+            (function step() {
+                steps++;
+                if (steps === 3) document.documentElement.setAttribute('data-x', '1');
+                if (steps < 10) setTimeout(step, 0);
+            })();
+            "#,
+        )
+        .unwrap();
+    let now = crate::clock::now();
+    let mut scheduler = crate::runner::event_loop::FrameScheduler::new(now);
+    scheduler.run_turn(now, &mut runtime, false, |_| false, |_| false);
+    assert_eq!(
+        runtime.eval_to_string("steps + ',' + observed"),
+        Ok("10,3".to_string())
+    );
+}
+
+#[test]
 fn v8_supports_event_listeners() {
     let mut runtime = V8Runtime::new(blank_dom());
 

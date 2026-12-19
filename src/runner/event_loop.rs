@@ -11,6 +11,16 @@ use std::time::{Duration, Instant};
 /// Nominal 60 Hz frame cadence used to pace `requestAnimationFrame` callbacks.
 pub const FRAME_INTERVAL: Duration = Duration::from_millis(16);
 
+/// How long one turn keeps running tasks that are already due before it
+/// moves on to the rendering steps: half a frame, so a `setTimeout(0)` chain
+/// advances many times per frame, as in other browsers, while frames are
+/// still produced on time.
+pub const TASK_BUDGET: Duration = Duration::from_millis(8);
+
+/// Most task batches one turn runs. Bounds a turn on a standing (virtual)
+/// clock, where the budget never elapses.
+const MAX_TASK_BATCHES: usize = 64;
+
 /// A phase of one event-loop turn, in canonical (HTML processing model) order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventLoopPhase {
@@ -120,7 +130,7 @@ impl FrameScheduler {
 
         let fired_phases = run_event_loop_turn(|phase| match phase {
             EventLoopPhase::RunTask => {
-                let ran_task = runtime.tick(now);
+                let ran_task = run_due_tasks(runtime, now);
                 ran_js_or_layout |= ran_task;
                 let media = frame_due && runtime.has_active_media() && runtime.advance_media(now);
                 if media {
@@ -185,6 +195,32 @@ impl FrameScheduler {
             .flatten()
             .min()
     }
+}
+
+/// Run the tasks that are due at `now`, then keep running tasks that become
+/// due (a `setTimeout(0)` chain) until none is due or [`TASK_BUDGET`] is spent.
+/// Delivers `MutationObserver` records between batches, as the microtask
+/// checkpoint after each task would. On a standing virtual clock only the
+/// first batch runs, so replays keep their pacing.
+fn run_due_tasks(runtime: &mut dyn EventLoopScheduler, now: Instant) -> bool {
+    let ran = runtime.tick(now);
+    if !ran || crate::clock::is_standing() {
+        return ran;
+    }
+    let start = crate::clock::now();
+    for _ in 1..MAX_TASK_BATCHES {
+        let at = crate::clock::now().max(now);
+        if at.duration_since(start) >= TASK_BUDGET
+            || !runtime.next_deadline().is_some_and(|due| due <= at)
+        {
+            break;
+        }
+        runtime.deliver_mutation_records();
+        if !runtime.tick(at) {
+            break;
+        }
+    }
+    ran
 }
 
 #[cfg(test)]
