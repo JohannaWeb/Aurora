@@ -63,3 +63,39 @@ fn import_node_copies_into_the_target_document_and_adopt_node_detaches() {
         Ok("true".into())
     );
 }
+
+#[test]
+#[cfg(not(windows))]
+fn blob_frame_load_waits_for_nested_browsing_contexts() {
+    use crate::js_engine::JsRuntime;
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_document_url("https://frames.test/");
+    runtime
+        .eval_to_string(
+            r#"
+        const frame = document.createElement('iframe');
+        const url = URL.createObjectURL(new Blob([
+            '<iframe srcdoc="<iframe name=grandchild></iframe>"></iframe>'
+        ], {type: 'text/html'}));
+        frame.src = url;
+        let loaded = null;
+        frame.onload = () => {
+            const outer = frame.contentWindow;
+            const inner = outer[0];
+            loaded = frame.contentWindow.length === 1 &&
+                frame.contentWindow[0].length === 1 &&
+                frame.contentWindow[0].grandchild === frame.contentWindow[0][0] &&
+                frame.contentWindow.origin === location.origin && frame.contentDocument.URL === url;
+            frame.remove();
+            loaded = loaded && outer.length === 0 && inner.length === 0;
+        };
+        document.body.append(frame);
+    "#,
+        )
+        .unwrap();
+    runtime.fire_dom_content_loaded();
+    for _ in 0..8 {
+        runtime.tick(crate::clock::now());
+    }
+    assert_eq!(runtime.eval_to_string("loaded"), Ok("true".into()));
+}

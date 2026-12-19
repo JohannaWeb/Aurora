@@ -3,7 +3,7 @@ mod nodes;
 mod render_sync;
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::dom::NodePtr;
@@ -17,6 +17,7 @@ pub(super) struct NodeRegistry {
     reverse_nodes: RefCell<BTreeMap<usize, u32>>,
     pub(super) frames: RefCell<BTreeMap<u32, Rc<super::runtime::frames::Frame>>>,
     pub(super) frame_requests: RefCell<BTreeMap<u32, crate::fetch::http::frame::FrameLoad>>,
+    pub(super) parsed_frames: RefCell<BTreeSet<u32>>,
     pub(super) pending_frames: RefCell<Vec<u32>>,
     pub(super) frame_loads: RefCell<Vec<(u32, std::rc::Weak<super::runtime::frames::Frame>)>>,
     wrappers: RefCell<BTreeMap<u32, v8::Global<v8::Object>>>,
@@ -127,13 +128,17 @@ impl NodeRegistry {
         if self.frame_policy.opaque_origin {
             return url::Url::parse("about:blank").expect("opaque origin URL");
         }
-        self.base_url()
-    }
-
-    pub(super) fn base_url(&self) -> url::Url {
         self.creator_url
             .clone()
             .unwrap_or_else(|| self.url.borrow().clone())
+    }
+
+    pub(super) fn base_url(&self) -> url::Url {
+        let url = self.url.borrow();
+        if url.scheme() == "blob" {
+            return url.clone();
+        }
+        self.creator_url.clone().unwrap_or_else(|| url.clone())
     }
 
     #[cfg(test)]
@@ -147,6 +152,7 @@ impl NodeRegistry {
             reverse_nodes: RefCell::new(BTreeMap::new()),
             frames: RefCell::default(),
             frame_requests: RefCell::default(),
+            parsed_frames: RefCell::default(),
             pending_frames: RefCell::default(),
             frame_loads: RefCell::default(),
             wrappers: RefCell::new(BTreeMap::new()),

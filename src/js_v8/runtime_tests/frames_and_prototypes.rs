@@ -253,7 +253,7 @@ fn failed_lifecycle_lookup_does_not_register_a_partial_definition() {
 
 #[test]
 fn frame_insertion_queues_load_and_exposes_a_live_frame_list() {
-    use crate::js_engine::{EventLoopScheduler, NavigationHost};
+    use crate::js_engine::{EventLoopScheduler, JsRuntime, NavigationHost};
     let dom = crate::html::Parser::new("<iframe name='parsed'></iframe>").parse_document();
     let mut runtime = V8Runtime::new(dom);
     runtime.set_document_url("https://frames.test/index.html");
@@ -278,6 +278,7 @@ fn frame_insertion_queues_load_and_exposes_a_live_frame_list() {
         ),
         Ok("true".into())
     );
+    runtime.fire_dom_content_loaded();
     assert!(runtime.tick(crate::clock::now()));
     assert_eq!(
         runtime.eval_to_string(

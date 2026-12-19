@@ -6,7 +6,7 @@ mod custom_elements;
 mod encoding;
 mod event_loop;
 mod fetch_bridge;
-mod frame_navigation;
+pub(super) mod frame_navigation;
 pub(super) mod frame_policy;
 mod frame_properties;
 mod frame_scripts;

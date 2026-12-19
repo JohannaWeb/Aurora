@@ -364,3 +364,11 @@ __aurora.__aurora_resolve_object_url__ = function(url) {
     var key = String(url || '');
     return objectUrls.has(key) ? objectUrls.get(key) : null;
 };
+
+__aurora.__aurora_iframe_blob_html__ = function(url) {
+    var blob = objectUrls.get(url);
+    if (!(blob instanceof Blob) || !/^text\/html(?:$|;)/i.test(blob.type)) return null;
+    var bytes = blob._bytes;
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength > 8 * 1024 * 1024) return null;
+    return new TextDecoder().decode(bytes);
+};

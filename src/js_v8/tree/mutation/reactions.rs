@@ -157,7 +157,7 @@ pub(super) fn enqueue_connected_reactions(registry: &Rc<NodeRegistry>, inserted:
 /// Enqueue `disconnectedCallback` reactions for a subtree about to be removed.
 /// Must be called *before* the subtree is detached.
 pub(super) fn enqueue_disconnected_reactions(registry: &Rc<NodeRegistry>, removed: &NodePtr) {
-    crate::js_v8::runtime::frames::disconnect(registry, removed);
+    crate::js_v8::runtime::frame_navigation::disconnect(registry, removed);
     enqueue_lifecycle_reactions(
         registry,
         std::slice::from_ref(removed),

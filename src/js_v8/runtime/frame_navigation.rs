@@ -37,17 +37,53 @@ pub(super) fn poll_requests(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<Node
     progressed
 }
 
-pub(super) fn frame_source(node: &NodePtr) -> Option<Source> {
-    let borrowed = node.borrow();
-    let Node::Element(el) = &*borrowed else {
-        return None;
+pub(super) fn frame_source(scope: &mut v8::PinScope<'_, '_>, node: &NodePtr) -> Option<Source> {
+    let src = {
+        let borrowed = node.borrow();
+        let el = borrowed.as_element()?;
+        if let Some(html) = el.attributes.get("srcdoc") {
+            return Some(Source::Srcdoc(html.clone()));
+        }
+        el.attributes.get("src").cloned().unwrap_or_default()
     };
-    if let Some(html) = el.attributes.get("srcdoc") {
-        return Some(Source::Srcdoc(html.clone()));
+    let src = src.trim();
+    if src.is_empty() || src.eq_ignore_ascii_case("about:blank") {
+        return Some(Source::Blank);
     }
-    let blank = el
-        .attributes
-        .get("src")
-        .is_none_or(|src| src.trim().is_empty() || src.trim().eq_ignore_ascii_case("about:blank"));
-    blank.then_some(Source::Blank)
+    let url = url::Url::parse(src).ok()?;
+    if url.scheme() != "blob" {
+        return None;
+    }
+    let hook = crate::js_v8::internals::hook(scope, "__aurora_iframe_blob_html__")?;
+    let global = scope.get_current_context().global(scope);
+    let value = hook.call(scope, global.into(), &[super::v8_str(scope, src).into()])?;
+    value
+        .is_string()
+        .then(|| Source::Blob(url, value.to_rust_string_lossy(scope)))
+}
+
+/// Removal (including removal of an ancestor) discards the association even
+/// when no script reads the getters between removal and reinsertion.
+pub(in crate::js_v8) fn disconnect(registry: &NodeRegistry, removed: &NodePtr) {
+    let survives = |id| {
+        registry
+            .lookup(id)
+            .is_some_and(|node| !crate::js_v8::tree::mutation::is_connected_to(removed, &node))
+    };
+    registry.frames.borrow_mut().retain(|id, frame| {
+        if survives(*id) {
+            true
+        } else {
+            frame.discard();
+            false
+        }
+    });
+    registry
+        .frame_requests
+        .borrow_mut()
+        .retain(|id, _| survives(*id));
+    registry
+        .parsed_frames
+        .borrow_mut()
+        .retain(|id| survives(*id));
 }

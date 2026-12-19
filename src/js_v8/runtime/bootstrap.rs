@@ -88,6 +88,10 @@ pub(super) fn initialize_window(
     run_bootstrap_scripts(scope, registry);
     super::frame_properties::install_length(scope, global);
     super::frames::connected(registry, std::slice::from_ref(document));
+    registry
+        .parsed_frames
+        .borrow_mut()
+        .extend(registry.pending_frames.borrow().iter().copied());
 }
 
 fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRegistry) {

@@ -30,8 +30,7 @@ pub(super) fn prepare(registry: &Rc<NodeRegistry>, document: &NodePtr) {
 
 pub(super) fn run(isolate: &mut v8::OwnedIsolate, frame: &Frame) -> bool {
     let registry = &frame.registry;
-    let loading = registry.ready_state.get() == "loading";
-    if !loading && !script_load::has_ready(registry) {
+    if registry.ready_state.get() == "complete" && !script_load::has_ready(registry) {
         return false;
     }
     v8::scope_with_context!(let scope, &mut *isolate, &frame.context);
@@ -61,14 +60,21 @@ pub(super) fn run(isolate: &mut v8::OwnedIsolate, frame: &Frame) -> bool {
             hook.call(scope, global.into(), &[element.into(), loaded.into()]);
         }
     }
-    if loading && !script_load::has_pending(registry) {
+    let mut progressed = !ready.is_empty();
+    if registry.ready_state.get() == "loading" && !script_load::has_pending(registry) {
         registry.ready_state.set("interactive");
         dispatch_readiness(scope, global, "DOMContentLoaded");
+        progressed = true;
+    }
+    if registry.ready_state.get() == "interactive"
+        && !script_load::has_pending(registry)
+        && !super::frames::has_pending_loads(registry)
+    {
         registry.ready_state.set("complete");
         dispatch_readiness(scope, global, "load");
-        return true;
+        progressed = true;
     }
-    !ready.is_empty()
+    progressed
 }
 
 fn dispatch_readiness(scope: &mut v8::PinScope<'_, '_>, global: v8::Local<v8::Object>, name: &str) {

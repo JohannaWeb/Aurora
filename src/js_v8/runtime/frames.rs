@@ -24,6 +24,7 @@ pub(in crate::js_v8) struct Frame {
 pub(super) enum Source {
     Blank,
     Srcdoc(String),
+    Blob(url::Url, String),
     Url(url::Url, String),
 }
 
@@ -31,7 +32,7 @@ impl Source {
     fn parse(&self) -> NodePtr {
         let html = match self {
             Self::Blank => "<html><head></head><body></body></html>",
-            Self::Srcdoc(html) | Self::Url(_, html) => html,
+            Self::Srcdoc(html) | Self::Blob(_, html) | Self::Url(_, html) => html,
         };
         Parser::new(html).parse_document()
     }
@@ -40,7 +41,7 @@ impl Source {
         match self {
             Self::Blank => "about:blank",
             Self::Srcdoc(_) => "about:srcdoc",
-            Self::Url(url, _) => url.as_str(),
+            Self::Blob(url, _) | Self::Url(url, _) => url.as_str(),
         }
     }
 }
@@ -142,7 +143,7 @@ pub(in crate::js_v8) fn activate_pending(
         if !is_connected_to(&document, &node) {
             continue;
         }
-        let source = super::frame_navigation::frame_source(&node).or_else(|| {
+        let source = super::frame_navigation::frame_source(scope, &node).or_else(|| {
             let target = super::frame_navigation::frame_url(registry, &node)?;
             let request = crate::fetch::http::frame::FrameLoad::start(
                 target,
@@ -159,7 +160,9 @@ pub(in crate::js_v8) fn activate_pending(
         if let Some(source) = source {
             install_frame(scope, registry, id, node, source);
         } else if !registry.frame_requests.borrow().contains_key(&id) {
-            registry.frames.borrow_mut().remove(&id);
+            if let Some(frame) = registry.frames.borrow_mut().remove(&id) {
+                frame.discard();
+            }
         }
     }
 }
@@ -216,7 +219,10 @@ pub(super) fn deliver_load_events(
         let Some(frame) = frame.upgrade() else {
             continue;
         };
-        if registry.frame_requests.borrow().contains_key(&id)
+        let waiting_for_parser = registry.ready_state.get() == "loading"
+            && registry.parsed_frames.borrow().contains(&id);
+        if waiting_for_parser
+            || registry.frame_requests.borrow().contains_key(&id)
             || frame.registry.ready_state.get() != "complete"
         {
             registry
@@ -225,6 +231,7 @@ pub(super) fn deliver_load_events(
                 .push((id, Rc::downgrade(&frame)));
             continue;
         }
+        registry.parsed_frames.borrow_mut().remove(&id);
         let Some(element) = registry.lookup_js_wrapper(scope, id) else {
             continue;
         };
@@ -353,21 +360,6 @@ fn create_frame(
     }
 }
 
-/// Removal (including removal of an ancestor) discards the association even
-/// when no script reads the getters between removal and reinsertion.
-pub(in crate::js_v8) fn disconnect(registry: &NodeRegistry, removed: &NodePtr) {
-    let survives = |id| {
-        registry
-            .lookup(id)
-            .is_some_and(|node| !is_connected_to(removed, &node))
-    };
-    registry.frames.borrow_mut().retain(|id, _| survives(*id));
-    registry
-        .frame_requests
-        .borrow_mut()
-        .retain(|id, _| survives(*id));
-}
-
 /// Snapshot weak references so callbacks may remove themselves, siblings or
 /// ancestors without holding a borrow of the frame tree across script.
 pub(super) fn descendants(registry: &NodeRegistry) -> impl Iterator<Item = Rc<Frame>> + use<> {
@@ -380,12 +372,23 @@ pub(super) fn descendants(registry: &NodeRegistry) -> impl Iterator<Item = Rc<Fr
     frames.into_iter().filter_map(|frame| frame.upgrade())
 }
 
-impl Drop for Frame {
-    fn drop(&mut self) {
+impl Frame {
+    pub(super) fn discard(&self) {
         self.window.borrow_mut().messages.clear();
         self.window.borrow_mut().timers.clear();
         self.window.borrow_mut().animation_frames.clear();
         self.registry.frame_requests.borrow_mut().clear();
-        self.registry.frames.borrow_mut().clear();
+        self.registry.pending_frames.borrow_mut().clear();
+        self.registry.frame_loads.borrow_mut().clear();
+        let children = std::mem::take(&mut *self.registry.frames.borrow_mut());
+        for child in children.values() {
+            child.discard();
+        }
+    }
+}
+
+impl Drop for Frame {
+    fn drop(&mut self) {
+        self.discard();
     }
 }
