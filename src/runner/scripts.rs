@@ -10,6 +10,22 @@ pub(crate) struct ExtractedScript {
     pub(crate) node: crate::dom::NodePtr,
 }
 
+/// A document with embedded browsing contexts needs a runtime even without
+/// any scripts of its own.
+pub(crate) fn has_iframe(root: &crate::dom::NodePtr) -> bool {
+    use crate::dom::Node;
+    let mut stack = vec![root.clone()];
+    while let Some(node) = stack.pop() {
+        match &*node.borrow() {
+            Node::Element(el) if el.tag_name == "iframe" => return true,
+            Node::Element(el) => stack.extend(el.children.iter().cloned()),
+            Node::Document { children, .. } => stack.extend(children.iter().cloned()),
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Collect classic scripts in document tree order using an explicit stack so
 /// arbitrarily deep DOM trees never overflow the call stack.
 pub(crate) fn extract_scripts(root: &crate::dom::NodePtr) -> Vec<ExtractedScript> {

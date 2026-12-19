@@ -11,6 +11,24 @@ type ImageOutcome = Option<(u32, u32)>;
 pub struct TextLoad(std::sync::Arc<Mutex<Option<Result<String, String>>>>);
 
 impl TextLoad {
+    pub(crate) fn fetch(
+        operation: impl FnOnce() -> Result<String, String> + Send + 'static,
+    ) -> Self {
+        let load = Self(Default::default());
+        let result = load.clone();
+        let fetch = move || {
+            let source = operation();
+            *result.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(source);
+        };
+        // Replayed resources must not depend on thread scheduling.
+        if crate::fetch::replay::start_time_ms().is_some() {
+            fetch();
+        } else {
+            std::thread::spawn(fetch);
+        }
+        load
+    }
+
     pub fn is_finished(&self) -> bool {
         self.0
             .lock()
@@ -87,19 +105,9 @@ impl BlitzDocument {
         };
         log::info!(target: "aurora::net", "[NET] GET {url} (script)");
         let identity = self.identity.clone();
-        let result = load.clone();
-        let fetch = move || {
-            let source =
-                crate::fetch::fetch_string(&url, &identity).map_err(|error| error.to_string());
-            *result.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(source);
-        };
-        // As for images: a replay must not depend on thread timing.
-        if crate::fetch::replay::start_time_ms().is_some() {
-            fetch();
-        } else {
-            std::thread::spawn(fetch);
-        }
-        load
+        TextLoad::fetch(move || {
+            crate::fetch::fetch_string(&url, &identity).map_err(|error| error.to_string())
+        })
     }
 
     /// Loads the image at `src`, resolved against the document's URL, through

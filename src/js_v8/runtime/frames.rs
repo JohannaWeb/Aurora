@@ -159,10 +159,10 @@ pub(in crate::js_v8) fn activate_pending(
         });
         if let Some(source) = source {
             install_frame(scope, registry, id, node, source);
-        } else if !registry.frame_requests.borrow().contains_key(&id) {
-            if let Some(frame) = registry.frames.borrow_mut().remove(&id) {
-                frame.discard();
-            }
+        } else if !registry.frame_requests.borrow().contains_key(&id)
+            && let Some(frame) = registry.frames.borrow_mut().remove(&id)
+        {
+            frame.discard();
         }
     }
 }
@@ -264,6 +264,7 @@ fn create_frame(
 ) -> Frame {
     let document = source.parse();
     let mut registry = NodeRegistry::with_profile(parent.profile.clone());
+    registry.is_child_frame = true;
     registry.frame_policy = policy;
     if !matches!(source, Source::Url(_, _)) {
         registry.creator_url = Some(parent.base_url());
@@ -377,6 +378,7 @@ impl Frame {
         self.window.borrow_mut().messages.clear();
         self.window.borrow_mut().timers.clear();
         self.window.borrow_mut().animation_frames.clear();
+        *self.registry.startup_scripts.borrow_mut() = Default::default();
         self.registry.frame_requests.borrow_mut().clear();
         self.registry.pending_frames.borrow_mut().clear();
         self.registry.frame_loads.borrow_mut().clear();

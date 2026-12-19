@@ -112,14 +112,32 @@ impl NodeRegistry {
         Some(load)
     }
 
-    /// Starts fetching a script; `None` without a render document.
+    /// Starts fetching a script through the renderer's resource loader or
+    /// directly for a child document that has no render surface yet.
     pub(in crate::js_v8) fn load_script(
         &self,
         src: &str,
     ) -> Option<crate::blitz_document::TextLoad> {
-        let render_document = self.render_document.borrow().as_ref().cloned()?;
-        let load = render_document.borrow().load_script(src);
-        Some(load)
+        if let Some(render_document) = self.render_document.borrow().as_ref() {
+            return Some(render_document.borrow().load_script(src));
+        }
+        if !self.is_child_frame {
+            return None;
+        }
+        let url = self.base_url().join(src).ok()?;
+        if !matches!(url.scheme(), "http" | "https") {
+            return None;
+        }
+        let capabilities = self.capabilities.borrow().clone();
+        Some(crate::blitz_document::TextLoad::fetch(move || {
+            let bytes = crate::fetch::http::fetch_bytes_capped_with_capabilities(
+                url.as_str(),
+                &capabilities,
+                16 * 1024 * 1024,
+            )
+            .map_err(|error| error.to_string())?;
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        }))
     }
 
     /// Scrolls the viewport for page script, clamped to the document, and asks

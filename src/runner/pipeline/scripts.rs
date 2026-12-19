@@ -2,7 +2,7 @@ use super::debug::log_youtube_debug_state;
 use super::pump::{BootPump, pump_ready_work};
 use crate::blitz_document::BlitzDocument;
 use crate::identity::Identity;
-use crate::runner::scripts::{ExtractedScript, ScriptSource, extract_scripts};
+use crate::runner::scripts::{ExtractedScript, ScriptSource, extract_scripts, has_iframe};
 use std::cell::RefCell;
 use std::env;
 use std::rc::Rc;
@@ -24,7 +24,7 @@ pub(crate) fn run_scripts(
     boot: BootPump,
 ) -> Option<Box<dyn crate::js_engine::JsRuntime>> {
     let scripts = extract_scripts(dom);
-    if scripts.is_empty() {
+    if scripts.is_empty() && !has_iframe(dom) {
         return None;
     }
 

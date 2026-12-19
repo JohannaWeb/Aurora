@@ -99,3 +99,40 @@ fn blob_frame_load_waits_for_nested_browsing_contexts() {
     }
     assert_eq!(runtime.eval_to_string("loaded"), Ok("true".into()));
 }
+
+#[test]
+fn child_classic_script_load_blocks_following_inline_script() {
+    use std::io::{BufRead, BufReader, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        let mut line = String::new();
+        BufReader::new(&stream).read_line(&mut line).unwrap();
+        assert!(line.starts_with("GET /dir/script.js "));
+        let code = "window.order = ['external', document.currentScript.tagName]";
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/javascript\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{code}", code.len()).unwrap();
+    });
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_document_url(&format!("http://127.0.0.1:{port}/dir/parent"));
+    runtime
+        .eval_to_string(
+            r#"
+        const frame = document.createElement('iframe');
+        frame.srcdoc = '<script src="script.js"></script><script>order.push("inline");</script>';
+        let orderAtLoad;
+        frame.onload = () => orderAtLoad = frame.contentWindow.order.join('|');
+        document.body.append(frame);
+    "#,
+        )
+        .unwrap();
+    let start = std::time::Instant::now();
+    while runtime.has_pending_loads() && start.elapsed() < std::time::Duration::from_secs(5) {
+        runtime.tick(crate::clock::now());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(
+        runtime.eval_to_string("orderAtLoad"),
+        Ok("external|SCRIPT|inline".into())
+    );
+}

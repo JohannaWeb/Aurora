@@ -103,8 +103,10 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
 
     fn has_pending_loads(&self) -> bool {
         frames::has_pending_loads(&self.registry)
-            || frames::descendants(&self.registry)
-                .any(|frame| frames::has_pending_loads(&frame.registry))
+            || frames::descendants(&self.registry).any(|frame| {
+                frames::has_pending_loads(&frame.registry)
+                    || super::super::script_load::has_pending(&frame.registry)
+            })
             || super::super::image_load::has_pending(&self.registry)
             || super::super::link_load::has_pending(&self.registry)
             || super::super::script_load::has_pending(&self.registry)
