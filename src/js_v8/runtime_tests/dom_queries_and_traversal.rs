@@ -254,3 +254,39 @@ fn v8_attributed_string_setup_props_tolerates_inherited_callable_style() {
         Ok("true".to_string())
     );
 }
+
+#[test]
+fn iframe_sandbox_is_a_token_list_with_supported_tokens() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    let result = runtime.eval_to_string(
+        r#"
+        const frame = document.createElement('iframe');
+        const div = document.createElement('div');
+        const sandbox = frame.sandbox;
+        const out = [
+            'sandbox' in div,
+            typeof Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'sandbox').set,
+            sandbox instanceof DOMTokenList,
+            sandbox.length,
+            sandbox.supports('allow-top-navigation-by-user-activation'),
+            sandbox.supports('ALLOW-POPUPS-TO-ESCAPE-SANDBOX'),
+            sandbox.supports('allow-everything'),
+        ];
+        frame.sandbox.add('allow-scripts');
+        out.push(frame.getAttribute('sandbox'), frame.sandbox.contains('allow-scripts'));
+        frame.sandbox = 'allow-forms allow-modals';
+        out.push(frame.getAttribute('sandbox'), frame.sandbox.length, div.className === '');
+        let thrown = 'none';
+        try { div.classList.supports('a'); } catch (e) { thrown = e.name; }
+        out.push(thrown);
+        out.join('|')
+        "#,
+    );
+    assert_eq!(
+        result,
+        Ok(
+            "false|function|true|0|true|true|false|allow-scripts|true|allow-forms allow-modals|2|true|TypeError"
+                .to_string()
+        )
+    );
+}

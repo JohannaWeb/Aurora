@@ -18,6 +18,7 @@ pub(super) enum TemplateKind {
     Style,
     ComputedStyle,
     ClassList,
+    SandboxList,
     NamedNodeMap,
     ElementInternals,
     Dataset,

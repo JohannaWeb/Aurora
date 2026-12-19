@@ -1,3 +1,6 @@
+//! `DOMTokenList`s: an element's `classList` and an iframe's `sandbox`,
+//! each a view of one attribute's whitespace-separated tokens.
+
 use crate::dom::{Node, NodePtr};
 use crate::js_v8::node_create::{NodeData, this_node, v8_str};
 use crate::js_v8::registry::NodeRegistry;
@@ -6,24 +9,59 @@ use crate::js_v8::tree::mutation::{self, DomMutation};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+/// <https://html.spec.whatwg.org/multipage/iframe-embed-object.html#attr-iframe-sandbox>:
+/// the keywords `sandbox` supports.
+const SANDBOX_TOKENS: [&str; 13] = [
+    "allow-downloads",
+    "allow-forms",
+    "allow-modals",
+    "allow-orientation-lock",
+    "allow-pointer-lock",
+    "allow-popups",
+    "allow-popups-to-escape-sandbox",
+    "allow-presentation",
+    "allow-same-origin",
+    "allow-scripts",
+    "allow-top-navigation",
+    "allow-top-navigation-by-user-activation",
+    "allow-top-navigation-to-custom-protocols",
+];
+
 pub(crate) fn build_classlist_object<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     node_data: &NodeData,
 ) -> v8::Local<'s, v8::Object> {
-    let template = templates::cached(
-        scope,
-        &node_data.registry,
-        TemplateKind::ClassList,
-        |scope, template| {
-            install_method(scope, template, "add", add);
-            install_method(scope, template, "remove", remove);
-            install_method(scope, template, "contains", contains);
-            install_method(scope, template, "toggle", toggle);
-            install_method(scope, template, "replace", replace);
-            install_method(scope, template, "item", item);
-            install_method(scope, template, "toString", to_string);
-        },
-    );
+    build_token_list(scope, node_data, "class")
+}
+
+/// The token list for `node`'s `attribute` (`class` or `sandbox`).
+pub(crate) fn build_token_list<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    node_data: &NodeData,
+    attribute: &'static str,
+) -> v8::Local<'s, v8::Object> {
+    let kind = match attribute {
+        "sandbox" => TemplateKind::SandboxList,
+        _ => TemplateKind::ClassList,
+    };
+    let template = templates::cached(scope, &node_data.registry, kind, |scope, template| {
+        let methods: [(&str, v8::FunctionCallback); 8] = {
+            use v8::MapFnTo;
+            [
+                ("add", add.map_fn_to()),
+                ("remove", remove.map_fn_to()),
+                ("contains", contains.map_fn_to()),
+                ("toggle", toggle.map_fn_to()),
+                ("replace", replace.map_fn_to()),
+                ("item", item.map_fn_to()),
+                ("supports", supports.map_fn_to()),
+                ("toString", to_string.map_fn_to()),
+            ]
+        };
+        for (name, callback) in methods {
+            install_method(scope, template, name, callback, attribute);
+        }
+    });
     let node_id = node_data.registry.register(node_data.node.clone());
     let obj = templates::instantiate_node(scope, template, node_id);
     let global = scope.get_current_context().global(scope);
@@ -60,7 +98,7 @@ pub(crate) fn build_classlist_object<'s>(
     let tokens: Vec<String> = match &*node_data.node.borrow() {
         Node::Element(el) => el
             .attributes
-            .get("class")
+            .get(attribute)
             .map(|v| v.split_whitespace().map(String::from).collect())
             .unwrap_or_default(),
         _ => Vec::new(),
@@ -79,13 +117,17 @@ pub(crate) fn build_classlist_object<'s>(
     obj
 }
 
+/// Installs a method that receives the list's attribute name as its data.
 fn install_method<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     template: v8::Local<v8::ObjectTemplate>,
     name: &str,
-    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+    callback: v8::FunctionCallback,
+    attribute: &str,
 ) {
-    let t = v8::FunctionTemplate::builder(callback).build(scope);
+    let t = v8::FunctionTemplate::builder_raw(callback)
+        .data(v8_str(scope, attribute).into())
+        .build(scope);
     let name_str = v8_str(scope, name);
     template.set(name_str.into(), t.into());
 }
@@ -105,12 +147,17 @@ fn add(
     let tokens: Vec<String> = (0..args.length())
         .map(|i| args.get(i).to_rust_string_lossy(scope))
         .collect();
-    modify_classlist(&node_data.registry, &node_data.node, |set| {
-        for cls in tokens {
-            set.insert(cls);
-        }
-        true
-    });
+    modify_classlist(
+        &node_data.registry,
+        &node_data.node,
+        &attribute(scope, &args),
+        |set| {
+            for cls in tokens {
+                set.insert(cls);
+            }
+            true
+        },
+    );
 }
 
 fn remove(
@@ -128,15 +175,20 @@ fn remove(
     let tokens: Vec<String> = (0..args.length())
         .map(|i| args.get(i).to_rust_string_lossy(scope))
         .collect();
-    modify_classlist(&node_data.registry, &node_data.node, |set| {
-        let mut changed = false;
-        for cls in &tokens {
-            if set.remove(cls) {
-                changed = true;
+    modify_classlist(
+        &node_data.registry,
+        &node_data.node,
+        &attribute(scope, &args),
+        |set| {
+            let mut changed = false;
+            for cls in &tokens {
+                if set.remove(cls) {
+                    changed = true;
+                }
             }
-        }
-        changed
-    });
+            changed
+        },
+    );
 }
 
 fn contains(
@@ -151,7 +203,7 @@ fn contains(
 
     let b = node_data.node.borrow();
     if let Node::Element(el) = &*b
-        && let Some(v) = el.attributes.get("class")
+        && let Some(v) = el.attributes.get(&attribute(scope, &args))
     {
         let present = v.split_whitespace().any(|c| c == cls);
         retval.set(v8::Boolean::new(scope, present).into());
@@ -173,29 +225,34 @@ fn toggle(
     };
 
     let mut present = false;
-    modify_classlist(&node_data.registry, &node_data.node, |set| {
-        let already = set.contains(&cls);
-        match force {
-            Some(true) => {
-                present = true;
-                set.insert(cls)
-            }
-            Some(false) => {
-                present = false;
-                set.remove(&cls)
-            }
-            None => {
-                if already {
-                    set.remove(&cls);
-                    present = false;
-                } else {
-                    set.insert(cls);
+    modify_classlist(
+        &node_data.registry,
+        &node_data.node,
+        &attribute(scope, &args),
+        |set| {
+            let already = set.contains(&cls);
+            match force {
+                Some(true) => {
                     present = true;
+                    set.insert(cls)
                 }
-                true
+                Some(false) => {
+                    present = false;
+                    set.remove(&cls)
+                }
+                None => {
+                    if already {
+                        set.remove(&cls);
+                        present = false;
+                    } else {
+                        set.insert(cls);
+                        present = true;
+                    }
+                    true
+                }
             }
-        }
-    });
+        },
+    );
     retval.set(v8::Boolean::new(scope, present).into());
 }
 
@@ -211,13 +268,18 @@ fn replace(
     };
 
     let mut swapped = false;
-    modify_classlist(&node_data.registry, &node_data.node, |set| {
-        if set.remove(&old_cls) {
-            set.insert(new_cls);
-            swapped = true;
-        }
-        swapped
-    });
+    modify_classlist(
+        &node_data.registry,
+        &node_data.node,
+        &attribute(scope, &args),
+        |set| {
+            if set.remove(&old_cls) {
+                set.insert(new_cls);
+                swapped = true;
+            }
+            swapped
+        },
+    );
     retval.set(v8::Boolean::new(scope, swapped).into());
 }
 
@@ -233,7 +295,7 @@ fn item(
 
     let b = node_data.node.borrow();
     if let Node::Element(el) = &*b
-        && let Some(v) = el.attributes.get("class")
+        && let Some(v) = el.attributes.get(&attribute(scope, &args))
         && let Some(cls) = v.split_whitespace().nth(idx)
     {
         let s = v8_str(scope, cls);
@@ -254,7 +316,7 @@ fn to_string(
 
     let b = node_data.node.borrow();
     if let Node::Element(el) = &*b
-        && let Some(v) = el.attributes.get("class")
+        && let Some(v) = el.attributes.get(&attribute(scope, &args))
     {
         let s = v8_str(scope, v);
         retval.set(s.into());
@@ -267,10 +329,11 @@ fn to_string(
 fn modify_classlist<F: FnOnce(&mut BTreeSet<String>) -> bool>(
     registry: &Rc<NodeRegistry>,
     node: &NodePtr,
+    attribute: &str,
     f: F,
 ) {
     let (had_class, mut set) = match &*node.borrow() {
-        Node::Element(el) => match el.attributes.get("class") {
+        Node::Element(el) => match el.attributes.get(attribute) {
             Some(s) => (
                 true,
                 s.split_whitespace()
@@ -291,7 +354,7 @@ fn modify_classlist<F: FnOnce(&mut BTreeSet<String>) -> bool>(
                 registry,
                 DomMutation::RemoveAttribute {
                     node,
-                    name: "class",
+                    name: attribute,
                 },
             );
         }
@@ -300,9 +363,37 @@ fn modify_classlist<F: FnOnce(&mut BTreeSet<String>) -> bool>(
             registry,
             DomMutation::SetAttribute {
                 node,
-                name: "class",
+                name: attribute,
                 value: &joined,
             },
         );
     }
+}
+
+/// The attribute a list method's token list views.
+fn attribute(scope: &mut v8::PinScope<'_, '_>, args: &v8::FunctionCallbackArguments) -> String {
+    args.data().to_rust_string_lossy(scope)
+}
+
+/// <https://dom.spec.whatwg.org/#dom-domtokenlist-supports>
+fn supports(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    if this_node(scope, &args).is_none() {
+        return;
+    }
+    if attribute(scope, &args) != "sandbox" {
+        let message = v8_str(
+            scope,
+            "Failed to execute 'supports' on 'DOMTokenList': DOMTokenList has no supported tokens.",
+        );
+        let exception = v8::Exception::type_error(scope, message);
+        scope.throw_exception(exception);
+        return;
+    }
+    let token = args.get(0).to_rust_string_lossy(scope).to_ascii_lowercase();
+    let supported = SANDBOX_TOKENS.contains(&token.as_str());
+    retval.set(v8::Boolean::new(scope, supported).into());
 }

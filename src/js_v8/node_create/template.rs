@@ -3,8 +3,8 @@
 //! so wrappers carry no own properties.
 
 use super::accessors::{
-    get_classlist, get_hidden, get_outer_html, get_shadow_host, get_text_content, set_hidden,
-    set_text_content,
+    get_classlist, get_hidden, get_outer_html, get_sandbox, get_shadow_host, get_text_content,
+    set_hidden, set_sandbox, set_text_content,
 };
 use super::adjacent::{insert_adjacent_element, insert_adjacent_html, insert_adjacent_text};
 use super::attributes::get_attributes;
@@ -71,6 +71,14 @@ pub(in crate::js_v8) fn install_prototype_members(
         ),
         "SVGElement" => (vec![("dataset", get_dataset.map_fn_to(), None)], vec![]),
         "HTMLFormElement" => (vec![], vec![("reset", form_reset.map_fn_to(), 0)]),
+        "HTMLIFrameElement" => (
+            vec![(
+                "sandbox",
+                get_sandbox.map_fn_to(),
+                Some(set_sandbox.map_fn_to()),
+            )],
+            vec![],
+        ),
         "HTMLSlotElement" => (
             vec![],
             vec![

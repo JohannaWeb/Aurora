@@ -123,3 +123,35 @@ pub(super) fn get_classlist(
     let obj = classlist::build_classlist_object(scope, &node_data);
     retval.set(obj.into());
 }
+
+/// <https://html.spec.whatwg.org/multipage/iframe-embed-object.html#dom-iframe-sandbox>
+pub(super) fn get_sandbox(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    let Some(node_data) = this_node(scope, &args) else {
+        return;
+    };
+    let obj = classlist::build_token_list(scope, &node_data, "sandbox");
+    retval.set(obj.into());
+}
+
+/// `[PutForwards=value]`: assigning to `sandbox` sets the attribute.
+pub(super) fn set_sandbox(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _retval: v8::ReturnValue,
+) {
+    let value = args.get(0).to_rust_string_lossy(scope);
+    let Some(node_data) = this_node(scope, &args) else {
+        return;
+    };
+    let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
+    let mutation = mutation::DomMutation::SetAttribute {
+        node: &node_data.node,
+        name: "sandbox",
+        value: &value,
+    };
+    let _mutation_result = mutation::apply_dom_mutation(&node_data.registry, mutation);
+}
