@@ -101,6 +101,9 @@ pub(super) struct NodeRegistry {
     /// while keeping its own document URL.
     pub(super) creator_url: Option<url::Url>,
     pub(super) is_child_frame: bool,
+    /// The navigable's target name (`window.name`); `None` once a frame was
+    /// removed and has no navigable.
+    pub(super) target_name: RefCell<Option<String>>,
     pub(super) startup_scripts: RefCell<super::runtime::frame_scripts::StartupScripts>,
     pub(super) frame_policy: super::runtime::frame_policy::FramePolicy,
     pub(super) history: RefCell<super::history::HistoryState>,
@@ -202,6 +205,7 @@ impl NodeRegistry {
             pending_navigation: RefCell::new(None),
             creator_url: None,
             is_child_frame: false,
+            target_name: RefCell::new(Some(String::new())),
             startup_scripts: RefCell::default(),
             frame_policy: Default::default(),
             url: RefCell::new(url::Url::parse("about:blank").expect("about:blank parses")),

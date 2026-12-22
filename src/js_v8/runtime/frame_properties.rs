@@ -57,6 +57,25 @@ pub(super) fn install_length(scope: &mut v8::PinScope<'_, '_>, global: v8::Local
     global.define_property(scope, key.into(), &descriptor);
 }
 
+/// The target name (`window.name`) of a frame about to be created for
+/// `element`: navigating keeps it, a new frame takes the element's `name`.
+pub(super) fn initial_name(element: &NodePtr, previous: Option<&Frame>) -> Option<String> {
+    match (previous, &*element.borrow()) {
+        (Some(previous), _) => previous.registry.target_name.borrow().clone(),
+        (None, Node::Element(el)) => Some(el.attributes.get("name").cloned().unwrap_or_default()),
+        (None, _) => None,
+    }
+}
+
+impl Frame {
+    /// The frame's element changed or lost its `name` attribute.
+    pub(in crate::js_v8) fn renamed(&self, name: Option<&str>) {
+        if let Some(target_name) = &mut *self.registry.target_name.borrow_mut() {
+            *target_name = name.unwrap_or_default().to_string();
+        }
+    }
+}
+
 fn owner(scope: &v8::PinScope<'_, '_>, window: v8::Local<v8::Object>) -> Option<Rc<NodeRegistry>> {
     window.get_creation_context(scope)?.get_slot()
 }
@@ -165,9 +184,8 @@ fn named_get<'s>(
     if name.is_empty() {
         return v8::Intercepted::kNo;
     }
-    for (node, frame) in ordered_frames(&registry) {
-        if matches!(&*node.borrow(), Node::Element(el) if el.attributes.get("name") == Some(&name))
-        {
+    for (_, frame) in ordered_frames(&registry) {
+        if frame.registry.target_name.borrow().as_ref() == Some(&name) {
             retval.set(v8::Local::new(scope, &frame.context).global(scope).into());
             return v8::Intercepted::kYes;
         }

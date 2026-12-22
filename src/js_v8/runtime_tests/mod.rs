@@ -53,6 +53,7 @@ mod shady_compat;
 mod storage_url_and_document;
 mod subtle_crypto;
 mod web_url;
+mod window_name;
 
 fn blank_dom() -> crate::dom::NodePtr {
     Parser::new("<html><body></body></html>").parse_document()

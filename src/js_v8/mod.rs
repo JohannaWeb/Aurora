@@ -54,5 +54,6 @@ mod tree;
 mod v8_ext;
 mod web_url;
 mod window_members;
+mod window_name;
 
 pub(crate) use runtime::V8Runtime;

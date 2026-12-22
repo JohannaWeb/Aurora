@@ -187,6 +187,7 @@ pub(super) fn install_frame(
         return;
     };
     let previous = registry.frames.borrow_mut().remove(&id);
+    let name = super::frame_properties::initial_name(&node, previous.as_deref());
     let element = create_js_node(scope, node, registry, &document);
     let frame = Rc::new(create_frame(
         scope,
@@ -196,6 +197,7 @@ pub(super) fn install_frame(
         previous.as_deref(),
         policy,
     ));
+    *frame.registry.target_name.borrow_mut() = name;
     registry
         .frame_loads
         .borrow_mut()
@@ -382,6 +384,7 @@ impl Frame {
         self.registry.frame_requests.borrow_mut().clear();
         self.registry.pending_frames.borrow_mut().clear();
         self.registry.frame_loads.borrow_mut().clear();
+        *self.registry.target_name.borrow_mut() = None;
         let children = std::mem::take(&mut *self.registry.frames.borrow_mut());
         for child in children.values() {
             child.discard();

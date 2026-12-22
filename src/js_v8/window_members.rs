@@ -28,6 +28,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
     }
     let null = v8::null(scope).into();
     replaceable(scope, global, "opener", null);
+    super::window_name::install(scope, global);
     let bar_prop = bar_prop_interface(scope, global);
     for &name in BARS {
         let Some(bar) = bar_prop.new_instance(scope) else {

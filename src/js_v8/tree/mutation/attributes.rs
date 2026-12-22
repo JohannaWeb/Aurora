@@ -67,6 +67,11 @@ pub(super) fn apply_attribute_edit(
     if matches!(name, "src" | "srcdoc" | "sandbox") {
         crate::js_v8::runtime::frames::source_changed(registry, node, target_id);
     }
+    if name == "name"
+        && let Some(frame) = registry.frames.borrow().get(&target_id)
+    {
+        frame.renamed(new_value.map(String::as_str));
+    }
     if name == "src" {
         image_load::src_changed(registry, node);
         if new_value.is_some() {
