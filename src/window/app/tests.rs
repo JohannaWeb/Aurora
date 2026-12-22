@@ -4,7 +4,6 @@ use crate::blitz_document::PaintResult;
 use crate::css::Stylesheet;
 use crate::identity::{Capabilities, Identity, IdentityKind};
 use crate::layout::{LayoutTree, ViewportSize};
-use crate::media::MediaCache;
 use crate::render::SnapshotRebuildReason;
 use crate::style::StyleTree;
 use crate::window::input::WindowInput;
@@ -59,7 +58,6 @@ fn test_input() -> WindowInput {
         layout: Rc::new(RefCell::new(layout)),
         images: crate::ImageCache::default(),
         svgs: crate::SvgCache::default(),
-        media: MediaCache::default(),
         runtime: None,
         blitz_doc: None,
         needs_reflow: false,

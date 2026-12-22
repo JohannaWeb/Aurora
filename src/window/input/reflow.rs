@@ -59,11 +59,6 @@ impl WindowInput {
                 &self.identity,
                 &mut self.svgs,
             );
-            self.media.load_missing(
-                layout_borrow.root(),
-                self.base_url.as_deref(),
-                &self.identity,
-            );
         }
         self.needs_reflow = false;
     }

@@ -64,20 +64,18 @@ pub(crate) fn build_document(
             env::var("AURORA_LEGACY_LAYOUT_SYNC").as_deref(),
             Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
         );
-    let (style_tree, layout, images, svgs, media) = if sync_legacy_layout {
+    let (style_tree, layout, images, svgs) = if sync_legacy_layout {
         let style_tree = StyleTree::from_dom(&dom, &stylesheet);
         let layout = LayoutTree::from_style_tree_with_viewport(&style_tree, content_viewport);
         let images = load_images(layout.root(), base_url.as_deref(), &identity);
         let svgs = load_svgs(layout.root(), base_url.as_deref(), &identity);
-        let media = crate::MediaCache::load(layout.root(), base_url.as_deref(), &identity);
-        (Some(style_tree), layout, images, svgs, media)
+        (Some(style_tree), layout, images, svgs)
     } else {
         (
             None,
             LayoutTree::placeholder(content_viewport),
             crate::ImageCache::default(),
             crate::SvgCache::default(),
-            crate::MediaCache::default(),
         )
     };
 
@@ -104,7 +102,6 @@ pub(crate) fn build_document(
         layout: layout_rc,
         images,
         svgs,
-        media,
         runtime,
         blitz_doc,
         needs_reflow: false,

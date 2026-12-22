@@ -139,13 +139,6 @@ impl LayoutBox {
         matches!(self.kind, LayoutKind::Image { .. })
     }
 
-    pub fn media_src(&self) -> Option<&str> {
-        match &self.kind {
-            LayoutKind::Media { src, .. } => src.as_deref(),
-            _ => None,
-        }
-    }
-
     pub fn media_poster(&self) -> Option<&str> {
         match &self.kind {
             LayoutKind::Media { poster, .. } => poster.as_deref(),

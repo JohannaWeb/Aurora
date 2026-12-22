@@ -48,10 +48,7 @@ impl AuroraApp {
             .blitz_doc
             .as_ref()
             .is_some_and(|doc| doc.borrow().has_delivered_resources());
-        let needs_redraw = self.input_mut().media.update()
-            || media_advanced
-            || scrolled_to.is_some()
-            || blitz_delivered;
+        let needs_redraw = media_advanced || scrolled_to.is_some() || blitz_delivered;
         if needs_reflow || blitz_delivered {
             self.perform_sync_reflow();
         }

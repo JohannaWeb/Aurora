@@ -31,7 +31,6 @@ pub(crate) mod runner;
 pub(crate) mod style;
 pub(crate) mod window;
 
-pub(crate) use media::MediaCache;
 pub(crate) use runner::{ImageCache, SvgCache, load_missing_images, load_missing_svgs};
 
 /// Run the `aurora` CLI binary using the library-compiled engine.

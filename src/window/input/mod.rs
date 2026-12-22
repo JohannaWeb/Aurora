@@ -11,7 +11,6 @@ use crate::dom::NodePtr;
 use crate::identity::Identity;
 use crate::js_engine::JsRuntime;
 use crate::layout::{LayoutTree, ViewportSize};
-use crate::media::MediaCache;
 use crate::render::SnapshotRebuildReason;
 use crate::style::StyleTree;
 use std::cell::RefCell;
@@ -32,7 +31,6 @@ pub struct WindowInput {
     pub layout: Rc<RefCell<LayoutTree>>,
     pub images: ImageCache,
     pub svgs: crate::SvgCache,
-    pub media: MediaCache,
     pub runtime: Option<Box<dyn JsRuntime>>,
     // The live window renderer uses Blitz DOM + Blitz Paint.
     pub blitz_doc: Option<Rc<RefCell<BlitzDocument>>>,
@@ -96,7 +94,6 @@ impl WindowInput {
             layout: Rc::new(RefCell::new(layout)),
             images: crate::ImageCache::default(),
             svgs: crate::SvgCache::default(),
-            media: MediaCache::default(),
             runtime: None,
             blitz_doc,
             needs_reflow: false,

@@ -8,7 +8,6 @@ use crate::css::Stylesheet;
 use crate::dom::{Node, NodePtr};
 use crate::identity::{Capabilities, Identity, IdentityKind};
 use crate::layout::{LayoutTree, ViewportSize};
-use crate::media::MediaCache;
 use crate::render::SnapshotRebuildReason;
 use crate::style::StyleTree;
 use std::cell::RefCell;
@@ -53,7 +52,6 @@ fn test_input() -> WindowInput {
         layout: Rc::new(RefCell::new(layout)),
         images: crate::ImageCache::default(),
         svgs: crate::SvgCache::default(),
-        media: MediaCache::default(),
         runtime: None,
         blitz_doc,
         needs_reflow: false,
