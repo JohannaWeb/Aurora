@@ -7,7 +7,7 @@ use tokio::task::AbortHandle;
 use super::headers::{extract_response_head, send_with_redirects};
 use super::transport::RUNTIME;
 use super::{CredentialsMode, HttpResponse, PollHead, ResponseHead, StreamChunk};
-use crate::fetch::{FetchError, authorize_http_url};
+use crate::fetch::{FetchError, Initiator, authorize_http_url};
 use crate::identity::Capabilities;
 use url::Url;
 
@@ -174,7 +174,7 @@ pub fn start_streaming_request_with_capabilities(
     method: String,
     body: Option<Vec<u8>>,
     headers: Vec<(String, String)>,
-    document_url: Option<String>,
+    initiator: impl Into<Initiator>,
     credentials: CredentialsMode,
     capabilities: Capabilities,
 ) -> StreamingRequest {
@@ -183,7 +183,7 @@ pub fn start_streaming_request_with_capabilities(
         method,
         body,
         headers,
-        document_url,
+        initiator.into(),
         credentials,
         capabilities,
         STREAM_BUFFER_BUDGET_BYTES,
@@ -195,7 +195,7 @@ pub(super) fn start_streaming_request_with_budget(
     method: String,
     body: Option<Vec<u8>>,
     headers: Vec<(String, String)>,
-    document_url: Option<String>,
+    initiator: Initiator,
     credentials: CredentialsMode,
     capabilities: Capabilities,
     byte_budget: usize,
@@ -210,7 +210,7 @@ pub(super) fn start_streaming_request_with_budget(
         return StreamingRequest::from_ready(Err(err.to_string()));
     }
 
-    let include = credentials.allows(document_url.as_deref(), &parsed);
+    let include = credentials.allows(initiator.document().map(Url::as_str), &parsed);
     if let Some(replayed) = crate::fetch::replay::serve(&method, &url, body.as_deref()) {
         if include && let Ok(response) = &replayed {
             crate::fetch::cookies::store_response_headers(&url, &response.headers);
@@ -218,11 +218,12 @@ pub(super) fn start_streaming_request_with_budget(
         return StreamingRequest::from_ready(replayed.map_err(|e| e.to_string()));
     }
 
+    let cache_headers = initiator.cache_headers(&parsed, &method, &headers);
     let recording = crate::fetch::recording::is_active();
     let stale = if recording {
         None
     } else {
-        match crate::fetch::cache::lookup(&method, &url, &headers, include) {
+        match crate::fetch::cache::lookup(&method, &url, &cache_headers, include) {
             crate::fetch::cache::CacheLookup::Fresh(response) => {
                 return StreamingRequest::from_ready(Ok(response));
             }
@@ -235,20 +236,16 @@ pub(super) fn start_streaming_request_with_budget(
     let permits = Arc::new(Semaphore::new(budget));
     let (tx, rx) = mpsc::channel(STREAM_CHANNEL_CAPACITY);
     let join = RUNTIME.spawn(async move {
-        let outgoing_headers = match &stale {
-            Some(revalidate) => {
-                let mut merged = headers.clone();
-                merged.extend(revalidate.validators.iter().cloned());
-                merged
-            }
-            None => headers.clone(),
-        };
+        let mut outgoing_headers = headers.clone();
+        if let Some(revalidate) = &stale {
+            outgoing_headers.extend(revalidate.validators.iter().cloned());
+        }
         let sent = send_with_redirects(
             &url,
             &method,
             body.as_deref(),
             &outgoing_headers,
-            document_url.as_deref(),
+            &initiator,
             credentials,
             &capabilities,
         )
@@ -283,7 +280,7 @@ pub(super) fn start_streaming_request_with_budget(
             };
             let refreshed = crate::fetch::cache::apply_not_modified(
                 &url,
-                &headers,
+                &cache_headers,
                 revalidate.entry,
                 &not_modified,
                 include,
@@ -365,7 +362,7 @@ pub(super) fn start_streaming_request_with_budget(
                             headers: head.headers,
                             body: Arc::from(accumulated),
                         };
-                        crate::fetch::cache::store(&method, &url, &headers, &full, include);
+                        crate::fetch::cache::store(&method, &url, &cache_headers, &full, include);
                     }
                     let _ = tx.send(StreamEvent::Done).await;
                     return;

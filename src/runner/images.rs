@@ -1,3 +1,4 @@
+use crate::fetch::{FetchDestination, Initiator};
 use crate::identity::Identity;
 use crate::layout::LayoutBox;
 use std::collections::HashMap;
@@ -29,6 +30,7 @@ pub(crate) fn load_missing_images(
 ) {
     let mut urls = Vec::new();
     collect_image_srcs(root, base_url, &mut urls);
+    let initiator = Initiator::resource(base_url, FetchDestination::Image);
 
     for source in urls {
         if !is_svg_url(&source.resolved) {
@@ -40,7 +42,7 @@ pub(crate) fn load_missing_images(
                 }
                 continue;
             }
-            load_image(&source.resolved, identity, cache);
+            load_image(&source.resolved, &initiator, identity, cache);
             if source.raw != source.resolved
                 && let Some(image) = cache.get(&source.resolved).cloned()
             {
@@ -64,6 +66,7 @@ pub(crate) fn load_missing_svgs(
 ) {
     let mut urls = Vec::new();
     collect_image_srcs(root, base_url, &mut urls);
+    let initiator = Initiator::resource(base_url, FetchDestination::Image);
 
     for source in urls {
         if is_svg_url(&source.resolved) {
@@ -75,7 +78,7 @@ pub(crate) fn load_missing_svgs(
                 }
                 continue;
             }
-            load_svg(&source.resolved, identity, cache);
+            load_svg(&source.resolved, &initiator, identity, cache);
             if source.raw != source.resolved
                 && let Some(tree) = cache.get(&source.resolved).cloned()
             {
@@ -117,8 +120,8 @@ fn push_image_source(src: &str, base_url: Option<&str>, out: &mut Vec<ImageSourc
     }
 }
 
-fn load_image(url: &str, identity: &Identity, cache: &mut ImageCache) {
-    match crate::fetch::fetch_bytes(url, identity) {
+fn load_image(url: &str, initiator: &Initiator, identity: &Identity, cache: &mut ImageCache) {
+    match crate::fetch::fetch_bytes(url, initiator, identity) {
         Ok(bytes) => match image::load_from_memory(&bytes) {
             Ok(dyn_img) => {
                 cache.insert(url.to_string(), image_data_from_dynamic(dyn_img));
@@ -129,8 +132,8 @@ fn load_image(url: &str, identity: &Identity, cache: &mut ImageCache) {
     }
 }
 
-fn load_svg(url: &str, identity: &Identity, cache: &mut SvgCache) {
-    match crate::fetch::fetch_bytes(url, identity) {
+fn load_svg(url: &str, initiator: &Initiator, identity: &Identity, cache: &mut SvgCache) {
+    match crate::fetch::fetch_bytes(url, initiator, identity) {
         Ok(bytes) => match usvg::Tree::from_data(&bytes, &usvg::Options::default()) {
             Ok(tree) => {
                 cache.insert(url.to_string(), tree);

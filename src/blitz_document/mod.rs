@@ -19,6 +19,8 @@ mod tests_layout;
 mod tests_mirror;
 #[cfg(test)]
 mod tests_paint_net;
+#[cfg(test)]
+mod tests_requests;
 
 pub use loaders::{ImageLoad, StylesheetLoad, TextLoad};
 #[cfg(test)]

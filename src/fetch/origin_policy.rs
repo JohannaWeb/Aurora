@@ -10,9 +10,12 @@ use url::{Host, Url};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FetchDestination {
     Document,
+    Frame,
     Script,
     Style,
     Image,
+    Font,
+    Video,
     Connect,
 }
 
@@ -79,8 +82,9 @@ pub(crate) fn check_mixed_content(
         destination,
         FetchDestination::Script
             | FetchDestination::Style
+            | FetchDestination::Font
             | FetchDestination::Connect
-            | FetchDestination::Document
+            | FetchDestination::Frame
     );
     if blockable {
         return Err(OriginPolicyError::MixedContent(format!(
@@ -257,6 +261,9 @@ impl ContentSecurityPolicy {
             FetchDestination::Script => "script-src",
             FetchDestination::Style => "style-src",
             FetchDestination::Image => "img-src",
+            FetchDestination::Font => "font-src",
+            FetchDestination::Video => "media-src",
+            FetchDestination::Frame => "frame-src",
             FetchDestination::Connect => "connect-src",
             FetchDestination::Document => "default-src",
         };

@@ -1,5 +1,6 @@
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request};
 
+use crate::fetch::{FetchDestination, Initiator};
 use crate::identity::Identity;
 
 use std::collections::BTreeMap;
@@ -65,7 +66,12 @@ fn dispatch_blitz_fetch(job: FetchJob) {
 /// Capability checks always run before coalescing or transport I/O so an active
 /// peer request never bypasses policy, and completed results/failures are never
 /// pinned outside `crate::fetch::cache`.
-pub(super) fn request_bytes(url: String, identity: &Identity, done: NetCallback) {
+pub(super) fn request_bytes(
+    url: String,
+    initiator: Initiator,
+    identity: &Identity,
+    done: NetCallback,
+) {
     if let Err(err) = crate::fetch::authorize_url(&url, &identity.capabilities) {
         eprintln!("blitz fetch denied: {url}: {err}");
         done(Bytes::new(), false);
@@ -82,7 +88,7 @@ pub(super) fn request_bytes(url: String, identity: &Identity, done: NetCallback)
     }
     let identity = identity.clone();
     let fetch = move || {
-        let (bytes, ok) = match crate::fetch::fetch_shared_bytes(&url, &identity) {
+        let (bytes, ok) = match crate::fetch::fetch_shared_bytes(&url, &initiator, &identity) {
             Ok(shared) => (Bytes::from_owner(shared), true),
             Err(e) => {
                 eprintln!("blitz fetch: {url}: {e}");
@@ -111,15 +117,32 @@ pub(super) struct NetResourceState {
 
 pub(super) struct AuroraNetProvider {
     identity: Identity,
+    document_url: Option<String>,
     state: Arc<NetResourceState>,
 }
 
 impl AuroraNetProvider {
-    pub(super) fn new(identity: &Identity, state: Arc<NetResourceState>) -> Arc<Self> {
+    pub(super) fn new(
+        identity: &Identity,
+        document_url: Option<&str>,
+        state: Arc<NetResourceState>,
+    ) -> Arc<Self> {
         Arc::new(Self {
             identity: identity.clone(),
+            document_url: document_url.map(str::to_string),
             state,
         })
+    }
+}
+
+/// What the renderer wants the resource for. It marks stylesheets and images
+/// with the `Accept` value of their destination; the rest are fonts.
+fn destination(request: &Request) -> FetchDestination {
+    let accept = request.headers.get("accept");
+    match accept.map(|value| value.as_bytes()) {
+        Some(value) if value.starts_with(b"text/css") => FetchDestination::Style,
+        Some(value) if value.starts_with(b"image/") => FetchDestination::Image,
+        _ => FetchDestination::Font,
     }
 }
 
@@ -127,10 +150,12 @@ impl NetProvider for AuroraNetProvider {
     fn fetch(&self, _doc_id: usize, request: Request, handler: Box<dyn NetHandler>) {
         let url = request.url.to_string();
         let resolved = url.clone();
+        let initiator = Initiator::resource(self.document_url.as_deref(), destination(&request));
         let state = self.state.clone();
         state.in_flight.fetch_add(1, Ordering::AcqRel);
         request_bytes(
             url,
+            initiator,
             &self.identity,
             Box::new(move |bytes, _ok| {
                 handler.bytes(resolved, bytes);

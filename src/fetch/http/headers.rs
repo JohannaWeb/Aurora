@@ -1,13 +1,14 @@
 use reqwest::Method;
 use reqwest::header::{
     ACCEPT, ACCEPT_LANGUAGE, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION,
-    ORIGIN, REFERER, USER_AGENT,
+    USER_AGENT,
 };
 use url::Url;
 
 use super::transport::{client, pace_async, ua_for};
 use super::{CredentialsMode, ResponseHead};
-use crate::fetch::origin_policy::{FetchDestination, check_mixed_content};
+use crate::fetch::initiator::{Initiator, Relation};
+use crate::fetch::origin_policy::check_mixed_content;
 use crate::fetch::{FetchError, authorize_http_url};
 use crate::identity::Capabilities;
 
@@ -20,34 +21,32 @@ pub(super) async fn send_with_redirects(
     method: &str,
     body: Option<&[u8]>,
     headers: &[(String, String)],
-    document_url: Option<&str>,
+    initiator: &Initiator,
     credentials: CredentialsMode,
     capabilities: &Capabilities,
 ) -> Result<(reqwest::Response, Url), FetchError> {
     let mut current_url =
         Url::parse(initial_url).map_err(|_| FetchError::InvalidUrl(initial_url.to_string()))?;
     authorize_http_url(&current_url, capabilities)?;
-    let parsed_doc_url = document_url.and_then(|u| Url::parse(u).ok());
-    check_mixed_content(
-        parsed_doc_url.as_ref(),
-        &current_url,
-        FetchDestination::Connect,
-    )
-    .map_err(|_| FetchError::CapabilityDenied("mixed content blocked"))?;
+    let document = initiator.document();
+    check_mixed_content(document, &current_url, initiator.destination())
+        .map_err(|_| FetchError::CapabilityDenied("mixed content blocked"))?;
 
     let mut current_method = method.to_string();
     let mut current_body: Option<Vec<u8>> = body.map(|b| b.to_vec());
     let mut current_headers = headers.to_vec();
-    let mut include_credentials = credentials.allows(document_url, &current_url);
+    let mut include_credentials = credentials.allows(document.map(Url::as_str), &current_url);
+    let mut site = initiator.site(&current_url);
 
     for hops in 0..=MAX_REDIRECTS {
         pace_async(current_url.as_str()).await;
         let response = build_request(
-            current_url.as_str(),
+            &current_url,
             &current_method,
             current_body.as_deref(),
             &current_headers,
-            document_url,
+            initiator,
+            site,
             include_credentials,
         )
         .send()
@@ -71,12 +70,8 @@ pub(super) async fn send_with_redirects(
             .join(location)
             .map_err(|_| FetchError::InvalidUrl(location.to_string()))?;
         authorize_http_url(&next_url, capabilities)?;
-        check_mixed_content(
-            parsed_doc_url.as_ref(),
-            &next_url,
-            FetchDestination::Connect,
-        )
-        .map_err(|_| FetchError::CapabilityDenied("mixed content blocked"))?;
+        check_mixed_content(document, &next_url, initiator.destination())
+            .map_err(|_| FetchError::CapabilityDenied("mixed content blocked"))?;
 
         if current_url.origin() != next_url.origin() {
             include_credentials = credentials == CredentialsMode::Include;
@@ -89,75 +84,31 @@ pub(super) async fn send_with_redirects(
             current_body = None;
             current_headers.retain(|(name, _)| !name.eq_ignore_ascii_case("content-type"));
         }
+        site = site.max(initiator.site(&next_url));
         current_url = next_url;
     }
 
     Err(FetchError::TooManyRedirects)
 }
 
-/// Computes browser-owned `Origin` and `Referer` headers per WHATWG Fetch and
-/// the default `strict-origin-when-cross-origin` referrer policy.
-pub(super) fn browser_origin_and_referer(
-    target_url: &str,
-    method: &Method,
-    document_url: Option<&str>,
-) -> (Option<HeaderValue>, Option<HeaderValue>) {
-    let Some(doc_raw) = document_url else {
-        return (None, None);
-    };
-    let (Ok(doc), Ok(target)) = (Url::parse(doc_raw), Url::parse(target_url)) else {
-        return (None, None);
-    };
-    if !matches!(doc.scheme(), "http" | "https") || !matches!(target.scheme(), "http" | "https") {
-        return (None, None);
-    }
-    let origin_str = doc.origin().ascii_serialization();
-    if origin_str == "null" {
-        return (None, None);
-    }
-    let same_origin = doc.origin() == target.origin();
-    let needs_origin = !same_origin
-        || matches!(
-            *method,
-            Method::POST | Method::PUT | Method::PATCH | Method::DELETE
-        );
-    let origin = if needs_origin {
-        HeaderValue::from_str(&origin_str).ok()
-    } else {
-        None
-    };
-    let referer = if same_origin {
-        let mut clean = doc.clone();
-        clean.set_fragment(None);
-        HeaderValue::from_str(clean.as_str()).ok()
-    } else if !(doc.scheme() == "https" && target.scheme() == "http") {
-        HeaderValue::from_str(&format!("{origin_str}/")).ok()
-    } else {
-        None
-    };
-    (origin, referer)
-}
-
 pub(super) fn build_request(
-    url: &str,
+    url: &Url,
     method: &str,
     body: Option<&[u8]>,
     headers: &[(String, String)],
-    document_url: Option<&str>,
+    initiator: &Initiator,
+    site: Relation,
     include_credentials: bool,
 ) -> reqwest::RequestBuilder {
     let method = Method::from_bytes(method.as_bytes()).unwrap_or(Method::GET);
-    let (origin, referer) = browser_origin_and_referer(url, &method, document_url);
     let mut request = client(include_credentials)
-        .request(method.clone(), url)
-        .header(USER_AGENT, ua_for(url));
-    // A request's default `Accept` is `*/*` (Fetch §4.1 "fetch", step 12);
-    // navigations set their own.
+        .request(method.clone(), url.clone())
+        .header(USER_AGENT, ua_for(url.as_str()));
     let caller_sets_accept = headers
         .iter()
         .any(|(name, _)| name.eq_ignore_ascii_case("accept"));
     if !caller_sets_accept {
-        request = request.header(ACCEPT, "*/*");
+        request = request.header(ACCEPT, initiator.accept());
     }
     let page_sets_language = headers
         .iter()
@@ -165,11 +116,8 @@ pub(super) fn build_request(
     if !page_sets_language {
         request = request.header(ACCEPT_LANGUAGE, super::accept_language());
     }
-    if let Some(origin) = origin {
-        request = request.header(ORIGIN, origin);
-    }
-    if let Some(referer) = referer {
-        request = request.header(REFERER, referer);
+    for (name, value) in initiator.headers(url, &method, site) {
+        request = request.header(name, value);
     }
 
     let mut has_content_type = false;

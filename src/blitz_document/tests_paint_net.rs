@@ -1,6 +1,7 @@
 use vello::Scene;
 
 use crate::dom::{Node, NodePtr};
+use crate::fetch::Initiator;
 use crate::identity::Identity;
 
 use std::rc::Rc;
@@ -223,6 +224,7 @@ fn request_bytes_retries_after_failure_and_coalesces_in_flight_per_profile() {
     let (tx1, rx1) = mpsc::channel();
     request_bytes(
         flaky_url.clone(),
+        Initiator::user(),
         &id_a,
         Box::new(move |b, ok| {
             let _ = tx1.send((b, ok));
@@ -235,6 +237,7 @@ fn request_bytes_retries_after_failure_and_coalesces_in_flight_per_profile() {
     let (tx2, rx2) = mpsc::channel();
     request_bytes(
         flaky_url,
+        Initiator::user(),
         &id_a,
         Box::new(move |b, ok| {
             let _ = tx2.send((b, ok));
@@ -253,6 +256,7 @@ fn request_bytes_retries_after_failure_and_coalesces_in_flight_per_profile() {
     let (txb, rxb) = mpsc::channel();
     request_bytes(
         coalesce_url.clone(),
+        Initiator::user(),
         &id_a,
         Box::new(move |b, ok| {
             let _ = txa1.send((b, ok));
@@ -260,6 +264,7 @@ fn request_bytes_retries_after_failure_and_coalesces_in_flight_per_profile() {
     );
     request_bytes(
         coalesce_url.clone(),
+        Initiator::user(),
         &id_a,
         Box::new(move |b, ok| {
             let _ = txa2.send((b, ok));
@@ -267,6 +272,7 @@ fn request_bytes_retries_after_failure_and_coalesces_in_flight_per_profile() {
     );
     request_bytes(
         coalesce_url,
+        Initiator::user(),
         &id_b,
         Box::new(move |b, ok| {
             let _ = txb.send((b, ok));

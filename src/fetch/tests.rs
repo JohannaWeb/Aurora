@@ -1,7 +1,7 @@
-use super::FetchError;
 use super::authorize_url;
 use super::fetch_string;
 use super::resolve_relative_url;
+use super::{FetchError, Initiator};
 use crate::identity::{Capabilities, Identity, IdentityKind};
 
 #[test]
@@ -61,11 +61,21 @@ fn fetches_data_url_strings_without_network() {
     );
 
     assert_eq!(
-        fetch_string("data:text/plain;base64,Y2F0cw==", &identity).unwrap(),
+        fetch_string(
+            "data:text/plain;base64,Y2F0cw==",
+            &Initiator::user(),
+            &identity
+        )
+        .unwrap(),
         "cats"
     );
     assert_eq!(
-        fetch_string("data:text/plain,hello%20aurora", &identity).unwrap(),
+        fetch_string(
+            "data:text/plain,hello%20aurora",
+            &Initiator::user(),
+            &identity
+        )
+        .unwrap(),
         "hello aurora"
     );
 }

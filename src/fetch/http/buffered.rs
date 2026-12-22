@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::headers::{extract_response_head, send_with_redirects};
 use super::transport::RUNTIME;
 use super::{CredentialsMode, HttpResponse};
-use crate::fetch::{FetchError, authorize_http_url};
+use crate::fetch::{FetchError, Initiator, authorize_http_url};
 use crate::identity::Capabilities;
 use url::Url;
 
@@ -15,7 +15,7 @@ async fn send_buffered(
     method: &str,
     body: Option<&[u8]>,
     headers: &[(String, String)],
-    document_url: Option<&str>,
+    initiator: &Initiator,
     credentials: CredentialsMode,
     capabilities: &Capabilities,
     max_bytes: usize,
@@ -25,7 +25,7 @@ async fn send_buffered(
         method,
         body,
         headers,
-        document_url,
+        initiator,
         credentials,
         capabilities,
     )
@@ -77,10 +77,11 @@ pub(super) async fn read_buffered(
 /// `capabilities` and `max_bytes` while reading so oversized bodies abort early.
 pub fn fetch_shared_bytes_capped_with_capabilities(
     url: &str,
+    initiator: &Initiator,
     capabilities: &Capabilities,
     max_bytes: usize,
 ) -> Result<Arc<[u8]>, FetchError> {
-    fetch_ok_body(url, &[], capabilities, max_bytes)
+    fetch_ok_body(url, initiator, capabilities, max_bytes)
 }
 
 /// The `Accept` header of a navigation request
@@ -93,15 +94,19 @@ pub fn fetch_document_with_capabilities(
     url: &str,
     capabilities: &Capabilities,
 ) -> Result<String, FetchError> {
-    let headers = [("Accept".to_string(), DOCUMENT_ACCEPT.to_string())];
-    let bytes = fetch_ok_body(url, &headers, capabilities, DEFAULT_MAX_BUFFERED_BYTES)?;
+    let bytes = fetch_ok_body(
+        url,
+        &Initiator::user(),
+        capabilities,
+        DEFAULT_MAX_BUFFERED_BYTES,
+    )?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// The body of a successful GET of `url`, at most `max_bytes` long.
 fn fetch_ok_body(
     url: &str,
-    headers: &[(String, String)],
+    initiator: &Initiator,
     capabilities: &Capabilities,
     max_bytes: usize,
 ) -> Result<Arc<[u8]>, FetchError> {
@@ -109,8 +114,8 @@ fn fetch_ok_body(
         url,
         "GET",
         None,
-        headers,
-        None,
+        &[],
+        initiator,
         CredentialsMode::Include,
         capabilities,
         max_bytes,
@@ -134,19 +139,27 @@ fn fetch_ok_body(
 /// `capabilities` before replay, cache lookup, or transport I/O and on redirects.
 pub fn fetch_shared_bytes_with_capabilities(
     url: &str,
+    initiator: &Initiator,
     capabilities: &Capabilities,
 ) -> Result<Arc<[u8]>, FetchError> {
-    fetch_shared_bytes_capped_with_capabilities(url, capabilities, DEFAULT_MAX_BUFFERED_BYTES)
+    fetch_shared_bytes_capped_with_capabilities(
+        url,
+        initiator,
+        capabilities,
+        DEFAULT_MAX_BUFFERED_BYTES,
+    )
 }
 
 /// Fetch a URL and return the body as bytes, enforcing `capabilities` and
 /// `max_bytes` while reading so oversized bodies are aborted before buffering.
 pub fn fetch_bytes_capped_with_capabilities(
     url: &str,
+    initiator: &Initiator,
     capabilities: &Capabilities,
     max_bytes: usize,
 ) -> Result<Vec<u8>, FetchError> {
-    let shared = fetch_shared_bytes_capped_with_capabilities(url, capabilities, max_bytes)?;
+    let shared =
+        fetch_shared_bytes_capped_with_capabilities(url, initiator, capabilities, max_bytes)?;
     Ok(shared.to_vec())
 }
 
@@ -154,17 +167,19 @@ pub fn fetch_bytes_capped_with_capabilities(
 /// replay, cache lookup, or transport I/O and on every redirect hop.
 pub fn fetch_bytes_with_capabilities(
     url: &str,
+    initiator: &Initiator,
     capabilities: &Capabilities,
 ) -> Result<Vec<u8>, FetchError> {
-    fetch_bytes_capped_with_capabilities(url, capabilities, DEFAULT_MAX_BUFFERED_BYTES)
+    fetch_bytes_capped_with_capabilities(url, initiator, capabilities, DEFAULT_MAX_BUFFERED_BYTES)
 }
 
 /// Fetch a URL and return the body as a UTF-8 string under `capabilities`.
 pub fn fetch_string_with_capabilities(
     url: &str,
+    initiator: &Initiator,
     capabilities: &Capabilities,
 ) -> Result<String, FetchError> {
-    let bytes = fetch_bytes_with_capabilities(url, capabilities)?;
+    let bytes = fetch_bytes_with_capabilities(url, initiator, capabilities)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -194,7 +209,7 @@ pub fn fetch_response_with_capabilities(
     method: &str,
     body: Option<&[u8]>,
     headers: &[(String, String)],
-    document_url: Option<&str>,
+    initiator: impl Into<Initiator>,
     credentials: CredentialsMode,
     capabilities: &Capabilities,
 ) -> Result<HttpResponse, FetchError> {
@@ -203,7 +218,7 @@ pub fn fetch_response_with_capabilities(
         method,
         body,
         headers,
-        document_url,
+        &initiator.into(),
         credentials,
         capabilities,
         DEFAULT_MAX_BUFFERED_BYTES,
@@ -215,14 +230,14 @@ fn fetch_response_capped_with_capabilities(
     method: &str,
     body: Option<&[u8]>,
     headers: &[(String, String)],
-    document_url: Option<&str>,
+    initiator: &Initiator,
     credentials: CredentialsMode,
     capabilities: &Capabilities,
     max_bytes: usize,
 ) -> Result<HttpResponse, FetchError> {
     let parsed = Url::parse(url).map_err(|_| FetchError::InvalidUrl(url.to_string()))?;
     authorize_http_url(&parsed, capabilities)?;
-    let include = credentials.allows(document_url, &parsed);
+    let include = credentials.allows(initiator.document().map(Url::as_str), &parsed);
 
     if let Some(replayed) = crate::fetch::replay::serve(method, url, body) {
         if include && let Ok(response) = &replayed {
@@ -236,7 +251,7 @@ fn fetch_response_capped_with_capabilities(
             method,
             body,
             headers,
-            document_url,
+            initiator,
             credentials,
             capabilities,
             max_bytes,
@@ -244,7 +259,8 @@ fn fetch_response_capped_with_capabilities(
         crate::fetch::recording::record(method, url, body, headers, &result);
         return result;
     }
-    let stale = match crate::fetch::cache::lookup(method, url, headers, include) {
+    let cache_headers = initiator.cache_headers(&parsed, method, headers);
+    let stale = match crate::fetch::cache::lookup(method, url, &cache_headers, include) {
         crate::fetch::cache::CacheLookup::Fresh(response) => return Ok(response),
         crate::fetch::cache::CacheLookup::Stale(revalidate) => Some(revalidate),
         crate::fetch::cache::CacheLookup::Miss => None,
@@ -258,7 +274,7 @@ fn fetch_response_capped_with_capabilities(
                 method,
                 body,
                 &merged_headers,
-                document_url,
+                initiator,
                 credentials,
                 capabilities,
                 max_bytes,
@@ -269,7 +285,7 @@ fn fetch_response_capped_with_capabilities(
             method,
             body,
             headers,
-            document_url,
+            initiator,
             credentials,
             capabilities,
             max_bytes,
@@ -279,14 +295,14 @@ fn fetch_response_capped_with_capabilities(
         (Ok(response), Some(revalidate)) if response.status == 304 => {
             Ok(crate::fetch::cache::apply_not_modified(
                 url,
-                headers,
+                &cache_headers,
                 revalidate.entry,
                 &response,
                 include,
             ))
         }
         (Ok(response), _) => {
-            crate::fetch::cache::store(method, url, headers, &response, include);
+            crate::fetch::cache::store(method, url, &cache_headers, &response, include);
             Ok(response)
         }
         (Err(error), _) => Err(error),

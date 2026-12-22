@@ -1,62 +1,7 @@
-use reqwest::Method;
 use reqwest::header::HeaderName;
 
-use super::headers::{browser_origin_and_referer, is_forbidden_request_header};
-
-#[test]
-fn browser_origin_and_referer_follows_strict_origin_when_cross_origin() {
-    let (origin, referer) = browser_origin_and_referer(
-        "https://www.youtube.com/api/stats/atr",
-        &Method::POST,
-        Some("https://www.youtube.com/watch?v=9Y8OA70vmeY#frag"),
-    );
-    assert_eq!(origin.unwrap().to_str().unwrap(), "https://www.youtube.com");
-    assert_eq!(
-        referer.unwrap().to_str().unwrap(),
-        "https://www.youtube.com/watch?v=9Y8OA70vmeY"
-    );
-
-    let (origin, referer) = browser_origin_and_referer(
-        "https://rr1.googlevideo.com/videoplayback",
-        &Method::POST,
-        Some("https://www.youtube.com/watch?v=9Y8OA70vmeY"),
-    );
-    assert_eq!(origin.unwrap().to_str().unwrap(), "https://www.youtube.com");
-    assert_eq!(
-        referer.unwrap().to_str().unwrap(),
-        "https://www.youtube.com/"
-    );
-
-    // HTTPS -> HTTP downgrade strips Referer but keeps Origin on cross-origin POST.
-    let (origin, referer) = browser_origin_and_referer(
-        "http://example.com/ingest",
-        &Method::POST,
-        Some("https://www.youtube.com/watch?v=1"),
-    );
-    assert_eq!(origin.unwrap().to_str().unwrap(), "https://www.youtube.com");
-    assert!(referer.is_none());
-
-    // Same-origin GET sends Referer without Origin.
-    let (origin, referer) = browser_origin_and_referer(
-        "https://www.youtube.com/ptracking",
-        &Method::GET,
-        Some("https://www.youtube.com/watch?v=1"),
-    );
-    assert!(origin.is_none());
-    assert_eq!(
-        referer.unwrap().to_str().unwrap(),
-        "https://www.youtube.com/watch?v=1"
-    );
-
-    // Non-HTTP documents emit neither.
-    let (origin, referer) = browser_origin_and_referer(
-        "https://www.youtube.com/api",
-        &Method::POST,
-        Some("about:blank"),
-    );
-    assert!(origin.is_none());
-    assert!(referer.is_none());
-}
+use super::headers::is_forbidden_request_header;
+use crate::fetch::Initiator;
 
 #[test]
 fn script_request_headers_respect_the_browser_security_boundary()
@@ -148,7 +93,7 @@ fn streaming_backpressure_caps_queued_bytes_and_allows_concurrent_transfer() {
         "GET".to_string(),
         None,
         Vec::new(),
-        None,
+        None.into(),
         super::CredentialsMode::Include,
         caps.clone(),
         budget,
@@ -180,7 +125,8 @@ fn streaming_backpressure_caps_queued_bytes_and_allows_concurrent_transfer() {
     );
 
     // Concurrent transfer on the same single Tokio network thread must still finish immediately.
-    let fast = fetch_bytes_capped_with_capabilities(&fast_url, &caps, 1024).expect("fast fetch");
+    let fast = fetch_bytes_capped_with_capabilities(&fast_url, &Initiator::user(), &caps, 1024)
+        .expect("fast fetch");
     assert_eq!(fast, b"fast");
 
     // Draining a chunk releases permits so streaming progresses; then drop cancels cleanly.
@@ -227,8 +173,9 @@ fn buffered_fetch_aborts_when_response_exceeds_byte_cap() {
     });
 
     let url = format!("http://127.0.0.1:{port}/too-big");
-    let err = fetch_bytes_capped_with_capabilities(&url, &Capabilities::all(), 1024)
-        .expect_err("oversized chunked body must fail");
+    let err =
+        fetch_bytes_capped_with_capabilities(&url, &Initiator::user(), &Capabilities::all(), 1024)
+            .expect_err("oversized chunked body must fail");
     assert!(
         err.to_string().contains("exceeds 1024-byte limit"),
         "unexpected error: {err}"
@@ -240,7 +187,9 @@ fn buffered_fetch_aborts_when_response_exceeds_byte_cap() {
 fn requests_send_accept_language_matching_navigator_languages() {
     use super::headers::build_request;
     let header = |headers: &[(String, String)]| {
-        let request = build_request("https://example.com/", "GET", None, headers, None, false)
+        let url = url::Url::parse("https://example.com/").expect("url");
+        let page = Initiator::from(None);
+        let request = build_request(&url, "GET", None, headers, &page, page.site(&url), false)
             .build()
             .expect("request");
         request
@@ -260,7 +209,9 @@ fn requests_send_accept_language_matching_navigator_languages() {
 fn requests_accept_anything_unless_the_caller_says_otherwise() {
     use super::headers::build_request;
     let accept = |headers: &[(String, String)]| {
-        let request = build_request("https://example.com/", "GET", None, headers, None, false)
+        let url = url::Url::parse("https://example.com/").expect("url");
+        let page = Initiator::from(None);
+        let request = build_request(&url, "GET", None, headers, &page, page.site(&url), false)
             .build()
             .expect("request");
         request
@@ -271,14 +222,6 @@ fn requests_accept_anything_unless_the_caller_says_otherwise() {
             .collect::<Vec<_>>()
     };
     assert_eq!(accept(&[]), ["*/*"]);
-    let navigation = [(
-        "Accept".to_string(),
-        super::buffered::DOCUMENT_ACCEPT.to_string(),
-    )];
-    assert_eq!(
-        accept(&navigation),
-        ["text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"]
-    );
     let page = [("accept".to_string(), "application/json".to_string())];
     assert_eq!(accept(&page), ["application/json"]);
 }

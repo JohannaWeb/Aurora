@@ -4,11 +4,11 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use url::Url;
 
-use super::buffered::{DOCUMENT_ACCEPT, read_buffered};
+use super::buffered::read_buffered;
 use super::headers::send_with_redirects;
 use super::transport::RUNTIME;
 use super::{CredentialsMode, HttpResponse};
-use crate::fetch::FetchError;
+use crate::fetch::{FetchError, Initiator};
 use crate::identity::Capabilities;
 
 pub(crate) type FrameDocument = (Url, String);
@@ -58,13 +58,12 @@ async fn fetch(
             "iframe replay requires a recorded final URL".into(),
         ));
     }
-    let headers = [("Accept".into(), DOCUMENT_ACCEPT.into())];
     let (response, final_url) = send_with_redirects(
         url.as_str(),
         "GET",
         None,
-        &headers,
-        Some(parent.as_str()),
+        &[],
+        &Initiator::frame(parent.as_str()),
         CredentialsMode::SameOrigin,
         &capabilities,
     )
@@ -75,7 +74,7 @@ async fn fetch(
         ));
     }
     let response = read_buffered(response, 8 * 1024 * 1024).await?;
-    crate::fetch::recording::record("GET", url.as_str(), None, &headers, &Ok(response.clone()));
+    crate::fetch::recording::record("GET", url.as_str(), None, &[], &Ok(response.clone()));
     check_document_response(&response)?;
     Ok((
         final_url,

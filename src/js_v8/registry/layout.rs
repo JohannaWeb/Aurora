@@ -129,9 +129,14 @@ impl NodeRegistry {
             return None;
         }
         let capabilities = self.capabilities.borrow().clone();
+        let initiator = crate::fetch::Initiator::resource(
+            Some(self.origin_url().as_str()),
+            crate::fetch::FetchDestination::Script,
+        );
         Some(crate::blitz_document::TextLoad::fetch(move || {
             let bytes = crate::fetch::http::fetch_bytes_capped_with_capabilities(
                 url.as_str(),
+                &initiator,
                 &capabilities,
                 16 * 1024 * 1024,
             )

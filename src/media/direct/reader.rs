@@ -4,6 +4,7 @@
 use super::Shared;
 use crate::fetch::http::{CredentialsMode, fetch_response_with_capabilities};
 use crate::fetch::{AuthorizedTarget, authorize_url};
+use crate::fetch::{FetchDestination, Initiator};
 use crate::identity::Capabilities;
 use std::sync::Arc;
 
@@ -133,7 +134,7 @@ impl ResourceReader {
             "GET",
             None,
             &headers,
-            Some(&self.access.document_url),
+            Initiator::resource(Some(&self.access.document_url), FetchDestination::Video),
             CredentialsMode::Include,
             &self.access.capabilities,
         )

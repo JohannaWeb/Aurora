@@ -2,6 +2,7 @@ use std::sync::{Mutex, PoisonError};
 
 use super::BlitzDocument;
 use super::net::request_bytes;
+use crate::fetch::{FetchDestination, Initiator};
 
 /// How an image load ended: its natural size, or `None` if it failed.
 type ImageOutcome = Option<(u32, u32)>;
@@ -87,6 +88,10 @@ fn encoded_image_size(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 impl BlitzDocument {
+    fn initiator(&self, destination: FetchDestination) -> Initiator {
+        Initiator::resource(self.base_url.as_ref().map(url::Url::as_str), destination)
+    }
+
     /// Fetches the script at `src`, resolved against the document's URL, as
     /// the document's identity.
     pub fn load_script(&self, src: &str) -> TextLoad {
@@ -105,8 +110,10 @@ impl BlitzDocument {
         };
         log::info!(target: "aurora::net", "[NET] GET {url} (script)");
         let identity = self.identity.clone();
+        let initiator = self.initiator(FetchDestination::Script);
         TextLoad::fetch(move || {
-            crate::fetch::fetch_string(&url, &identity).map_err(|error| error.to_string())
+            crate::fetch::fetch_string(&url, &initiator, &identity)
+                .map_err(|error| error.to_string())
         })
     }
 
@@ -125,6 +132,7 @@ impl BlitzDocument {
         let result = load.clone();
         request_bytes(
             url.into(),
+            self.initiator(FetchDestination::Image),
             &self.identity,
             Box::new(move |bytes, _ok| {
                 *result.0.lock().unwrap_or_else(PoisonError::into_inner) =
@@ -149,6 +157,7 @@ impl BlitzDocument {
         let result = load.clone();
         request_bytes(
             url.into(),
+            self.initiator(FetchDestination::Style),
             &self.identity,
             Box::new(move |_bytes, ok| {
                 *result.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(ok);

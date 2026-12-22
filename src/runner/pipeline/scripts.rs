@@ -211,7 +211,9 @@ fn fetch_external_script_capped(
     };
 
     log::info!(target: "aurora::net", "[NET] GET {} (script)", full_url);
-    match crate::fetch::fetch_string_capped(&full_url, identity, max_bytes) {
+    let initiator =
+        crate::fetch::Initiator::resource(Some(base), crate::fetch::FetchDestination::Script);
+    match crate::fetch::fetch_string_capped(&full_url, &initiator, identity, max_bytes) {
         Ok(c) => Some(c),
         Err(e) => {
             eprintln!("Failed to fetch script {full_url}: {e}");

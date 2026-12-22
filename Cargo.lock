@@ -334,6 +334,7 @@ dependencies = [
  "peniko",
  "pollster 0.4.0",
  "precomputed-hash",
+ "psl",
  "reqwest",
  "ring",
  "rustls",
@@ -4067,6 +4068,15 @@ checksum = "4488a4a36b9a4ba6b9334a32a39971f77c1436ec82c38707bce707699cc3bbcb"
 dependencies = [
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "psl"
+version = "2.1.282"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bf7811e8f288c4e51712d00e1955e7eae0088155411f0c546bef88d11d00485"
+dependencies = [
+ "psl-types",
 ]
 
 [[package]]

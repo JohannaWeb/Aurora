@@ -57,7 +57,7 @@ pub(super) fn send_beacon(
         "POST".to_string(),
         body,
         headers,
-        initiator,
+        initiator.as_deref(),
         // The Beacon spec fetches with credentials mode "include".
         crate::fetch::http::CredentialsMode::Include,
         capabilities,

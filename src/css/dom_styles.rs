@@ -1,4 +1,5 @@
 use crate::dom::{Node, NodePtr};
+use crate::fetch::{FetchDestination, Initiator};
 
 pub(super) fn collect_styles(
     node_ptr: &NodePtr,
@@ -53,7 +54,11 @@ fn collect_link_styles(
         return;
     };
     if let Ok(url) = crate::fetch::resolve_relative_url(base, href)
-        && let Ok(css) = crate::fetch::fetch_string(&url, identity)
+        && let Ok(css) = crate::fetch::fetch_string(
+            &url,
+            &Initiator::resource(base_url, FetchDestination::Style),
+            identity,
+        )
     {
         output.push_str(&css);
         output.push('\n');

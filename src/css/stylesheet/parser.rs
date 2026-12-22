@@ -1,3 +1,4 @@
+use crate::fetch::{FetchDestination, Initiator};
 use cssparser::{
     AtRuleParser, BasicParseErrorKind, CowRcStr, ParseError, Parser, ParserInput, ParserState,
     QualifiedRuleParser, RuleBodyParser, StyleSheetParser, ToCss,
@@ -108,7 +109,12 @@ impl<'i> AtRuleParser<'i> for AuroraStyleParser<'_> {
             }
             if let Some((base, identity)) = self.fetch_ctx
                 && let Ok(resolved) = crate::fetch::resolve_relative_url(base, &url)
-                && let Ok(css) = crate::fetch::fetch_string(&resolved, identity)
+                && let Ok(css) = crate::fetch::fetch_string(
+                    &resolved,
+                    // An imported sheet asks for its own imports.
+                    &Initiator::resource(Some(base), FetchDestination::Style),
+                    identity,
+                )
             {
                 let rules = parse_rules(
                     &css,

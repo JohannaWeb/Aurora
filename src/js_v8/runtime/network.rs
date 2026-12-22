@@ -85,7 +85,7 @@ impl NetworkTasks {
             method,
             body,
             headers,
-            doc_url.clone(),
+            doc_url.as_deref(),
             credentials,
             capabilities,
         );

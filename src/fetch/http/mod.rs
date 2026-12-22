@@ -17,6 +17,8 @@ mod headers;
 mod stream;
 mod transport;
 
+pub(super) use buffered::DOCUMENT_ACCEPT;
+
 #[cfg(test)]
 mod tests;
 

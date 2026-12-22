@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Tue, 22 Dec 2026 19:34:06 +0000
+Subject: [PATCH] Mark image requests with Fetch's image Accept value
+
+A NetProvider sees only the Request, and stylesheets are the one kind of
+resource Blitz marks (with the "style" Accept value). Aurora sends
+Sec-Fetch-Dest and Sec-Fetch-Mode, which differ between images (no-cors) and
+fonts (cors), so mark images the same way.
+
+Tested by Aurora's renderer_requests_say_what_they_are_for lib test. Drop once
+blitz-traits' Request carries its destination.
+
+diff --git a/src/document.rs b/src/document.rs
+index 08a8f79..6491b43 100644
+--- a/src/document.rs
++++ b/src/document.rs
+@@ -740,7 +740,7 @@ impl BaseDocument {
+             .insert(url.as_str().to_string(), vec![waiting]);
+         self.net_provider.fetch(
+             self.id(),
+-            self.build_request(url),
++            crate::net::image_request(self.build_request(url)),
+             ResourceHandler::boxed(
+                 self.tx.clone(),
+                 self.id(),
+diff --git a/src/layout/damage.rs b/src/layout/damage.rs
+index 94e2bc6..e2c9996 100644
+--- a/src/layout/damage.rs
++++ b/src/layout/damage.rs
+@@ -618,10 +618,10 @@ impl BaseDocument {
+
+                         self.net_provider.fetch(
+                             doc_id,
+-                            crate::net::stamped_request(
++                            crate::net::image_request(crate::net::stamped_request(
+                                 (**new_url).clone(),
+                                 self.abort_signal.as_ref(),
+-                            ),
++                            )),
+                             ResourceHandler::boxed(
+                                 self.tx.clone(),
+                                 doc_id,
+diff --git a/src/net.rs b/src/net.rs
+index 6eb2318..d5242fc 100644
+--- a/src/net.rs
++++ b/src/net.rs
+@@ -45,6 +45,17 @@ pub(crate) fn stylesheet_request(mut request: Request) -> Request {
+     request
+ }
+
++pub(crate) fn image_request(mut request: Request) -> Request {
++    // Fetch's default Accept value for a request with the "image" destination.
++    request.headers.insert(
++        "accept",
++        "image/png,image/svg+xml,image/*;q=0.8,*/*;q=0.5"
++            .parse()
++            .unwrap(),
++    );
++    request
++}
++
+ #[derive(Clone, Debug)]
+ pub enum Resource {
+     Image(ImageType, u32, u32, Arc<Vec<u8>>),

@@ -27,7 +27,7 @@ impl BlitzDocument {
         DocumentConfig {
             base_url: base_url.map(|s| s.to_string()),
             viewport: Some(Viewport::new(width, height, 1.0, ColorScheme::Light)),
-            net_provider: Some(AuroraNetProvider::new(identity, net_state)),
+            net_provider: Some(AuroraNetProvider::new(identity, base_url, net_state)),
             ..Default::default()
         }
     }

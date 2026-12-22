@@ -9,7 +9,7 @@ use crate::fetch::http::{
     CredentialsMode, PollHead, fetch_response_with_capabilities,
     start_streaming_request_with_capabilities,
 };
-use crate::fetch::{FetchError, fetch_bytes, fetch_string};
+use crate::fetch::{FetchError, Initiator, fetch_bytes, fetch_string};
 use crate::html::Parser;
 use crate::identity::{Capabilities, Identity};
 use crate::js_engine::{EventLoopScheduler, JsRuntime};
@@ -53,7 +53,10 @@ fn denied_http_fetches_never_touch_transport_or_warm_cache() {
 
     // Warm the HTTP cache with an allowed policy first.
     let allowed = Identity::from_capabilities(Capabilities::sandboxed().network(true));
-    assert_eq!(fetch_string(&url, &allowed).unwrap(), "hello");
+    assert_eq!(
+        fetch_string(&url, &Initiator::user(), &allowed).unwrap(),
+        "hello"
+    );
     assert_eq!(hits.load(Ordering::SeqCst), 1);
 
     // Denied policies must fail with CapabilityDenied even when the HTTP cache is warm.
@@ -63,11 +66,11 @@ fn denied_http_fetches_never_touch_transport_or_warm_cache() {
     ] {
         let denied = Identity::from_capabilities(caps.clone());
         assert!(matches!(
-            fetch_string(&url, &denied),
+            fetch_string(&url, &Initiator::user(), &denied),
             Err(FetchError::CapabilityDenied("network"))
         ));
         assert!(matches!(
-            fetch_bytes(&url, &denied),
+            fetch_bytes(&url, &Initiator::user(), &denied),
             Err(FetchError::CapabilityDenied("network"))
         ));
         assert!(matches!(
@@ -133,31 +136,37 @@ fn workspace_root_jails_file_reads_and_blocks_symlink_escape() {
     let unrestricted = Identity::from_capabilities(Capabilities::all());
 
     assert!(matches!(
-        fetch_string(&inside_url, &sandboxed),
+        fetch_string(&inside_url, &Initiator::user(), &sandboxed),
         Err(FetchError::CapabilityDenied("workspace"))
     ));
     assert!(matches!(
-        fetch_string(&inside_url, &net_only),
+        fetch_string(&inside_url, &Initiator::user(), &net_only),
         Err(FetchError::CapabilityDenied("workspace"))
     ));
-    assert_eq!(fetch_string(&inside_url, &ws_only).unwrap(), "inside");
+    assert_eq!(
+        fetch_string(&inside_url, &Initiator::user(), &ws_only).unwrap(),
+        "inside"
+    );
     assert!(matches!(
-        fetch_string(&secret_url, &ws_only),
+        fetch_string(&secret_url, &Initiator::user(), &ws_only),
         Err(FetchError::CapabilityDenied("workspace"))
     ));
     assert!(matches!(
-        fetch_string(&traversal_url, &ws_only),
+        fetch_string(&traversal_url, &Initiator::user(), &ws_only),
         Err(FetchError::CapabilityDenied("workspace"))
     ));
     #[cfg(unix)]
     {
         let escape_url = url::Url::from_file_path(&escape_link).unwrap().to_string();
         assert!(matches!(
-            fetch_string(&escape_url, &ws_only),
+            fetch_string(&escape_url, &Initiator::user(), &ws_only),
             Err(FetchError::CapabilityDenied("workspace"))
         ));
     }
-    assert_eq!(fetch_string(&secret_url, &unrestricted).unwrap(), "secret");
+    assert_eq!(
+        fetch_string(&secret_url, &Initiator::user(), &unrestricted).unwrap(),
+        "secret"
+    );
 
     let _ = std::fs::remove_dir_all(&base);
 }
