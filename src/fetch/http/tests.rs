@@ -1,6 +1,6 @@
 use reqwest::header::HeaderName;
 
-use super::headers::is_forbidden_request_header;
+use super::headers::script_may_send;
 use crate::fetch::Initiator;
 
 #[test]
@@ -14,7 +14,7 @@ fn script_request_headers_respect_the_browser_security_boundary()
         "authorization",
     ] {
         let name = HeaderName::from_bytes(allowed.as_bytes())?;
-        assert!(!is_forbidden_request_header(&name), "{allowed}");
+        assert!(script_may_send(&name), "{allowed}");
     }
     for forbidden in [
         "host",
@@ -26,7 +26,7 @@ fn script_request_headers_respect_the_browser_security_boundary()
         "user-agent",
     ] {
         let name = HeaderName::from_bytes(forbidden.as_bytes())?;
-        assert!(is_forbidden_request_header(&name), "{forbidden}");
+        assert!(!script_may_send(&name), "{forbidden}");
     }
     Ok(())
 }

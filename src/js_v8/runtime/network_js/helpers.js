@@ -23,49 +23,6 @@ function __aurora_request_url__(input) {
     }
 }
 
-function __aurora_copy_headers__(target, init) {
-    if (!init) return target;
-    if (Array.isArray(init)) {
-        for (var i = 0; i < init.length; i++) {
-            if (init[i] && init[i].length >= 2) target.append(init[i][0], init[i][1]);
-        }
-        return target;
-    }
-    if (typeof init.forEach === 'function') {
-        init.forEach(function(value, name) { target.set(name, value); });
-        return target;
-    }
-    for (var name in init) {
-        if (Object.prototype.hasOwnProperty.call(init, name)) target.set(name, init[name]);
-    }
-    return target;
-}
-
-function __aurora_serialize_headers__(headers) {
-    var fields = [];
-    __aurora_copy_headers__({
-        set: function(name, value) {
-            fields.push(encodeURIComponent(String(name).toLowerCase()) + '=' +
-                encodeURIComponent(String(value)));
-        },
-        append: function(name, value) { this.set(name, value); }
-    }, headers);
-    return fields.join('&');
-}
-
-function __aurora_deserialize_headers__(encoded) {
-    var headers = new Headers();
-    if (!encoded) return headers;
-    String(encoded).split('&').forEach(function(field) {
-        if (!field) return;
-        var eq = field.indexOf('=');
-        var name = decodeURIComponent(eq >= 0 ? field.slice(0, eq) : field);
-        var value = decodeURIComponent(eq >= 0 ? field.slice(eq + 1) : '');
-        headers.append(name, value);
-    });
-    return headers;
-}
-
 // Binary bodies reach Rust as bytes; everything else as text.
 var __aurora_utf8_decoder__ = new TextDecoder();
 var __aurora_utf8_encoder__ = new TextEncoder();

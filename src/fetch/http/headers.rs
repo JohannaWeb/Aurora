@@ -134,7 +134,7 @@ pub(super) fn build_request(
         let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
             continue;
         };
-        if is_forbidden_request_header(&name) {
+        if !script_may_send(&name) {
             continue;
         }
         let Ok(value) = HeaderValue::from_str(value) else {
@@ -189,21 +189,38 @@ pub(super) fn extract_response_head(response: &reqwest::Response, final_url: &Ur
     }
 }
 
-pub(super) fn is_forbidden_request_header(name: &HeaderName) -> bool {
-    let name = name.as_str();
-    name == "host"
-        || name == CONTENT_LENGTH.as_str()
-        || name == USER_AGENT.as_str()
-        || name == "accept-encoding"
-        || name == "connection"
-        || name == "cookie"
-        || name == "origin"
-        || name == "referer"
-        || name == "set-cookie"
-        || name == "te"
-        || name == "trailer"
-        || name == "transfer-encoding"
-        || name == "upgrade"
-        || name.starts_with("proxy-")
+/// Whether a header page script set goes out. The browser's own `User-Agent`
+/// always wins.
+pub(super) fn script_may_send(name: &HeaderName) -> bool {
+    name != USER_AGENT && !is_forbidden_request_header(name.as_str())
+}
+
+/// Whether page script may not set the header `name`, given in lower case.
+/// <https://fetch.spec.whatwg.org/#forbidden-request-header>
+pub(crate) fn is_forbidden_request_header(name: &str) -> bool {
+    matches!(
+        name,
+        "accept-charset"
+            | "accept-encoding"
+            | "access-control-request-headers"
+            | "access-control-request-method"
+            | "connection"
+            | "content-length"
+            | "cookie"
+            | "cookie2"
+            | "date"
+            | "dnt"
+            | "expect"
+            | "host"
+            | "keep-alive"
+            | "origin"
+            | "referer"
+            | "set-cookie"
+            | "te"
+            | "trailer"
+            | "transfer-encoding"
+            | "upgrade"
+            | "via"
+    ) || name.starts_with("proxy-")
         || name.starts_with("sec-")
 }

@@ -30,6 +30,8 @@ pub use buffered::{
     fetch_shared_bytes_with_capabilities, fetch_string_with_capabilities,
 };
 #[cfg(any(feature = "v8", test))]
+#[cfg(feature = "v8")]
+pub(crate) use headers::is_forbidden_request_header;
 pub use stream::{StreamingRequest, start_streaming_request_with_capabilities};
 
 /// Fetch's credentials mode. With the default script mode a CORS request

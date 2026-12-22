@@ -7,7 +7,8 @@
 
 mod state;
 
-use self::state::{build, is_stream, is_used};
+use self::state::{build, extract_body, is_stream, is_used};
+use super::headers;
 use super::members::{illegal_invocation, object_member, private, set_private};
 use crate::js_v8::internals;
 use crate::js_v8::node_create::v8_str;
@@ -43,11 +44,10 @@ const STATE: &str = "request";
 
 /// Interfaces the engine makes instances of, whatever the page does to the
 /// globals of these names.
-const CONSTRUCTORS: [&str; 7] = [
+const CONSTRUCTORS: [&str; 6] = [
     "AbortController",
     "AbortSignal",
     "Blob",
-    "Headers",
     "ReadableStream",
     "Response",
     "URLSearchParams",
@@ -62,6 +62,7 @@ pub(in crate::js_v8::runtime) fn install(scope: &mut v8::PinScope<'_, '_>) {
         }
     }
     internals::set_fn(scope, "__aurora_request_parts__", parts);
+    internals::set_fn(scope, "__aurora_default_type__", default_type);
     let template = v8::FunctionTemplate::builder(construct)
         .length(1)
         .build(scope);
@@ -177,6 +178,19 @@ fn body_holder<'s>(scope: Scope<'_, 's, '_>, state: Object<'s>) -> Option<Object
     let holder = create(scope, "Response", &[body, init.into()])?;
     set_field(scope, state, "holder", holder.into());
     Some(holder)
+}
+
+/// `(headers, body)`: gives a response's headers the type of its body.
+fn default_type<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
+    _: v8::ReturnValue,
+) {
+    if let Ok(headers) = v8::Local::<v8::Object>::try_from(args.get(0))
+        && let Some((_, Some(content_type))) = extract_body(scope, args.get(1))
+    {
+        headers::set_default(scope, headers, "content-type", &content_type);
+    }
 }
 
 fn attribute<'s>(

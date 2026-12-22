@@ -1,27 +1,64 @@
-//! The iterator objects of `URLSearchParams`:
-//! <https://webidl.spec.whatwg.org/#es-default-iterator-object>.
+//! Interfaces that script can iterate over as pairs of strings:
+//! <https://webidl.spec.whatwg.org/#idl-iterable>.
 
-use super::{Realm, method, private, search_params, set_private, type_error};
+use super::{Pairs, method, private, set_private, type_error};
+use crate::js_v8::bindings;
 use crate::js_v8::node_create::v8_str;
+use std::marker::PhantomData;
+use v8::MapFnTo;
+
+pub(in crate::js_v8) trait PairIterable: 'static {
+    const NAME: &'static str;
+
+    /// The pairs of `this`. Throws, and returns `None`, for an object of
+    /// another interface.
+    fn pairs(scope: &mut v8::PinScope<'_, '_>, this: v8::Local<v8::Object>) -> Option<Pairs>;
+}
 
 #[derive(Clone, Copy)]
-pub(super) enum Kind {
+enum Kind {
     Entries,
     Keys,
     Values,
 }
 
-const TARGET: &str = "URLSearchParamsIterator.target";
-const KIND: &str = "URLSearchParamsIterator.kind";
-const INDEX: &str = "URLSearchParamsIterator.index";
+/// The prototype of the current realm's iterators over an `I`.
+struct Prototype<I>(v8::Global<v8::Object>, PhantomData<I>);
+
+const TARGET: &str = "Iterator.target";
+const KIND: &str = "Iterator.kind";
+const INDEX: &str = "Iterator.index";
+
+/// Adds `forEach`, `keys`, `values`, `entries` and `[Symbol.iterator]`.
+pub(in crate::js_v8) fn install<I: PairIterable>(
+    scope: &mut v8::PinScope<'_, '_>,
+    prototype: &v8::Template,
+) {
+    method(scope, prototype, "forEach", 1, for_each::<I>);
+    method(scope, prototype, "keys", 0, keys::<I>);
+    method(scope, prototype, "values", 0, values::<I>);
+    let entries = bindings::function(scope, entries::<I>.map_fn_to(), "entries", 0);
+    prototype.set(v8_str(scope, "entries").into(), entries.into());
+    prototype.set_with_attr(
+        v8::Symbol::get_iterator(scope).into(),
+        entries.into(),
+        v8::PropertyAttribute::DONT_ENUM,
+    );
+    let prototype = iterator_prototype::<I>(scope);
+    let prototype = Prototype::<I>(v8::Global::new(scope, prototype), PhantomData);
+    let context = scope.get_current_context();
+    context.set_slot(std::rc::Rc::new(prototype));
+}
 
 /// The iterators' prototype, which inherits from %IteratorPrototype%.
-pub(super) fn prototype<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Object> {
+fn iterator_prototype<'s, I: PairIterable>(
+    scope: &mut v8::PinScope<'s, '_>,
+) -> v8::Local<'s, v8::Object> {
     let template = v8::ObjectTemplate::new(scope);
-    method(scope, &template, "next", 0, next);
+    method(scope, &template, "next", 0, next::<I>);
     template.set_with_attr(
         v8::Symbol::get_to_string_tag(scope).into(),
-        v8_str(scope, "URLSearchParams Iterator").into(),
+        v8_str(scope, &format!("{} Iterator", I::NAME)).into(),
         v8::PropertyAttribute::READ_ONLY | v8::PropertyAttribute::DONT_ENUM,
     );
     let prototype = template.new_instance(scope).expect("iterator prototype");
@@ -44,14 +81,19 @@ pub(super) fn prototype<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v
     prototype
 }
 
-pub(super) fn create<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    target: v8::Local<v8::Object>,
+fn create<I: PairIterable>(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: &v8::FunctionCallbackArguments,
+    rv: &mut v8::ReturnValue,
     kind: Kind,
-) -> v8::Local<'s, v8::Object> {
+) {
+    let target = args.this();
+    if I::pairs(scope, target).is_none() {
+        return;
+    }
     let iterator = v8::Object::new(scope);
-    if let Some(realm) = scope.get_current_context().get_slot::<Realm>() {
-        let prototype = v8::Local::new(scope, &realm.iterator_prototype);
+    if let Some(prototype) = scope.get_current_context().get_slot::<Prototype<I>>() {
+        let prototype = v8::Local::new(scope, &prototype.0);
         iterator.set_prototype(scope, prototype.into());
     }
     let kind = v8::Integer::new(scope, kind as i32);
@@ -60,10 +102,10 @@ pub(super) fn create<'s>(
     set_private(scope, iterator, TARGET, target.into());
     set_private(scope, iterator, KIND, kind.into());
     set_private(scope, iterator, INDEX, start.into());
-    iterator
+    rv.set(iterator.into());
 }
 
-fn next(
+fn next<I: PairIterable>(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     mut rv: v8::ReturnValue,
@@ -77,10 +119,11 @@ fn next(
         return type_error(scope, "Illegal invocation");
     };
     // The list is read anew, so changes made while iterating show.
-    let pair = search_params::pairs(scope, target).and_then(|pairs| {
-        let pair = pairs.into_iter().nth(index as usize);
-        pair.map(|(name, value)| (v8_str(scope, &name), v8_str(scope, &value)))
-    });
+    let Some(pairs) = I::pairs(scope, target) else {
+        return;
+    };
+    let pair = pairs.into_iter().nth(index as usize);
+    let pair = pair.map(|(name, value)| (v8_str(scope, &name), v8_str(scope, &value)));
     let value: v8::Local<v8::Value> = match pair {
         None => v8::undefined(scope).into(),
         Some((name, value)) => {
@@ -102,4 +145,59 @@ fn next(
     let done = v8::Boolean::new(scope, pair.is_none());
     result.create_data_property(scope, key.into(), done.into());
     rv.set(result.into());
+}
+
+fn for_each<I: PairIterable>(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _: v8::ReturnValue,
+) {
+    let this = args.this();
+    if I::pairs(scope, this).is_none() {
+        return;
+    }
+    let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
+        let message = format!(
+            "Failed to execute 'forEach' on '{}': The callback provided as parameter 1 is not a function.",
+            I::NAME
+        );
+        return type_error(scope, &message);
+    };
+    let mut index = 0;
+    // The callback may change the list.
+    while let Some((name, value)) = I::pairs(scope, this).and_then(|p| p.into_iter().nth(index)) {
+        let arguments = [
+            v8_str(scope, &value).into(),
+            v8_str(scope, &name).into(),
+            this.into(),
+        ];
+        if callback.call(scope, args.get(1), &arguments).is_none() {
+            return;
+        }
+        index += 1;
+    }
+}
+
+fn entries<I: PairIterable>(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
+    create::<I>(scope, &args, &mut rv, Kind::Entries);
+}
+
+fn keys<I: PairIterable>(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
+    create::<I>(scope, &args, &mut rv, Kind::Keys);
+}
+
+fn values<I: PairIterable>(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut rv: v8::ReturnValue,
+) {
+    create::<I>(scope, &args, &mut rv, Kind::Values);
 }

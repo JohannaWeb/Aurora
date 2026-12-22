@@ -1,10 +1,10 @@
 //! `URLSearchParams`: <https://url.spec.whatwg.org/#interface-urlsearchparams>.
 
 use super::init;
-use super::iterator::{self, Kind};
+use super::iterator::{self, PairIterable};
 use super::{
-    Realm, constructor_template, define_global, interface, method, private, require_arguments,
-    set_private, set_state, state, string, type_error,
+    Pairs, Realm, constructor_template, define_global, interface, method, private,
+    require_arguments, set_private, set_state, state, string, type_error,
 };
 use crate::js_v8::bindings;
 use crate::js_v8::node_create::v8_str;
@@ -16,7 +16,16 @@ const QUERY: &str = "URLSearchParams.query";
 /// The private that holds the `URL` whose `searchParams` this is.
 const URL: &str = "URLSearchParams.url";
 
-pub(super) type Pairs = Vec<(String, String)>;
+/// Marks the interface as iterable.
+struct SearchParams;
+
+impl PairIterable for SearchParams {
+    const NAME: &'static str = "URLSearchParams";
+
+    fn pairs(scope: &mut v8::PinScope<'_, '_>, this: v8::Local<v8::Object>) -> Option<Pairs> {
+        pairs(scope, this)
+    }
+}
 
 pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Function> {
     let template = constructor_template(scope, "URLSearchParams", 0, construct);
@@ -36,16 +45,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8:
     method(scope, &prototype, "set", 2, set);
     method(scope, &prototype, "sort", 0, sort);
     method(scope, &prototype, "toString", 0, to_string);
-    method(scope, &prototype, "forEach", 1, for_each);
-    method(scope, &prototype, "keys", 0, keys);
-    method(scope, &prototype, "values", 0, values);
-    let entries = bindings::function(scope, entries.map_fn_to(), "entries", 0);
-    prototype.set(v8_str(scope, "entries").into(), entries.into());
-    prototype.set_with_attr(
-        v8::Symbol::get_iterator(scope).into(),
-        entries.into(),
-        v8::PropertyAttribute::DONT_ENUM,
-    );
+    iterator::install::<SearchParams>(scope, &prototype);
     define_global(scope, "URLSearchParams", template)
 }
 
@@ -94,10 +94,7 @@ fn serialize(pairs: &[(String, String)]) -> String {
 }
 
 /// The list of `params`, which throws for anything but a `URLSearchParams`.
-pub(super) fn pairs(
-    scope: &mut v8::PinScope<'_, '_>,
-    params: v8::Local<v8::Object>,
-) -> Option<Pairs> {
+fn pairs(scope: &mut v8::PinScope<'_, '_>, params: v8::Local<v8::Object>) -> Option<Pairs> {
     state(scope, params, QUERY).map(|query| parse(&query))
 }
 
@@ -127,7 +124,7 @@ fn construct(
     let pairs = if value.is_undefined() {
         Some(Pairs::new())
     } else if let Ok(object) = v8::Local::<v8::Object>::try_from(value) {
-        init::from_object(scope, object)
+        init::from_object(scope, object, "Failed to construct 'URLSearchParams'")
     } else {
         string(scope, value).map(|query| parse(query.strip_prefix('?').unwrap_or(&query)))
     };
@@ -277,67 +274,4 @@ fn to_string(
     if let Some(query) = state(scope, args.this(), QUERY) {
         rv.set(v8_str(scope, &query).into());
     }
-}
-
-fn for_each(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    _: v8::ReturnValue,
-) {
-    let this = args.this();
-    if pairs(scope, this).is_none() {
-        return;
-    }
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(args.get(0)) else {
-        let message = "Failed to execute 'forEach' on 'URLSearchParams': The callback provided as parameter 1 is not a function.";
-        return type_error(scope, message);
-    };
-    let mut index = 0;
-    // The callback may change the list.
-    while let Some((name, value)) = pairs(scope, this).and_then(|p| p.into_iter().nth(index)) {
-        let arguments = [
-            v8_str(scope, &value).into(),
-            v8_str(scope, &name).into(),
-            this.into(),
-        ];
-        if callback.call(scope, args.get(1), &arguments).is_none() {
-            return;
-        }
-        index += 1;
-    }
-}
-
-fn iterate(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: &v8::FunctionCallbackArguments,
-    rv: &mut v8::ReturnValue,
-    kind: Kind,
-) {
-    if pairs(scope, args.this()).is_some() {
-        rv.set(iterator::create(scope, args.this(), kind).into());
-    }
-}
-
-fn entries(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut rv: v8::ReturnValue,
-) {
-    iterate(scope, &args, &mut rv, Kind::Entries);
-}
-
-fn keys(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut rv: v8::ReturnValue,
-) {
-    iterate(scope, &args, &mut rv, Kind::Keys);
-}
-
-fn values(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut rv: v8::ReturnValue,
-) {
-    iterate(scope, &args, &mut rv, Kind::Values);
 }

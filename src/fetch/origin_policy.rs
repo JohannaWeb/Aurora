@@ -192,7 +192,7 @@ pub(crate) fn filter_cors_response_headers(
         .collect()
 }
 
-fn is_forbidden_response_header(name: &str) -> bool {
+pub(crate) fn is_forbidden_response_header(name: &str) -> bool {
     name.eq_ignore_ascii_case("set-cookie") || name.eq_ignore_ascii_case("set-cookie2")
 }
 

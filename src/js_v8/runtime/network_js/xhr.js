@@ -14,8 +14,8 @@ globalThis.XMLHttpRequest = function() {
     this.onloadstart = null;
     this.onloadend = null;
     this._listeners = {};
-    this._requestHeaders = new Headers();
-    this._responseHeaders = new Headers();
+    this._requestHeaders = __aurora.__aurora_make_headers__('request');
+    this._responseHeaders = __aurora.__aurora_decode_headers__();
     this._inFlight = false;
     this._abortController = null;
     this._sendSeq = 0;
@@ -43,8 +43,8 @@ globalThis.XMLHttpRequest.prototype.open = function(method, url, async) {
     this.responseURL = "";
     this.responseText = "";
     this.response = null;
-    this._requestHeaders = new Headers();
-    this._responseHeaders = new Headers();
+    this._requestHeaders = __aurora.__aurora_make_headers__('request');
+    this._responseHeaders = __aurora.__aurora_decode_headers__();
     this.readyState = 1;
 };
 globalThis.XMLHttpRequest.prototype._emit = function(type, extra) {
@@ -67,13 +67,13 @@ globalThis.XMLHttpRequest.prototype.send = function(body) {
     var method = (this._method || 'GET').toUpperCase();
     var url = __aurora_request_url__(this._url || '');
     var requestBody = __aurora_request_body__(body);
-    var requestHeaders = __aurora_serialize_headers__(this._requestHeaders);
+    var requestHeaders = __aurora.__aurora_encode_headers__(this._requestHeaders);
     if (__aurora.__aurora_debug_youtube__) {
         console.log('[yt-net] xhr ' + method + ' ' + url);
     }
     function finish(result) {
         if (seq !== self._sendSeq) return;
-        self._responseHeaders = __aurora_deserialize_headers__(result && result.headers);
+        self._responseHeaders = __aurora.__aurora_decode_headers__(result && result.headers);
         if (result && result.ok && result.streaming) {
             self.status = Number(result.status) || 0;
             self.statusText = result.statusText != null ? String(result.statusText) : "";
@@ -252,10 +252,12 @@ globalThis.XMLHttpRequest.prototype.send = function(body) {
 };
 globalThis.XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
     if (this.readyState !== 1) return;
-    this._requestHeaders.append(name, value);
+    try { this._requestHeaders.append(name, value); }
+    catch (e) { throw new DOMException(e.message, 'SyntaxError'); }
 };
 globalThis.XMLHttpRequest.prototype.getResponseHeader = function(name) {
-    return this._responseHeaders.get(name);
+    try { return this._responseHeaders.get(name); }
+    catch (e) { return null; }
 };
 globalThis.XMLHttpRequest.prototype.getAllResponseHeaders = function() {
     var lines = [];

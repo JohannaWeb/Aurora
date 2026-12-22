@@ -97,6 +97,7 @@ pub(super) fn initialize_window(
 fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRegistry) {
     v8::tc_scope!(let scope, scope);
 
+    super::network::headers::install(scope);
     if let Err(e) = super::super::internals::run_script(scope, polyfills::NETWORKING_JS) {
         log::warn!(target: "aurora::js", "[JS] bootstrap networking failed: {e}");
     }

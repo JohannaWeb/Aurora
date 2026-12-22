@@ -123,7 +123,7 @@ fn v8_fetch_and_xhr_forward_headers_and_preserve_http_status() {
     );
     assert_eq!(
         runtime.eval_to_string("__networkCalls[1]"),
-        Ok("https://www.youtube.com/youtubei/v1/next|POST|{}|content-type=application%2Fjson%2Bprotobuf&x-goog-visitor-id=visitor%20token".to_string())
+        Ok("https://www.youtube.com/youtubei/v1/next|POST|{}|content-type=application%2Fjson%2Bprotobuf&x-goog-visitor-id=visitor+token".to_string())
     );
     assert_eq!(
         runtime.eval_to_string("__xhrSummary"),

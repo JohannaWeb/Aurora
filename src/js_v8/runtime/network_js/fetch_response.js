@@ -19,7 +19,7 @@ globalThis.fetch = function(url, options) {
             requestUrl,
             method,
             requestBody,
-            __aurora_serialize_headers__(request.headers),
+            __aurora.__aurora_encode_headers__(request.headers),
             signal,
             request.credentials,
             request.mode,
@@ -27,7 +27,7 @@ globalThis.fetch = function(url, options) {
         ).then(function(result) {
             if (result.ok) {
                 var status = result.status;
-                var headers = __aurora_deserialize_headers__(result.headers);
+                var headers = __aurora.__aurora_decode_headers__(result.headers);
                 if (result.streaming) {
                     if (status === 204 || status === 304) {
                         if (typeof __aurora.__aurora_fetch_abort__ === 'function') {
@@ -80,20 +80,6 @@ globalThis.fetch = function(url, options) {
     return sendWithBody(rawBody);
 };
 
-globalThis.Headers = function(init) {
-    var m = {};
-    this._m = m;
-    this.get = function(k) { return m[(''+k).toLowerCase()] || null; };
-    this.set = function(k, v) { m[(''+k).toLowerCase()] = ''+v; };
-    this.has = function(k) { return (''+k).toLowerCase() in m; };
-    this.append = function(k, v) {
-        k = (''+k).toLowerCase();
-        m[k] = k in m ? m[k] + ', ' + v : ''+v;
-    };
-    this.delete = function(k) { delete m[(''+k).toLowerCase()]; };
-    this.forEach = function(fn) { for (var k in m) fn(m[k], k, this); };
-    __aurora_copy_headers__(this, init);
-};
 function __aurora_read_stream_bytes__(stream) {
     var reader = stream.getReader();
     var chunks = [];
@@ -141,9 +127,8 @@ globalThis.Response = function Response(body, init) {
     this.status = (init && init.status != null) ? Number(init.status) : 200;
     this.statusText = (init && init.statusText != null) ? String(init.statusText) : '';
     this.ok = this.status >= 200 && this.status < 300;
-    this.headers = (init && init.headers instanceof Headers)
-        ? init.headers
-        : new Headers(init && init.headers);
+    this.headers = __aurora.__aurora_make_headers__('response', init ? init.headers : undefined);
+    if (body != null) __aurora.__aurora_default_type__(this.headers, body);
     this.bodyUsed = false;
 };
 Object.defineProperty(globalThis.Response.prototype, 'body', {
@@ -191,21 +176,19 @@ globalThis.Response.prototype.blob = function() {
     return this._consumeBytes().then(function(buf) { return new Blob([buf], { type: type }); });
 };
 globalThis.Response.prototype.clone = function() {
-    var clonedHeaders = new Headers();
-    __aurora_copy_headers__(clonedHeaders, this.headers);
     if (this._bytes === null && this._stream) {
         var branches = this._stream.tee();
         this._stream = branches[0];
         return __aurora.__aurora_describe_response__(new Response(branches[1], {
             status: this.status,
             statusText: this.statusText,
-            headers: clonedHeaders
+            headers: this.headers
         }), this);
     }
     return __aurora.__aurora_describe_response__(new Response(null, {
         status: this.status,
         statusText: this.statusText,
-        headers: clonedHeaders,
+        headers: this.headers,
         _ownedBytes: (this._bytes || new ArrayBuffer(0)).slice(0),
         _hasBody: this._hasBody
     }), this);

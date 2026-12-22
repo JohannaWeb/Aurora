@@ -1,9 +1,9 @@
 //! What a request is made of: <https://fetch.spec.whatwg.org/#dom-request>.
 
-use super::{Object, Scope, Value, constructor, create, field, set_field, state_of};
+use super::{Object, Scope, Value, constructor, field, set_field, state_of};
 use crate::js_v8::node_create::v8_str;
 use crate::js_v8::registry::NodeRegistry;
-use crate::js_v8::runtime::network::members::object_member;
+use crate::js_v8::runtime::network::headers::{self, Guard};
 use crate::js_v8::runtime::type_error;
 use crate::js_v8::text_encoding::buffer_source_bytes;
 
@@ -121,9 +121,19 @@ pub(super) fn build<'s>(
     }
     set_field(scope, state, "signal", signal);
 
-    let headers = option(scope, "headers")?
+    let no_cors = field(scope, state, "mode")?.to_rust_string_lossy(scope) == "no-cors";
+    if no_cors && !matches!(method.as_str(), "GET" | "HEAD" | "POST") {
+        let message = format!("'{method}' is unsupported in no-cors mode.");
+        type_error(scope, &message);
+        return None;
+    }
+    let guard = match no_cors {
+        true => Guard::RequestNoCors,
+        false => Guard::Request,
+    };
+    let init = option(scope, "headers")?
         .or_else(|| source.and_then(|source| field(scope, source, "headers")));
-    let headers = create(scope, "Headers", &[headers.unwrap_or(null)])?;
+    let headers = headers::create(scope, guard, init)?;
     set_field(scope, state, "headers", headers.into());
 
     let given = option(scope, "body")?.filter(|body| !body.is_null());
@@ -139,7 +149,7 @@ pub(super) fn build<'s>(
         Some(body) => {
             let (body, content_type) = extract_body(scope, body)?;
             if let Some(content_type) = content_type {
-                default_content_type(scope, headers, content_type)?;
+                headers::set_default(scope, headers, "content-type", &content_type)?;
             }
             Some(body)
         }
@@ -176,10 +186,10 @@ pub(super) fn build<'s>(
 
 /// The body as it is now, and the type it is sent as if the page names none.
 /// <https://fetch.spec.whatwg.org/#concept-bodyinit-extract>
-fn extract_body<'s>(
+pub(super) fn extract_body<'s>(
     scope: Scope<'_, 's, '_>,
     body: Value<'s>,
-) -> Option<(Value<'s>, Option<Value<'s>>)> {
+) -> Option<(Value<'s>, Option<String>)> {
     if is_stream(scope, body) {
         return Some((body, None));
     }
@@ -191,33 +201,15 @@ fn extract_body<'s>(
     if is_a(scope, body, "Blob") {
         let blob = v8::Local::<v8::Object>::try_from(body).ok()?;
         let content_type = field(scope, blob, "type");
-        let content_type = content_type.filter(|value| value.boolean_value(scope));
-        return Some((body, content_type));
+        let content_type = content_type.map(|value| value.to_rust_string_lossy(scope));
+        return Some((body, content_type.filter(|value| !value.is_empty())));
     }
     let content_type = match is_a(scope, body, "URLSearchParams") {
         true => "application/x-www-form-urlencoded;charset=UTF-8",
         false => "text/plain;charset=UTF-8",
     };
-    let content_type = v8_str(scope, content_type);
-    Some((body.to_string(scope)?.into(), Some(content_type.into())))
-}
-
-/// Adds a `Content-Type` to `headers` unless they have one.
-fn default_content_type<'s>(
-    scope: Scope<'_, 's, '_>,
-    headers: Object<'s>,
-    content_type: Value<'s>,
-) -> Option<()> {
-    let name = v8_str(scope, "content-type").into();
-    let mut call = |method: &str, args: &[Value<'s>]| {
-        let method = object_member(scope, headers, method)?;
-        let method = v8::Local::<v8::Function>::try_from(method).ok()?;
-        method.call(scope, headers.into(), args)
-    };
-    if !call("has", &[name])?.is_true() {
-        call("append", &[name, content_type])?;
-    }
-    Some(())
+    let body = body.to_string(scope)?;
+    Some((body.into(), Some(content_type.to_string())))
 }
 
 fn parse_url<'s>(scope: Scope<'_, 's, '_>, input: Value<'s>) -> Option<v8::Local<'s, v8::String>> {

@@ -2,7 +2,9 @@ use super::*;
 use crate::js_engine::{EventLoopScheduler, JsRuntime, NavigationHost};
 
 /// Name, script, and what Chrome answers.
-const CASES: &[(&str, &str, &str)] = &[
+pub(super) type Case = (&'static str, &'static str, &'static str);
+
+const CASES: &[Case] = &[
     (
         "merge",
         r#"()=>{const r=new Request('/a',{method:'POST',body:'x',headers:{a:'1'}}); return H(new Request(r,{headers:{b:'2'}}).headers)}"#,
@@ -160,9 +162,14 @@ const CASES: &[(&str, &str, &str)] = &[
 
 #[test]
 fn requests_behave_as_in_chrome() {
+    check(CASES);
+}
+
+/// Runs every case's script, which may be asynchronous or throw.
+pub(super) fn check(cases: &[Case]) {
     let mut rt = V8Runtime::new(blank_dom());
     rt.set_document_url("https://example.com/");
-    let calls: String = CASES
+    let calls: String = cases
         .iter()
         .map(|(name, script, _)| format!("await run('{name}', {script});\n"))
         .collect();
@@ -189,7 +196,7 @@ fn requests_behave_as_in_chrome() {
         rt.tick(std::time::Instant::now());
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    let differences: Vec<String> = CASES
+    let differences: Vec<String> = cases
         .iter()
         .filter_map(|(name, _, expected)| {
             let actual = rt

@@ -7,6 +7,7 @@ use crate::fetch::http::{CredentialsMode, PollHead, ResponseHead};
 use crate::fetch::response_type::{self, ResponseType};
 use crate::fetch::{Initiator, Mode, RedirectMode};
 
+pub(super) mod headers;
 pub(super) mod members;
 pub(super) mod request;
 

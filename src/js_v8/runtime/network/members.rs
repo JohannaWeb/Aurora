@@ -3,6 +3,7 @@
 //! behind prototype accessors.
 //! <https://fetch.spec.whatwg.org/#response-class>
 
+use super::headers::{self, Guard};
 use crate::fetch::{Mode, RedirectMode};
 use crate::js_v8::internals;
 use crate::js_v8::node_create::v8_str;
@@ -68,10 +69,11 @@ pub(in crate::js_v8::runtime) fn request_options(
 }
 
 /// `(response, source)`: gives `response` the type, URL and redirect flag of
-/// `source`, a fetch result or the response it was cloned from.
-fn describe_response(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
+/// `source`, a fetch result or the response it was cloned from. Script can't
+/// change the headers of what was fetched.
+fn describe_response<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: v8::FunctionCallbackArguments<'s>,
     mut rv: v8::ReturnValue,
 ) {
     if let (Ok(response), Ok(source)) = (
@@ -83,6 +85,13 @@ fn describe_response(
             if let Some(value) = source.get(scope, key.into()) {
                 set_private(scope, response, name, value);
             }
+        }
+        let guard = match object_member(scope, source, "headers") {
+            Some(headers) => headers::guard(scope, headers),
+            None => Guard::Immutable,
+        };
+        if let Some(headers) = object_member(scope, response, "headers") {
+            headers::set_guard(scope, headers, guard);
         }
     }
     rv.set(args.get(0));
@@ -102,6 +111,9 @@ fn error(
     if let Ok(constructor) = v8::Local::<v8::Function>::try_from(args.data())
         && let Some(response) = constructor.new_instance(scope, &[null, init.into()])
     {
+        if let Some(headers) = object_member(scope, response, "headers") {
+            headers::set_guard(scope, headers, Guard::Immutable);
+        }
         let kind = v8_str(scope, "error");
         set_private(scope, response, "type", kind.into());
         rv.set(response.into());

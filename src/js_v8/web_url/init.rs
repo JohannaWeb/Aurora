@@ -1,32 +1,35 @@
-//! What `new URLSearchParams(init)` accepts besides a string.
+//! What `new URLSearchParams(init)` accepts besides a string, and
+//! `new Headers(init)` too.
 
-use super::search_params::Pairs;
-use super::{string, type_error};
+use super::{Pairs, string, type_error};
 use crate::js_v8::node_create::v8_str;
-
-const CONTEXT: &str = "Failed to construct 'URLSearchParams'";
 
 /// Convert to `sequence<sequence<USVString>>` or `record<USVString,
 /// USVString>`. `None` with an exception pending if that throws.
-pub(super) fn from_object(
+///
+/// `context` starts the error messages, as in "Failed to construct 'X'".
+pub(in crate::js_v8) fn from_object(
     scope: &mut v8::PinScope<'_, '_>,
     init: v8::Local<v8::Object>,
+    context: &str,
 ) -> Option<Pairs> {
     let mut pairs = Pairs::new();
-    if let Some(items) = sequence(scope, init, CONTEXT)? {
+    if let Some(items) = sequence(scope, init, context)? {
         for item in items {
             let pair = match v8::Local::<v8::Object>::try_from(item) {
-                Ok(item) => sequence(scope, item, CONTEXT)?,
+                Ok(item) => sequence(scope, item, context)?,
                 Err(_) => None,
             };
             let Some(pair) = pair else {
-                let message = "Failed to construct 'URLSearchParams': The provided value cannot be converted to a sequence.";
-                type_error(scope, message);
+                let message =
+                    format!("{context}: The provided value cannot be converted to a sequence.");
+                type_error(scope, &message);
                 return None;
             };
             let &[name, value] = pair.as_slice() else {
-                let message = "Failed to construct 'URLSearchParams': Sequence initializer must only contain pair elements";
-                type_error(scope, message);
+                let message =
+                    format!("{context}: Sequence initializer must only contain pair elements");
+                type_error(scope, &message);
                 return None;
             };
             pairs.push((string(scope, name)?, string(scope, value)?));

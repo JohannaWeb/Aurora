@@ -12,32 +12,33 @@ mod search_params;
 use super::node_create::v8_str;
 use v8::MapFnTo;
 
-pub(super) use init::sequence;
+pub(super) use init::{from_object, sequence};
+pub(super) use iterator::{PairIterable, install as install_iteration};
 pub(super) use search_params::is_search_params;
+
+/// Names and values, in order.
+pub(super) type Pairs = Vec<(String, String)>;
 
 /// What the current realm needs to make its own objects.
 struct Realm {
     url: v8::Global<v8::Function>,
     search_params: v8::Global<v8::Function>,
-    iterator_prototype: v8::Global<v8::Object>,
 }
 
 /// Define `URL` and `URLSearchParams` on the current context's global.
 pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
     let search_params = search_params::install(scope);
     let url = interface::install(scope);
-    let iterator_prototype = iterator::prototype(scope);
     let realm = Realm {
         url: v8::Global::new(scope, url),
         search_params: v8::Global::new(scope, search_params),
-        iterator_prototype: v8::Global::new(scope, iterator_prototype),
     };
     let context = scope.get_current_context();
     context.set_slot(std::rc::Rc::new(realm));
 }
 
 /// A constructor with its class string.
-fn constructor_template<'s>(
+pub(super) fn constructor_template<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     name: &str,
     length: i32,
@@ -57,7 +58,7 @@ fn constructor_template<'s>(
     template
 }
 
-fn method(
+pub(super) fn method(
     scope: &mut v8::PinScope<'_, '_>,
     target: &v8::Template,
     name: &str,
@@ -68,7 +69,7 @@ fn method(
     target.set(v8_str(scope, name).into(), function.into());
 }
 
-fn define_global<'s>(
+pub(super) fn define_global<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     name: &str,
     template: v8::Local<'s, v8::FunctionTemplate>,
@@ -87,7 +88,7 @@ fn private_key<'s>(scope: &mut v8::PinScope<'s, '_>, name: &str) -> v8::Local<'s
 }
 
 /// The private `name` of `object`, if it has one.
-fn private<'s>(
+pub(super) fn private<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     object: v8::Local<v8::Object>,
     name: &str,
@@ -97,7 +98,7 @@ fn private<'s>(
     (!value.is_undefined()).then_some(value)
 }
 
-fn set_private(
+pub(super) fn set_private(
     scope: &mut v8::PinScope<'_, '_>,
     object: v8::Local<v8::Object>,
     name: &str,
@@ -109,7 +110,7 @@ fn set_private(
 
 /// Like [`private`] for a string. Throws if `object` is not of the interface
 /// that has this private.
-fn state(
+pub(super) fn state(
     scope: &mut v8::PinScope<'_, '_>,
     object: v8::Local<v8::Object>,
     name: &str,
@@ -123,7 +124,7 @@ fn state(
     }
 }
 
-fn set_state(
+pub(super) fn set_state(
     scope: &mut v8::PinScope<'_, '_>,
     object: v8::Local<v8::Object>,
     name: &str,
@@ -134,12 +135,15 @@ fn set_state(
 }
 
 /// Convert to a `USVString`. `None` with an exception pending if that throws.
-fn string(scope: &mut v8::PinScope<'_, '_>, value: v8::Local<v8::Value>) -> Option<String> {
+pub(super) fn string(
+    scope: &mut v8::PinScope<'_, '_>,
+    value: v8::Local<v8::Value>,
+) -> Option<String> {
     Some(value.to_string(scope)?.to_rust_string_lossy(scope))
 }
 
 /// Throws, and returns false, if fewer than `count` arguments were passed.
-fn require_arguments(
+pub(super) fn require_arguments(
     scope: &mut v8::PinScope<'_, '_>,
     args: &v8::FunctionCallbackArguments,
     context: &str,

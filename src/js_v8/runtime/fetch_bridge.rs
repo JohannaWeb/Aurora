@@ -1,7 +1,7 @@
 use super::network::members::request_options;
 use super::network::{RequestOptions, ScriptResponse, youtube_network_debug_enabled};
 use super::{ctx_network, v8_str};
-use crate::fetch::{Initiator, Mode};
+use crate::fetch::Initiator;
 
 pub(super) fn aurora_fetch_sync(
     scope: &mut v8::PinScope<'_, '_>,
@@ -78,7 +78,7 @@ pub(super) fn aurora_fetch_start(
     let method = args.get(1).to_rust_string_lossy(scope);
     let body = request_body(scope, args.get(2));
     let headers = args.get(3).to_rust_string_lossy(scope);
-    let mut headers: Vec<(String, String)> = url::form_urlencoded::parse(headers.as_bytes())
+    let headers: Vec<(String, String)> = url::form_urlencoded::parse(headers.as_bytes())
         .map(|(name, value)| (name.into_owned(), value.into_owned()))
         .collect();
     let credentials =
@@ -87,15 +87,6 @@ pub(super) fn aurora_fetch_start(
     let mode = args.get(5).to_rust_string_lossy(scope);
     let redirect = args.get(6).to_rust_string_lossy(scope);
     let (mode, redirect) = request_options(&mode, &redirect);
-    if mode == Mode::NoCors {
-        if !matches!(method.as_str(), "GET" | "HEAD" | "POST") {
-            let message = format!("'{method}' is unsupported in no-cors mode.");
-            super::type_error(scope, &message);
-            return;
-        }
-        headers.retain(|(name, value)| is_no_cors_safelisted(name, value));
-    }
-
     let Some(tasks) = ctx_network(scope) else {
         return;
     };
@@ -108,22 +99,6 @@ pub(super) fn aurora_fetch_start(
         .borrow_mut()
         .start(url, method, body, headers, options);
     retval.set(v8::Integer::new(scope, id as i32).into());
-}
-
-/// <https://fetch.spec.whatwg.org/#no-cors-safelisted-request-header>
-fn is_no_cors_safelisted(name: &str, value: &str) -> bool {
-    let essence = value.split(';').next().unwrap_or_default().trim();
-    match name.to_ascii_lowercase().as_str() {
-        "accept" | "accept-language" | "content-language" => value.len() <= 128,
-        "content-type" => [
-            "application/x-www-form-urlencoded",
-            "multipart/form-data",
-            "text/plain",
-        ]
-        .iter()
-        .any(|safe| essence.eq_ignore_ascii_case(safe)),
-        _ => false,
-    }
 }
 
 /// The bytes of a request body handed over by the fetch/XHR bindings: a
