@@ -20,7 +20,7 @@ async fn send_buffered(
     capabilities: &Capabilities,
     max_bytes: usize,
 ) -> Result<HttpResponse, FetchError> {
-    let (response, _final_url) = send_with_redirects(
+    let (response, final_url) = send_with_redirects(
         url,
         method,
         body,
@@ -30,14 +30,15 @@ async fn send_buffered(
         capabilities,
     )
     .await?;
-    read_buffered(response, max_bytes).await
+    read_buffered(response, &final_url, max_bytes).await
 }
 
 pub(super) async fn read_buffered(
     mut response: reqwest::Response,
+    final_url: &Url,
     max_bytes: usize,
 ) -> Result<HttpResponse, FetchError> {
-    let head = extract_response_head(&response);
+    let head = extract_response_head(&response, final_url);
 
     if let Some(content_len) = response.content_length()
         && usize::try_from(content_len).is_ok_and(|len| len > max_bytes)
@@ -65,12 +66,7 @@ pub(super) async fn read_buffered(
         body_bytes.extend_from_slice(&chunk);
     }
 
-    Ok(HttpResponse {
-        status: head.status,
-        status_text: head.status_text,
-        headers: head.headers,
-        body: Arc::from(body_bytes),
-    })
+    Ok(head.with_body(body_bytes))
 }
 
 /// Fetch a URL and return the body as shared immutable bytes, enforcing

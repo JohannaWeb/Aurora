@@ -189,6 +189,7 @@ impl Replayer {
                 .unwrap_or_default()
                 .to_string(),
             headers,
+            final_url: None,
             body: std::sync::Arc::from(body),
         })
     }
@@ -214,6 +215,7 @@ mod tests {
             status,
             status_text: "OK".to_string(),
             headers: vec![("content-type".to_string(), "text/css".to_string())],
+            final_url: None,
             body: std::sync::Arc::from(body.as_bytes()),
         }
     }

@@ -4,14 +4,24 @@
 use reqwest::Method;
 use url::Url;
 
+use super::FetchError;
 use super::origin_policy::{FetchDestination, is_loopback_trustworthy, is_same_origin};
 
 /// <https://fetch.spec.whatwg.org/#concept-request-mode>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mode {
+pub(crate) enum Mode {
     Navigate,
+    SameOrigin,
     NoCors,
     Cors,
+}
+
+/// <https://fetch.spec.whatwg.org/#concept-request-redirect-mode>
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RedirectMode {
+    Follow,
+    Error,
+    Manual,
 }
 
 /// How a request's URLs relate to the page that asked, closest first:
@@ -30,6 +40,7 @@ pub struct Initiator {
     document: Option<Url>,
     destination: FetchDestination,
     mode: Mode,
+    redirect: RedirectMode,
 }
 
 /// `fetch()` or `XMLHttpRequest` on the page at that URL.
@@ -45,6 +56,15 @@ impl Initiator {
             document: document.and_then(|url| Url::parse(url).ok()),
             destination,
             mode,
+            redirect: RedirectMode::Follow,
+        }
+    }
+
+    /// `fetch()` on `document` with those options.
+    pub(crate) fn script(document: Option<&str>, mode: Mode, redirect: RedirectMode) -> Self {
+        Self {
+            redirect,
+            ..Self::new(document, FetchDestination::Connect, mode)
         }
     }
 
@@ -74,6 +94,34 @@ impl Initiator {
 
     pub(super) fn destination(&self) -> FetchDestination {
         self.destination
+    }
+
+    pub(crate) fn mode(&self) -> Mode {
+        self.mode
+    }
+
+    pub(crate) fn redirect(&self) -> RedirectMode {
+        self.redirect
+    }
+
+    /// Whether a cached response, which is from the end of the redirects, can
+    /// answer the request.
+    pub(super) fn follows_redirects(&self) -> bool {
+        self.redirect == RedirectMode::Follow
+    }
+
+    /// Whether the request may go to `target` at all.
+    pub(super) fn authorize(&self, target: &Url) -> Result<(), FetchError> {
+        let same_origin = |document| is_same_origin(document, target);
+        if self.mode == Mode::SameOrigin && !self.document.as_ref().is_some_and(same_origin) {
+            return Err(FetchError::CapabilityDenied("not a same-origin URL"));
+        }
+        if self.mode == Mode::NoCors && self.redirect != RedirectMode::Follow {
+            return Err(FetchError::CapabilityDenied(
+                "no-cors requests must follow redirects",
+            ));
+        }
+        Ok(())
     }
 
     /// The default `Accept`: step 13 of <https://fetch.spec.whatwg.org/#fetching>.
@@ -124,6 +172,7 @@ impl Initiator {
         };
         let mode = match self.mode {
             Mode::Navigate => "navigate",
+            Mode::SameOrigin => "same-origin",
             Mode::NoCors => "no-cors",
             Mode::Cors => "cors",
         };

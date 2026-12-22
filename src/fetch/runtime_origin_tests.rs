@@ -228,3 +228,131 @@ fn js_fetch_enforces_cors_and_filters_cross_origin_response_headers() {
         "ok|visible|null|null"
     );
 }
+
+/// Script sees the response types the Fetch standard gives it, and a
+/// redirect to another origin does not get around CORS.
+#[test]
+fn responses_are_filtered_by_mode_redirects_and_origin() {
+    let serve = |respond: fn(&str, u16) -> String, other: u16| {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let port = listener.local_addr().expect("address").port();
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 2048];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]).to_string();
+                let path = request.split(' ').nth(1).unwrap_or_default();
+                let head_and_body = respond(path, other);
+                let _ = write!(stream, "HTTP/1.1 {head_and_body}");
+            }
+        });
+        port
+    };
+    let other = serve(
+        |path, _| {
+            let cors = match path {
+                "/open" => "Access-Control-Allow-Origin: *\r\n",
+                _ => "",
+            };
+            format!(
+                "200 OK\r\n{cors}Cache-Control: no-store\r\nConnection: close\r\n\
+                 Content-Length: 2\r\n\r\nok"
+            )
+        },
+        0,
+    );
+    let page = serve(
+        |path, other| {
+            let target = match path {
+                "/away" => format!("http://127.0.0.1:{other}/closed"),
+                "/away-open" => format!("http://127.0.0.1:{other}/open"),
+                "/near" => "/plain".to_string(),
+                _ => {
+                    return "200 OK\r\nCache-Control: no-store\r\nConnection: close\r\n\
+                            Content-Length: 2\r\n\r\nok"
+                        .to_string();
+                }
+            };
+            format!(
+                "302 Found\r\nLocation: {target}\r\nCache-Control: no-store\r\n\
+                 Connection: close\r\nContent-Length: 0\r\n\r\n"
+            )
+        },
+        other,
+    );
+    let mut rt = runtime_with_profile(
+        ProfileContext::ephemeral(),
+        &format!("http://127.0.0.1:{page}/"),
+    );
+    rt.execute(&format!(
+        r#"
+        const other = 'http://127.0.0.1:{other}';
+        const results = {{}};
+        const show = async (name, input, init) => {{
+            try {{
+                const r = await fetch(input, init);
+                const at = r.url.replace(other, 'other').replace(location.origin, 'page');
+                results[name] = [r.type, r.status, at, r.redirected, r.body === null,
+                    await r.clone().text(), r.clone().type].join();
+            }} catch (e) {{ results[name] = e.name; }}
+        }};
+        window.finished = Promise.all([
+            show('basic', '/plain#x'),
+            show('near', '/near'),
+            show('manual', '/near', {{ redirect: 'manual' }}),
+            show('error', '/near', {{ redirect: 'error' }}),
+            show('cors', other + '/open'),
+            show('closed', other + '/closed'),
+            show('opaque', other + '/closed', {{ mode: 'no-cors' }}),
+            show('request', new Request(other + '/closed', {{ mode: 'no-cors' }})),
+            show('same', other + '/open', {{ mode: 'same-origin' }}),
+            show('away', '/away'),
+            show('awayOpen', '/away-open'),
+            show('badMode', '/plain', {{ mode: 'nope' }}),
+            show('put', other + '/open', {{ mode: 'no-cors', method: 'PUT' }}),
+        ]).then(() => {{ window.done = 'yes'; }});
+        "#
+    ))
+    .expect("script runs");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline
+        && rt.eval_to_string("window.done || ''").as_deref() != Ok("yes")
+    {
+        rt.tick(Instant::now() + Duration::from_millis(20));
+        thread::sleep(Duration::from_millis(5));
+    }
+    let mut check = |script: &str, expected: &str| {
+        assert_eq!(
+            rt.eval_to_string(script).as_deref(),
+            Ok(expected),
+            "{script}"
+        );
+    };
+    check("results.basic", "basic,200,page/plain,false,false,ok,basic");
+    check("results.near", "basic,200,page/plain,true,false,ok,basic");
+    check(
+        "results.manual",
+        "opaqueredirect,0,page/near,false,true,,opaqueredirect",
+    );
+    check("results.error", "TypeError");
+    check("results.cors", "cors,200,other/open,false,false,ok,cors");
+    check("results.closed", "TypeError");
+    check("results.opaque", "opaque,0,,false,true,,opaque");
+    check("results.request", "opaque,0,,false,true,,opaque");
+    check("results.same", "TypeError");
+    check("results.away", "TypeError");
+    check("results.awayOpen", "cors,200,other/open,true,false,ok,cors");
+    check("results.badMode", "TypeError");
+    check("results.put", "TypeError");
+    check(
+        "const made = new Response('x', { url: 'https://a.com/' }); \
+         [made.type, made.url, made.redirected, Response.error().type, Response.error().status, \
+          Object.getOwnPropertyNames(made).includes('type'), new Request('/').mode, \
+          new Request('/', { redirect: 'manual' }).redirect].join()",
+        "default,,false,error,0,false,cors,manual",
+    );
+    check(
+        "try { Response.prototype.type } catch (e) { e.name }",
+        "TypeError",
+    );
+}

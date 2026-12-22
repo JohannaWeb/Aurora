@@ -100,6 +100,7 @@ fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRe
     if let Err(e) = super::super::internals::run_script(scope, polyfills::NETWORKING_JS) {
         log::warn!(target: "aurora::js", "[JS] bootstrap networking failed: {e}");
     }
+    super::network::members::install(scope);
 
     // V8-specific base/post shims plus shared polyfills. Order matters: v8_base adds
     // EventTarget members/queueMicrotask that event_constructors and

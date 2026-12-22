@@ -22,7 +22,9 @@ globalThis.fetch = function(url, options) {
             requestBody,
             __aurora_serialize_headers__(requestHeaders),
             signal,
-            credentials
+            credentials,
+            url,
+            options
         ).then(function(result) {
             if (result.ok) {
                 var status = result.status;
@@ -32,41 +34,37 @@ globalThis.fetch = function(url, options) {
                         if (typeof __aurora.__aurora_fetch_abort__ === 'function') {
                             try { __aurora.__aurora_fetch_abort__(result.id); } catch (e) {}
                         }
-                        return new Response(null, {
+                        return __aurora.__aurora_describe_response__(new Response(null, {
                             status: status,
                             statusText: result.statusText || String(status),
-                            headers: headers,
-                            url: requestUrl
-                        });
+                            headers: headers
+                        }), result);
                     }
                     var wireStream = __aurora_create_wire_stream__(result.id, signal);
-                    return new Response(wireStream, {
+                    return __aurora.__aurora_describe_response__(new Response(wireStream, {
                         status: status,
                         statusText: result.statusText || String(status),
-                        headers: headers,
-                        url: requestUrl
-                    });
+                        headers: headers
+                    }), result);
                 }
                 var bytes = __aurora_result_bytes__(result);
                 if (__aurora.__aurora_debug_youtube__) {
                     console.log('[yt-net] fetch-done status=' + status +
                         ' bytes=' + bytes.byteLength + ' ' + requestUrl);
                 }
-                var resp = new Response(null, {
+                return __aurora.__aurora_describe_response__(new Response(null, {
                     status: status,
-                    statusText: result.statusText || String(status),
+                    statusText: result.statusText || (status ? String(status) : ''),
                     headers: headers,
-                    url: requestUrl,
                     _ownedBytes: bytes,
-                    _hasBody: status !== 204 && status !== 304
-                });
-                return resp;
+                    _hasBody: status !== 0 && status !== 204 && status !== 304
+                }), result);
             } else {
                 if (__aurora.__aurora_debug_youtube__) {
                     console.log('[yt-net] fetch-fail status=' + result.status +
                         ' error=' + (result.error || '') + ' ' + requestUrl);
                 }
-                throw new Error(result.error || ("Network error " + result.status));
+                throw new TypeError(result.error || ("Network error " + result.status));
             }
         }, function(e) {
             if (__aurora.__aurora_debug_youtube__) {
@@ -105,6 +103,7 @@ globalThis.Request = function(url, init) {
     __aurora_copy_headers__(this.headers, init && init.headers);
     this.signal = (init && init.signal) || (url && url.signal) || null;
     this.credentials = String((init && init.credentials) || (url && url.credentials) || 'same-origin');
+    __aurora.__aurora_init_request__(this, url, init);
 };
 function __aurora_read_stream_bytes__(stream) {
     var reader = stream.getReader();
@@ -153,7 +152,6 @@ globalThis.Response = function Response(body, init) {
     this.status = (init && init.status != null) ? Number(init.status) : 200;
     this.statusText = (init && init.statusText != null) ? String(init.statusText) : '';
     this.ok = this.status >= 200 && this.status < 300;
-    this.url = (init && init.url) || '';
     this.headers = (init && init.headers instanceof Headers)
         ? init.headers
         : new Headers(init && init.headers);
@@ -209,19 +207,17 @@ globalThis.Response.prototype.clone = function() {
     if (this._bytes === null && this._stream) {
         var branches = this._stream.tee();
         this._stream = branches[0];
-        return new Response(branches[1], {
+        return __aurora.__aurora_describe_response__(new Response(branches[1], {
             status: this.status,
             statusText: this.statusText,
-            headers: clonedHeaders,
-            url: this.url
-        });
+            headers: clonedHeaders
+        }), this);
     }
-    return new Response(null, {
+    return __aurora.__aurora_describe_response__(new Response(null, {
         status: this.status,
         statusText: this.statusText,
         headers: clonedHeaders,
-        url: this.url,
         _ownedBytes: (this._bytes || new ArrayBuffer(0)).slice(0),
         _hasBody: this._hasBody
-    });
+    }), this);
 };

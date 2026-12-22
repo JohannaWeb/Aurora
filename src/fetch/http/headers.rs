@@ -7,7 +7,7 @@ use url::Url;
 
 use super::transport::{client, pace_async, ua_for};
 use super::{CredentialsMode, ResponseHead};
-use crate::fetch::initiator::{Initiator, Relation};
+use crate::fetch::initiator::{Initiator, RedirectMode, Relation};
 use crate::fetch::origin_policy::check_mixed_content;
 use crate::fetch::{FetchError, authorize_http_url};
 use crate::identity::Capabilities;
@@ -28,6 +28,7 @@ pub(super) async fn send_with_redirects(
     let mut current_url =
         Url::parse(initial_url).map_err(|_| FetchError::InvalidUrl(initial_url.to_string()))?;
     authorize_http_url(&current_url, capabilities)?;
+    initiator.authorize(&current_url)?;
     let document = initiator.document();
     check_mixed_content(document, &current_url, initiator.destination())
         .map_err(|_| FetchError::CapabilityDenied("mixed content blocked"))?;
@@ -62,6 +63,13 @@ pub(super) async fn send_with_redirects(
         let Some(location) = location.filter(|_| is_redirect) else {
             return Ok((response, current_url));
         };
+        match initiator.redirect() {
+            RedirectMode::Follow => {}
+            RedirectMode::Manual => return Ok((response, current_url)),
+            RedirectMode::Error => {
+                return Err(FetchError::Network("the request was redirected".into()));
+            }
+        }
         if hops == MAX_REDIRECTS {
             return Err(FetchError::TooManyRedirects);
         }
@@ -70,6 +78,7 @@ pub(super) async fn send_with_redirects(
             .join(location)
             .map_err(|_| FetchError::InvalidUrl(location.to_string()))?;
         authorize_http_url(&next_url, capabilities)?;
+        initiator.authorize(&next_url)?;
         check_mixed_content(document, &next_url, initiator.destination())
             .map_err(|_| FetchError::CapabilityDenied("mixed content blocked"))?;
 
@@ -155,7 +164,7 @@ pub(super) fn build_request(
     request
 }
 
-pub(super) fn extract_response_head(response: &reqwest::Response) -> ResponseHead {
+pub(super) fn extract_response_head(response: &reqwest::Response, final_url: &Url) -> ResponseHead {
     let status = response.status().as_u16();
     let status_text = response
         .status()
@@ -176,6 +185,7 @@ pub(super) fn extract_response_head(response: &reqwest::Response) -> ResponseHea
         status,
         status_text,
         headers,
+        final_url: Some(final_url.to_string()),
     }
 }
 

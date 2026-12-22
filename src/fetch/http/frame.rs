@@ -73,7 +73,7 @@ async fn fetch(
             "cross-origin iframe navigation",
         ));
     }
-    let response = read_buffered(response, 8 * 1024 * 1024).await?;
+    let response = read_buffered(response, &final_url, 8 * 1024 * 1024).await?;
     crate::fetch::recording::record("GET", url.as_str(), None, &[], &Ok(response.clone()));
     check_document_response(&response)?;
     Ok((

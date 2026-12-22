@@ -1,40 +1,68 @@
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::super::registry::NodeRegistry;
+use crate::fetch::http::{CredentialsMode, PollHead, ResponseHead};
+use crate::fetch::response_type::{self, ResponseType};
+use crate::fetch::{Initiator, Mode, RedirectMode};
 
-pub(super) type NetworkTaskResult = Result<crate::fetch::http::HttpResponse, String>;
+pub(super) mod members;
 
 struct ActiveNetworkTask {
     stream: crate::fetch::http::StreamingRequest,
     request_url: String,
-    initiator_url: Option<String>,
-    credentials: bool,
+    initiator: Initiator,
+    credentials: CredentialsMode,
 }
 
-pub(super) fn apply_cors_to_headers(
-    initiator_url: Option<&str>,
-    request_url: &str,
-    credentials: bool,
-    headers: &[(String, String)],
-) -> Result<Vec<(String, String)>, String> {
-    let Ok(parsed_req) = url::Url::parse(request_url) else {
-        return Ok(headers.to_vec());
-    };
-    let parsed_init = initiator_url.and_then(|u| url::Url::parse(u).ok());
-    crate::fetch::origin_policy::check_cors_response(
-        parsed_init.as_ref(),
-        &parsed_req,
-        credentials,
-        headers,
-    )
-    .map_err(|err| err.to_string())?;
-    Ok(crate::fetch::origin_policy::filter_cors_response_headers(
-        parsed_init.as_ref(),
-        &parsed_req,
-        credentials,
-        headers,
-    ))
+/// A response as page script may see it.
+pub(super) struct ScriptResponse {
+    pub(super) head: ResponseHead,
+    pub(super) kind: ResponseType,
+    /// Whether the answer came from another URL than the one asked for.
+    pub(super) redirected: bool,
+    /// The whole body, or `None` while it streams in.
+    pub(super) body: Option<Arc<[u8]>>,
+}
+
+impl ScriptResponse {
+    pub(super) fn new(
+        initiator: &Initiator,
+        credentials: CredentialsMode,
+        request_url: &str,
+        mut head: ResponseHead,
+        body: Option<Arc<[u8]>>,
+    ) -> Result<Self, String> {
+        let kind = response_type::filter(initiator, credentials, request_url, &mut head)?;
+        let body = match kind.is_opaque() {
+            true => Some(Arc::default()),
+            false => body,
+        };
+        let url = |url: &str| {
+            let mut url = url::Url::parse(url).ok()?;
+            url.set_fragment(None);
+            Some(url)
+        };
+        let answered = head.final_url.as_deref().and_then(url);
+        let redirected = answered.is_some() && answered != url(request_url);
+        // A replay does not say where the answer came from.
+        head.final_url
+            .get_or_insert_with(|| request_url.to_string());
+        Ok(Self {
+            head,
+            kind,
+            redirected,
+            body,
+        })
+    }
+}
+
+/// Options of `fetch()` beyond what goes into the request itself.
+pub(super) struct RequestOptions {
+    pub(super) credentials: CredentialsMode,
+    pub(super) mode: Mode,
+    pub(super) redirect: RedirectMode,
 }
 
 pub(in crate::js_v8) struct NetworkTasks {
@@ -63,7 +91,7 @@ impl NetworkTasks {
         method: String,
         body: Option<Vec<u8>>,
         headers: Vec<(String, String)>,
-        credentials: crate::fetch::http::CredentialsMode,
+        options: RequestOptions,
     ) -> u32 {
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
@@ -78,15 +106,14 @@ impl NetworkTasks {
         let doc_url = self.document_url();
         let capabilities = self.registry.capabilities.borrow().clone();
         let request_url = url.clone();
-        let include = url::Url::parse(&url)
-            .is_ok_and(|target| credentials.allows(doc_url.as_deref(), &target));
+        let initiator = Initiator::script(doc_url.as_deref(), options.mode, options.redirect);
         let stream = crate::fetch::http::start_streaming_request_with_capabilities(
             url,
             method,
             body,
             headers,
-            doc_url.as_deref(),
-            credentials,
+            initiator.clone(),
+            options.credentials,
             capabilities,
         );
         self.tasks.insert(
@@ -94,54 +121,39 @@ impl NetworkTasks {
             ActiveNetworkTask {
                 stream,
                 request_url,
-                initiator_url: doc_url,
-                credentials: include,
+                initiator,
+                credentials: options.credentials,
             },
         );
         id
     }
 
-    pub(super) fn poll(&mut self, id: u32) -> Option<crate::fetch::http::PollHead> {
+    /// The response once its head arrived; its body may still stream in.
+    pub(super) fn poll(&mut self, id: u32) -> Option<Result<ScriptResponse, String>> {
         let task = self.tasks.get_mut(&id)?;
-        let head = task.stream.try_poll_head()?;
-        let request_url = task.request_url.clone();
-        let initiator_url = task.initiator_url.clone();
-        let credentials = task.credentials;
-        let head = match head {
-            crate::fetch::http::PollHead::Complete(Ok(mut response)) => {
-                match apply_cors_to_headers(
-                    initiator_url.as_deref(),
-                    &request_url,
-                    credentials,
-                    &response.headers,
-                ) {
-                    Ok(filtered) => {
-                        response.headers = filtered;
-                        crate::fetch::http::PollHead::Complete(Ok(response))
-                    }
-                    Err(err) => crate::fetch::http::PollHead::Complete(Err(err)),
-                }
+        let (head, body) = match task.stream.try_poll_head()? {
+            PollHead::Complete(Ok(response)) => {
+                let (head, body) = response.into_parts();
+                (Ok(head), Some(body))
             }
-            crate::fetch::http::PollHead::Streaming(mut response_head) => {
-                match apply_cors_to_headers(
-                    initiator_url.as_deref(),
-                    &request_url,
-                    credentials,
-                    &response_head.headers,
-                ) {
-                    Ok(filtered) => {
-                        response_head.headers = filtered;
-                        crate::fetch::http::PollHead::Streaming(response_head)
-                    }
-                    Err(err) => crate::fetch::http::PollHead::Complete(Err(err)),
-                }
-            }
-            other => other,
+            PollHead::Complete(Err(error)) => (Err(error), None),
+            PollHead::Streaming(head) => (Ok(head), None),
         };
-        if matches!(head, crate::fetch::http::PollHead::Complete(_)) {
-            self.tasks.remove(&id);
+        let response = head.and_then(|head| {
+            ScriptResponse::new(
+                &task.initiator,
+                task.credentials,
+                &task.request_url,
+                head,
+                body,
+            )
+        });
+        let streaming = matches!(&response, Ok(response) if response.body.is_none());
+        if !streaming && let Some(task) = self.tasks.remove(&id) {
+            // The request itself runs to its end even if script can't see it.
+            task.stream.detach();
         }
-        Some(head)
+        Some(response)
     }
 
     pub(super) fn read_chunk(&mut self, id: u32) -> Option<crate::fetch::http::StreamChunk> {

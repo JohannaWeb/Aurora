@@ -108,7 +108,22 @@ pub struct HttpResponse {
     pub status: u16,
     pub status_text: String,
     pub headers: Vec<(String, String)>,
+    /// Where redirects led; `None` when a replay does not say.
+    pub final_url: Option<String>,
     pub body: Arc<[u8]>,
+}
+
+impl HttpResponse {
+    #[cfg(any(feature = "v8", test))]
+    pub(crate) fn into_parts(self) -> (ResponseHead, Arc<[u8]>) {
+        let head = ResponseHead {
+            status: self.status,
+            status_text: self.status_text,
+            headers: self.headers,
+            final_url: self.final_url,
+        };
+        (head, self.body)
+    }
 }
 
 /// Response status and headers delivered as soon as the server sends them,
@@ -119,6 +134,19 @@ pub struct ResponseHead {
     pub status: u16,
     pub status_text: String,
     pub headers: Vec<(String, String)>,
+    pub final_url: Option<String>,
+}
+
+impl ResponseHead {
+    fn with_body(self, body: Vec<u8>) -> HttpResponse {
+        HttpResponse {
+            status: self.status,
+            status_text: self.status_text,
+            headers: self.headers,
+            final_url: self.final_url,
+            body: Arc::from(body),
+        }
+    }
 }
 
 /// Result of non-blocking head poll on a [`StreamingRequest`].

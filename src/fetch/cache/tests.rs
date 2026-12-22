@@ -18,6 +18,7 @@ fn response(status: u16, headers: &[(&str, &str)], body: &[u8]) -> HttpResponse 
             .iter()
             .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
             .collect(),
+        final_url: None,
         body: Arc::from(body),
     }
 }

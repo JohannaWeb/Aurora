@@ -50,6 +50,7 @@ fn profiles_isolate_cookies_http_cache_and_storage_with_empty_defaults() {
         status: 200,
         status_text: "OK".to_string(),
         headers: vec![("cache-control".to_string(), "max-age=60".to_string())],
+        final_url: None,
         body: Arc::from(b"alice-secret".as_slice()),
     };
     profile_a.cache_store("GET", url.as_str(), &[], &resp);

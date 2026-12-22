@@ -201,7 +201,7 @@ function __aurora_create_wire_stream__(id, signal) {
     });
 }
 
-function __aurora_request_async__(url, method, body, headers, signal, credentials) {
+function __aurora_request_async__(url, method, body, headers, signal, credentials, input, init) {
     return new Promise(function(resolve, reject) {
         if (signal && signal.aborted) {
             reject(__aurora_abort_reason__(signal));
@@ -209,7 +209,7 @@ function __aurora_request_async__(url, method, body, headers, signal, credential
         }
         var id;
         try {
-            id = __aurora.__aurora_fetch_start__(url, method, body, headers, credentials);
+            id = __aurora.__aurora_fetch_start__(url, method, body, headers, credentials, input, init);
         } catch (error) {
             reject(error);
             return;

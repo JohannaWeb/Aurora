@@ -51,13 +51,10 @@ impl StreamingRequest {
         let (tx, rx) = mpsc::channel(4);
         match result {
             Ok(response) => {
-                let _ = tx.try_send(StreamEvent::Headers(ResponseHead {
-                    status: response.status,
-                    status_text: response.status_text,
-                    headers: response.headers,
-                }));
-                if !response.body.is_empty() {
-                    let _ = tx.try_send(StreamEvent::Chunk(response.body.to_vec(), None));
+                let (head, body) = response.into_parts();
+                let _ = tx.try_send(StreamEvent::Headers(head));
+                if !body.is_empty() {
+                    let _ = tx.try_send(StreamEvent::Chunk(body.to_vec(), None));
                 }
                 let _ = tx.try_send(StreamEvent::Done);
             }
@@ -112,12 +109,7 @@ impl StreamingRequest {
                 while let Some(chunk) = self.buffered_chunks.pop_front() {
                     body.extend_from_slice(&chunk.bytes);
                 }
-                return Some(PollHead::Complete(Ok(HttpResponse {
-                    status: head.status,
-                    status_text: head.status_text,
-                    headers: head.headers,
-                    body: Arc::from(body),
-                })));
+                return Some(PollHead::Complete(Ok(head.with_body(body))));
             }
             return Some(PollHead::Streaming(head));
         }
@@ -220,7 +212,7 @@ pub(super) fn start_streaming_request_with_budget(
 
     let cache_headers = initiator.cache_headers(&parsed, &method, &headers);
     let recording = crate::fetch::recording::is_active();
-    let stale = if recording {
+    let stale = if recording || !initiator.follows_redirects() {
         None
     } else {
         match crate::fetch::cache::lookup(&method, &url, &cache_headers, include) {
@@ -250,7 +242,7 @@ pub(super) fn start_streaming_request_with_budget(
             &capabilities,
         )
         .await;
-        let (mut response, _final_url) = match sent {
+        let (mut response, final_url) = match sent {
             Ok(pair) => pair,
             Err(error) => {
                 let msg = error.to_string();
@@ -268,16 +260,11 @@ pub(super) fn start_streaming_request_with_budget(
             }
         };
 
-        let head = extract_response_head(&response);
+        let head = extract_response_head(&response, &final_url);
         if head.status == 304
             && let Some(revalidate) = stale
         {
-            let not_modified = HttpResponse {
-                status: head.status,
-                status_text: head.status_text,
-                headers: head.headers,
-                body: Arc::from([]),
-            };
+            let not_modified = head.with_body(Vec::new());
             let refreshed = crate::fetch::cache::apply_not_modified(
                 &url,
                 &cache_headers,
@@ -285,17 +272,10 @@ pub(super) fn start_streaming_request_with_budget(
                 &not_modified,
                 include,
             );
-            let _ = tx
-                .send(StreamEvent::Headers(ResponseHead {
-                    status: refreshed.status,
-                    status_text: refreshed.status_text,
-                    headers: refreshed.headers,
-                }))
-                .await;
-            if !refreshed.body.is_empty() {
-                let _ = tx
-                    .send(StreamEvent::Chunk(refreshed.body.to_vec(), None))
-                    .await;
+            let (head, body) = refreshed.into_parts();
+            let _ = tx.send(StreamEvent::Headers(head)).await;
+            if !body.is_empty() {
+                let _ = tx.send(StreamEvent::Chunk(body.to_vec(), None)).await;
             }
             let _ = tx.send(StreamEvent::Done).await;
             return;
@@ -342,12 +322,7 @@ pub(super) fn start_streaming_request_with_budget(
                 }
                 Ok(None) => {
                     if recording && !overflowed {
-                        let full = HttpResponse {
-                            status: head.status,
-                            status_text: head.status_text,
-                            headers: head.headers,
-                            body: Arc::from(accumulated),
-                        };
+                        let full = head.with_body(accumulated);
                         crate::fetch::recording::record(
                             &method,
                             &url,
@@ -356,12 +331,7 @@ pub(super) fn start_streaming_request_with_budget(
                             &Ok(full),
                         );
                     } else if collect_for_store && !overflowed {
-                        let full = HttpResponse {
-                            status: head.status,
-                            status_text: head.status_text,
-                            headers: head.headers,
-                            body: Arc::from(accumulated),
-                        };
+                        let full = head.with_body(accumulated);
                         crate::fetch::cache::store(&method, &url, &cache_headers, &full, include);
                     }
                     let _ = tx.send(StreamEvent::Done).await;

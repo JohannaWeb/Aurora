@@ -21,6 +21,8 @@ pub(crate) mod profile;
 mod recording;
 pub mod replay;
 mod resolve;
+#[cfg(feature = "v8")]
+pub(crate) mod response_type;
 
 #[cfg(test)]
 mod initiator_tests;
@@ -36,6 +38,8 @@ pub(crate) use capability::{AuthorizedTarget, authorize_http_url, authorize_url}
 pub(crate) use data_url::decode as decode_data_url;
 pub use errors::FetchError;
 pub(crate) use initiator::Initiator;
+#[cfg(feature = "v8")]
+pub(crate) use initiator::{Mode, RedirectMode};
 pub(crate) use origin_policy::FetchDestination;
 pub(crate) use recording::is_active as is_recording;
 pub use resolve::resolve_relative_url;
