@@ -1,13 +1,17 @@
 //! `navigator.mediaCapabilities`, a `MediaCapabilities`
 //! <https://w3c.github.io/media-capabilities/#media-capabilities-interface>:
-//! whether Aurora's decoders handle a configuration. It has no encoders and
-//! no key systems.
+//! whether Aurora's decoders handle a configuration, and how well. It has no
+//! encoders and no key systems.
 
 use std::rc::Rc;
 
-use super::super::media_source::is_mime_supported;
+use super::super::media_source::{MediaType, codec_named, track_type_of};
 use super::super::node_create::v8_str;
 use super::{illegal_invocation, interface, operation};
+use crate::media::coded_frame::{CodecId, TrackType};
+use crate::media::decoder_producers::{
+    DecoderCapabilities, audio_capabilities, video_capabilities,
+};
 
 /// The `MediaCapabilities` object, for brand checks.
 struct IntrinsicMediaCapabilities {
@@ -80,8 +84,8 @@ fn info<'s>(
     let config = args.get(0);
     let outcome = {
         v8::tc_scope!(let tc, scope);
-        match supported(tc, config, decoding) {
-            Ok(supported) => Ok(supported),
+        match capabilities(tc, config, decoding) {
+            Ok(capabilities) => Ok(capabilities),
             Err(message) => Err(tc
                 .exception()
                 .map(|exception| v8::Global::new(tc, exception))
@@ -89,11 +93,18 @@ fn info<'s>(
         }
     };
     match outcome {
-        Ok(supported) => {
+        Ok(capabilities) => {
             let result = v8::Object::new(scope);
-            let flag = v8::Boolean::new(scope, supported);
-            for key in ["supported", "smooth", "powerEfficient"] {
+            for (key, flag) in [
+                ("supported", capabilities.is_some()),
+                ("smooth", capabilities.is_some_and(|c| c.smooth)),
+                (
+                    "powerEfficient",
+                    capabilities.is_some_and(|c| c.power_efficient),
+                ),
+            ] {
                 let key = v8_str(scope, key);
+                let flag = v8::Boolean::new(scope, flag);
                 let _ = result.create_data_property(scope, key.into(), flag.into());
             }
             let key = v8_str(scope, "configuration");
@@ -118,17 +129,20 @@ fn info<'s>(
     }
 }
 
-/// Whether Aurora supports a valid `config`; Err with why it is invalid,
-/// or with an exception caught in `tc` if reading it threw.
-fn supported<'s>(
+/// How well Aurora handles a valid `config`, or None if it does not; Err with
+/// why it is invalid, or with an exception caught in `tc` if reading it threw.
+fn capabilities<'s>(
     tc: &mut v8::PinScope<'s, '_>,
     config: v8::Local<'s, v8::Value>,
     decoding: bool,
-) -> Result<bool, &'static str> {
+) -> Result<Option<DecoderCapabilities>, &'static str> {
     let Ok(config) = v8::Local::<v8::Object>::try_from(config) else {
         return Err("parameter 1 is not an object.");
     };
-    let kind = member(tc, config, "type").ok_or("required member type is undefined.")?;
+    let audio = member(tc, config, "audio")?;
+    let video = member(tc, config, "video")?;
+    let key_system = member(tc, config, "keySystemConfiguration")?;
+    let kind = member(tc, config, "type")?.ok_or("required member type is undefined.")?;
     let kind = kind.to_string(tc).ok_or("")?.to_rust_string_lossy(tc);
     let types: &[&str] = if decoding {
         &DECODING_TYPES
@@ -138,69 +152,134 @@ fn supported<'s>(
     if !types.contains(&kind.as_str()) {
         return Err("invalid type.");
     }
-    let video = member(tc, config, "video");
-    let audio = member(tc, config, "audio");
     if video.is_none() && audio.is_none() {
         return Err("must specify video or audio configuration.");
     }
-    if !decoding || member(tc, config, "keySystemConfiguration").is_some() {
-        return Ok(false);
+    let rtp = kind == "webrtc";
+    if rtp && decoding && key_system.is_some() {
+        return Err("keySystemConfiguration is not applicable to type webrtc.");
+    }
+    let mut parts = Vec::new();
+    if let Some(audio) = audio {
+        parts.push(audio_part(tc, audio, rtp)?);
     }
     if let Some(video) = video {
-        let numbers = ["width", "height", "bitrate", "framerate"];
-        if !content_type_supported(tc, video)? || !positive(tc, video, &numbers)? {
-            return Ok(false);
-        }
+        parts.push(video_part(tc, video, rtp)?);
     }
-    if let Some(audio) = audio
-        && !content_type_supported(tc, audio)?
-    {
-        return Ok(false);
+    if !decoding || key_system.is_some() {
+        return Ok(None);
     }
-    Ok(true)
+    let combined = parts.into_iter().reduce(|a, b| {
+        let (a, b) = (a?, b?);
+        Some(DecoderCapabilities {
+            smooth: a.smooth && b.smooth,
+            power_efficient: a.power_efficient && b.power_efficient,
+        })
+    });
+    Ok(combined.flatten())
 }
 
-/// `object[name]`, or None if it is undefined.
+/// A `VideoConfiguration`.
+fn video_part<'s>(
+    tc: &mut v8::PinScope<'s, '_>,
+    config: v8::Local<'s, v8::Value>,
+    rtp: bool,
+) -> Result<Option<DecoderCapabilities>, &'static str> {
+    let config = dictionary(config)?;
+    number(tc, config, "bitrate")?;
+    let media_type = content_type(tc, config, TrackType::Video, rtp)?;
+    let framerate = number(tc, config, "framerate")?;
+    let height = number(tc, config, "height")?;
+    let width = number(tc, config, "width")?;
+    if !framerate.is_finite() || framerate <= 0.0 {
+        return Err("framerate must be finite and greater than 0.");
+    }
+    Ok(decoded_codec(&media_type, rtp)
+        .and_then(|codec| video_capabilities(codec, width as u32, height as u32, framerate)))
+}
+
+/// An `AudioConfiguration`.
+fn audio_part<'s>(
+    tc: &mut v8::PinScope<'s, '_>,
+    config: v8::Local<'s, v8::Value>,
+    rtp: bool,
+) -> Result<Option<DecoderCapabilities>, &'static str> {
+    let config = dictionary(config)?;
+    let media_type = content_type(tc, config, TrackType::Audio, rtp)?;
+    Ok(decoded_codec(&media_type, rtp).and_then(audio_capabilities))
+}
+
+/// The codec to decode, if Aurora can demux it. RTP is not supported.
+fn decoded_codec(media_type: &MediaType, rtp: bool) -> Option<CodecId> {
+    if rtp {
+        return None;
+    }
+    media_type.codec_id(media_type.single_codec()?)
+}
+
+/// The `contentType` of a `track` configuration, checked per
+/// <https://w3c.github.io/media-capabilities/#check-mime-type-validity>.
+fn content_type<'s>(
+    tc: &mut v8::PinScope<'s, '_>,
+    config: v8::Local<'s, v8::Object>,
+    track: TrackType,
+    rtp: bool,
+) -> Result<MediaType, &'static str> {
+    let value =
+        member(tc, config, "contentType")?.ok_or("required member contentType is undefined.")?;
+    let value = value.to_string(tc).ok_or("")?.to_rust_string_lossy(tc);
+    let media_type = MediaType::parse(&value).ok_or("contentType is not a valid media type.")?;
+    let (kind, wrong_kind) = match track {
+        TrackType::Audio => ("audio", "contentType is not an audio type."),
+        _ => ("video", "contentType is not a video type."),
+    };
+    if media_type.kind() != kind && media_type.kind() != "application" {
+        return Err(wrong_kind);
+    }
+    if rtp {
+        return Ok(media_type);
+    }
+    if media_type.implies_its_codec() {
+        if media_type.has_parameters() {
+            return Err("contentType must not have parameters for a single-codec format.");
+        }
+        return Ok(media_type);
+    }
+    let codec = media_type
+        .single_codec()
+        .ok_or("contentType must have a codecs parameter with one codec, and no other.")?;
+    let codec = codec_named(&codec.to_ascii_lowercase());
+    if codec.is_some_and(|codec| track_type_of(codec) != track) {
+        return Err(wrong_kind);
+    }
+    Ok(media_type)
+}
+
+fn dictionary<'s>(
+    value: v8::Local<'s, v8::Value>,
+) -> Result<v8::Local<'s, v8::Object>, &'static str> {
+    v8::Local::<v8::Object>::try_from(value).map_err(|_| "configuration is not an object.")
+}
+
+/// The required number `object[name]`.
+fn number<'s>(
+    tc: &mut v8::PinScope<'s, '_>,
+    object: v8::Local<'s, v8::Object>,
+    name: &str,
+) -> Result<f64, &'static str> {
+    member(tc, object, name)?
+        .ok_or("a required member of the video configuration is undefined.")?
+        .number_value(tc)
+        .ok_or("")
+}
+
+/// `object[name]`, or None if it is undefined. Err if reading it threw.
 fn member<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     object: v8::Local<'s, v8::Object>,
     name: &str,
-) -> Option<v8::Local<'s, v8::Value>> {
+) -> Result<Option<v8::Local<'s, v8::Value>>, &'static str> {
     let key = v8_str(scope, name);
-    object
-        .get(scope, key.into())
-        .filter(|value| !value.is_undefined())
-}
-
-fn content_type_supported<'s>(
-    tc: &mut v8::PinScope<'s, '_>,
-    config: v8::Local<'s, v8::Value>,
-) -> Result<bool, &'static str> {
-    let config =
-        v8::Local::<v8::Object>::try_from(config).map_err(|_| "configuration is not an object.")?;
-    let Some(content_type) = member(tc, config, "contentType") else {
-        return Err("required member contentType is undefined.");
-    };
-    let content_type = content_type
-        .to_string(tc)
-        .ok_or("")?
-        .to_rust_string_lossy(tc);
-    Ok(is_mime_supported(&content_type))
-}
-
-fn positive<'s>(
-    tc: &mut v8::PinScope<'s, '_>,
-    config: v8::Local<'s, v8::Value>,
-    names: &[&str],
-) -> Result<bool, &'static str> {
-    let config =
-        v8::Local::<v8::Object>::try_from(config).map_err(|_| "configuration is not an object.")?;
-    for name in names {
-        let value = member(tc, config, name).map_or(Some(f64::NAN), |value| value.number_value(tc));
-        let value = value.ok_or("")?;
-        if value.is_nan() || value <= 0.0 {
-            return Ok(false);
-        }
-    }
-    Ok(true)
+    let value = object.get(scope, key.into()).ok_or("")?;
+    Ok(Some(value).filter(|value| !value.is_undefined()))
 }

@@ -159,3 +159,43 @@ fn media_capabilities_validates_and_reports_its_configuration() {
         Ok("true,true,true:true,false:false,TypeError,TypeError,TypeError,RangeError".to_string())
     );
 }
+
+#[test]
+#[cfg(feature = "media-ffmpeg")]
+fn media_capabilities_tell_support_from_smoothness_and_efficiency() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(
+            r#"
+            globalThis.result = 'pending';
+            const size = { width: 1920, height: 1080, bitrate: 1e6, framerate: 30 };
+            const video = (codec, more) => ({ video: { contentType: `video/mp4; codecs="${codec}"`, ...size, ...more } });
+            const type = contentType => ({ video: { contentType, ...size } });
+            const audio = contentType => ({ audio: { contentType } });
+            const aac = audio('audio/mp4; codecs="mp4a.40.2"'), h264 = video('avc1.4d401f');
+            const ask = (config, kind = 'media-source') =>
+                navigator.mediaCapabilities.decodingInfo({ type: kind, ...config }).then(
+                    r => [r.supported, r.smooth, r.powerEfficient].map(Number).join(''), e => e.name);
+            Promise.all([
+                ask(h264), ask(aac), ask({ ...h264, ...aac }),
+                ask(video('avc1.640033', { width: 3840, height: 2160 })),
+                ask(video('hvc1.1.6.L93.B0')), ask({ ...video('hvc1.1.6.L93.B0'), ...aac }),
+                ask({ video: { contentType: 'video/VP8', ...size } }, 'webrtc'),
+                '|',
+                ask(video('avc1.4d401f', { framerate: 0 })), ask(video('avc1.4d401f', { framerate: Infinity })),
+                ask(video('avc1.4d401f', { width: undefined })), ask(video('mp4a.40.2')),
+                ask(type('video/mp4')), ask(type('video/mp4; codecs="avc1.4d401f, mp4a.40.2"')),
+                ask(type('video/mp4; codecs="avc1.4d401f"; width=1')), ask(type('nonsense')),
+                ask(audio('video/mp4; codecs="mp4a.40.2"')), ask(audio('audio/mpeg; codecs="mp3"')),
+                ask({ ...h264, keySystemConfiguration: {} }, 'webrtc'),
+            ]).then(r => { result = r.join(); });
+            "#,
+        )
+        .expect("script runs");
+    runtime.tick(std::time::Instant::now());
+    let invalid = ["TypeError"; 11].join(",");
+    assert_eq!(
+        runtime.eval_to_string("result"),
+        Ok(format!("110,111,110,100,000,000,000,|,{invalid}"))
+    );
+}

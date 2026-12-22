@@ -19,6 +19,7 @@ use ffmpeg_next as ffmpeg;
 #[cfg(feature = "media-ffmpeg")]
 mod audio_decoder;
 mod audio_producer;
+mod capabilities;
 #[cfg(feature = "media-ffmpeg")]
 mod ffmpeg_raii;
 #[cfg(test)]
@@ -29,6 +30,9 @@ mod video_producer;
 mod video_sink;
 
 pub(crate) use audio_producer::{AudioProducer, AudioSeek};
+pub(crate) use capabilities::{
+    DecoderCapabilities, audio_capabilities, has_decoder, video_capabilities,
+};
 pub(crate) use video_producer::VideoProducer;
 pub(crate) use video_sink::DisplayingVideoSink;
 

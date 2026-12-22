@@ -16,7 +16,7 @@ mod mime;
 mod source_buffer_cb;
 
 pub(super) use clock::{advance_players, has_active_players, has_pending_decodes};
-pub(super) use mime::is_mime_supported;
+pub(super) use mime::{MediaType, codec_named, track_type_of};
 
 const BOOTSTRAP_JS: &str = concat!(
     "(function() {\n",

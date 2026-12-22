@@ -1,113 +1,134 @@
-/// Check whether `mime` is a supported MSE container + codecs string.
-///
-/// Follows RFC 6381 / MSE rules: MP4 and WebM containers require an explicit,
-/// non-empty `codecs` parameter whose entries are all supported by Aurora's
-/// software/FFmpeg decode pipeline.
+//! Media types: which containers and codecs Aurora plays.
+
+use crate::media::coded_frame::{CodecId, TrackType};
+use crate::media::decoder_producers::has_decoder;
+
+/// Whether `MediaSource.isTypeSupported(mime)`: a byte stream format Aurora
+/// parses, with a non-empty `codecs` parameter (RFC 6381) that lists only
+/// codecs it decodes.
 pub(crate) fn is_mime_supported(mime: &str) -> bool {
-    let trimmed = mime.trim();
-    if trimmed.is_empty() {
-        return false;
-    }
+    MediaType::parse(mime).is_some_and(|media_type| {
+        media_type.codecs().is_some_and(|codecs| {
+            codecs
+                .split(',')
+                .all(|codec| media_type.codec_id(codec).is_some_and(has_decoder))
+        })
+    })
+}
 
-    let mut parts = trimmed.split(';');
-    let essence = parts.next().unwrap_or("").trim().to_ascii_lowercase();
-    let container = match essence.as_str() {
-        "video/mp4" => Container::VideoMp4,
-        "audio/mp4" => Container::AudioMp4,
-        "video/webm" => Container::VideoWebm,
-        "audio/webm" => Container::AudioWebm,
-        _ => return false,
-    };
+/// A parsed `type/subtype; name=value` string.
+pub(crate) struct MediaType {
+    essence: String,
+    parameters: Vec<(String, String)>,
+}
 
-    let mut codecs_param: Option<String> = None;
-    for raw_param in parts {
-        let param = raw_param.trim();
-        if param.is_empty() {
-            continue;
+impl MediaType {
+    pub(crate) fn parse(mime: &str) -> Option<Self> {
+        let mut parts = mime.trim().split(';');
+        let essence = parts.next()?.trim().to_ascii_lowercase();
+        let (kind, subtype) = essence.split_once('/')?;
+        if kind.is_empty() || subtype.is_empty() {
+            return None;
         }
-        let Some((name, val)) = param.split_once('=') else {
-            return false;
-        };
-        let name_lc = name.trim().to_ascii_lowercase();
-        let val = val.trim();
-        let unquoted = if let Some(rest) = val.strip_prefix('"') {
-            let Some(inner) = rest.strip_suffix('"') else {
-                return false;
-            };
-            inner
-        } else if let Some(rest) = val.strip_prefix('\'') {
-            let Some(inner) = rest.strip_suffix('\'') else {
-                return false;
-            };
-            inner
-        } else {
-            val
-        };
-        if name_lc == "codecs" {
-            if codecs_param.is_some() {
-                return false;
+        let mut parameters: Vec<(String, String)> = Vec::new();
+        for part in parts.map(str::trim).filter(|part| !part.is_empty()) {
+            let (name, value) = part.split_once('=')?;
+            let name = name.trim().to_ascii_lowercase();
+            if name == "codecs" && parameters.iter().any(|(other, _)| *other == name) {
+                return None;
             }
-            codecs_param = Some(unquoted.to_string());
+            parameters.push((name, unquote(value.trim())?.to_string()));
+        }
+        Some(Self {
+            essence,
+            parameters,
+        })
+    }
+
+    /// The part before the slash: `video`, `audio`, `application`…
+    pub(crate) fn kind(&self) -> &str {
+        self.essence
+            .split_once('/')
+            .map_or("", |(kind, _subtype)| kind)
+    }
+
+    pub(crate) fn has_parameters(&self) -> bool {
+        !self.parameters.is_empty()
+    }
+
+    /// The one codec of a type whose only parameter is `codecs`.
+    pub(crate) fn single_codec(&self) -> Option<&str> {
+        match self.parameters.as_slice() {
+            [(name, codec)] if name == "codecs" => {
+                Some(codec.trim()).filter(|codec| !codec.is_empty() && !codec.contains(','))
+            }
+            _ => None,
         }
     }
 
-    let Some(codecs_str) = codecs_param else {
-        return false;
-    };
-    codecs_str
-        .split(',')
-        .all(|codec| is_codec_supported(container, codec))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Container {
-    VideoMp4,
-    AudioMp4,
-    VideoWebm,
-    AudioWebm,
-}
-
-fn is_codec_supported(container: Container, codec: &str) -> bool {
-    let lc = codec.trim().to_ascii_lowercase();
-    if lc.is_empty() {
-        return false;
+    fn codecs(&self) -> Option<&str> {
+        self.parameters
+            .iter()
+            .find(|(name, _)| name == "codecs")
+            .map(|(_, codecs)| codecs.as_str())
     }
-    let is_mp4_audio = || {
+
+    /// Whether files of this type always hold the same codec, so that naming
+    /// it is an error.
+    pub(crate) fn implies_its_codec(&self) -> bool {
         matches!(
-            lc.as_str(),
-            "mp4a.40.2" | "mp4a.40.5" | "mp4a.40.29" | "mp4a.67" | "opus"
+            self.essence.as_str(),
+            "audio/mpeg" | "audio/mp3" | "audio/flac" | "audio/aac" | "audio/wav"
         )
-    };
-    let is_mp4_video = || {
-        lc == "avc1"
-            || lc.starts_with("avc1.")
-            || lc == "avc3"
-            || lc.starts_with("avc3.")
-            || lc == "vp09"
-            || lc.starts_with("vp09.")
-            || lc == "vp9"
-            || lc == "av01"
-            || lc.starts_with("av01.")
-    };
-    let is_webm_audio = || lc == "opus" || lc == "vorbis";
-    let is_webm_video = || {
-        lc == "vp8"
-            || lc == "vp9"
-            || lc == "vp09"
-            || lc.starts_with("vp09.")
-            || lc == "av01"
-            || lc.starts_with("av01.")
-    };
+    }
 
-    match container {
-        Container::VideoMp4 => is_mp4_video() || is_mp4_audio(),
-        Container::AudioMp4 => is_mp4_audio(),
-        Container::VideoWebm => is_webm_video() || is_webm_audio(),
-        Container::AudioWebm => is_webm_audio(),
+    /// The codec `name` stands for in this container, if Aurora can demux it.
+    pub(crate) fn codec_id(&self, name: &str) -> Option<CodecId> {
+        let codec = codec_named(&name.trim().to_ascii_lowercase())?;
+        let demuxed = match self.essence.as_str() {
+            "video/mp4" | "audio/mp4" => !matches!(codec, CodecId::Vp8 | CodecId::Vorbis),
+            "video/webm" | "audio/webm" => !matches!(codec, CodecId::H264 | CodecId::Aac),
+            _ => false,
+        };
+        let fits = self.kind() == "video" || track_type_of(codec) == TrackType::Audio;
+        (demuxed && fits).then_some(codec)
     }
 }
 
-#[cfg(test)]
+/// The codec an RFC 6381 `codecs` entry (in lower case) names.
+pub(crate) fn codec_named(name: &str) -> Option<CodecId> {
+    match name.split('.').next()? {
+        "avc1" | "avc3" => Some(CodecId::H264),
+        "vp09" => Some(CodecId::Vp9),
+        "av01" => Some(CodecId::Av1),
+        _ => match name {
+            "vp8" => Some(CodecId::Vp8),
+            "vp9" => Some(CodecId::Vp9),
+            "mp4a.40.2" | "mp4a.40.5" | "mp4a.40.29" | "mp4a.67" => Some(CodecId::Aac),
+            "opus" => Some(CodecId::Opus),
+            "vorbis" => Some(CodecId::Vorbis),
+            _ => None,
+        },
+    }
+}
+
+pub(crate) fn track_type_of(codec: CodecId) -> TrackType {
+    match codec {
+        CodecId::H264 | CodecId::Vp8 | CodecId::Vp9 | CodecId::Av1 => TrackType::Video,
+        CodecId::Aac | CodecId::Opus | CodecId::Vorbis => TrackType::Audio,
+    }
+}
+
+fn unquote(value: &str) -> Option<&str> {
+    for quote in ['"', '\''] {
+        if let Some(rest) = value.strip_prefix(quote) {
+            return rest.strip_suffix(quote);
+        }
+    }
+    Some(value)
+}
+
+#[cfg(all(test, feature = "media-ffmpeg"))]
 mod tests {
     use super::*;
 
