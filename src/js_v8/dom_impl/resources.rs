@@ -2,11 +2,9 @@ use super::hyperlink::document_base_url;
 use super::{Dom, Scope};
 use super::{attribute, remove_attribute, set_attribute, set_boolean_attribute};
 use crate::dom::NodePtr;
-use crate::js_v8::bindings::{
-    Fallible, HTMLImageElementMembers, HTMLLinkElementMembers, HTMLScriptElementMembers,
-};
+use crate::js_v8::bindings::{Fallible, HTMLLinkElementMembers, HTMLScriptElementMembers};
 use crate::js_v8::registry::NodeRegistry;
-use crate::js_v8::{image_load, script_load};
+use crate::js_v8::script_load;
 use std::rc::Rc;
 
 /// Resolve a reflected URL against the document base, preserving invalid values.
@@ -19,116 +17,6 @@ pub(super) fn url_attribute(scope: Scope, this: &NodePtr, name: &str) -> String 
         None => url::Url::parse(&value).ok(),
     };
     resolved.map_or(value, String::from)
-}
-
-// --- HTMLImageElement ------------------------------------------------------
-
-/// Reflected unsigned long setters default to zero above the signed 32-bit limit.
-fn set_dimension(registry: &Rc<NodeRegistry>, this: &NodePtr, name: &str, value: u32) {
-    let value = i32::try_from(value).unwrap_or_default();
-    set_attribute(registry, this, name, &value.to_string());
-}
-
-impl HTMLImageElementMembers for Dom {
-    fn alt(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        Ok(attribute(this, "alt").unwrap_or_default())
-    }
-
-    fn set_alt(
-        _: Scope,
-        registry: &Rc<NodeRegistry>,
-        this: &NodePtr,
-        value: String,
-    ) -> Fallible<()> {
-        set_attribute(registry, this, "alt", &value);
-        Ok(())
-    }
-
-    /// Reflects `src` as a URL: resolved against the document's URL, or the
-    /// raw attribute when it does not parse.
-    fn src(scope: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        Ok(url_attribute(scope, this, "src"))
-    }
-
-    /// Setting the attribute is what makes the renderer load the image.
-    fn set_src(
-        _: Scope,
-        registry: &Rc<NodeRegistry>,
-        this: &NodePtr,
-        value: String,
-    ) -> Fallible<()> {
-        set_attribute(registry, this, "src", &value);
-        Ok(())
-    }
-
-    fn srcset(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        Ok(attribute(this, "srcset").unwrap_or_default())
-    }
-
-    fn set_srcset(
-        _: Scope,
-        registry: &Rc<NodeRegistry>,
-        this: &NodePtr,
-        value: String,
-    ) -> Fallible<()> {
-        set_attribute(registry, this, "srcset", &value);
-        Ok(())
-    }
-
-    fn sizes(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        Ok(attribute(this, "sizes").unwrap_or_default())
-    }
-
-    fn set_sizes(
-        _: Scope,
-        registry: &Rc<NodeRegistry>,
-        this: &NodePtr,
-        value: String,
-    ) -> Fallible<()> {
-        set_attribute(registry, this, "sizes", &value);
-        Ok(())
-    }
-
-    fn width(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<u32> {
-        Ok(image_load::dimensions(registry, this).0)
-    }
-
-    fn set_width(
-        _: Scope,
-        registry: &Rc<NodeRegistry>,
-        this: &NodePtr,
-        value: u32,
-    ) -> Fallible<()> {
-        set_dimension(registry, this, "width", value);
-        Ok(())
-    }
-
-    fn height(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<u32> {
-        Ok(image_load::dimensions(registry, this).1)
-    }
-
-    fn set_height(
-        _: Scope,
-        registry: &Rc<NodeRegistry>,
-        this: &NodePtr,
-        value: u32,
-    ) -> Fallible<()> {
-        set_dimension(registry, this, "height", value);
-        Ok(())
-    }
-
-    fn natural_width(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<u32> {
-        Ok(image_load::natural_size(registry, this).0)
-    }
-
-    fn natural_height(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<u32> {
-        Ok(image_load::natural_size(registry, this).1)
-    }
-
-    /// Also true for a broken image and without a `src`.
-    fn complete(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<bool> {
-        Ok(image_load::complete(registry, this))
-    }
 }
 
 /// <https://html.spec.whatwg.org/multipage/urls-and-fetching.html#cors-settings-attributes>:

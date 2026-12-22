@@ -15,6 +15,7 @@ use super::identity::v8_str;
 use super::internals::{attach_internals, form_reset};
 use super::shadow::{attach_shadow, get_root_mode, get_shadow_root};
 use super::slots::{assigned_elements, assigned_nodes, get_assigned_slot};
+use crate::js_v8::image_decode::decode;
 use crate::js_v8::media_element;
 use crate::js_v8::runtime::frames::{get_content_document, get_content_window};
 use crate::js_v8::runtime::scoped_elements::get_registry;
@@ -114,6 +115,7 @@ pub(in crate::js_v8) fn install_prototype_members(
                 ],
             )
         }
+        "HTMLImageElement" => (vec![], vec![("decode", decode.map_fn_to(), 0)]),
         "HTMLFormElement" => (vec![], vec![("reset", form_reset.map_fn_to(), 0)]),
         "HTMLIFrameElement" => (
             vec![

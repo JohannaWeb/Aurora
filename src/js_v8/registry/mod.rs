@@ -86,6 +86,8 @@ pub(super) struct NodeRegistry {
     pub(super) observes_resizes: std::cell::Cell<bool>,
     /// Images script set `src` on or asked about, by node id.
     pub(super) images: RefCell<BTreeMap<u32, super::image_load::ImageState>>,
+    /// Promises `img.decode()` returned that wait for their image.
+    pub(super) image_decodes: RefCell<Vec<super::image_decode::Decode>>,
     /// Connected `<link rel="stylesheet">` elements tracked for `load`/`error`.
     pub(super) links: RefCell<BTreeMap<u32, super::link_load::LinkState>>,
     /// Scripts page script created, until they ran.
@@ -194,6 +196,7 @@ impl NodeRegistry {
             resizes_checked: std::cell::Cell::new(None),
             observes_resizes: std::cell::Cell::new(false),
             images: RefCell::new(BTreeMap::new()),
+            image_decodes: RefCell::default(),
             links: RefCell::new(BTreeMap::new()),
             scripts: RefCell::new(super::script_load::Scripts::default()),
             pending_navigation: RefCell::new(None),

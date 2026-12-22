@@ -88,7 +88,10 @@ and attribute methods (`get`/`set`/`remove`/`has`/`toggle`
 document, trusted focus/blur/focusin/focusout events, no sequential
 navigation yet; a click focuses the nearest focusable element);
 `HTMLImageElement`'s `alt`, `src`, `srcset`, `sizes`, `width`, `height`,
-`naturalWidth`, `naturalHeight` and `complete` (no `srcset` selection yet).
+`naturalWidth`, `naturalHeight`, `complete` and its remaining attributes,
+obsolete ones included (`currentSrc` is always `src`: no `srcset` selection
+yet; `decode()` is hand-written in `image_decode.rs`, as the generator has no
+promise types).
 `new Image(width, height)` creates a detached `img` through the same native
 wrapper as `document.createElement('img')`.
 `HTMLScriptElement`'s `src`, `type`, `async`,

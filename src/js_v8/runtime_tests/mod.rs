@@ -29,6 +29,7 @@ mod fetch_streaming;
 mod frame_sandbox;
 mod frames_and_prototypes;
 mod function_source;
+mod image_members;
 mod inline_inserted_scripts;
 mod input_activation_and_handlers;
 mod input_focus_and_forms;

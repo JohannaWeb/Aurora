@@ -17,6 +17,17 @@ pub(super) struct ImageState {
     /// The load in flight, if any.
     pending: Option<ImageLoad>,
     natural_size: Option<(u32, u32)>,
+    /// Which image request this is, so `decode()` can tell that a later
+    /// `src` replaced the one it was called for.
+    request: u32,
+}
+
+/// How far an image request got.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Progress {
+    Loading,
+    Loaded,
+    Broken,
 }
 
 fn image_src(node: &NodePtr) -> Option<String> {
@@ -42,12 +53,15 @@ pub(super) fn src_changed(registry: &Rc<NodeRegistry>, node: &NodePtr) {
     }
     let pending = image_src(node).and_then(|src| registry.load_image(&src));
     let id = registry.register(node.clone());
-    registry.images.borrow_mut().insert(
+    let mut images = registry.images.borrow_mut();
+    let request = images.get(&id).map_or(0, |image| image.request + 1);
+    images.insert(
         id,
         ImageState {
             node: node.clone(),
             pending,
             natural_size: None,
+            request,
         },
     );
 }
@@ -68,6 +82,24 @@ pub(super) fn complete(registry: &Rc<NodeRegistry>, node: &NodePtr) -> bool {
         .borrow()
         .get(&id)
         .is_none_or(|image| image.pending.is_none())
+}
+
+/// The image's id and its current request, for [`progress`].
+pub(super) fn current_request(registry: &Rc<NodeRegistry>, node: &NodePtr) -> (u32, u32) {
+    let id = ensure_tracked(registry, node);
+    let images = registry.images.borrow();
+    (id, images.get(&id).map_or(0, |image| image.request))
+}
+
+/// How far request `request` of image `id` got; `Broken` once another
+/// request replaced it.
+pub(super) fn progress(registry: &NodeRegistry, (id, request): (u32, u32)) -> Progress {
+    match registry.images.borrow().get(&id) {
+        Some(image) if image.request != request => Progress::Broken,
+        Some(image) if image.pending.is_some() => Progress::Loading,
+        Some(image) if image.natural_size.is_some() => Progress::Loaded,
+        _ => Progress::Broken,
+    }
 }
 
 pub(super) fn natural_size(registry: &Rc<NodeRegistry>, node: &NodePtr) -> (u32, u32) {
@@ -117,11 +149,12 @@ pub(super) fn has_pending(registry: &NodeRegistry) -> bool {
 }
 
 pub(super) fn has_finished(registry: &NodeRegistry) -> bool {
-    registry
-        .images
-        .borrow()
-        .values()
-        .any(|image| image.pending.as_ref().is_some_and(ImageLoad::is_finished))
+    super::image_decode::has_settled(registry)
+        || registry
+            .images
+            .borrow()
+            .values()
+            .any(|image| image.pending.as_ref().is_some_and(ImageLoad::is_finished))
 }
 
 /// Takes the finished loads, as (element, whether it loaded), recording their

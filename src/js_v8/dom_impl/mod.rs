@@ -85,6 +85,26 @@ macro_rules! reflect_bool {
     };
 }
 
+/// An enumerated attribute limited to known values: `$known` maps the
+/// element to its keyword, setting writes the content attribute.
+macro_rules! reflect_enumerated {
+    ($get:ident, $set:ident, $attr:literal, $known:expr) => {
+        fn $get(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+            Ok($known(this))
+        }
+
+        fn $set(
+            _: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+            value: String,
+        ) -> Fallible<()> {
+            super::set_attribute(registry, this, $attr, &value);
+            Ok(())
+        }
+    };
+}
+
 mod activation;
 mod character_data;
 mod child_node;
@@ -96,6 +116,7 @@ mod element;
 mod focus;
 mod global_attributes;
 mod hyperlink;
+mod image;
 mod media;
 mod metrics;
 mod node;

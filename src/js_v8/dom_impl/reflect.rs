@@ -27,6 +27,21 @@ pub(super) fn enumerated(this: &NodePtr, name: &str, keywords: &[&str], default:
     }
 }
 
+/// <https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attribute>
+pub(super) fn referrer_policy(this: &NodePtr) -> String {
+    const POLICIES: &[&str] = &[
+        "no-referrer",
+        "no-referrer-when-downgrade",
+        "origin",
+        "origin-when-cross-origin",
+        "same-origin",
+        "strict-origin",
+        "strict-origin-when-cross-origin",
+        "unsafe-url",
+    ];
+    enumerated(this, "referrerpolicy", POLICIES, "")
+}
+
 impl HTMLMetaElementMembers for Dom {
     reflect_string!(name, set_name, "name");
     reflect_string!(content, set_content, "content");
@@ -61,17 +76,7 @@ impl HTMLIFrameElementMembers for Dom {
     }
 
     fn referrer_policy(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        const POLICIES: &[&str] = &[
-            "no-referrer",
-            "no-referrer-when-downgrade",
-            "origin",
-            "origin-when-cross-origin",
-            "same-origin",
-            "strict-origin",
-            "strict-origin-when-cross-origin",
-            "unsafe-url",
-        ];
-        Ok(enumerated(this, "referrerpolicy", POLICIES, ""))
+        Ok(referrer_policy(this))
     }
 
     fn set_referrer_policy(

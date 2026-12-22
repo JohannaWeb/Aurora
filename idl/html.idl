@@ -84,6 +84,25 @@ interface HTMLImageElement : HTMLElement {
   readonly attribute unsigned long naturalWidth;
   readonly attribute unsigned long naturalHeight;
   readonly attribute boolean complete;
+  readonly attribute USVString currentSrc;
+  [CEReactions] attribute DOMString? crossOrigin;
+  [CEReactions] attribute DOMString useMap;
+  [CEReactions] attribute boolean isMap;
+  [CEReactions] attribute DOMString referrerPolicy;
+  [CEReactions] attribute DOMString decoding;
+  [CEReactions] attribute DOMString loading;
+  [CEReactions] attribute DOMString fetchPriority;
+  // <https://drafts.csswg.org/cssom-view/#extensions-to-the-htmlimageelement-interface>
+  readonly attribute long x;
+  readonly attribute long y;
+  // Obsolete, <https://html.spec.whatwg.org/multipage/obsolete.html#HTMLImageElement-partial>
+  [CEReactions] attribute DOMString name;
+  [CEReactions] attribute USVString lowsrc;
+  [CEReactions] attribute DOMString align;
+  [CEReactions] attribute unsigned long hspace;
+  [CEReactions] attribute unsigned long vspace;
+  [CEReactions] attribute USVString longDesc;
+  [CEReactions] attribute [LegacyNullToEmptyString] DOMString border;
 };
 interface HTMLIFrameElement : HTMLElement {
   [CEReactions] attribute USVString src;

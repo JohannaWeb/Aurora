@@ -153,7 +153,19 @@ impl V8Runtime {
                 &[f64::from(u8::from(*loaded))],
             );
         }
-        !finished.is_empty()
+        self.settle_image_decodes() || !finished.is_empty()
+    }
+
+    /// Settles `img.decode()` promises whose image loaded or failed.
+    fn settle_image_decodes(&mut self) -> bool {
+        if !super::super::image_decode::has_settled(&self.registry) {
+            return false;
+        }
+        let _entered = self.entered();
+        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+        super::super::image_decode::settle(scope, &self.registry);
+        scope.perform_microtask_checkpoint();
+        true
     }
 
     /// Fires `load` or `error` at `<link rel="stylesheet">` elements whose fetch finished.
