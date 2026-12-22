@@ -117,6 +117,7 @@ fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRe
             log::warn!(target: "aurora::js", "[JS] bootstrap {label} failed: {e}");
         }
     }
+    super::super::event_init::install(scope);
     super::super::media_element::install(scope);
     super::super::media_source::install(scope);
     if let Err(e) = super::super::internals::run_script(scope, polyfills::V8_POST_JS) {

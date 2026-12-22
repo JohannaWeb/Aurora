@@ -108,17 +108,8 @@
                     state.stop = true;
                     state.immediateStop = true;
                 },
-                preventDefault: function preventDefault() { cancel(stateOf(this)); },
-                initEvent: function initEvent(type, bubbles, cancelable) {
-                    var state = stateOf(this);
-                    if (state.dispatching) return;
-                    state.type = String(type);
-                    state.bubbles = !!bubbles;
-                    state.cancelable = !!cancelable;
-                    state.stop = state.immediateStop = state.defaultPrevented = false;
-                }
+                preventDefault: function preventDefault() { cancel(stateOf(this)); }
             });
-            Object.defineProperty(BaseEvent.prototype.initEvent, 'length', { value: 1 });
             [['NONE', 0], ['CAPTURING_PHASE', 1], ['AT_TARGET', 2], ['BUBBLING_PHASE', 3]].forEach(function(entry) {
                 var constant = { value: entry[1], writable: false, enumerable: true, configurable: false };
                 Object.defineProperty(BaseEvent, entry[0], constant);
@@ -133,15 +124,7 @@
             Object.setPrototypeOf(globalThis.CustomEvent, BaseEvent);
             globalThis.CustomEvent.prototype = Object.create(globalThis.Event.prototype);
             globalThis.CustomEvent.prototype.constructor = globalThis.CustomEvent;
-            defineEventMembers(globalThis.CustomEvent.prototype, { detail: readonly('detail') }, {
-                initCustomEvent: function initCustomEvent(type, bubbles, cancelable, detail) {
-                    var state = stateOf(this);
-                    if (state.dispatching) return;
-                    this.initEvent(type, bubbles, cancelable);
-                    state.detail = detail === undefined ? null : detail;
-                }
-            });
-            Object.defineProperty(globalThis.CustomEvent.prototype.initCustomEvent, 'length', { value: 1 });
+            defineEventMembers(globalThis.CustomEvent.prototype, { detail: readonly('detail') }, {});
 
             globalThis.MessagePort = function MessagePort() {};
             globalThis.MessagePort.prototype.postMessage = function(data) {

@@ -17,6 +17,7 @@ mod determinism;
 mod dom_exception;
 mod dom_impl;
 mod event_handlers;
+mod event_init;
 mod form_associated;
 mod function_shape;
 mod function_source;

@@ -12,6 +12,7 @@ mod search_params;
 use super::node_create::v8_str;
 use v8::MapFnTo;
 
+pub(super) use init::sequence;
 pub(super) use search_params::is_search_params;
 
 /// What the current realm needs to make its own objects.

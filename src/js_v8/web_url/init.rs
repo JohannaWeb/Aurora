@@ -4,6 +4,8 @@ use super::search_params::Pairs;
 use super::{string, type_error};
 use crate::js_v8::node_create::v8_str;
 
+const CONTEXT: &str = "Failed to construct 'URLSearchParams'";
+
 /// Convert to `sequence<sequence<USVString>>` or `record<USVString,
 /// USVString>`. `None` with an exception pending if that throws.
 pub(super) fn from_object(
@@ -11,10 +13,10 @@ pub(super) fn from_object(
     init: v8::Local<v8::Object>,
 ) -> Option<Pairs> {
     let mut pairs = Pairs::new();
-    if let Some(items) = sequence(scope, init)? {
+    if let Some(items) = sequence(scope, init, CONTEXT)? {
         for item in items {
             let pair = match v8::Local::<v8::Object>::try_from(item) {
-                Ok(item) => sequence(scope, item)?,
+                Ok(item) => sequence(scope, item, CONTEXT)?,
                 Err(_) => None,
             };
             let Some(pair) = pair else {
@@ -56,9 +58,12 @@ pub(super) fn from_object(
 
 /// What `object` iterates over, or `Some(None)` if it is not iterable.
 /// `None` with an exception pending if that throws.
-fn sequence<'s>(
+///
+/// `context` starts the error messages, as in "Failed to construct 'X'".
+pub(in crate::js_v8) fn sequence<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     object: v8::Local<v8::Object>,
+    context: &str,
 ) -> Option<Option<Vec<v8::Local<'s, v8::Value>>>> {
     let symbol = v8::Symbol::get_iterator(scope);
     let method = object.get(scope, symbol.into())?;
@@ -66,8 +71,8 @@ fn sequence<'s>(
         return Some(None);
     }
     let not_iterable = |scope: &mut v8::PinScope<'_, '_>| {
-        let message = "Failed to construct 'URLSearchParams': The object must have a callable @@iterator property.";
-        type_error(scope, message);
+        let message = format!("{context}: The object must have a callable @@iterator property.");
+        type_error(scope, &message);
     };
     let Ok(method) = v8::Local::<v8::Function>::try_from(method) else {
         not_iterable(scope);

@@ -36,6 +36,7 @@ mod input_activation_and_handlers;
 mod input_focus_and_forms;
 mod input_pointer_move;
 mod layout_and_shadow_dom;
+mod legacy_event_init;
 #[cfg(feature = "media-ffmpeg")]
 mod media_buffering;
 #[cfg(feature = "media-ffmpeg")]
