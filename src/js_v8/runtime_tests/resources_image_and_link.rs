@@ -89,7 +89,7 @@ fn v8_image_attributes_reflect() {
             "https://i.ytimg.com/vi/x/hq720.jpg",
             "https://www.youtube.com/logo.png",
             "",
-            "<img alt=\"A\" sizes=\"100vw\" srcset=\"a.png 1x\">",
+            "<img srcset=\"a.png 1x\" sizes=\"100vw\" alt=\"A\">",
         ]
         .join(" | "))
     );

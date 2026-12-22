@@ -1,6 +1,7 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
+
+use super::Attributes;
 
 /// Shared mutable DOM node pointer.
 ///
@@ -159,8 +160,7 @@ pub struct TextNode {
 pub struct ElementNode {
     /// HTML tag name, for example `div`, `p`, or `span`.
     pub tag_name: String,
-    /// Map of attribute names to values.
-    pub attributes: BTreeMap<String, String>,
+    pub attributes: Attributes,
     /// Child node pointers.
     pub children: Vec<NodePtr>,
     /// Parsed `<template>` contents, stored separately from light DOM children.
@@ -212,12 +212,12 @@ impl Node {
     /// Create an element node with tag name, attributes, and children.
     pub fn element_with_attributes(
         tag_name: impl Into<String>,
-        attributes: BTreeMap<String, String>,
+        attributes: impl Into<Attributes>,
         children: Vec<NodePtr>,
     ) -> NodePtr {
         let node = Rc::new(RefCell::new(Self::Element(ElementNode {
             tag_name: tag_name.into(),
-            attributes,
+            attributes: attributes.into(),
             children,
             template_contents: None,
             shadow_root: None,
@@ -232,7 +232,7 @@ impl Node {
 
     /// Create an element node with tag name and children.
     pub fn element(tag_name: impl Into<String>, children: Vec<NodePtr>) -> NodePtr {
-        Self::element_with_attributes(tag_name, BTreeMap::new(), children)
+        Self::element_with_attributes(tag_name, Attributes::default(), children)
     }
 
     /// Create a text node containing a string.

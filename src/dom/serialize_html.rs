@@ -107,7 +107,7 @@ mod tests {
         let content_fragment = Node::document(vec![style_el]);
         let tpl = Rc::new(RefCell::new(Node::Element(crate::dom::ElementNode {
             tag_name: "template".into(),
-            attributes: BTreeMap::new(),
+            attributes: Default::default(),
             children: vec![],
             template_contents: Some(content_fragment),
             shadow_root: None,

@@ -9,7 +9,7 @@ use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::{Attribute, ParseOpts, parse_document};
 use markup5ever::ExpandedName;
 
-use crate::dom::{DocumentMode, Node, NodePtr};
+use crate::dom::{Attributes, DocumentMode, Node, NodePtr};
 
 pub struct Parser<'a> {
     source: &'a str,
@@ -152,7 +152,7 @@ impl TreeSink for AuroraTreeSink {
         let attributes = attrs
             .into_iter()
             .map(|attr| (attr.name.local.to_string(), attr.value.to_string()))
-            .collect::<BTreeMap<_, _>>();
+            .collect::<Attributes>();
         let node = Node::element_with_attributes(name.local.to_string(), attributes, Vec::new());
 
         if &*name.local == "template" {
@@ -251,10 +251,10 @@ impl TreeSink for AuroraTreeSink {
             return;
         };
         for attr in attrs {
-            element
-                .attributes
-                .entry(attr.name.local.to_string())
-                .or_insert_with(|| attr.value.to_string());
+            let name = attr.name.local.to_string();
+            if !element.attributes.contains_key(&name) {
+                element.attributes.insert(name, attr.value.to_string());
+            }
         }
     }
 

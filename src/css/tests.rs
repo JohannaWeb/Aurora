@@ -1,5 +1,4 @@
 use super::*;
-use std::collections::BTreeMap;
 
 fn el(tag_name: &str) -> ElementData {
     element(tag_name, &[])
@@ -15,7 +14,7 @@ fn element(tag_name: &str, attrs: &[(&str, &str)]) -> ElementData {
         attributes: attrs
             .iter()
             .map(|(name, value)| (name.to_string(), value.to_string()))
-            .collect::<BTreeMap<_, _>>(),
+            .collect(),
         custom_element_defined: false,
     }
 }

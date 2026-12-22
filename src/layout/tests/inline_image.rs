@@ -139,7 +139,7 @@ fn lays_out_images_with_attributes_as_replaced_boxes() {
                 ("height".to_string(), "80".to_string()),
             ]
             .into_iter()
-            .collect(),
+            .collect::<crate::dom::Attributes>(),
             Vec::new(),
         )],
     )]);
@@ -168,7 +168,7 @@ fn lays_out_video_as_replaced_media_box() {
                 ("height".to_string(), "180".to_string()),
             ]
             .into_iter()
-            .collect(),
+            .collect::<crate::dom::Attributes>(),
             Vec::new(),
         )],
     )]);
