@@ -59,6 +59,11 @@ impl winit::application::ApplicationHandler for AuroraApp {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => self.handle_resize(size.width, size.height),
+            WindowEvent::Focused(focused) => {
+                // The next frame passes it to the page.
+                self.window_focused = focused;
+                self.request_redraw();
+            }
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
             }

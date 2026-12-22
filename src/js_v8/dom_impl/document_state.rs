@@ -59,6 +59,12 @@ impl DocumentStateMembers for Dom {
         Ok("visible".into())
     }
 
+    /// Whether the window has the keyboard and the page, not the address
+    /// bar, gets it. No window (a screenshot, headless) means no focus.
+    fn has_focus(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<bool> {
+        Ok(registry.system_focus.get())
+    }
+
     /// In no-quirks mode, the root element.
     fn scrolling_element(
         _: Scope,

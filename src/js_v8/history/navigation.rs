@@ -31,7 +31,7 @@ pub(in crate::js_v8) fn run_tasks(
         match task {
             Task::Traverse(delta) => traverse(scope, registry, delta),
             Task::HashChange { old, new } => {
-                fire(
+                fire_at_window(
                     scope,
                     "HashChangeEvent",
                     "hashchange",
@@ -85,7 +85,7 @@ fn traverse(scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegistry, delta: i3
     };
     registry.history.borrow_mut().state = state.map(|state| v8::Global::new(scope, state));
     let state = state.unwrap_or_else(|| v8::null(scope).into());
-    fire(scope, "PopStateEvent", "popstate", &[], Some(state));
+    fire_at_window(scope, "PopStateEvent", "popstate", &[], Some(state));
     if let Some((x, y)) = scroll {
         registry.scroll_viewport_to(x, y);
     }
@@ -130,7 +130,7 @@ pub(in crate::js_v8) fn navigate_to_fragment(
 
 /// Fire a trusted `type` event constructed by the global `interface` at the
 /// window, with `strings` and `state` in its init dictionary.
-fn fire(
+pub(in crate::js_v8) fn fire_at_window(
     scope: &mut v8::PinScope<'_, '_>,
     interface: &str,
     event_type: &str,

@@ -162,6 +162,35 @@ pub(super) fn set_focus(scope: Scope, registry: &Rc<NodeRegistry>, new: Option<N
     }
 }
 
+/// The page as a whole gained or lost the keyboard. The focused element stays
+/// the same; it and the window hear about it, innermost first when leaving:
+/// <https://html.spec.whatwg.org/multipage/interaction.html#focus-update-steps>
+pub(in crate::js_v8) fn fire_system_focus(
+    scope: Scope,
+    registry: &Rc<NodeRegistry>,
+    focused: bool,
+) {
+    let element = registry.focused.borrow().clone();
+    let window = |scope: Scope, event_type: &str| {
+        crate::js_v8::history::fire_at_window(scope, "FocusEvent", event_type, &[], None);
+    };
+    if focused {
+        window(scope, "focus");
+    }
+    if let Some(element) = &element {
+        let (first, second) = if focused {
+            ("focus", "focusin")
+        } else {
+            ("blur", "focusout")
+        };
+        fire_focus_event(scope, registry, element, first, false, None);
+        fire_focus_event(scope, registry, element, second, true, None);
+    }
+    if !focused {
+        window(scope, "blur");
+    }
+}
+
 /// Focus after a click: the nearest focusable inclusive ancestor of `target`
 /// (crossing shadow roots to their hosts), or nothing.
 pub(in crate::js_v8) fn focus_from_click(

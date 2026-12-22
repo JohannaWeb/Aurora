@@ -123,6 +123,8 @@ interface mixin DocumentState {
   readonly attribute DOMString visibilityState;
   // <https://drafts.csswg.org/cssom-view/#dom-document-scrollingelement>
   readonly attribute Element? scrollingElement;
+  // <https://html.spec.whatwg.org/multipage/interaction.html#dom-document-hasfocus>
+  boolean hasFocus();
 };
 Document includes DocumentState;
 interface DocumentType : Node {};

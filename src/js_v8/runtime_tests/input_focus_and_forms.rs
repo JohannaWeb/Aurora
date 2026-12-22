@@ -310,3 +310,46 @@ fn v8_enter_and_submit_buttons_submit_forms_and_location_navigates() {
         Ok("https://www.youtube.com/#top | search:true:- spa:true:- buttons:true:go".into())
     );
 }
+
+#[test]
+fn the_page_knows_when_it_has_the_keyboard() {
+    use crate::js_engine::JsRuntime;
+    let dom = Parser::new("<html><body><input id='field'></body></html>").parse_document();
+    let mut runtime = V8Runtime::new(dom);
+    runtime
+        .eval_to_string(
+            r#"(() => {
+            globalThis.seen = [];
+            const field = document.getElementById('field');
+            field.focus();
+            for (const type of ['focus', 'focusin', 'blur', 'focusout']) {
+                const log = (where) => (e) => seen.push([where, type, e.isTrusted, e.constructor.name].join(':'));
+                field.addEventListener(type, log('field'));
+                window.addEventListener(type, (e) => { if (e.target === window) log('window')(e); });
+            }
+            return 'ok';
+        })()"#,
+        )
+        .unwrap();
+    let state = "[document.hasFocus(), document.hasFocus.length, document.activeElement.id, \
+                 seen.splice(0).join(' ')].join('|')";
+    let check = |runtime: &mut V8Runtime, expected: &str| {
+        assert_eq!(runtime.eval_to_string(state).unwrap(), expected);
+    };
+    // No window yet.
+    check(&mut runtime, "false|0|field|");
+    runtime.set_system_focus(true);
+    check(
+        &mut runtime,
+        "true|0|field|window:focus:true:FocusEvent field:focus:true:FocusEvent \
+         field:focusin:true:FocusEvent",
+    );
+    runtime.set_system_focus(true);
+    check(&mut runtime, "true|0|field|");
+    runtime.set_system_focus(false);
+    check(
+        &mut runtime,
+        "false|0|field|field:blur:true:FocusEvent field:focusout:true:FocusEvent \
+         window:blur:true:FocusEvent",
+    );
+}

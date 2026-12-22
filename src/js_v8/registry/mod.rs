@@ -56,6 +56,8 @@ pub(super) struct NodeRegistry {
     pub(super) ce_registry: Rc<super::custom_elements::CeRegistry>,
     /// The document's focused element (`document.activeElement`), if any.
     pub(super) focused: RefCell<Option<NodePtr>>,
+    /// Whether keys typed now would go to this page (`document.hasFocus()`).
+    pub(super) system_focus: std::cell::Cell<bool>,
     /// `document.readyState`: "loading", "interactive" or "complete".
     pub(in crate::js_v8) ready_state: std::cell::Cell<&'static str>,
     /// `document.currentScript`: the script element being run, if any.
@@ -189,6 +191,7 @@ impl NodeRegistry {
             scoped_registries: RefCell::default(),
             ce_registry: Rc::default(),
             focused: RefCell::new(None),
+            system_focus: std::cell::Cell::new(false),
             ready_state: std::cell::Cell::new("loading"),
             current_script: RefCell::new(None),
             input_values: RefCell::new(BTreeMap::new()),

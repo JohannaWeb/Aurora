@@ -16,7 +16,7 @@ use super::location::{accessor, interface_template};
 use super::node_create::v8_str;
 use super::registry::NodeRegistry;
 
-pub(super) use navigation::{navigate_to_fragment, run_tasks, traverse_by};
+pub(super) use navigation::{fire_at_window, navigate_to_fragment, run_tasks, traverse_by};
 
 /// The `History` object, for brand checks.
 struct IntrinsicHistory {

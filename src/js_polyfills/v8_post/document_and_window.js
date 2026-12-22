@@ -9,7 +9,6 @@
         open: function open() { return document; },
         close: function close() {},
         execCommand: function execCommand(commandId) { return false; },
-        hasFocus: function hasFocus() { return false; },
         getSelection: function getSelection() { return null; }
     });
     var documentImplementation = {

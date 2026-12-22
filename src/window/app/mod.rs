@@ -91,6 +91,8 @@ pub(super) struct AuroraApp {
     pub(super) hovered_page_node: Option<crate::dom::NodePtr>,
     /// True while the window is in borderless fullscreen (via Fullscreen API or F11).
     pub(super) fullscreen: bool,
+    /// Whether the desktop sends this window the keyboard.
+    pub(super) window_focused: bool,
 }
 
 impl AuroraApp {
@@ -113,6 +115,7 @@ impl AuroraApp {
             pressed_page_target: None,
             hovered_page_node: None,
             fullscreen: false,
+            window_focused: false,
         }
     }
 

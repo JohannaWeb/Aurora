@@ -207,6 +207,16 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         self.registry.take_snapshot_rebuild_reason()
     }
 
+    fn set_system_focus(&mut self, focused: bool) {
+        if self.registry.system_focus.replace(focused) == focused {
+            return;
+        }
+        let _entered = self.entered();
+        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+        super::super::dom_impl::fire_system_focus(scope, &self.registry, focused);
+        scope.perform_microtask_checkpoint();
+    }
+
     fn set_scroll_position(&mut self, x: f64, y: f64) {
         // A scroll from page script wins until the window has taken it.
         if self.registry.scroll_requested.get() || self.registry.scroll.get() == (x, y) {

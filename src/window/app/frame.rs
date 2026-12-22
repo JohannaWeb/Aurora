@@ -11,6 +11,7 @@ impl AuroraApp {
         let input = self.input_mut();
         let mut needs_reflow = input.needs_reflow;
         let mut runtime_dirtied_blitz = false;
+        let page_has_keyboard = self.window_focused && self.url_edit.is_none();
         // Where page script scrolled to, between frames or during this one.
         let mut scrolled_to = None;
 
@@ -20,6 +21,7 @@ impl AuroraApp {
             scrolled_to = runtime.take_scroll_request();
             let (_, y) = scrolled_to.unwrap_or((0.0, scroll_y));
             runtime.set_scroll_position(0.0, y);
+            runtime.set_system_focus(page_has_keyboard);
             let outcome = tab.scheduler.run_turn(
                 now,
                 runtime.as_mut(),

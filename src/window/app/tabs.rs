@@ -44,6 +44,14 @@ impl AuroraApp {
         self.url_edit = None;
         self.pressed_page_target = None;
         self.hovered_page_node = None;
+        if index != self.active
+            && let Some(runtime) = self
+                .tabs
+                .get_mut(self.active)
+                .and_then(|tab| tab.input.runtime.as_mut())
+        {
+            runtime.set_system_focus(false);
+        }
         self.active = index.min(self.tabs.len() - 1);
         // The window may have been resized while this tab was inactive;
         // reflow against the real surface size, not the tab's stale viewport.
