@@ -221,15 +221,11 @@ fn v8_sync_and_async_fetch_obey_runtime_capabilities_and_do_not_fabricate_youtub
     .unwrap();
     for _ in 0..20 {
         rt.tick(Instant::now() + Duration::from_secs(1));
-        let err = rt.eval_to_string("globalThis.fetchErr").unwrap();
-        if !err.is_empty() {
-            assert!(
-                err.contains("capability denied"),
-                "expected capability denied, got: {err}"
-            );
-            break;
-        }
     }
+    assert_eq!(
+        rt.eval_to_string("globalThis.fetchErr").unwrap(),
+        "TypeError: Failed to fetch"
+    );
     assert_eq!(
         hits.load(Ordering::SeqCst),
         0,

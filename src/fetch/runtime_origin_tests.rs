@@ -218,10 +218,10 @@ fn js_fetch_enforces_cors_and_filters_cross_origin_response_headers() {
     }
     let _ = server.join();
 
-    let blocked = rt.eval_to_string("window.__blocked").unwrap();
-    assert!(
-        blocked.starts_with("err:") && blocked.contains("CORS"),
-        "expected cross-origin fetch without ACAO to be blocked by CORS, got: {blocked}"
+    // The server answered both; the page is not told why it gets nothing.
+    assert_eq!(
+        rt.eval_to_string("window.__blocked").unwrap(),
+        "err:TypeError: Failed to fetch"
     );
     assert_eq!(
         rt.eval_to_string("window.__allowed").unwrap(),
@@ -287,14 +287,14 @@ fn responses_are_filtered_by_mode_redirects_and_origin() {
     rt.execute(&format!(
         r#"
         const other = 'http://127.0.0.1:{other}';
-        const results = {{}};
+        const results = {{}}, messages = {{}};
         const show = async (name, input, init) => {{
             try {{
                 const r = await fetch(input, init);
                 const at = r.url.replace(other, 'other').replace(location.origin, 'page');
                 results[name] = [r.type, r.status, at, r.redirected, r.body === null,
                     await r.clone().text(), r.clone().type].join();
-            }} catch (e) {{ results[name] = e.name; }}
+            }} catch (e) {{ results[name] = e.name; messages[name] = e.message; }}
         }};
         window.finished = Promise.all([
             show('basic', '/plain#x'),
@@ -341,6 +341,7 @@ fn responses_are_filtered_by_mode_redirects_and_origin() {
     check("results.request", "opaque,0,,false,true,,opaque");
     check("results.same", "TypeError");
     check("results.away", "TypeError");
+    check("messages.away", "Failed to fetch");
     check("results.awayOpen", "cors,200,other/open,true,false,ok,cors");
     check("results.badMode", "TypeError");
     check("results.put", "TypeError");

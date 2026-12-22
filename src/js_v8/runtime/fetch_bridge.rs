@@ -162,12 +162,13 @@ pub(super) fn aurora_fetch_read(
             );
             retval.set(obj.into());
         }
-        Some(crate::fetch::http::StreamChunk::Error(err)) => {
+        Some(crate::fetch::http::StreamChunk::Error(error)) => {
+            log::warn!(target: "aurora::net", "[NET] response body failed: {error}");
             let obj = v8::Object::new(scope);
             obj.set(
                 scope,
                 v8_str(scope, "error").into(),
-                v8_str(scope, &err).into(),
+                v8_str(scope, "network error").into(),
             );
             retval.set(obj.into());
         }
@@ -230,9 +231,12 @@ fn set_fetch_result(
             fields.push(("redirected", v8::Boolean::new(scope, redirected).into()));
         }
         Err(error) => {
+            // The page must not learn why: that could tell it where another
+            // site redirects or which hosts exist.
+            log::warn!(target: "aurora::net", "[NET] script request failed: {error}");
             fields.push(("status", v8::Integer::new(scope, 0).into()));
             fields.push(("body", v8_str(scope, "").into()));
-            fields.push(("error", v8_str(scope, &error).into()));
+            fields.push(("error", v8_str(scope, "Failed to fetch").into()));
         }
     }
     let object = v8::Object::new(scope);

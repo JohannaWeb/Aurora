@@ -130,7 +130,7 @@ function __aurora_create_wire_stream__(id, signal) {
                     if (chunk.error) {
                         done = true;
                         cleanup();
-                        controller.error(new Error(chunk.error));
+                        controller.error(new TypeError(chunk.error));
                         resolve();
                         return;
                     }
