@@ -69,11 +69,13 @@ pub(in crate::js_v8) fn advance_players(
             }
         }
 
-        if (update.timeupdate_due
+        let state_changed = update.timeupdate_due
             || update.dimensions_changed
             || update.newly_ended
             || update.ready_state.is_some()
-            || update.seek_completed)
+            || update.seek_completed;
+        // Script reads `currentTime` more often than `timeupdate` fires.
+        if (state_changed || update.time_moved)
             && let Some(wrapper) = registry.lookup_js_wrapper(scope, node_id)
             && let Some(hook_fn) = crate::js_v8::internals::hook(scope, "__aurora_media_sync__")
         {
@@ -108,7 +110,7 @@ pub(in crate::js_v8) fn advance_players(
             v8::tc_scope!(let tc, scope);
             let recv = v8::undefined(tc).into();
             let _ = hook_fn.call(tc, recv, &[wrapper.into(), info.into()]);
-            changed = true;
+            changed |= state_changed;
         }
         if let Some(frame) = submitted {
             super::frame_callbacks::submitted(scope, registry, node_id, frame);

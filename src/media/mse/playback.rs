@@ -199,6 +199,7 @@ impl MseMediaPlayer {
         MediaTickUpdate {
             frame: frame_to_present,
             current_time: self.current_time,
+            time_moved,
             video_width: self.video_width,
             video_height: self.video_height,
             dimensions_changed,

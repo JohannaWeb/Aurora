@@ -43,6 +43,7 @@ pub(crate) struct MediaTickUpdate {
     /// New video frame to upload into Blitz (only set when the presented frame changed).
     pub(crate) frame: Option<DecodedVideoFrame>,
     pub(crate) current_time: f64,
+    pub(crate) time_moved: bool,
     pub(crate) video_width: u32,
     pub(crate) video_height: u32,
     pub(crate) dimensions_changed: bool,

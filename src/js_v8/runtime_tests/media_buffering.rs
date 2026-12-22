@@ -97,6 +97,16 @@ fn delayed_audio_and_a_replaced_video_buffer() {
     page.wait_for(frame, "log.includes('playing')");
     assert_eq!(page.log(), "loadedmetadata,loadeddata,canplay,playing");
 
+    // Script sees every step of the clock, not only those with a `timeupdate`.
+    page.runtime
+        .execute("const times = new Set([v.currentTime]);")
+        .unwrap();
+    for _ in 0..10 {
+        page.turn(frame);
+        page.runtime.execute("times.add(v.currentTime)").unwrap();
+    }
+    assert_eq!(page.runtime.eval_to_string("times.size"), Ok("11".into()));
+
     // Audio stops just before 2 while video runs to 4.
     page.wait_for(frame, "v.currentTime > 1.9 && log.at(-1) === 'waiting'");
     page.log();
