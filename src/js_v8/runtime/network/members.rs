@@ -1,6 +1,6 @@
-//! `Response.type`, `url` and `redirected`, `Response.error()`, and
-//! `Request.mode` and `redirect`. Their values are the engine's, not the
-//! page's, so they live in private symbols behind prototype accessors.
+//! `Response.type`, `url` and `redirected`, and `Response.error()`. Their
+//! values are the engine's, not the page's, so they live in private symbols
+//! behind prototype accessors.
 //! <https://fetch.spec.whatwg.org/#response-class>
 
 use crate::fetch::{Mode, RedirectMode};
@@ -9,14 +9,7 @@ use crate::js_v8::node_create::v8_str;
 use crate::js_v8::runtime::type_error;
 use v8::MapFnTo;
 
-/// Interface, attribute.
-const ATTRIBUTES: [(&str, &str); 5] = [
-    ("Response", "type"),
-    ("Response", "url"),
-    ("Response", "redirected"),
-    ("Request", "mode"),
-    ("Request", "redirect"),
-];
+const ATTRIBUTES: [&str; 3] = ["type", "url", "redirected"];
 
 const MODES: [(&str, Mode); 3] = [
     ("same-origin", Mode::SameOrigin),
@@ -33,14 +26,13 @@ const REDIRECTS: [(&str, RedirectMode); 3] = [
 /// Defines the members. Call after the script that defines the interfaces.
 pub(in crate::js_v8::runtime) fn install(scope: &mut v8::PinScope<'_, '_>) {
     internals::set_fn(scope, "__aurora_describe_response__", describe_response);
-    internals::set_fn(scope, "__aurora_init_request__", init_request);
     let global = scope.get_current_context().global(scope);
-    for (index, (interface, name)) in ATTRIBUTES.iter().enumerate() {
-        let Some(prototype) = object_member(scope, global, interface)
-            .and_then(|interface| object_member(scope, interface, "prototype"))
-        else {
-            continue;
-        };
+    let Some(prototype) = object_member(scope, global, "Response")
+        .and_then(|response| object_member(scope, response, "prototype"))
+    else {
+        return;
+    };
+    for (index, name) in ATTRIBUTES.iter().enumerate() {
         let index = v8::Integer::new_from_unsigned(scope, index as u32);
         let data = v8::Array::new_with_elements(scope, &[index.into(), prototype.into()]);
         let getter = attribute.map_fn_to();
@@ -59,83 +51,20 @@ pub(in crate::js_v8::runtime) fn install(scope: &mut v8::PinScope<'_, '_>) {
     }
 }
 
-/// The mode and redirect mode of `fetch(input, init)` or
-/// `new Request(input, init)`. None if it threw.
+/// The mode and redirect mode a request names; `fetch()`'s defaults if it
+/// names none, as `XMLHttpRequest` does.
 pub(in crate::js_v8::runtime) fn request_options(
-    scope: &mut v8::PinScope<'_, '_>,
-    input: v8::Local<v8::Value>,
-    init: v8::Local<v8::Value>,
-) -> Option<(Mode, RedirectMode)> {
-    let mode = option(scope, input, init, "mode", "RequestMode", &MODES)?;
-    let redirect = option(
-        scope,
-        input,
-        init,
-        "redirect",
-        "RequestRedirect",
-        &REDIRECTS,
-    )?;
-    Some((
-        mode.unwrap_or(Mode::Cors),
-        redirect.unwrap_or(RedirectMode::Follow),
-    ))
-}
-
-/// The enumeration member `init` names, or else the one the `Request`
-/// `input` has. The outer None means it threw.
-fn option<T: Copy>(
-    scope: &mut v8::PinScope<'_, '_>,
-    input: v8::Local<v8::Value>,
-    init: v8::Local<v8::Value>,
-    name: &str,
-    enumeration: &str,
-    values: &[(&str, T)],
-) -> Option<Option<T>> {
-    let find = |text: &str| values.iter().find(|(key, _)| *key == text);
-    if let Ok(init) = v8::Local::<v8::Object>::try_from(init) {
-        let key = v8_str(scope, name);
-        let value = init.get(scope, key.into())?;
-        if !value.is_undefined() {
-            let text = value.to_string(scope)?.to_rust_string_lossy(scope);
-            let found = find(&text);
-            if found.is_none() {
-                let message = format!(
-                    "The provided value '{text}' is not a valid enum value of type {enumeration}."
-                );
-                type_error(scope, &message);
-                return None;
-            }
-            return Some(found.map(|(_, value)| *value));
-        }
+    mode: &str,
+    redirect: &str,
+) -> (Mode, RedirectMode) {
+    fn find<T: Copy>(values: &[(&str, T)], text: &str, default: T) -> T {
+        let found = values.iter().find(|(name, _)| *name == text);
+        found.map_or(default, |(_, value)| *value)
     }
-    let inherited = v8::Local::<v8::Object>::try_from(input)
-        .ok()
-        .and_then(|request| private(scope, request, name))
-        .map(|value| value.to_rust_string_lossy(scope));
-    Some(inherited.and_then(|text| find(&text).map(|(_, value)| *value)))
-}
-
-/// `(request, input, init)`: validates and stores the options.
-fn init_request(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    _: v8::ReturnValue,
-) {
-    let Ok(request) = v8::Local::<v8::Object>::try_from(args.get(0)) else {
-        return;
-    };
-    let Some((mode, redirect)) = request_options(scope, args.get(1), args.get(2)) else {
-        return;
-    };
-    let mode = MODES.iter().find(|(_, value)| *value == mode);
-    let redirect = REDIRECTS.iter().find(|(_, value)| *value == redirect);
-    for (name, value) in [
-        ("mode", mode.map(|(name, _)| *name)),
-        ("redirect", redirect.map(|(name, _)| *name)),
-    ] {
-        let value = v8_str(scope, value.unwrap_or_default());
-        set_private(scope, request, name, value.into());
-    }
+    (
+        find(&MODES, mode, Mode::Cors),
+        find(&REDIRECTS, redirect, RedirectMode::Follow),
+    )
 }
 
 /// `(response, source)`: gives `response` the type, URL and redirect flag of
@@ -149,7 +78,7 @@ fn describe_response(
         v8::Local::<v8::Object>::try_from(args.get(0)),
         v8::Local::<v8::Object>::try_from(args.get(1)),
     ) {
-        for name in ["type", "url", "redirected"] {
+        for name in ATTRIBUTES {
             let key = v8_str(scope, name);
             if let Some(value) = source.get(scope, key.into()) {
                 set_private(scope, response, name, value);
@@ -188,7 +117,7 @@ fn attribute(
         return;
     };
     let index = data.get_index(scope, 0).and_then(|i| i.uint32_value(scope));
-    let Some((_, name)) = index.and_then(|index| ATTRIBUTES.get(index as usize)) else {
+    let Some(name) = index.and_then(|index| ATTRIBUTES.get(index as usize)) else {
         return;
     };
     let this = args.this();
@@ -210,6 +139,10 @@ fn attribute(
         }
         parent = object.get_prototype(scope);
     }
+    illegal_invocation(scope);
+}
+
+pub(super) fn illegal_invocation(scope: &mut v8::PinScope<'_, '_>) {
     type_error(scope, "Illegal invocation");
 }
 
@@ -218,7 +151,7 @@ fn private_key<'s>(scope: &mut v8::PinScope<'s, '_>, name: &str) -> v8::Local<'s
     v8::Private::for_api(scope, Some(name))
 }
 
-fn private<'s>(
+pub(super) fn private<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     object: v8::Local<v8::Object>,
     name: &str,
@@ -229,7 +162,7 @@ fn private<'s>(
         .filter(|value| !value.is_undefined())
 }
 
-fn set_private(
+pub(super) fn set_private(
     scope: &mut v8::PinScope<'_, '_>,
     object: v8::Local<v8::Object>,
     name: &str,
@@ -239,7 +172,7 @@ fn set_private(
     object.set_private(scope, key, value);
 }
 
-fn object_member<'s>(
+pub(super) fn object_member<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     object: v8::Local<'s, v8::Object>,
     name: &str,

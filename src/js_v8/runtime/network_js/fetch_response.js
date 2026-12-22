@@ -1,16 +1,15 @@
 globalThis.fetch = function(url, options) {
-    var method = (options && options.method)
-        ? options.method.toUpperCase()
-        : (url && typeof url === 'object' && url.method ? String(url.method).toUpperCase() : 'GET');
-    var requestUrl = __aurora_request_url__(url);
-    var rawBody = options && options.body != null
-        ? options.body
-        : (url && typeof url === 'object' ? url.body : null);
-    var requestHeaders = new Headers(url && typeof url === 'object' ? url.headers : null);
-    __aurora_copy_headers__(requestHeaders, options && options.headers);
-    var signal = (options && options.signal) || (url && typeof url === 'object' ? url.signal : null);
-    var credentials = String((options && options.credentials) ||
-        (url && typeof url === 'object' && url.credentials) || 'same-origin');
+    var request;
+    try {
+        if (!arguments.length) throw new TypeError('1 argument required, but only 0 present.');
+        request = __aurora.__aurora_request_parts__(url, options);
+    } catch (e) {
+        return Promise.reject(e);
+    }
+    var method = request.method;
+    var requestUrl = request.url;
+    var rawBody = request.body;
+    var signal = request.signal;
     function sendWithBody(bodyValue) {
         var requestBody = __aurora_request_body__(bodyValue);
         if (__aurora.__aurora_debug_youtube__) {
@@ -20,11 +19,11 @@ globalThis.fetch = function(url, options) {
             requestUrl,
             method,
             requestBody,
-            __aurora_serialize_headers__(requestHeaders),
+            __aurora_serialize_headers__(request.headers),
             signal,
-            credentials,
-            url,
-            options
+            request.credentials,
+            request.mode,
+            request.redirect
         ).then(function(result) {
             if (result.ok) {
                 var status = result.status;
@@ -95,16 +94,6 @@ globalThis.Headers = function(init) {
     this.forEach = function(fn) { for (var k in m) fn(m[k], k, this); };
     __aurora_copy_headers__(this, init);
 };
-globalThis.Request = function(url, init) {
-    this.url = __aurora_request_url__(url);
-    this.method = (init && init.method) || (url && url.method) || 'GET';
-    this.body = init && init.body != null ? init.body : (url && url.body != null ? url.body : null);
-    this.headers = new Headers(url && url.headers);
-    __aurora_copy_headers__(this.headers, init && init.headers);
-    this.signal = (init && init.signal) || (url && url.signal) || null;
-    this.credentials = String((init && init.credentials) || (url && url.credentials) || 'same-origin');
-    __aurora.__aurora_init_request__(this, url, init);
-};
 function __aurora_read_stream_bytes__(stream) {
     var reader = stream.getReader();
     var chunks = [];
@@ -171,7 +160,7 @@ Object.defineProperty(globalThis.Response.prototype, 'body', {
                     }
                     controller.close();
                 }
-            });
+            }, { highWaterMark: 0 });
         }
         return this._stream;
     },

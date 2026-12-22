@@ -161,7 +161,7 @@ fn v8_postmessage_empty_post_length_origin_referer_and_stream_body() {
                     ctrl.close();
                 }}
             }});
-            fetch('http://127.0.0.1:{port}/stream', {{ method: 'POST', body: stream }}).then(() => __done++);
+            fetch('http://127.0.0.1:{port}/stream', {{ method: 'POST', body: stream, duplex: 'half' }}).then(() => __done++);
             "#
         ))
         .unwrap();

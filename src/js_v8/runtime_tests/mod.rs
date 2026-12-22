@@ -56,6 +56,7 @@ mod resources_image_and_link;
 mod shady_compat;
 mod storage_url_and_document;
 mod subtle_crypto;
+mod web_request;
 mod web_url;
 mod window_name;
 

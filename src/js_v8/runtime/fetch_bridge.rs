@@ -84,9 +84,9 @@ pub(super) fn aurora_fetch_start(
     let credentials =
         crate::fetch::http::CredentialsMode::parse(&args.get(4).to_rust_string_lossy(scope));
 
-    let Some((mode, redirect)) = request_options(scope, args.get(5), args.get(6)) else {
-        return;
-    };
+    let mode = args.get(5).to_rust_string_lossy(scope);
+    let redirect = args.get(6).to_rust_string_lossy(scope);
+    let (mode, redirect) = request_options(&mode, &redirect);
     if mode == Mode::NoCors {
         if !matches!(method.as_str(), "GET" | "HEAD" | "POST") {
             let message = format!("'{method}' is unsupported in no-cors mode.");

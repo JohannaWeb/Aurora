@@ -8,6 +8,7 @@ use crate::fetch::response_type::{self, ResponseType};
 use crate::fetch::{Initiator, Mode, RedirectMode};
 
 pub(super) mod members;
+pub(super) mod request;
 
 struct ActiveNetworkTask {
     stream: crate::fetch::http::StreamingRequest,

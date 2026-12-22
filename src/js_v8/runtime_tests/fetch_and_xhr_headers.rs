@@ -119,7 +119,7 @@ fn v8_fetch_and_xhr_forward_headers_and_preserve_http_status() {
 
     assert_eq!(
         runtime.eval_to_string("__networkCalls[0]"),
-        Ok("https://www.youtube.com/youtubei/v1/browse|POST|{\"browseId\":\"FEwhat_to_watch\"}|x-youtube-client-name=1&x-youtube-client-version=2.20260619".to_string())
+        Ok("https://www.youtube.com/youtubei/v1/browse|POST|{\"browseId\":\"FEwhat_to_watch\"}|x-youtube-client-version=2.20260619".to_string())
     );
     assert_eq!(
         runtime.eval_to_string("__networkCalls[1]"),
