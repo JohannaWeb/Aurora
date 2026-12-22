@@ -1,5 +1,5 @@
 use super::{blank_dom, spawn_body_echo_server};
-use crate::js_engine::{EventLoopScheduler, JsRuntime};
+use crate::js_engine::{EventLoopScheduler, JsRuntime, NavigationHost};
 use crate::js_v8::V8Runtime;
 
 #[test]
@@ -59,6 +59,7 @@ fn v8_supports_storage_and_fetch() {
 #[test]
 fn v8_fetch_and_xhr_forward_headers_and_preserve_http_status() {
     let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_document_url("https://www.youtube.com/");
 
     runtime
         .eval_with_internals(
@@ -118,11 +119,11 @@ fn v8_fetch_and_xhr_forward_headers_and_preserve_http_status() {
 
     assert_eq!(
         runtime.eval_to_string("__networkCalls[0]"),
-        Ok("about:/youtubei/v1/browse|POST|{\"browseId\":\"FEwhat_to_watch\"}|x-youtube-client-name=1&x-youtube-client-version=2.20260619".to_string())
+        Ok("https://www.youtube.com/youtubei/v1/browse|POST|{\"browseId\":\"FEwhat_to_watch\"}|x-youtube-client-name=1&x-youtube-client-version=2.20260619".to_string())
     );
     assert_eq!(
         runtime.eval_to_string("__networkCalls[1]"),
-        Ok("about:/youtubei/v1/next|POST|{}|content-type=application%2Fjson%2Bprotobuf&x-goog-visitor-id=visitor%20token".to_string())
+        Ok("https://www.youtube.com/youtubei/v1/next|POST|{}|content-type=application%2Fjson%2Bprotobuf&x-goog-visitor-id=visitor%20token".to_string())
     );
     assert_eq!(
         runtime.eval_to_string("__xhrSummary"),

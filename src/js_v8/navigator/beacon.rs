@@ -83,7 +83,7 @@ fn extract_body(
         if let Some(blob) = blob_body(scope, object) {
             return Some(blob);
         }
-        if object.get_constructor_name().to_rust_string_lossy(scope) == "URLSearchParams" {
+        if super::super::web_url::is_search_params(scope, object) {
             let text = data.to_string(scope)?.to_rust_string_lossy(scope);
             let content_type = "application/x-www-form-urlencoded;charset=UTF-8";
             return Some((Some(text.into_bytes()), Some(content_type.to_string())));

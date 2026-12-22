@@ -225,21 +225,3 @@ globalThis.Response.prototype.clone = function() {
         _hasBody: this._hasBody
     });
 };
-globalThis.URL = function(u, base) {
-    this.href = u; this.origin = ''; this.protocol = ''; this.host = ''; this.hostname = '';
-    this.port = ''; this.pathname = ''; this.search = ''; this.hash = '';
-    this.toString = function() { return this.href; };
-};
-globalThis.URLSearchParams = function(init) {
-    var m = {}; if (typeof init === 'string') {
-        init.replace(/^\?/, '').split('&').forEach(function(p){ if (!p) return; var i = p.indexOf('='); if (i<0) m[p]=''; else m[p.slice(0,i)] = decodeURIComponent(p.slice(i+1)); });
-    }
-    this._m = m;
-    this.get = function(k){ return k in m ? m[k] : null; };
-    this.set = function(k,v){ m[k] = ''+v; };
-    this.has = function(k){ return k in m; };
-    this.append = this.set;
-    this.delete = function(k){ delete m[k]; };
-    this.toString = function(){ var o=[]; for (var k in m) o.push(encodeURIComponent(k)+'='+encodeURIComponent(m[k])); return o.join('&'); };
-    this.forEach = function(fn){ for (var k in m) fn(m[k], k, this); };
-};

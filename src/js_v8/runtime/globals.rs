@@ -36,6 +36,7 @@ pub(super) fn install_globals<'s>(
     super::super::bindings::install(scope, registry);
     super::super::dom_exception::install(scope);
     super::super::text_encoding::install(scope);
+    super::super::web_url::install(scope);
 
     // Simple console.log implementation.
     let console_template = v8::ObjectTemplate::new(scope);

@@ -19,8 +19,6 @@ pub(super) const V8_BASE_JS: &str = concat!(
     "\n",
     include_str!("../../js_polyfills/v8_base/viewport_and_compat.js"),
     "\n",
-    include_str!("../../js_polyfills/v8_base/url.js"),
-    "\n",
     include_str!("../../js_polyfills/v8_base/blob_and_abort.js"),
 );
 
