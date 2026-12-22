@@ -111,6 +111,8 @@ pub(super) struct NodeRegistry {
         RefCell<BTreeMap<u32, super::media_source::frame_callbacks::VideoFrameCallbacks>>,
     /// Active MSE playback engines keyed by `<video>`/`<audio>` DOM node id.
     pub(super) media_players: RefCell<BTreeMap<u32, crate::media::mse::MseMediaPlayer>>,
+    /// Media elements inserted by markup that have no script object yet.
+    pub(super) new_media: RefCell<Vec<NodePtr>>,
     /// Pending window fullscreen state transition requested by page script
     /// (`Element.requestFullscreen` / `Document.exitFullscreen`).
     pub(super) pending_fullscreen: std::cell::Cell<Option<bool>>,
@@ -206,6 +208,7 @@ impl NodeRegistry {
             text_decoders: RefCell::new(Vec::new()),
             video_frame_callbacks: RefCell::default(),
             media_players: RefCell::new(BTreeMap::new()),
+            new_media: RefCell::default(),
             pending_fullscreen: std::cell::Cell::new(None),
             capabilities: RefCell::new(crate::identity::Capabilities::all()),
             profile,

@@ -36,6 +36,8 @@ mod input_pointer_move;
 mod layout_and_shadow_dom;
 #[cfg(feature = "media-ffmpeg")]
 mod media_buffering;
+#[cfg(feature = "media-ffmpeg")]
+mod media_direct;
 mod media_playback_and_fullscreen;
 mod media_source;
 mod navigation_and_history;

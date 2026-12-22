@@ -19,6 +19,18 @@ pub(crate) enum CodecId {
     Aac,
     Opus,
     Vorbis,
+    /// Only in files, not in MSE byte streams.
+    Mp3,
+    Flac,
+}
+
+impl CodecId {
+    pub(crate) fn track_type(self) -> TrackType {
+        match self {
+            Self::H264 | Self::Vp8 | Self::Vp9 | Self::Av1 => TrackType::Video,
+            Self::Aac | Self::Opus | Self::Vorbis | Self::Mp3 | Self::Flac => TrackType::Audio,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

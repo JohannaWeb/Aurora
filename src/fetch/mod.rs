@@ -29,6 +29,8 @@ mod runtime_origin_tests;
 mod tests;
 
 pub use api::{fetch_bytes, fetch_html, fetch_shared_bytes, fetch_string, fetch_string_capped};
-pub(crate) use capability::{authorize_http_url, authorize_url};
+pub(crate) use capability::{AuthorizedTarget, authorize_http_url, authorize_url};
+pub(crate) use data_url::decode as decode_data_url;
 pub use errors::FetchError;
+pub(crate) use recording::is_active as is_recording;
 pub use resolve::resolve_relative_url;

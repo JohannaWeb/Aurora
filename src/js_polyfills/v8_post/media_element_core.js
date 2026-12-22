@@ -1,5 +1,5 @@
-    // Media decoration — HTMLMediaElement state wired to MediaSource
-    // Extensions (via blob: URL or srcObject) and plain URL fallback.
+    // Media decoration — HTMLMediaElement state wired to the native player,
+    // which plays a MediaSource (via blob: URL or srcObject), a URL or a Blob.
     var scheduleMediaTask = globalThis.setTimeout;
     // Each media element's members live in an engine-private table; the
     // HTMLMediaElement/HTMLVideoElement prototypes delegate to it, so the
@@ -93,13 +93,12 @@
         var state = {
             currentTime: 0, duration: NaN, paused: true, ended: false,
             seeking: false, readyState: 0, networkState: 0,
-            volume: 1, muted: false, defaultMuted: false,
+            volume: 1, muted: el.hasAttribute('muted'),
             playbackRate: 1, defaultPlaybackRate: 1,
-            autoplay: false, loop: false, controls: false, preload: 'metadata',
-            crossOrigin: null, currentSrc: el.getAttribute('src') || '',
+            crossOrigin: null, src: el.getAttribute('src') || '', currentSrc: '',
             error: null, srcObject: null,
-            videoWidth: el.localName === 'video' ? 640 : 0,
-            videoHeight: el.localName === 'video' ? 360 : 0,
+            videoWidth: 0,
+            videoHeight: 0,
             textTracks: []
         };
         m.__set_size__ = function(width, height) {
@@ -107,8 +106,11 @@
             state.videoHeight = height;
         };
         var attachedMediaSource = null;
-        var usesMediaSource = false;
+        var usesPlayer = false;
         var loadedDataFired = false;
+        // A URL whose loading waits for play() (preload="none").
+        var deferredLoad = null;
+        var autoplaying = true;
 
         function queueMediaEvent(type) {
             var gen = attachGen;
@@ -121,12 +123,16 @@
         var pendingPlayResolvers = [];
 
         function resolvePendingPlays() {
-            if (!pendingPlayResolvers.length) return;
-            var list = pendingPlayResolvers.slice();
-            pendingPlayResolvers.length = 0;
-            for (var i = 0; i < list.length; i++) {
-                try { list[i](); } catch (e) {}
-            }
+            pendingPlayResolvers.splice(0).forEach(function(play) { play.resolve(); });
+        }
+
+        function failLoad() {
+            state.error = new globalThis.MediaError(state.readyState === 0 ? 4 : 2, 'The media could not be loaded');
+            state.networkState = state.readyState === 0 ? 3 : 1;
+            pendingPlayResolvers.splice(0).forEach(function(play) {
+                play.reject(new DOMException('The element has no supported sources.', 'NotSupportedError'));
+            });
+            queueMediaEvent('error');
         }
 
         function detachMediaSource() {
@@ -138,17 +144,60 @@
                 state.videoWidth = 0;
                 state.videoHeight = 0;
             }
-            if (usesMediaSource) mediaControl('detach', 0);
-            usesMediaSource = false;
+            if (usesPlayer) mediaControl('detach', 0);
+            usesPlayer = false;
             loadedDataFired = false;
+            deferredLoad = null;
             state.ended = false;
             state.seeking = false;
             resolvePendingPlays();
         }
 
+        // https://html.spec.whatwg.org/multipage/media.html#concept-media-load-algorithm
+        function selectResource() {
+            detachMediaSource();
+            autoplaying = true;
+            state.readyState = 0;
+            state.networkState = 0;
+            state.currentTime = 0;
+            state.duration = NaN;
+            state.error = null;
+            state.currentSrc = '';
+            var object = state.srcObject || (state.src && __aurora.__aurora_resolve_object_url__(state.src));
+            if (object instanceof MediaSource) {
+                state.currentSrc = state.srcObject ? '' : state.src;
+                attachMediaSource(object);
+                return;
+            }
+            var load = function() {
+                usesPlayer = true;
+                state.networkState = 2;
+                mediaControl('muted', state.muted);
+                return __aurora.__aurora_media_load__(
+                    el, state.src || null,
+                    object ? object._bytes : undefined, !state.paused);
+            };
+            if (m.preload === 'none' && !m.autoplay && state.paused) {
+                if (!state.src && !el.querySelector('source')) return;
+                deferredLoad = load;
+                state.networkState = 1;
+                return;
+            }
+            var chosen = load();
+            if (chosen === null) {
+                usesPlayer = false;
+                state.networkState = 0;
+                return;
+            }
+            state.currentSrc = chosen;
+            state.videoWidth = 0;
+            state.videoHeight = 0;
+            fire('loadstart');
+        }
+
         function attachMediaSource(ms) {
             detachMediaSource();
-            usesMediaSource = true;
+            usesPlayer = true;
             mediaControl('attach', !state.paused);
             state.currentTime = 0;
             state.videoWidth = 0;
@@ -184,6 +233,13 @@
                 if (!state.seeking && typeof info.currentTime === 'number' && isFinite(info.currentTime)) {
                     state.currentTime = info.currentTime;
                 }
+                if (info.currentSrc) state.currentSrc = info.currentSrc;
+                if (info.duration !== undefined) {
+                    state.duration = info.duration;
+                    state.networkState = 1;
+                    queueMediaEvent('durationchange');
+                }
+                if (info.loadFailed) failLoad();
                 if (info.seeked && state.seeking) finishSeek();
                 if (info.readyState !== undefined) setReadyState(info.readyState);
                 if (info.dimensionsChanged && info.videoWidth > 0 && info.videoHeight > 0) {
@@ -194,7 +250,10 @@
                 if (info.timeupdate) {
                     fire('timeupdate');
                 }
-                if (info.ended && !state.ended && !state.seeking) {
+                if (info.ended && m.loop) {
+                    performSeek(0);
+                    if (!state.paused) mediaControl('play', 0);
+                } else if (info.ended && !state.ended && !state.seeking) {
                     state.ended = true;
                     state.paused = true;
                     fire('ended');
@@ -203,7 +262,6 @@
             configurable: true
         });
 
-        var seekGen = 0;
         m.__tracks__ = __aurora.__aurora_new_media_tracks__();
 
         // https://html.spec.whatwg.org/multipage/media.html#ready-states
@@ -221,7 +279,8 @@
                 if (!state.paused) {
                     queueMediaEvent('playing');
                     queueMediaTask(resolvePendingPlays);
-                } else if (state.autoplay) {
+                } else if (autoplaying && m.autoplay && state.muted) {
+                    // Like other browsers, do not start sound unasked.
                     el.play();
                 }
             }
@@ -232,7 +291,7 @@
             state.seeking = false;
             queueMediaEvent('timeupdate');
             queueMediaEvent('seeked');
-            if (attachedMediaSource && attachedMediaSource.readyState === 'ended'
+            if ((!attachedMediaSource || attachedMediaSource.readyState === 'ended')
                 && state.currentTime >= state.duration - 1e-4 && !state.ended) {
                 state.ended = true;
                 state.paused = true;
@@ -250,19 +309,12 @@
             if (!isFinite(t)) return;
             state.currentTime = t;
             state.ended = false;
+            if (!usesPlayer) return;
             state.seeking = true;
-            seekGen++;
-            var gen = seekGen;
             mediaControl('seek', t);
             queueMediaEvent('seeking');
-            if (usesMediaSource) {
-                // The media clock reports when the target has been decoded.
-                setReadyState(Math.min(state.readyState, 1));
-            } else {
-                queueMediaTask(function() {
-                    if (state.seeking && gen === seekGen) finishSeek();
-                });
-            }
+            // The media clock reports when the target has been decoded.
+            setReadyState(Math.min(state.readyState, 1));
         }
 
         function queueMediaTask(fn) {

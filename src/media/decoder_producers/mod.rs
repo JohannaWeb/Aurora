@@ -44,7 +44,7 @@ pub(super) const VIDEO_FRAME_QUEUE_CAPACITY: usize = 6;
 pub(super) const AUDIO_PREBUFFER_SECS: f64 = 0.75;
 
 #[cfg(feature = "media-ffmpeg")]
-pub(super) fn ensure_ffmpeg_init() -> bool {
+pub(crate) fn ensure_ffmpeg_init() -> bool {
     use std::sync::OnceLock;
     static INIT: OnceLock<bool> = OnceLock::new();
     *INIT.get_or_init(|| {
@@ -68,5 +68,7 @@ pub(super) fn to_ff_codec_id(id: CodecId) -> ffmpeg::ffi::AVCodecID {
         CodecId::Aac => AVCodecID::AV_CODEC_ID_AAC,
         CodecId::Opus => AVCodecID::AV_CODEC_ID_OPUS,
         CodecId::Vorbis => AVCodecID::AV_CODEC_ID_VORBIS,
+        CodecId::Mp3 => AVCodecID::AV_CODEC_ID_MP3,
+        CodecId::Flac => AVCodecID::AV_CODEC_ID_FLAC,
     }
 }

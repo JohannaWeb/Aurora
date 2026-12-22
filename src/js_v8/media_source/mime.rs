@@ -16,6 +16,22 @@ pub(crate) fn is_mime_supported(mime: &str) -> bool {
     })
 }
 
+/// `HTMLMediaElement.canPlayType(mime)`, for files.
+pub(crate) fn can_play_type(mime: &str) -> &'static str {
+    let Some(media_type) = MediaType::parse(mime) else {
+        return "";
+    };
+    let codecs = media_type.codecs();
+    let playable = |codec| media_type.file_codec_id(codec).is_some_and(has_decoder);
+    match codecs {
+        Some(codecs) if codecs.split(',').all(playable) => "probably",
+        Some(_) => "",
+        None if media_type.implied_codec().is_some_and(has_decoder) => "probably",
+        None if media_type.holds_various_codecs() => "maybe",
+        None => "",
+    }
+}
+
 /// A parsed `type/subtype; name=value` string.
 pub(crate) struct MediaType {
     essence: String,
@@ -76,21 +92,48 @@ impl MediaType {
     /// Whether files of this type always hold the same codec, so that naming
     /// it is an error.
     pub(crate) fn implies_its_codec(&self) -> bool {
+        self.implied_codec().is_some() || matches!(self.essence.as_str(), "audio/aac" | "audio/wav")
+    }
+
+    /// The codec that files of this type hold, if Aurora can demux them.
+    pub(crate) fn implied_codec(&self) -> Option<CodecId> {
+        match self.essence.as_str() {
+            "audio/mpeg" | "audio/mp3" => Some(CodecId::Mp3),
+            "audio/flac" => Some(CodecId::Flac),
+            _ => None,
+        }
+    }
+
+    fn holds_various_codecs(&self) -> bool {
         matches!(
             self.essence.as_str(),
-            "audio/mpeg" | "audio/mp3" | "audio/flac" | "audio/aac" | "audio/wav"
+            "video/mp4" | "audio/mp4" | "video/webm" | "audio/webm" | "audio/ogg"
         )
     }
 
-    /// The codec `name` stands for in this container, if Aurora can demux it.
+    /// Like [`Self::codec_id`], for a file rather than an MSE byte stream.
+    pub(crate) fn file_codec_id(&self, name: &str) -> Option<CodecId> {
+        if self.essence != "audio/ogg" {
+            return self.codec_id(name);
+        }
+        codec_named(&name.trim().to_ascii_lowercase())
+            .filter(|codec| matches!(codec, CodecId::Opus | CodecId::Vorbis | CodecId::Flac))
+    }
+
+    /// The codec `name` stands for in this container, if Aurora can demux it
+    /// from an MSE byte stream.
     pub(crate) fn codec_id(&self, name: &str) -> Option<CodecId> {
         let codec = codec_named(&name.trim().to_ascii_lowercase())?;
         let demuxed = match self.essence.as_str() {
-            "video/mp4" | "audio/mp4" => !matches!(codec, CodecId::Vp8 | CodecId::Vorbis),
-            "video/webm" | "audio/webm" => !matches!(codec, CodecId::H264 | CodecId::Aac),
+            "video/mp4" | "audio/mp4" => {
+                !matches!(codec, CodecId::Vp8 | CodecId::Vorbis | CodecId::Flac)
+            }
+            "video/webm" | "audio/webm" => {
+                !matches!(codec, CodecId::H264 | CodecId::Aac | CodecId::Flac)
+            }
             _ => false,
         };
-        let fits = self.kind() == "video" || track_type_of(codec) == TrackType::Audio;
+        let fits = self.kind() == "video" || codec.track_type() == TrackType::Audio;
         (demuxed && fits).then_some(codec)
     }
 }
@@ -107,15 +150,9 @@ pub(crate) fn codec_named(name: &str) -> Option<CodecId> {
             "mp4a.40.2" | "mp4a.40.5" | "mp4a.40.29" | "mp4a.67" => Some(CodecId::Aac),
             "opus" => Some(CodecId::Opus),
             "vorbis" => Some(CodecId::Vorbis),
+            "flac" => Some(CodecId::Flac),
             _ => None,
         },
-    }
-}
-
-pub(crate) fn track_type_of(codec: CodecId) -> TrackType {
-    match codec {
-        CodecId::H264 | CodecId::Vp8 | CodecId::Vp9 | CodecId::Av1 => TrackType::Video,
-        CodecId::Aac | CodecId::Opus | CodecId::Vorbis => TrackType::Audio,
     }
 }
 

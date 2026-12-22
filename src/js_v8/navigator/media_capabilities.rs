@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use super::super::media_source::{MediaType, codec_named, track_type_of};
+use super::super::media_source::{MediaType, codec_named};
 use super::super::node_create::v8_str;
 use super::{illegal_invocation, interface, operation};
 use crate::media::coded_frame::{CodecId, TrackType};
@@ -161,10 +161,10 @@ fn capabilities<'s>(
     }
     let mut parts = Vec::new();
     if let Some(audio) = audio {
-        parts.push(audio_part(tc, audio, rtp)?);
+        parts.push(audio_part(tc, audio, &kind)?);
     }
     if let Some(video) = video {
-        parts.push(video_part(tc, video, rtp)?);
+        parts.push(video_part(tc, video, &kind)?);
     }
     if !decoding || key_system.is_some() {
         return Ok(None);
@@ -183,18 +183,18 @@ fn capabilities<'s>(
 fn video_part<'s>(
     tc: &mut v8::PinScope<'s, '_>,
     config: v8::Local<'s, v8::Value>,
-    rtp: bool,
+    kind: &str,
 ) -> Result<Option<DecoderCapabilities>, &'static str> {
     let config = dictionary(config)?;
     number(tc, config, "bitrate")?;
-    let media_type = content_type(tc, config, TrackType::Video, rtp)?;
+    let media_type = content_type(tc, config, TrackType::Video, kind == "webrtc")?;
     let framerate = number(tc, config, "framerate")?;
     let height = number(tc, config, "height")?;
     let width = number(tc, config, "width")?;
     if !framerate.is_finite() || framerate <= 0.0 {
         return Err("framerate must be finite and greater than 0.");
     }
-    Ok(decoded_codec(&media_type, rtp)
+    Ok(decoded_codec(&media_type, kind)
         .and_then(|codec| video_capabilities(codec, width as u32, height as u32, framerate)))
 }
 
@@ -202,19 +202,22 @@ fn video_part<'s>(
 fn audio_part<'s>(
     tc: &mut v8::PinScope<'s, '_>,
     config: v8::Local<'s, v8::Value>,
-    rtp: bool,
+    kind: &str,
 ) -> Result<Option<DecoderCapabilities>, &'static str> {
     let config = dictionary(config)?;
-    let media_type = content_type(tc, config, TrackType::Audio, rtp)?;
-    Ok(decoded_codec(&media_type, rtp).and_then(audio_capabilities))
+    let media_type = content_type(tc, config, TrackType::Audio, kind == "webrtc")?;
+    Ok(decoded_codec(&media_type, kind).and_then(audio_capabilities))
 }
 
-/// The codec to decode, if Aurora can demux it. RTP is not supported.
-fn decoded_codec(media_type: &MediaType, rtp: bool) -> Option<CodecId> {
-    if rtp {
-        return None;
+/// The codec to decode, if Aurora can demux it from a source of this `kind`.
+/// RTP is not supported.
+fn decoded_codec(media_type: &MediaType, kind: &str) -> Option<CodecId> {
+    match (kind, media_type.single_codec()) {
+        ("media-source", Some(codec)) => media_type.codec_id(codec),
+        ("file", Some(codec)) => media_type.file_codec_id(codec),
+        ("file", None) => media_type.implied_codec(),
+        _ => None,
     }
-    media_type.codec_id(media_type.single_codec()?)
 }
 
 /// The `contentType` of a `track` configuration, checked per
@@ -249,7 +252,7 @@ fn content_type<'s>(
         .single_codec()
         .ok_or("contentType must have a codecs parameter with one codec, and no other.")?;
     let codec = codec_named(&codec.to_ascii_lowercase());
-    if codec.is_some_and(|codec| track_type_of(codec) != track) {
+    if codec.is_some_and(|codec| codec.track_type() != track) {
         return Err(wrong_kind);
     }
     Ok(media_type)

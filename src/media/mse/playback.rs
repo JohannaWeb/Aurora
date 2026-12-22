@@ -1,5 +1,6 @@
 use super::{AudioSeek, Hold, MediaTickUpdate, MseMediaPlayer, ReadyState};
 use crate::media::coded_frame::secs_to_us;
+use crate::media::direct::DirectSource;
 use crate::media::video_frame::DecodedVideoFrame;
 use std::time::{Duration, Instant};
 
@@ -55,6 +56,9 @@ impl MseMediaPlayer {
 
         self.video_sink.clear_for_seek();
         let target_us = secs_to_us(t);
+        if let Some(direct) = self.direct.as_ref() {
+            direct.seek(target_us);
+        }
         let epoch = self.audio_sink.seek(t);
         if let Some(track) = self.video.as_ref() {
             track.producer.seek(target_us);
@@ -109,6 +113,7 @@ impl MseMediaPlayer {
         self.retired_video_frames = 0;
         self.video_sink.clear_for_seek();
         self.source_buffers.clear();
+        self.direct = None;
         self.audio_sink.set_playing(false);
         self.audio_sink.clear();
         self.has_media_source = false;
@@ -132,7 +137,10 @@ impl MseMediaPlayer {
     /// True while [`MseMediaPlayer::advance`] has something to do: playback, a
     /// decode that is under way, or a change to buffered media to account for.
     pub(crate) fn is_active(&self) -> bool {
-        (self.playing && !self.ended) || self.media_changed || self.has_pending_decode()
+        (self.playing && !self.ended)
+            || self.media_changed
+            || self.direct.as_ref().is_some_and(DirectSource::is_active)
+            || self.has_pending_decode()
     }
 
     pub(crate) fn quality_counts(&self) -> (u64, u64) {
@@ -156,6 +164,8 @@ impl MseMediaPlayer {
         let prev_time = self.current_time;
         let prev_ended = self.ended;
         self.media_changed = false;
+        let size = (self.video_width, self.video_height);
+        let load = self.poll_direct();
         self.advance_clock(now);
 
         let cur_us = secs_to_us(self.current_time);
@@ -167,8 +177,12 @@ impl MseMediaPlayer {
         }
         self.audio_sink.discard_unheard(self.current_time);
 
+        if let Some(direct) = self.direct.as_ref() {
+            direct.set_position(cur_us, self.playing);
+        }
+
         let mut frame_to_present: Option<DecodedVideoFrame> = None;
-        let mut dimensions_changed = false;
+        let mut dimensions_changed = (self.video_width, self.video_height) != size;
 
         if let Some(track) = self.video.as_ref()
             && let Some(frame) = self.video_sink.update(&track.producer, self.current_time)
@@ -207,6 +221,7 @@ impl MseMediaPlayer {
             newly_ended,
             ready_state,
             seek_completed,
+            load,
         }
     }
 

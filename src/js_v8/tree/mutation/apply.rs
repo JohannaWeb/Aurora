@@ -12,6 +12,7 @@ use super::tree_ops::{
 use super::{DomMutation, DomMutationKind, DomMutationResult, rejected_insertion};
 use crate::dom::{Node, NodePtr, change::DomChange, edit};
 use crate::js_v8::link_load;
+use crate::js_v8::media_source;
 use crate::js_v8::mutation_observer;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::script_load;
@@ -52,6 +53,7 @@ fn apply_child_insertion(
     enqueue_connected_reactions(registry, &inserted_nodes);
     script_load::inserted(registry, &inserted_nodes);
     link_load::inserted(registry, &inserted_nodes);
+    media_source::inserted(registry, &inserted_nodes);
 
     if let Some((old_parent_id, moved_id)) = moved_from {
         mutation_observer::queue_childlist(registry, old_parent_id, vec![], vec![moved_id]);
@@ -152,6 +154,7 @@ pub(crate) fn apply_dom_mutation(
             enqueue_connected_reactions(registry, &inserted_nodes);
             script_load::inserted(registry, &inserted_nodes);
             link_load::inserted(registry, &inserted_nodes);
+            media_source::inserted(registry, &inserted_nodes);
 
             if let Some((old_parent_id, moved_id)) = moved_from {
                 mutation_observer::queue_childlist(registry, old_parent_id, vec![], vec![moved_id]);
@@ -267,6 +270,7 @@ pub(crate) fn apply_dom_mutation(
                 enqueue_connected_reactions(registry, &new_children);
                 script_load::inserted(registry, &new_children);
                 link_load::inserted(registry, &new_children);
+                media_source::inserted(registry, &new_children);
                 mutation_observer::queue_childlist(registry, target_id, added_ids, removed_ids);
                 render_synced = registry.sync_children_to_render_document(node);
                 if !render_synced {

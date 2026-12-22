@@ -46,7 +46,7 @@ static RECORDER: LazyLock<Option<Recorder>> = LazyLock::new(|| {
 });
 
 /// Whether network recording (`AURORA_RECORD`) is active for this process.
-pub(super) fn is_active() -> bool {
+pub(crate) fn is_active() -> bool {
     RECORDER.is_some()
 }
 

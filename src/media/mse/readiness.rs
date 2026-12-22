@@ -72,6 +72,7 @@ impl MseMediaPlayer {
     /// not undo that.
     fn has_metadata(&self) -> bool {
         self.ready_state != ReadyState::Nothing
+            || self.direct.as_ref().is_some_and(|d| !d.tracks.is_empty())
             || (!self.source_buffers.is_empty()
                 && self
                     .source_buffers
@@ -162,6 +163,11 @@ impl MseMediaPlayer {
     /// Whether decoders are working towards the current position, so that
     /// advancing the player again soon gets it further.
     pub(crate) fn has_pending_decode(&self) -> bool {
+        if self.ready_state < ReadyState::CurrentData
+            && self.direct.as_ref().is_some_and(|direct| direct.is_busy())
+        {
+            return true;
+        }
         let playable = match self.playable_secs() {
             Some(secs) if self.has_media_source && self.has_metadata() => secs,
             _ => return false,

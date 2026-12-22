@@ -3,7 +3,7 @@ use super::FetchError;
 /// Cap decoded inline `data:` payloads so a single URI cannot exhaust memory.
 const MAX_DATA_URL_BYTES: usize = 16 * 1024 * 1024;
 
-pub(super) fn decode(url: &str) -> Result<Vec<u8>, FetchError> {
+pub(crate) fn decode(url: &str) -> Result<Vec<u8>, FetchError> {
     let Some(payload) = url.strip_prefix("data:") else {
         return Err(FetchError::InvalidUrl(url.to_string()));
     };

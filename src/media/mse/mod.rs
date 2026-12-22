@@ -11,6 +11,7 @@
 //!       -> AudioProducer (direct AVCodecContext, 0.75s prebuffer)       -> AudioSink (master clock)
 //! ```
 
+mod direct;
 mod playback;
 mod readiness;
 #[cfg(all(test, feature = "media-ffmpeg"))]
@@ -24,6 +25,8 @@ use super::decoder_producers::{AudioProducer, AudioSeek, DisplayingVideoSink, Vi
 use super::source_buffer_processor::{AppendMode, AppendResult, SourceBufferProcessor};
 use super::track_buffer::TrackBufferDemuxer;
 pub(crate) use super::video_frame::{DecodedVideoFrame, VideoFramePixels, YuvColorSpace};
+use crate::media::direct::DirectSource;
+pub(crate) use direct::LoadUpdate;
 use readiness::Hold;
 pub(crate) use readiness::ReadyState;
 use std::collections::BTreeMap;
@@ -53,6 +56,7 @@ pub(crate) struct MediaTickUpdate {
     pub(crate) ready_state: Option<ReadyState>,
     /// A seek reached its target: every track has decoded media for it.
     pub(crate) seek_completed: bool,
+    pub(crate) load: LoadUpdate,
 }
 
 /// The decoder of the track that plays, bound to the `SourceBuffer` that owns
@@ -82,6 +86,8 @@ pub(crate) struct MseMediaPlayer {
     seeking: bool,
     ready_state: ReadyState,
     reported_ready_state: ReadyState,
+    /// The URL being played, if it is not a `MediaSource`.
+    direct: Option<DirectSource>,
     /// Buffered media changed since the last [`MseMediaPlayer::advance`].
     media_changed: bool,
     /// Since when the displayed frame has been far behind the clock.
@@ -115,6 +121,7 @@ impl Default for MseMediaPlayer {
             seeking: false,
             ready_state: ReadyState::Nothing,
             reported_ready_state: ReadyState::Nothing,
+            direct: None,
             media_changed: false,
             video_late_since: None,
             current_time: 0.0,

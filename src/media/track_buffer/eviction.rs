@@ -36,6 +36,29 @@ impl TrackBufferDemuxer {
         bytes
     }
 
+    /// Drop the frames before the last keyframe at or before `before_us`, all
+    /// of which the reader has passed.
+    #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
+    pub(crate) fn evict_groups_before(&self, before_us: i64) {
+        let mut storage = self.inner.0.lock().unwrap();
+        if storage.frames.first().is_none_or(|f| f.pts_us > before_us) {
+            return;
+        }
+        let read = storage.frames[..storage.read_position].iter();
+        let Some(count) = read
+            .clone()
+            .rposition(|f| f.is_keyframe && f.pts_us <= before_us)
+            .filter(|&count| count > 0)
+        else {
+            return;
+        };
+        let bytes: usize = read.take(count).map(|f| f.data.len()).sum();
+        storage.frames.drain(..count);
+        storage.total_bytes = storage.total_bytes.saturating_sub(bytes);
+        storage.read_position -= count;
+        storage.recompute_ranges();
+    }
+
     /// Snapshot of evictable frames at the back of the buffer (latest first) as
     /// `(pts_us, dts_us, byte_len)`.
     pub(crate) fn evictable_suffix_summary(&self, current_time_us: i64) -> Vec<(i64, i64, usize)> {

@@ -214,7 +214,14 @@ pub(super) fn sb_buffered_cb(
             players.get(&node_id).map(|p| p.buffered_ranges(sb_id))
         })
         .unwrap_or_default();
+    rv.set(ranges_to_js(scope, &ranges).into());
+}
 
+/// `[[start, end], …]`
+pub(super) fn ranges_to_js<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    ranges: &[(f64, f64)],
+) -> v8::Local<'s, v8::Array> {
     let arr = v8::Array::new(scope, ranges.len() as i32);
     for (idx, (start, end)) in ranges.iter().enumerate() {
         let pair = v8::Array::new(scope, 2);
@@ -224,5 +231,5 @@ pub(super) fn sb_buffered_cb(
         pair.set_index(scope, 1, e.into());
         arr.set_index(scope, idx as u32, pair.into());
     }
-    rv.set(arr.into());
+    arr
 }

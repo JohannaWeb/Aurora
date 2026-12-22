@@ -11,6 +11,7 @@ pub(in crate::js_v8) fn has_active_players(registry: &NodeRegistry) -> bool {
         .borrow()
         .values()
         .any(|p| p.is_active())
+        || !registry.new_media.borrow().is_empty()
 }
 
 /// True if any background FFmpeg decoder producer is awaiting its first decoded frame.
@@ -32,6 +33,7 @@ pub(in crate::js_v8) fn advance_players(
     registry: &Rc<NodeRegistry>,
     now: Instant,
 ) -> bool {
+    super::direct::install_new(scope, registry);
     if registry.media_players.borrow().is_empty() {
         return false;
     }
@@ -73,7 +75,8 @@ pub(in crate::js_v8) fn advance_players(
             || update.dimensions_changed
             || update.newly_ended
             || update.ready_state.is_some()
-            || update.seek_completed;
+            || update.seek_completed
+            || !update.load.is_empty();
         // Script reads `currentTime` more often than `timeupdate` fires.
         if (state_changed || update.time_moved)
             && let Some(wrapper) = registry.lookup_js_wrapper(scope, node_id)
@@ -98,6 +101,19 @@ pub(in crate::js_v8) fn advance_players(
             let en_k = v8_str(scope, "ended");
             let en_v = v8::Boolean::new(scope, update.newly_ended);
             info.set(scope, en_k.into(), en_v.into());
+            if let Some(url) = &update.load.url {
+                let key = v8_str(scope, "currentSrc");
+                let value = v8_str(scope, url);
+                info.set(scope, key.into(), value.into());
+            }
+            if let Some(duration) = update.load.duration {
+                let key = v8_str(scope, "duration");
+                let value = v8::Number::new(scope, duration);
+                info.set(scope, key.into(), value.into());
+            }
+            let failed = v8_str(scope, "loadFailed");
+            let value = v8::Boolean::new(scope, update.load.failed);
+            info.set(scope, failed.into(), value.into());
             if let Some(ready_state) = update.ready_state {
                 let rs_k = v8_str(scope, "readyState");
                 let rs_v = v8::Integer::new(scope, ready_state as i32);

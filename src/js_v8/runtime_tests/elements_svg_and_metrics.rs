@@ -202,7 +202,7 @@ fn v8_decorates_video_elements_with_media_surface() {
             ].join('|')
             "#
         ),
-        Ok("function|function|maybe|probably||640|4|0".to_string())
+        Ok("function|function|maybe|probably||0|0|0".to_string())
     );
 
     assert_eq!(
