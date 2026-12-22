@@ -34,6 +34,7 @@ impl V8Runtime {
             crate::dom::reparent_subtree(&document);
         }
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
+        isolate.set_promise_reject_callback(super::rejections::track);
         let window = Rc::new(RefCell::new(WindowCapture::new()));
         let registry = Rc::new(NodeRegistry::with_profile(profile));
         *registry.capabilities.borrow_mut() = capabilities;
@@ -80,6 +81,7 @@ pub(super) fn initialize_window(
     context.set_slot(registry.clone());
     context.set_slot(window.clone());
     context.set_slot(network_tasks.clone());
+    context.set_slot(Rc::new(super::rejections::Rejections::default()));
 
     super::super::internals::install(scope, context);
     super::super::function_source::install(scope, context);

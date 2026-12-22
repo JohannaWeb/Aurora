@@ -139,6 +139,8 @@
                 this._stream = stream;
                 this._readRequests = [];
                 this._closed = makeDeferred();
+                // The standard marks it as handled: a page need not look at it.
+                this._closed.promise.catch(function() {});
                 stream._reader = this;
                 if (stream._state === 'closed') {
                     this._closed.resolve(undefined);

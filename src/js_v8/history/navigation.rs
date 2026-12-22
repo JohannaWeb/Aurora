@@ -31,13 +31,9 @@ pub(in crate::js_v8) fn run_tasks(
         match task {
             Task::Traverse(delta) => traverse(scope, registry, delta),
             Task::HashChange { old, new } => {
-                fire_at_window(
-                    scope,
-                    "HashChangeEvent",
-                    "hashchange",
-                    &[("oldURL", &old), ("newURL", &new)],
-                    None,
-                );
+                let init = [("oldURL", old), ("newURL", new)]
+                    .map(|(name, url)| (name, v8_str(scope, &url).into()));
+                fire_at_window(scope, "HashChangeEvent", "hashchange", &init);
             }
         }
     }
@@ -85,7 +81,7 @@ fn traverse(scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegistry, delta: i3
     };
     registry.history.borrow_mut().state = state.map(|state| v8::Global::new(scope, state));
     let state = state.unwrap_or_else(|| v8::null(scope).into());
-    fire_at_window(scope, "PopStateEvent", "popstate", &[], Some(state));
+    fire_at_window(scope, "PopStateEvent", "popstate", &[("state", state)]);
     if let Some((x, y)) = scroll {
         registry.scroll_viewport_to(x, y);
     }
@@ -129,14 +125,13 @@ pub(in crate::js_v8) fn navigate_to_fragment(
 }
 
 /// Fire a trusted `type` event constructed by the global `interface` at the
-/// window, with `strings` and `state` in its init dictionary.
-pub(in crate::js_v8) fn fire_at_window(
-    scope: &mut v8::PinScope<'_, '_>,
+/// window, with this init dictionary. Returns false if it was cancelled.
+pub(in crate::js_v8) fn fire_at_window<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
     interface: &str,
     event_type: &str,
-    strings: &[(&str, &str)],
-    state: Option<v8::Local<v8::Value>>,
-) {
+    init: &[(&str, v8::Local<'s, v8::Value>)],
+) -> bool {
     v8::tc_scope!(let scope, scope);
     let global = scope.get_current_context().global(scope);
     let key = v8_str(scope, interface);
@@ -144,31 +139,25 @@ pub(in crate::js_v8) fn fire_at_window(
         .get(scope, key.into())
         .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
     else {
-        return;
+        return true;
     };
-    let init = v8::Object::new(scope);
-    for (name, value) in strings {
+    let dictionary = v8::Object::new(scope);
+    for (name, value) in init {
         let key = v8_str(scope, name);
-        let value = v8_str(scope, value);
-        init.set(scope, key.into(), value.into());
-    }
-    if let Some(state) = state {
-        let key = v8_str(scope, "state");
-        init.set(scope, key.into(), state);
+        dictionary.set(scope, key.into(), *value);
     }
     let type_name = v8_str(scope, event_type);
-    let Some(event) = ctor.new_instance(scope, &[type_name.into(), init.into()]) else {
-        return;
+    let Some(event) = ctor.new_instance(scope, &[type_name.into(), dictionary.into()]) else {
+        return true;
     };
     crate::js_v8::internals::trust_event(scope, event);
     let key = v8_str(scope, "dispatchEvent");
-    if let Some(dispatch) = global
+    let result = global
         .get(scope, key.into())
         .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
-    {
-        let _ = dispatch.call(scope, global.into(), &[event.into()]);
-    }
+        .and_then(|dispatch| dispatch.call(scope, global.into(), &[event.into()]));
     if scope.has_caught() {
         log::warn!(target: "aurora::js", "{event_type} listener threw");
     }
+    !result.is_some_and(|result| result.is_false())
 }

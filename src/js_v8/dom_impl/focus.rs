@@ -172,7 +172,7 @@ pub(in crate::js_v8) fn fire_system_focus(
 ) {
     let element = registry.focused.borrow().clone();
     let window = |scope: Scope, event_type: &str| {
-        crate::js_v8::history::fire_at_window(scope, "FocusEvent", event_type, &[], None);
+        crate::js_v8::history::fire_at_window(scope, "FocusEvent", event_type, &[]);
     };
     if focused {
         window(scope, "focus");
