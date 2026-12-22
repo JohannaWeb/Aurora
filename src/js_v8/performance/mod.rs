@@ -113,25 +113,33 @@ pub(super) fn install<'s>(
 
     let perf_ctor = build_illegal_ctor(scope, "Performance");
     let proto = perf_ctor.prototype_template(scope);
-    install_method(scope, proto, "now", marks::perf_now);
-    install_method(scope, proto, "mark", marks::perf_mark);
-    install_method(scope, proto, "measure", marks::perf_measure);
-    install_method(scope, proto, "clearMarks", entries::perf_clear_marks);
-    install_method(scope, proto, "clearMeasures", entries::perf_clear_measures);
-    install_method(scope, proto, "getEntries", entries::perf_get_entries);
+    install_method(scope, proto, "now", 0, marks::perf_now);
+    install_method(scope, proto, "mark", 1, marks::perf_mark);
+    install_method(scope, proto, "measure", 1, marks::perf_measure);
+    install_method(scope, proto, "clearMarks", 0, entries::perf_clear_marks);
+    install_method(
+        scope,
+        proto,
+        "clearMeasures",
+        0,
+        entries::perf_clear_measures,
+    );
+    install_method(scope, proto, "getEntries", 0, entries::perf_get_entries);
     install_method(
         scope,
         proto,
         "getEntriesByType",
+        1,
         entries::perf_get_entries_by_type,
     );
     install_method(
         scope,
         proto,
         "getEntriesByName",
+        1,
         entries::perf_get_entries_by_name,
     );
-    install_method(scope, proto, "toJSON", entries::perf_to_json);
+    install_method(scope, proto, "toJSON", 0, entries::perf_to_json);
     proto.set_accessor_with_configuration(
         v8_str(scope, "timeOrigin").into(),
         v8::AccessorConfiguration::new(marks::perf_time_origin),
@@ -183,9 +191,12 @@ fn install_method<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     proto: v8::Local<'s, v8::ObjectTemplate>,
     name: &str,
+    length: i32,
     callback: impl v8::MapFnTo<v8::FunctionCallback>,
 ) {
-    let fn_t = v8::FunctionTemplate::new(scope, callback);
+    let fn_t = v8::FunctionTemplate::builder(callback)
+        .length(length)
+        .build(scope);
     proto.set(v8_str(scope, name).into(), fn_t.into());
 }
 

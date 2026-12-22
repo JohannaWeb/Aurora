@@ -112,3 +112,41 @@ fn create_event_knows_the_legacy_names_and_rejects_the_rest() {
         )
     );
 }
+
+#[test]
+fn interfaces_have_class_strings_and_webidl_lengths() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    let mut check = |script: &str, expected: &str| {
+        assert_eq!(runtime.eval_to_string(script).as_deref(), Ok(expected));
+    };
+    check(
+        "[performance, new Event('x'), new MouseEvent('x'), new CustomEvent('x'), new Headers(), \
+          new AbortController(), new Image(), new Uint8Array(1), new Error('x'), [], {}] \
+            .map(o => Object.prototype.toString.call(o).slice(8, -1)).join()",
+        "Performance,Event,MouseEvent,CustomEvent,Headers,AbortController,HTMLImageElement,\
+         Uint8Array,Error,Array,Object",
+    );
+    // Typed arrays inherit one shared getter.
+    check(
+        "[Uint8Array, Error, Array].some(c => Object.hasOwn(c.prototype, Symbol.toStringTag))",
+        "false",
+    );
+    check(
+        "const tag = Object.getOwnPropertyDescriptor(MouseEvent.prototype, Symbol.toStringTag); \
+         [tag.value, tag.writable, tag.enumerable, tag.configurable].join()",
+        "MouseEvent,false,false,true",
+    );
+    check(
+        "[atob, fetch, structuredClone, getComputedStyle, performance.now, performance.mark, \
+          document.addEventListener, AbortSignal.abort, Response, Request, XMLHttpRequest.prototype.open] \
+            .map(f => f.length).join()",
+        "1,1,1,1,0,1,2,0,0,1,2",
+    );
+    let mut fresh = V8Runtime::new(blank_dom());
+    assert_eq!(
+        fresh.eval_to_string(
+            "[atob('YQ=='), new Response('x').status, String(new Blob(['a']).size)].join()"
+        ),
+        Ok("a,200,1".to_string())
+    );
+}

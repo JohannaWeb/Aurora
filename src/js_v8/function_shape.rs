@@ -5,15 +5,32 @@
 //! member (`fetch`, `get body`, `set body`). Parts of Aurora's platform are
 //! JavaScript functions or templates built without the bindings helper, so
 //! after bootstrap [`normalize`] replaces each member that is constructible
-//! or unnamed with a native function of the right shape that calls it.
+//! or unnamed with a native function of the right shape that calls it. It
+//! also gives interface prototypes their `Symbol.toStringTag`, which is what
+//! makes `String(performance)` say `[object Performance]`.
+
+mod lengths;
 
 use super::node_create::v8_str;
+
+/// Constructors of the language itself whose prototypes have no
+/// `Symbol.toStringTag` of their own; the others already have it.
+#[rustfmt::skip]
+const UNLABELLED: [&str; 30] = [
+    "AggregateError", "Array", "BigInt64Array", "BigUint64Array", "Boolean", "Date", "Error",
+    "EvalError", "Float16Array", "Float32Array", "Float64Array", "Function", "Int16Array",
+    "Int32Array", "Int8Array", "Number", "Object", "Proxy", "RangeError", "ReferenceError",
+    "RegExp", "String", "SuppressedError", "SyntaxError", "TypeError", "URIError", "Uint16Array",
+    "Uint32Array", "Uint8Array", "Uint8ClampedArray",
+];
 
 /// Replaces the misshapen members of `window` and of every interface on it
 /// (prototype members and static members).
 pub(crate) fn normalize(scope: &mut v8::PinScope<'_, '_>) {
     let global = scope.get_current_context().global(scope);
     let prototype_key = v8_str(scope, "prototype");
+    // Before members are wrapped: a wrapper copies its target's length.
+    lengths::apply(scope, global);
     for key in own_string_keys(scope, global) {
         let name = key.to_rust_string_lossy(scope);
         if !name.starts_with(|c: char| c.is_ascii_uppercase()) {
@@ -37,6 +54,7 @@ pub(crate) fn normalize(scope: &mut v8::PinScope<'_, '_>) {
             .get(scope, prototype_key.into())
             .and_then(|value| v8::Local::<v8::Object>::try_from(value).ok())
         {
+            label(scope, interface, prototype, key);
             for member in own_string_keys(scope, prototype) {
                 if member.to_rust_string_lossy(scope) != "constructor" {
                     normalize_property(scope, prototype, member);
@@ -48,6 +66,39 @@ pub(crate) fn normalize(scope: &mut v8::PinScope<'_, '_>) {
                 normalize_property(scope, interface.into(), member);
             }
         }
+    }
+}
+
+/// Gives an interface prototype its class string:
+/// <https://webidl.spec.whatwg.org/#dfn-class-string>. An alias or a named
+/// constructor (`Image`, `webkitURL`) shares another interface's prototype
+/// and must not rename it.
+fn label(
+    scope: &mut v8::PinScope<'_, '_>,
+    interface: v8::Local<v8::Function>,
+    prototype: v8::Local<v8::Object>,
+    name: v8::Local<v8::String>,
+) {
+    // Not `get_name`: interfaces made by one script function share that.
+    let name_key = v8_str(scope, "name");
+    if UNLABELLED.contains(&name.to_rust_string_lossy(scope).as_str())
+        || interface
+            .get(scope, name_key.into())
+            .is_none_or(|value| !value.strict_equals(name.into()))
+    {
+        return;
+    }
+    let tag = v8::Symbol::get_to_string_tag(scope);
+    if prototype.has_own_property(scope, tag.into()) != Some(false) {
+        return;
+    }
+    let constructor = v8_str(scope, "constructor");
+    if prototype
+        .get(scope, constructor.into())
+        .is_some_and(|value| value.strict_equals(interface.into()))
+    {
+        let attributes = v8::PropertyAttribute::READ_ONLY | v8::PropertyAttribute::DONT_ENUM;
+        prototype.define_own_property(scope, tag.into(), name.into(), attributes);
     }
 }
 
