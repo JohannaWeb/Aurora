@@ -87,6 +87,7 @@ pub(super) fn run_upgrade_constructor(
         registry.ce_registry.push_construction(node_id);
         let constructed = {
             v8::tc_scope!(let tc, scope);
+            tc.set_verbose(true);
             let ctor = v8::Local::new(tc, &definition.constructor);
             // `class X extends HTMLElement { constructor() { super(); ... } }`
             // and a plain `function C() { HTMLElement.call(this); }` need

@@ -127,7 +127,7 @@ fn fire(
 }
 
 /// An error's stack, or the value as text.
-fn describe(scope: &mut v8::PinScope<'_, '_>, reason: v8::Local<v8::Value>) -> String {
+pub(super) fn describe(scope: &mut v8::PinScope<'_, '_>, reason: v8::Local<v8::Value>) -> String {
     v8::tc_scope!(let scope, scope);
     let key = super::v8_str(scope, "stack");
     v8::Local::<v8::Object>::try_from(reason)

@@ -3,6 +3,7 @@ use std::rc::Rc;
 use crate::dom::NodePtr;
 use crate::js_v8::node_create::create_js_node;
 use crate::js_v8::registry::NodeRegistry;
+use crate::js_v8::runtime::script_errors;
 
 use super::{MoEntry, MutationRecordData, v8_str};
 
@@ -169,7 +170,8 @@ pub(in crate::js_v8) fn deliver(
             };
             let arr = build_records_array(scope, registry, &records);
             let recv: v8::Local<v8::Value> = observer.into();
-            let _ = callback.call(scope, recv, &[arr.into(), observer.into()]);
+            let arguments = [arr.into(), observer.into()];
+            script_errors::call(scope, callback, recv, &arguments);
         }
     }
     delivered_any

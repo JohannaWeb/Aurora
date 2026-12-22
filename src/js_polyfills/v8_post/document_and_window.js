@@ -146,7 +146,6 @@
         (isDocumentEvent ? document : globalThis).dispatchEvent(event);
     };
     globalThis.getSelection = function() { return null; };
-    globalThis.reportError = function() {};
 
     // Navigator members not yet on the native Navigator.prototype.
     navigator.clipboard = {

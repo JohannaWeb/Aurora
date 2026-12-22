@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 
 use crate::js_v8::node_create::{this_interface, v8_str};
 use crate::js_v8::registry::NodeRegistry;
+use crate::js_v8::runtime::script_errors;
 use crate::media::video_frame::DecodedVideoFrame;
 
 #[derive(Default)]
@@ -114,12 +115,8 @@ pub(super) fn submitted(
         }
         let timestamp = v8::Number::new(scope, now);
         let receiver = v8::undefined(scope);
-        if callback
-            .call(scope, receiver.into(), &[timestamp.into(), metadata.into()])
-            .is_none()
-        {
-            log::warn!(target: "aurora::js", "video frame callback: {}", crate::js_v8::runtime::exception_message(scope, "threw"));
-        }
+        let arguments = [timestamp.into(), metadata.into()];
+        script_errors::call(scope, callback, receiver.into(), &arguments);
     }
 }
 

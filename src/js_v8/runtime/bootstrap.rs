@@ -35,6 +35,8 @@ impl V8Runtime {
         }
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
         isolate.set_promise_reject_callback(super::rejections::track);
+        isolate.add_message_listener(super::script_errors::on_message);
+        isolate.set_capture_stack_trace_for_uncaught_exceptions(true, 20);
         let window = Rc::new(RefCell::new(WindowCapture::new()));
         let registry = Rc::new(NodeRegistry::with_profile(profile));
         *registry.capabilities.borrow_mut() = capabilities;
@@ -82,6 +84,7 @@ pub(super) fn initialize_window(
     context.set_slot(window.clone());
     context.set_slot(network_tasks.clone());
     context.set_slot(Rc::new(super::rejections::Rejections::default()));
+    context.set_slot(Rc::new(super::script_errors::Reporting::default()));
 
     super::super::internals::install(scope, context);
     super::super::function_source::install(scope, context);

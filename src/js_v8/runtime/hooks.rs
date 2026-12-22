@@ -116,7 +116,10 @@ impl V8Runtime {
             }
         }
         let skipped = depth >= 0.0
-            && self.call_number_hook("__aurora_report_resize_loop__", depth) == Some(1.0);
+            && self.call_number_hook("__aurora_resize_loop__", depth) == Some(1.0);
+        if skipped {
+            self.report_text("ResizeObserver loop completed with undelivered notifications.");
+        }
         let checked = if skipped {
             None
         } else {
@@ -124,6 +127,13 @@ impl V8Runtime {
         };
         self.registry.resizes_checked.set(checked);
         worked
+    }
+
+    fn report_text(&mut self, text: &str) {
+        let _entered = self.entered();
+        v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+        super::script_errors::report_text(scope, text);
+        scope.perform_microtask_checkpoint();
     }
 
     /// Calls a global hook with one number and returns its numeric result.

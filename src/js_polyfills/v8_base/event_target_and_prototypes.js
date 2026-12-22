@@ -1,12 +1,7 @@
 
 // V8 environment shims, run before the shared polyfills
-// (event_constructors.js / custom_elements.js need HTMLElement,
-// queueMicrotask, etc. to exist).
+// (event_constructors.js / custom_elements.js need HTMLElement etc. to exist).
 (function() {
-    if (typeof globalThis.queueMicrotask !== 'function') {
-        globalThis.queueMicrotask = function(fn) { Promise.resolve().then(fn); };
-    }
-
     // Real EventTarget: listeners are stored per target in an engine-private
     // WeakMap (targets carry no own properties for them), and
     // `dispatchEvent` runs capture/target/bubble phases over the live DOM path
@@ -28,7 +23,7 @@
         return (store && store[type]) || [];
     };
     EventTarget.prototype.addEventListener = function(type, listener, options) {
-        if (!type || typeof listener !== 'function' && (!listener || typeof listener.handleEvent !== 'function')) return;
+        if (!type || !listener || typeof listener !== 'function' && typeof listener !== 'object') return;
         var capture = options === true || (options && options.capture) || false;
         var store = listenerStore(this, true);
         var list = store[type] || (store[type] = []);
@@ -63,6 +58,7 @@
                     try {
                         cache[prop] = { src: attr, fn: new Function('event', attr) };
                     } catch (e) {
+                        __aurora.__aurora_report__(e);
                         cache[prop] = { src: attr, fn: null };
                     }
                 }
@@ -71,14 +67,7 @@
         }
         if (typeof handler !== 'function') return;
         state.currentTarget = node;
-        try {
-            var res = handler.call(node, event);
-            if (res === false && event.type !== 'error' && event.type !== 'beforeunload') {
-                if (typeof event.preventDefault === 'function') event.preventDefault();
-            }
-        } catch (e) {
-            setTimeout(function(){ throw e; }, 0);
-        }
+        if (__aurora.__aurora_invoke_handler__(handler, node, event)) event.preventDefault();
     }
     function invokeListeners(node, event, state, capturePhase, phase) {
         state.eventPhase = phase;
@@ -92,10 +81,7 @@
                     var entry = snapshot[i];
                     if (entry.capture !== capturePhase) continue;
                     if (entry.once) node.removeEventListener(event.type, entry.listener, entry.capture);
-                    try {
-                        if (typeof entry.listener === 'function') entry.listener.call(node, event);
-                        else entry.listener.handleEvent(event);
-                    } catch (e) { setTimeout(function(){ throw e; }, 0); }
+                    __aurora.__aurora_invoke__(entry.listener, node, event);
                     if (state.immediateStop) return;
                 }
             }

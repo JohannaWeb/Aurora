@@ -100,7 +100,11 @@ pub(crate) fn run_script(
 ) -> Result<(), String> {
     let wrapped = format!("(function (__aurora) {{\n{source}\n}})");
     let code = v8::String::new(scope, &wrapped).ok_or("script source exceeds V8 string limits")?;
-    let function = v8::Script::compile(scope, code, None)
+    // Opaque, so that an exception thrown here is put down to its caller.
+    let name = v8::undefined(scope).into();
+    let origin =
+        v8::ScriptOrigin::new(scope, name, 0, 0, false, -1, None, true, false, false, None);
+    let function = v8::Script::compile(scope, code, Some(&origin))
         .and_then(|script| script.run(scope))
         .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok());
     if let (Some(function), Some(slot)) = (

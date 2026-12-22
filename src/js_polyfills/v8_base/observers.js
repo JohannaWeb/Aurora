@@ -152,8 +152,7 @@
             notify.forEach(function(state) {
                 var records = state.observer.takeRecords();
                 if (!records.length) return;
-                try { state.callback.call(state.observer, records, state.observer); }
-                catch (e) { console.error('IntersectionObserver callback: ' + (e && e.stack || e)); }
+                __aurora.__aurora_invoke__(state.callback, state.observer, records, state.observer);
             });
             return notify.length > 0;
         }
@@ -276,25 +275,15 @@
                     return new ResizeObserverEntry(c.observation.target, c.measured);
                 });
                 var observer = group.state.observer;
-                try { group.state.callback.call(observer, entries, observer); }
-                catch (e) { console.error('ResizeObserver callback: ' + (e && e.stack || e)); }
+                __aurora.__aurora_invoke__(group.state.callback, observer, entries, observer);
             });
             return found.length ? shallowest : -1;
         };
-        // Changes at or above the last delivered depth wait for the next frame,
-        // and the page hears about it. Returns 1 if any were skipped.
-        __aurora.__aurora_report_resize_loop__ = function(limit) {
-            var skipped = gather(-1).some(function(group) {
+        // Whether changes at or above the last delivered depth wait for the
+        // next frame; the page hears about that.
+        __aurora.__aurora_resize_loop__ = function(limit) {
+            return Number(gather(-1).some(function(group) {
                 return group.changed.some(function(c) { return c.depth <= limit; });
-            });
-            if (!skipped) return 0;
-            var message = 'ResizeObserver loop completed with undelivered notifications.';
-            var event = typeof globalThis.ErrorEvent === 'function'
-                ? new ErrorEvent('error', { message: message }) : new Event('error');
-            try { globalThis.dispatchEvent(event); } catch (e) {}
-            if (typeof globalThis.onerror === 'function') {
-                try { globalThis.onerror(message); } catch (e) {}
-            }
-            return 1;
+            }));
         };
     })();

@@ -20,6 +20,7 @@ mod pointer_move;
 mod polyfills;
 mod rejections;
 pub(super) mod scoped_elements;
+pub(super) mod script_errors;
 mod timers;
 
 use std::cell::RefCell;
@@ -274,13 +275,16 @@ pub(super) fn compile_and_run_at(
     }
     let code = v8::String::new(scope, source)
         .ok_or_else(|| "script source exceeds V8 string limits".to_string())?;
+    let shared = url
+        .zip(ctx_registry(scope))
+        .is_some_and(|(url, registry)| script_errors::is_same_origin(&registry, url));
     let origin = url.and_then(|url| v8::String::new(scope, url)).map(|name| {
         v8::ScriptOrigin::new(
             scope,
             name.into(),
             0,
             0,
-            false,
+            shared,
             -1,
             None,
             false,
@@ -289,13 +293,13 @@ pub(super) fn compile_and_run_at(
             None,
         )
     });
-    let Some(script) = v8::Script::compile(scope, code, origin.as_ref()) else {
-        return Err(exception_message(scope, "compile error"));
-    };
-    match script.run(scope) {
-        Some(value) => Ok(value.to_rust_string_lossy(scope)),
-        None => Err(exception_message(scope, "uncaught exception")),
-    }
+    // Verbose: the window hears about an exception before this returns.
+    scope.set_verbose(true);
+    let result = v8::Script::compile(scope, code, origin.as_ref())
+        .and_then(|script| script.run(scope))
+        .map(|value| value.to_rust_string_lossy(scope));
+    scope.set_verbose(false);
+    result.ok_or_else(|| exception_message(scope, "uncaught exception"))
 }
 
 pub(super) fn exception_message(

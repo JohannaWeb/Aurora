@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use crate::js_v8::form_associated::FormReaction;
 use crate::js_v8::registry::NodeRegistry;
+use crate::js_v8::runtime::script_errors;
 
 use super::registry::Reaction;
 use super::upgrades::run_upgrade_constructor;
@@ -58,7 +59,7 @@ fn invoke_controller_connected(
     let Ok(cb) = v8::Local::<v8::Function>::try_from(cb_val) else {
         return false;
     };
-    let _ = cb.call(scope, ctrl.into(), &[]);
+    script_errors::call(scope, cb, ctrl.into(), &[]);
     true
 }
 
@@ -122,7 +123,7 @@ pub(super) fn invoke_reaction(
             let cb = v8::Local::new(scope, callback);
             let arg_locals: Vec<v8::Local<v8::Value>> =
                 args.iter().map(|a| v8::Local::new(scope, a)).collect();
-            let _ = cb.call(scope, recv.into(), &arg_locals);
+            script_errors::call(scope, cb, recv.into(), &arg_locals);
         }
         Reaction::Disconnected { callback } => {
             let key =
@@ -131,7 +132,7 @@ pub(super) fn invoke_reaction(
             let _ = recv.set(scope, key.into(), not_connected.into());
             if let Some(callback) = callback {
                 let cb = v8::Local::new(scope, callback);
-                let _ = cb.call(scope, recv.into(), &[]);
+                script_errors::call(scope, cb, recv.into(), &[]);
             }
         }
         Reaction::DynamicConnected => {
@@ -159,11 +160,8 @@ pub(super) fn invoke_reaction(
             let old_arg = string_or_null(scope, &old_value);
             let new_arg = string_or_null(scope, &new_value);
             let namespace_arg = string_or_null(scope, &namespace);
-            let _ = cb.call(
-                scope,
-                recv.into(),
-                &[name_arg, old_arg, new_arg, namespace_arg],
-            );
+            let arguments = [name_arg, old_arg, new_arg, namespace_arg];
+            script_errors::call(scope, cb, recv.into(), &arguments);
         }
         Reaction::Adopted {
             callback,
@@ -179,7 +177,7 @@ pub(super) fn invoke_reaction(
                 .lookup_js_wrapper(scope, new_document)
                 .map(|w| w.into())
                 .unwrap_or_else(|| v8::null(scope).into());
-            let _ = cb.call(scope, recv.into(), &[old_doc, new_doc]);
+            script_errors::call(scope, cb, recv.into(), &[old_doc, new_doc]);
         }
         Reaction::Upgrade {
             definition,
@@ -202,7 +200,7 @@ pub(super) fn invoke_reaction(
                 }
                 FormReaction::Reset => Vec::new(),
             };
-            let _ = cb.call(scope, recv.into(), &args);
+            script_errors::call(scope, cb, recv.into(), &args);
         }
     }
 }

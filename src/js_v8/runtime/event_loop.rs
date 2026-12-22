@@ -142,7 +142,6 @@ impl V8Runtime {
             let global = context.global(scope);
 
             for (_, id) in ready {
-                v8::tc_scope!(let scope, scope);
                 // Release the borrow before calling script. A running interval
                 // stays in the map so clearTimeout/clearInterval can stop it.
                 let (callback, args) = {
@@ -161,9 +160,7 @@ impl V8Runtime {
                     }
                     (callback, args)
                 };
-                if callback.call(scope, global.into(), &args).is_none() {
-                    log::warn!(target: "aurora::js", "timer: {}", super::exception_message(scope, "threw"));
-                }
+                super::script_errors::call(scope, callback, global.into(), &args);
                 if let Some(entry) = window.borrow_mut().timers.get_mut(&id)
                     && let Some(interval) = entry.interval
                 {
@@ -198,14 +195,8 @@ impl V8Runtime {
             let Some(callback) = window.borrow_mut().animation_frames.remove(&id) else {
                 continue;
             };
-            v8::tc_scope!(let scope, scope);
             let callback = v8::Local::new(scope, callback);
-            if callback
-                .call(scope, receiver.into(), &[ts_val.into()])
-                .is_none()
-            {
-                log::warn!(target: "aurora::js", "animation frame: {}", super::exception_message(scope, "threw"));
-            }
+            super::script_errors::call(scope, callback, receiver.into(), &[ts_val.into()]);
         }
 
         true

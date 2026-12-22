@@ -222,6 +222,7 @@
                         el.__ce_connect_failed__ = true;
                     } catch (e0) {}
                     traceError('connectedCallback ' + name, e);
+                    __aurora.__aurora_report__(e);
                     if (__aurora.__aurora_debug_youtube__ && name === 'ytd-app') {
                         try {
                             trace('post-error $ type=' + typeof el.$ + ' keys=' + (el.$ ? Object.keys(el.$).join(',') : 'n/a'));

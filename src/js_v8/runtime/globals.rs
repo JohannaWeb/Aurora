@@ -18,6 +18,7 @@ use super::encoding::{atob, btoa, structured_clone};
 use super::fetch_bridge::{
     aurora_fetch_abort, aurora_fetch_poll, aurora_fetch_read, aurora_fetch_start, aurora_fetch_sync,
 };
+use super::script_errors;
 use super::timers::{
     cancel_animation_frame, clear_timer, request_animation_frame, set_interval, set_timeout,
 };
@@ -116,6 +117,21 @@ pub(super) fn install_globals<'s>(
 
     // Timer and rAF support.
     operation(scope, global, "postMessage", 1, super::messages::post);
+    operation(
+        scope,
+        global,
+        "queueMicrotask",
+        1,
+        script_errors::queue_microtask,
+    );
+    operation(scope, global, "reportError", 1, script_errors::report_error);
+    super::super::internals::set_fn(scope, "__aurora_report__", script_errors::report_error);
+    super::super::internals::set_fn(scope, "__aurora_invoke__", script_errors::invoke);
+    super::super::internals::set_fn(
+        scope,
+        "__aurora_invoke_handler__",
+        script_errors::invoke_handler,
+    );
     operation(scope, global, "setTimeout", 1, set_timeout);
     operation(scope, global, "setInterval", 1, set_interval);
     operation(scope, global, "clearTimeout", 0, clear_timer);
