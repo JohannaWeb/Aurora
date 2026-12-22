@@ -198,6 +198,10 @@ pub(super) fn start_streaming_request_with_budget(
             return StreamingRequest::from_ready(Err(FetchError::InvalidUrl(url).to_string()));
         }
     };
+    if parsed.scheme() == "data" {
+        let response = crate::fetch::data_url::respond(&url);
+        return StreamingRequest::from_ready(response.map_err(|error| error.to_string()));
+    }
     if let Err(err) = authorize_http_url(&parsed, &capabilities) {
         return StreamingRequest::from_ready(Err(err.to_string()));
     }

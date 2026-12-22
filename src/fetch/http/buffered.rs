@@ -232,6 +232,9 @@ fn fetch_response_capped_with_capabilities(
     max_bytes: usize,
 ) -> Result<HttpResponse, FetchError> {
     let parsed = Url::parse(url).map_err(|_| FetchError::InvalidUrl(url.to_string()))?;
+    if parsed.scheme() == "data" {
+        return crate::fetch::data_url::respond(url);
+    }
     authorize_http_url(&parsed, capabilities)?;
     let include = credentials.allows(initiator.document().map(Url::as_str), &parsed);
 

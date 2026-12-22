@@ -44,6 +44,9 @@ pub(crate) fn filter(
     let (Ok(requested), Ok(answered)) = (Url::parse(request_url), Url::parse(final_url)) else {
         return Err(format!("invalid URL: {final_url}"));
     };
+    if requested.scheme() == "data" {
+        return Ok(ResponseType::Basic);
+    }
     let document = initiator.document();
     // The first URL on another origin: once a redirect left the page's
     // origin, the response is a cross-origin one.

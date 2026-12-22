@@ -356,3 +356,41 @@ fn responses_are_filtered_by_mode_redirects_and_origin() {
         "TypeError",
     );
 }
+
+#[test]
+fn data_urls_are_fetched_without_the_network() {
+    let dom = Parser::new("<html><body></body></html>").parse_document();
+    let mut rt = V8Runtime::with_capabilities(dom, None, Capabilities::sandboxed());
+    rt.set_document_url("https://example.com/");
+    rt.execute(
+        r#"
+        const show = async (url, init) => {
+            try {
+                const r = await fetch(url, init);
+                return [r.type, r.status, r.statusText, r.headers.get('content-type'),
+                    r.url === url, await r.text()].join();
+            } catch (e) { return e.name; }
+        };
+        let results;
+        Promise.all([
+            show('data:application/json;base64,' + btoa('{"a":1}')),
+            show('data:,a%20b', { mode: 'same-origin' }),
+            show('data:text/html;charset=utf-8,<p>', { method: 'POST', body: 'x' }),
+            show('data:no-comma'),
+        ]).then(all => { results = all.join('|'); });
+        "#,
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && rt.eval_to_string("String(results)").unwrap() == "undefined"
+    {
+        rt.tick(Instant::now());
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        rt.eval_to_string("results").unwrap(),
+        "basic,200,OK,application/json,true,{\"a\":1}\
+         |basic,200,OK,text/plain;charset=US-ASCII,true,a b\
+         |basic,200,OK,text/html;charset=utf-8,true,<p>|TypeError"
+    );
+}

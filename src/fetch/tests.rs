@@ -79,3 +79,14 @@ fn fetches_data_url_strings_without_network() {
         "hello aurora"
     );
 }
+
+#[test]
+fn data_urls_decode_as_the_fetch_standard_says() {
+    let decode = |url| super::decode_data_url(url).map(|bytes| String::from_utf8(bytes).unwrap());
+    // Unpadded and percent-encoded base64 are fine; a fragment is not data.
+    assert_eq!(decode("data:;base64,Y2F0cw").unwrap(), "cats");
+    assert_eq!(decode("data:; base64,Y2F0cw%3D%3D").unwrap(), "cats");
+    assert_eq!(decode("data:,100%#cats").unwrap(), "100%");
+    assert!(decode("data:;base64,Y").is_err());
+    assert!(decode("data:text/plain").is_err());
+}

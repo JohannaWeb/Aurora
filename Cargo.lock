@@ -322,6 +322,7 @@ dependencies = [
  "cpal",
  "cssparser 0.37.0",
  "cssparser 0.38.0",
+ "data-url",
  "dioxus",
  "dioxus-ssr",
  "fern",
