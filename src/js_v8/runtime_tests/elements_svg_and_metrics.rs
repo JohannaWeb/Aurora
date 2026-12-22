@@ -236,7 +236,9 @@ fn v8_supports_element_attributes_named_node_map() {
                 attrs.item(0).name ? 'item' : 'missing'
             ].join(':');
             attrs.removeNamedItem('id');
-            attrs.setNamedItem({ name: 'data-ready', value: before });
+            const ready = document.createAttribute('data-ready');
+            ready.value = before;
+            attrs.setNamedItem(ready);
             [
                 before,
                 el.hasAttribute('id'),

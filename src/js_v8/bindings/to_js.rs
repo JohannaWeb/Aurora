@@ -105,7 +105,7 @@ impl<T: ToJs> ToJs for Option<T> {
     }
 }
 
-pub(super) fn finish<T: ToJs>(
+pub(in crate::js_v8) fn finish<T: ToJs>(
     scope: &mut v8::PinScope<'_, '_>,
     registry: &Rc<NodeRegistry>,
     result: Fallible<T>,

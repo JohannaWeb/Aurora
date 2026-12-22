@@ -1,242 +1,196 @@
-use crate::dom::Node;
-use crate::js_v8::custom_elements::CeReactionsGuard;
-use crate::js_v8::templates::{self, TemplateKind};
-use crate::js_v8::tree::mutation;
+//! `element.attributes` and `getAttributeNames()`.
+//!
+//! The `NamedNodeMap` is a new array-like object on every access: its
+//! methods act on the element, its length and indices are as of then.
 
 use super::NodeData;
 use super::identity::{this_node, v8_str};
 use super::template::install_method;
+use crate::dom::{Attribute, Node};
+use crate::js_v8::attr_nodes;
+use crate::js_v8::bindings::{
+    ElementAttrNodesMembers, Error, Fallible, ToJs, attr_argument, check_arity, finish, string,
+};
+use crate::js_v8::custom_elements::CeReactionsGuard;
+use crate::js_v8::dom_impl::Dom;
+use crate::js_v8::templates::{self, TemplateKind};
 
-fn build_attr_object<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    name: &str,
-    value: &str,
-) -> v8::Local<'s, v8::Object> {
-    let obj = v8::Object::new(scope);
-    obj.set(
-        scope,
-        v8_str(scope, "name").into(),
-        v8_str(scope, name).into(),
-    );
-    obj.set(
-        scope,
-        v8_str(scope, "nodeName").into(),
-        v8_str(scope, name).into(),
-    );
-    obj.set(
-        scope,
-        v8_str(scope, "localName").into(),
-        v8_str(scope, name).into(),
-    );
-    obj.set(
-        scope,
-        v8_str(scope, "value").into(),
-        v8_str(scope, value).into(),
-    );
-    obj.set(
-        scope,
-        v8_str(scope, "nodeValue").into(),
-        v8_str(scope, value).into(),
-    );
-    obj
-}
+type Args<'s> = v8::FunctionCallbackArguments<'s>;
 
-fn attr_entries(node_data: &NodeData) -> Vec<(String, String)> {
+fn attributes_of(node_data: &NodeData) -> Vec<Attribute> {
     match &*node_data.node.borrow() {
-        Node::Element(el) => el
-            .attributes
-            .iter()
-            .map(|(name, value)| (name.clone(), value.clone()))
-            .collect(),
+        Node::Element(el) => el.attributes.as_slice().to_vec(),
         _ => Vec::new(),
     }
 }
 
-fn build_named_node_map<'s>(
+pub(super) fn get_attribute_names<'s>(
     scope: &mut v8::PinScope<'s, '_>,
-    node_data: &NodeData,
-) -> v8::Local<'s, v8::Object> {
-    let template = templates::cached(
-        scope,
-        &node_data.registry,
-        TemplateKind::NamedNodeMap,
-        |scope, template| {
-            install_method(scope, template, "item", named_node_map_item);
-            install_method(
-                scope,
-                template,
-                "getNamedItem",
-                named_node_map_get_named_item,
-            );
-            install_method(
-                scope,
-                template,
-                "setNamedItem",
-                named_node_map_set_named_item,
-            );
-            install_method(
-                scope,
-                template,
-                "removeNamedItem",
-                named_node_map_remove_named_item,
-            );
-        },
-    );
-    let node_id = node_data.registry.register(node_data.node.clone());
-    let obj = templates::instantiate_node(scope, template, node_id);
-    let entries = attr_entries(node_data);
-    obj.set(
-        scope,
-        v8_str(scope, "length").into(),
-        v8::Integer::new(scope, entries.len() as i32).into(),
-    );
-    for (idx, (name, value)) in entries.iter().enumerate() {
-        let attr = build_attr_object(scope, name, value);
-        obj.set_index(scope, idx as u32, attr.into());
-    }
-    // The bridge returns a fresh array-like NamedNodeMap snapshot on every
-    // access. Web components commonly iterate `element.attributes` directly.
-    // Put the array iterator on this instance so later polyfills cannot make
-    // the native snapshot non-iterable by replacing NamedNodeMap's prototype.
-    let global = scope.get_current_context().global(scope);
-    if let Some(symbol_ctor) = global
-        .get(scope, v8_str(scope, "Symbol").into())
-        .and_then(|value| value.to_object(scope))
-        && let Some(iterator_key) = symbol_ctor
-            .get(scope, v8_str(scope, "iterator").into())
-            .and_then(|value| v8::Local::<v8::Symbol>::try_from(value).ok())
-        && let Some(array_ctor) = global
-            .get(scope, v8_str(scope, "Array").into())
-            .and_then(|value| value.to_object(scope))
-        && let Some(array_proto) = array_ctor
-            .get(scope, v8_str(scope, "prototype").into())
-            .and_then(|value| value.to_object(scope))
-        && let Some(iterator) = array_proto.get(scope, iterator_key.into())
-    {
-        let _ = obj.set(scope, iterator_key.into(), iterator);
-    }
-    obj
+    args: Args<'s>,
+    mut rv: v8::ReturnValue,
+) {
+    let Some(node_data) = this_node(scope, &args) else {
+        return;
+    };
+    let names: Vec<v8::Local<v8::Value>> = attributes_of(&node_data)
+        .iter()
+        .map(|attribute| v8_str(scope, attribute.name()).into())
+        .collect();
+    rv.set(v8::Array::new_with_elements(scope, &names).into());
 }
 
 pub(super) fn get_attributes<'s>(
     scope: &mut v8::PinScope<'s, '_>,
-    args: v8::FunctionCallbackArguments<'s>,
-    mut retval: v8::ReturnValue,
+    args: Args<'s>,
+    mut rv: v8::ReturnValue,
 ) {
     let Some(node_data) = this_node(scope, &args) else {
         return;
     };
-    let attrs = build_named_node_map(scope, &node_data);
-    retval.set(attrs.into());
-}
-
-fn named_node_map_item(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let idx = args.get(0).uint32_value(scope).unwrap_or(0) as usize;
-    let Some(node_data) = this_node(scope, &args) else {
-        return;
-    };
-    match attr_entries(&node_data).into_iter().nth(idx) {
-        Some((name, value)) => retval.set(build_attr_object(scope, &name, &value).into()),
-        None => retval.set(v8::null(scope).into()),
-    }
-}
-
-fn named_node_map_get_named_item(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let name = args.get(0).to_rust_string_lossy(scope);
-    let Some(node_data) = this_node(scope, &args) else {
-        return;
-    };
-    if let Node::Element(el) = &*node_data.node.borrow()
-        && let Some(value) = el.attributes.get(&name)
-    {
-        retval.set(build_attr_object(scope, &name, value).into());
-        return;
-    }
-    retval.set(v8::null(scope).into());
-}
-
-fn named_node_map_set_named_item(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
-) {
-    let attr = args.get(0);
-    if !attr.is_object() {
-        retval.set(v8::null(scope).into());
-        return;
-    }
-    let Some(attr) = attr.to_object(scope) else {
-        retval.set(v8::null(scope).into());
-        return;
-    };
-    let name = attr
-        .get(scope, v8_str(scope, "name").into())
-        .map(|v| v.to_rust_string_lossy(scope))
-        .unwrap_or_default();
-    let value = attr
-        .get(scope, v8_str(scope, "value").into())
-        .map(|v| v.to_rust_string_lossy(scope))
-        .unwrap_or_default();
-    if name.is_empty() {
-        retval.set(v8::null(scope).into());
-        return;
-    }
-
-    let Some(node_data) = this_node(scope, &args) else {
-        return;
-    };
-    let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
-    let old = match &*node_data.node.borrow() {
-        Node::Element(el) => el.attributes.get(&name).cloned(),
-        _ => None,
-    };
-    let _mutation_result = mutation::apply_dom_mutation(
-        &node_data.registry,
-        mutation::DomMutation::SetAttribute {
-            node: &node_data.node,
-            name: &name,
-            value: &value,
+    let registry = &node_data.registry;
+    let template = templates::cached(
+        scope,
+        registry,
+        TemplateKind::NamedNodeMap,
+        |scope, template| {
+            install_method(scope, template, "item", item);
+            install_method(scope, template, "getNamedItem", get_named_item);
+            install_method(scope, template, "getNamedItemNS", get_named_item_ns);
+            install_method(scope, template, "setNamedItem", set_named_item);
+            install_method(scope, template, "setNamedItemNS", set_named_item);
+            install_method(scope, template, "removeNamedItem", remove_named_item);
+            install_method(scope, template, "removeNamedItemNS", remove_named_item_ns);
         },
     );
-    match old {
-        Some(old) => retval.set(build_attr_object(scope, &name, &old).into()),
-        None => retval.set(v8::null(scope).into()),
+    let node_id = registry.register(node_data.node.clone());
+    let map = templates::instantiate_node(scope, template, node_id);
+    let attributes = attributes_of(&node_data);
+    let length = v8::Integer::new(scope, attributes.len() as i32);
+    map.set(scope, v8_str(scope, "length").into(), length.into());
+    for (index, attribute) in attributes.iter().enumerate() {
+        let node = attr_nodes::of_element(registry, &node_data.node, attribute);
+        let node = node.to_js(scope, registry);
+        map.set_index(scope, index as u32, node);
     }
+    // On the object itself, so that no script can take it away by replacing
+    // NamedNodeMap's prototype: components iterate over attributes directly.
+    let iterator = v8::Symbol::get_iterator(scope).into();
+    let values = v8::Array::new(scope, 0).get(scope, iterator);
+    if let Some(values) = values {
+        map.set(scope, iterator, values);
+    }
+    rv.set(map.into());
 }
 
-fn named_node_map_remove_named_item(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut retval: v8::ReturnValue,
+/// Runs a method of the map, which takes `required` arguments, on its element.
+fn method<'s, T: ToJs>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: &Args<'s>,
+    rv: &mut v8::ReturnValue,
+    (name, required): (&str, i32),
+    run: impl FnOnce(&mut v8::PinScope<'s, '_>, &NodeData) -> Fallible<T>,
 ) {
-    let name = args.get(0).to_rust_string_lossy(scope);
-    let Some(node_data) = this_node(scope, &args) else {
+    let Some(node_data) = this_node(scope, args) else {
         return;
     };
     let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
-    let old = match &*node_data.node.borrow() {
-        Node::Element(el) => el.attributes.get(&name).cloned(),
-        _ => None,
+    let context = format!("Failed to execute '{name}' on 'NamedNodeMap'");
+    let result = check_arity(args, required, &context).and_then(|()| run(scope, &node_data));
+    finish(scope, &node_data.registry, result, rv);
+}
+
+fn item<'s>(scope: &mut v8::PinScope<'s, '_>, args: Args<'s>, mut rv: v8::ReturnValue) {
+    method(scope, &args, &mut rv, ("item", 1), |scope, element| {
+        let index = args.get(0).uint32_value(scope).ok_or(Error::Pending)?;
+        let attributes = attributes_of(element);
+        Ok(attributes
+            .get(index as usize)
+            .map(|attribute| attr_nodes::of_element(&element.registry, &element.node, attribute)))
+    });
+}
+
+fn get_named_item<'s>(scope: &mut v8::PinScope<'s, '_>, args: Args<'s>, mut rv: v8::ReturnValue) {
+    let signature = ("getNamedItem", 1);
+    method(scope, &args, &mut rv, signature, |scope, element| {
+        let name = string(scope, args.get(0))?;
+        Dom::get_attribute_node(scope, &element.registry, &element.node, name)
+    });
+}
+
+/// The namespace and local name a method was given.
+fn expanded_name<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: &Args<'s>,
+) -> Fallible<(Option<String>, String)> {
+    let namespace = args.get(0);
+    let namespace = if namespace.is_null_or_undefined() {
+        None
+    } else {
+        Some(string(scope, namespace)?)
     };
-    if old.is_some() {
-        let _mutation_result = mutation::apply_dom_mutation(
-            &node_data.registry,
-            mutation::DomMutation::RemoveAttribute {
-                node: &node_data.node,
-                name: &name,
-            },
-        );
-    }
-    match old {
-        Some(old) => retval.set(build_attr_object(scope, &name, &old).into()),
-        None => retval.set(v8::null(scope).into()),
-    }
+    Ok((namespace, string(scope, args.get(1))?))
+}
+
+fn get_named_item_ns<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: Args<'s>,
+    mut rv: v8::ReturnValue,
+) {
+    let signature = ("getNamedItemNS", 2);
+    method(scope, &args, &mut rv, signature, |scope, element| {
+        let (namespace, name) = expanded_name(scope, &args)?;
+        Dom::get_attribute_node_ns(scope, &element.registry, &element.node, namespace, name)
+    });
+}
+
+fn set_named_item<'s>(scope: &mut v8::PinScope<'s, '_>, args: Args<'s>, mut rv: v8::ReturnValue) {
+    let signature = ("setNamedItem", 1);
+    method(scope, &args, &mut rv, signature, |scope, element| {
+        let attr = attr_argument(scope, &element.registry, args.get(0))?;
+        Dom::set_attribute_node(scope, &element.registry, &element.node, attr)
+    });
+}
+
+/// Removes the attribute of the node a lookup found, which must exist.
+fn remove_found<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    element: &NodeData,
+    found: Option<crate::dom::NodePtr>,
+    name: &str,
+) -> Fallible<crate::dom::NodePtr> {
+    let Some(attr) = found else {
+        return Err(Error::Dom {
+            name: "NotFoundError",
+            message: format!("No item with name '{name}' was found."),
+        });
+    };
+    Dom::remove_attribute_node(scope, &element.registry, &element.node, attr)
+}
+
+fn remove_named_item<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: Args<'s>,
+    mut rv: v8::ReturnValue,
+) {
+    let signature = ("removeNamedItem", 1);
+    method(scope, &args, &mut rv, signature, |scope, element| {
+        let name = string(scope, args.get(0))?;
+        let (registry, node) = (&element.registry, &element.node);
+        let found = Dom::get_attribute_node(scope, registry, node, name.clone())?;
+        remove_found(scope, element, found, &name)
+    });
+}
+
+fn remove_named_item_ns<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    args: Args<'s>,
+    mut rv: v8::ReturnValue,
+) {
+    let signature = ("removeNamedItemNS", 2);
+    method(scope, &args, &mut rv, signature, |scope, element| {
+        let (namespace, name) = expanded_name(scope, &args)?;
+        let (registry, node) = (&element.registry, &element.node);
+        let found = Dom::get_attribute_node_ns(scope, registry, node, namespace, name.clone())?;
+        remove_found(scope, element, found, &name)
+    });
 }

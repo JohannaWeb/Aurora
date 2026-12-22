@@ -3,7 +3,7 @@
 
 use super::{Error, Fallible, NodeOrString, NodePtr, NodeRegistry, unwrap_node};
 
-pub(super) fn string(
+pub(in crate::js_v8) fn string(
     scope: &mut v8::PinScope<'_, '_>,
     v: v8::Local<v8::Value>,
 ) -> Fallible<String> {

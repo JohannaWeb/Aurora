@@ -82,7 +82,9 @@ and attribute methods (`get`/`set`/`remove`/`has`/`toggle`
 `Attribute`, their `NS` forms, `hasAttributes`; HTML elements lowercase
 qualified names); `Attr` with `createAttribute`, `getAttributeNode`,
 `setAttributeNode` and `removeAttributeNode` and their `NS` forms (a node is
-made when script first asks for it, see `attr_nodes.rs`); the
+made when script first asks for it, see `attr_nodes.rs`; `getAttributeNames()`
+and `attributes`, still a new object on every access, are hand-written in
+`node_create/attributes.rs`); the
 `HTMLHyperlinkElementUtils` mixin on `<a>` and `<area>` (`href`, `origin`,
 `protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`,
 `search`, `hash`, via `url::quirks`, resolved against `location.href`;

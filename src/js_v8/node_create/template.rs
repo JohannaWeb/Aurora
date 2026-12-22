@@ -7,7 +7,7 @@ use super::accessors::{
     set_hidden, set_sandbox, set_text_content,
 };
 use super::adjacent::{insert_adjacent_element, insert_adjacent_html, insert_adjacent_text};
-use super::attributes::get_attributes;
+use super::attributes::{get_attribute_names, get_attributes};
 use super::dataset::get_dataset;
 use super::document_transfer::{adopt_node, import_node};
 use super::geometry::{get_bounding_client_rect, get_client_rects};
@@ -51,6 +51,7 @@ pub(in crate::js_v8) fn install_prototype_members(
                     0,
                 ),
                 ("getClientRects", get_client_rects.map_fn_to(), 0),
+                ("getAttributeNames", get_attribute_names.map_fn_to(), 0),
                 ("insertAdjacentHTML", insert_adjacent_html.map_fn_to(), 2),
                 (
                     "insertAdjacentElement",

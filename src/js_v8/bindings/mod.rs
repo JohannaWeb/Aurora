@@ -15,8 +15,8 @@ use super::registry::NodeRegistry;
 use crate::dom::NodePtr;
 use std::rc::Rc;
 
-pub(super) use to_js::ToJs;
-use to_js::finish;
+pub(super) use conv::string;
+pub(super) use to_js::{ToJs, finish};
 
 include!(concat!(env!("OUT_DIR"), "/web_interfaces.rs"));
 
@@ -254,6 +254,15 @@ fn unwrap_node(
     node_from_js(scope, value, registry).filter(|node| implements(interface_for(node), interface))
 }
 
+/// `value` as an `Attr` argument.
+pub(super) fn attr_argument(
+    scope: &mut v8::PinScope<'_, '_>,
+    registry: &NodeRegistry,
+    value: v8::Local<v8::Value>,
+) -> Fallible<NodePtr> {
+    conv::interface(scope, registry, value, "Attr")
+}
+
 pub(super) fn unwrap_this(
     scope: &mut v8::PinScope<'_, '_>,
     registry: &NodeRegistry,
@@ -264,7 +273,11 @@ pub(super) fn unwrap_this(
         .ok_or_else(|| Error::Type("Illegal invocation".into()))
 }
 
-fn check_arity(args: &v8::FunctionCallbackArguments, required: i32, context: &str) -> Fallible<()> {
+pub(super) fn check_arity(
+    args: &v8::FunctionCallbackArguments,
+    required: i32,
+    context: &str,
+) -> Fallible<()> {
     if args.length() >= required {
         return Ok(());
     }

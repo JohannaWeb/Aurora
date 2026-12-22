@@ -74,6 +74,30 @@ fn v8_attribute_nodes_move_between_elements() {
 }
 
 #[test]
+fn v8_attributes_map_and_names() {
+    assert_eq!(
+        eval(
+            r#"(() => {
+            const attempt = f => { try { return f(); } catch (e) { return e.name; } };
+            const d = document.getElementById('d');
+            const map = d.attributes, node = d.getAttributeNode('class');
+            const same = map[1] === node && map.getNamedItem('class') === node;
+            const removed = map.removeNamedItem('ID');
+            const out = [same, map.item(0).name, map.item(5), removed.value, removed.ownerElement, d.id === '',
+                map.getNamedItem('nope'), attempt(() => map.removeNamedItem('nope')),
+                attempt(() => map.setNamedItem({ name: 'a' })), attempt(() => map.getNamedItem())];
+            d.setAttributeNS('urn:x', 'x:y', 'v');
+            out.push(d.attributes.getNamedItemNS('urn:x', 'y').value, d.getAttributeNames().join('/'));
+            out.push(d.attributes.removeNamedItemNS('urn:x', 'y').name, d.getAttributeNames().length);
+            out.push([...d.attributes].map(a => a.name + '=' + a.value).join('/'));
+            return out.map(String).join();
+        })()"#
+        ),
+        "true,class,null,d,null,true,null,NotFoundError,TypeError,TypeError,v,class/x:y,x:y,1,class=one"
+    );
+}
+
+#[test]
 fn v8_attributes_have_a_document_position() {
     assert_eq!(
         eval(
