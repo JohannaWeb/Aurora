@@ -120,6 +120,7 @@ mod hyperlink;
 mod image;
 mod media;
 mod metrics;
+mod namespaces;
 mod node;
 mod parent_and_markup;
 mod reflect;

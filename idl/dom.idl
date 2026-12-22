@@ -54,6 +54,10 @@ interface Node : EventTarget {
   Node getRootNode(optional GetRootNodeOptions options = {});
   boolean contains(Node? other);
 
+  DOMString? lookupPrefix(DOMString? namespace);
+  DOMString? lookupNamespaceURI(DOMString? prefix);
+  boolean isDefaultNamespace(DOMString? namespace);
+
   [CEReactions] Node insertBefore(Node node, Node? child);
   [CEReactions] Node appendChild(Node node);
   [CEReactions] Node replaceChild(Node node, Node child);

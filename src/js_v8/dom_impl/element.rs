@@ -21,6 +21,14 @@ pub(super) fn is_svg(this: &NodePtr) -> bool {
     interface_for(this) == "SVGElement"
 }
 
+pub(super) fn namespace_of(this: &NodePtr) -> &'static str {
+    if is_svg(this) {
+        SVG_NAMESPACE
+    } else {
+        HTML_NAMESPACE
+    }
+}
+
 pub(super) fn tag_name_of(this: &NodePtr) -> String {
     match &*this.borrow() {
         Node::Element(el) => el.tag_name.clone(),
@@ -33,14 +41,7 @@ impl ElementMembers for Dom {
 
     /// <https://dom.spec.whatwg.org/#dom-element-namespaceuri>
     fn namespace_uri(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
-        Ok(Some(
-            if is_svg(this) {
-                SVG_NAMESPACE
-            } else {
-                HTML_NAMESPACE
-            }
-            .to_string(),
-        ))
+        Ok(Some(namespace_of(this).to_string()))
     }
 
     /// Always null: Aurora keeps no prefixes.

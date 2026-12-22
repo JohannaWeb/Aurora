@@ -11,8 +11,8 @@ use crate::js_v8::tree::mutation::{DomMutation, apply_dom_mutation};
 use super::element::is_svg;
 use super::{remove_attribute, set_attribute};
 
-const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
-const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
+pub(super) const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
+pub(super) const XMLNS_NAMESPACE: &str = "http://www.w3.org/2000/xmlns/";
 
 fn dom_error<T>(name: &'static str, message: String) -> Fallible<T> {
     Err(Error::Dom { name, message })

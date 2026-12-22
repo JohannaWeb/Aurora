@@ -63,7 +63,8 @@ or a native `DOMException`.
 Members currently on generated bindings: `Node`'s constants, its tree
 operations (`appendChild`, `insertBefore`, `replaceChild`, `removeChild`,
 `cloneNode`, `normalize`, `hasChildNodes`, `isSameNode`, `isEqualNode`,
-`compareDocumentPosition`, `contains`, `getRootNode`) and its attributes
+`compareDocumentPosition`, `contains`, `getRootNode`, `lookupPrefix`,
+`lookupNamespaceURI`, `isDefaultNamespace`) and its attributes
 (`nodeType`, `nodeName`, `nodeValue`, `isConnected`,
 `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`,
 `lastChild`, `previousSibling`, `nextSibling`, `textContent`); `Element`'s

@@ -9,6 +9,7 @@ use crate::js_v8::node_create::{
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::{mutation, navigation};
 
+use super::namespaces::{locate, locate_prefix};
 use super::tree_helpers::{ancestors_from_root, insert, nodes_equal, normalize_children};
 use super::{Dom, Scope, document};
 
@@ -263,6 +264,39 @@ impl NodeMembers for Dom {
         other: Option<NodePtr>,
     ) -> Fallible<bool> {
         Ok(other.is_some_and(|other| Rc::ptr_eq(this, &other)))
+    }
+
+    /// <https://dom.spec.whatwg.org/#dom-node-lookupprefix>
+    fn lookup_prefix(
+        _: Scope,
+        _: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        namespace: Option<String>,
+    ) -> Fallible<Option<String>> {
+        let namespace = namespace.filter(|namespace| !namespace.is_empty());
+        Ok(namespace.and_then(|namespace| locate_prefix(this, &namespace)))
+    }
+
+    /// <https://dom.spec.whatwg.org/#dom-node-lookupnamespaceuri>
+    fn lookup_namespace_uri(
+        _: Scope,
+        _: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        prefix: Option<String>,
+    ) -> Fallible<Option<String>> {
+        let prefix = prefix.filter(|prefix| !prefix.is_empty());
+        Ok(locate(this, prefix.as_deref()))
+    }
+
+    /// <https://dom.spec.whatwg.org/#dom-node-isdefaultnamespace>
+    fn is_default_namespace(
+        _: Scope,
+        _: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        namespace: Option<String>,
+    ) -> Fallible<bool> {
+        let namespace = namespace.filter(|namespace| !namespace.is_empty());
+        Ok(locate(this, None) == namespace)
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-insertbefore>
