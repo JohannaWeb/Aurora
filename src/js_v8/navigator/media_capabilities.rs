@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::super::media_source::{MediaType, codec_named};
 use super::super::node_create::v8_str;
-use super::{illegal_invocation, interface, operation};
+use super::interface::{illegal_invocation, interface, operation};
 use crate::media::coded_frame::{CodecId, TrackType};
 use crate::media::decoder_producers::{
     DecoderCapabilities, audio_capabilities, video_capabilities,

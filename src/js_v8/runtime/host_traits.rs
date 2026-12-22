@@ -7,6 +7,7 @@ use crate::dom::NodePtr;
 use crate::layout::{LayoutTree, ViewportSize};
 use crate::render::SnapshotRebuildReason;
 
+use super::super::navigator::user_activation;
 use super::super::node_create::create_js_node;
 use super::{V8Runtime, compile_and_run, compile_and_run_at, exception_message, v8_str};
 
@@ -27,6 +28,7 @@ impl crate::js_engine::InputDispatcher for V8Runtime {
         client_y: f32,
         modifiers: u32,
     ) -> bool {
+        user_activation::notify(&self.registry);
         self.call_ui_hook(
             "__aurora_dispatch_mouse_down__",
             node,
@@ -84,6 +86,10 @@ impl crate::js_engine::InputDispatcher for V8Runtime {
     }
 
     fn dispatch_key(&mut self, key: &crate::js_engine::KeyInput) -> crate::js_engine::KeyOutcome {
+        // Escape is how users get out of things, not into them.
+        if !key.released && key.key != "Escape" {
+            user_activation::notify(&self.registry);
+        }
         let _entered = self.entered();
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
         v8::tc_scope!(let scope, scope);

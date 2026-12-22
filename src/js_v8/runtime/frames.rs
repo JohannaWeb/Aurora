@@ -13,7 +13,7 @@ use super::{NetworkTasks, NodeRegistry, WindowCapture, bootstrap, v8_str};
 pub(in crate::js_v8) struct Frame {
     pub(super) context: v8::Global<v8::Context>,
     pub(super) window: Rc<RefCell<WindowCapture>>,
-    pub(super) registry: Rc<NodeRegistry>,
+    pub(in crate::js_v8) registry: Rc<NodeRegistry>,
     document: v8::Global<v8::Object>,
     source: Source,
     #[cfg(not(windows))]
@@ -365,7 +365,7 @@ fn create_frame(
 
 /// Snapshot weak references so callbacks may remove themselves, siblings or
 /// ancestors without holding a borrow of the frame tree across script.
-pub(super) fn descendants(registry: &NodeRegistry) -> impl Iterator<Item = Rc<Frame>> + use<> {
+pub(in crate::js_v8) fn descendants(registry: &NodeRegistry) -> impl Iterator<Item = Rc<Frame>> + use<> {
     let mut frames = Vec::new();
     let mut pending: Vec<_> = registry.frames.borrow().values().cloned().collect();
     while let Some(frame) = pending.pop() {

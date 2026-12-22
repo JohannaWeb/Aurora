@@ -9,9 +9,9 @@ use std::rc::Rc;
 
 use v8::MapFnTo;
 
-use super::super::location::{accessor, interface_template};
+use super::super::location::accessor;
 use super::super::node_create::v8_str;
-use super::{illegal_invocation, operation};
+use super::interface::{illegal_invocation, interface, operation};
 
 /// The two list objects, for brand checks.
 struct IntrinsicPluginLists {
@@ -51,25 +51,6 @@ pub(super) fn install<'s>(
         }
     }
     (plugins, mime_types)
-}
-
-/// The interface object `name` on `global`, its template and its prototype.
-fn interface<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    global: v8::Local<'s, v8::Object>,
-    name: &str,
-) -> (
-    v8::Local<'s, v8::FunctionTemplate>,
-    Option<v8::Local<'s, v8::Object>>,
-) {
-    let template = interface_template(scope, name);
-    let ctor = template.get_function(scope).expect("interface object");
-    global.set(scope, v8_str(scope, name).into(), ctor.into());
-    let key = v8_str(scope, "prototype");
-    let prototype = ctor
-        .get(scope, key.into())
-        .and_then(|p| v8::Local::<v8::Object>::try_from(p).ok());
-    (template, prototype)
 }
 
 /// `PluginArray` or `MimeTypeArray` and its one, empty, instance.

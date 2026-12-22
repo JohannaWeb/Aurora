@@ -2,7 +2,7 @@ mod layout;
 mod nodes;
 mod render_sync;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -21,6 +21,8 @@ pub(super) struct NodeRegistry {
     pub(super) pending_frames: RefCell<Vec<u32>>,
     pub(super) frame_loads: RefCell<Vec<(u32, std::rc::Weak<super::runtime::frames::Frame>)>>,
     wrappers: RefCell<BTreeMap<u32, v8::Global<v8::Object>>>,
+    /// When the user last pressed something in this window.
+    pub(super) last_activation: Cell<Option<std::time::Instant>>,
     /// The live collections script holds (see `collections`).
     pub(super) collections: RefCell<super::collections::Live>,
     /// Shared object templates, built on first use (see `templates`).
@@ -174,6 +176,7 @@ impl NodeRegistry {
             pending_frames: RefCell::default(),
             frame_loads: RefCell::default(),
             wrappers: RefCell::new(BTreeMap::new()),
+            last_activation: Cell::default(),
             collections: RefCell::default(),
             templates: RefCell::new(BTreeMap::new()),
             interface_prototypes: RefCell::new(BTreeMap::new()),

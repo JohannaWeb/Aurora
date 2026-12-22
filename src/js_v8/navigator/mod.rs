@@ -8,8 +8,11 @@
 
 mod beacon;
 mod connection;
+pub(super) mod interface;
 mod media_capabilities;
+mod permissions;
 mod plugins;
+pub(super) mod user_activation;
 
 use std::rc::Rc;
 
@@ -18,6 +21,7 @@ use v8::MapFnTo;
 use super::location::{accessor, interface_template};
 use super::node_create::v8_str;
 use crate::fetch::http::LANGUAGES;
+use interface::{illegal_invocation, operation};
 
 /// The `Navigator` object, for brand checks, and its `languages` array,
 /// which is the same frozen array on every read until the languages change.
@@ -26,8 +30,8 @@ struct IntrinsicNavigator {
     languages: v8::Global<v8::Array>,
     plugins: v8::Global<v8::Object>,
     mime_types: v8::Global<v8::Object>,
-    connection: v8::Global<v8::Object>,
-    media_capabilities: v8::Global<v8::Object>,
+    /// In the order of [`OBJECTS`].
+    objects: [v8::Global<v8::Object>; OBJECTS.len()],
 }
 
 /// A read-only attribute's value.
@@ -63,7 +67,12 @@ const ATTRIBUTES: [(&str, Value); 17] = [
 ];
 
 /// Attributes holding one object each, in [`object_get`]'s `data` order.
-const OBJECTS: [&str; 2] = ["connection", "mediaCapabilities"];
+const OBJECTS: [&str; 4] = [
+    "userActivation",
+    "connection",
+    "mediaCapabilities",
+    "permissions",
+];
 
 pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s, v8::Object>) {
     let template = interface_template(scope, "Navigator");
@@ -134,8 +143,12 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         );
     }
     let (plugins, mime_types) = plugins::install(scope, global);
-    let connection = connection::install(scope, global);
-    let media_capabilities = media_capabilities::install(scope, global);
+    let objects = [
+        user_activation::install(scope, global),
+        connection::install(scope, global),
+        media_capabilities::install(scope, global),
+        permissions::install(scope, global),
+    ];
 
     let instance = template
         .instance_template(scope)
@@ -150,8 +163,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
             languages: v8::Global::new(scope, languages),
             plugins: v8::Global::new(scope, plugins),
             mime_types: v8::Global::new(scope, mime_types),
-            connection: v8::Global::new(scope, connection),
-            media_capabilities: v8::Global::new(scope, media_capabilities),
+            objects: objects.map(|object| v8::Global::new(scope, object)),
         }));
     accessor(
         scope,
@@ -187,59 +199,6 @@ fn this_navigator(
         illegal_invocation(scope);
     }
     slot
-}
-
-/// The interface object `name` on `global`, its template and its prototype.
-pub(super) fn interface<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    global: v8::Local<'s, v8::Object>,
-    name: &str,
-) -> (
-    v8::Local<'s, v8::FunctionTemplate>,
-    Option<v8::Local<'s, v8::Object>>,
-) {
-    let template = interface_template(scope, name);
-    let ctor = template.get_function(scope).expect("interface object");
-    global.set(scope, v8_str(scope, name).into(), ctor.into());
-    let key = v8_str(scope, "prototype");
-    let prototype = ctor
-        .get(scope, key.into())
-        .and_then(|p| v8::Local::<v8::Object>::try_from(p).ok());
-    (template, prototype)
-}
-
-fn illegal_invocation(scope: &mut v8::PinScope<'_, '_>) {
-    let message = v8_str(scope, "Illegal invocation");
-    let error = v8::Exception::type_error(scope, message);
-    scope.throw_exception(error);
-}
-
-/// Define a configurable, writable operation `name` on `prototype`.
-fn operation<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    prototype: v8::Local<'s, v8::Object>,
-    name: &str,
-    length: i32,
-    callback: impl v8::MapFnTo<v8::FunctionCallback>,
-    data: Option<v8::Local<'s, v8::Value>>,
-) {
-    let mut builder = v8::FunctionTemplate::builder(callback)
-        .length(length)
-        .constructor_behavior(v8::ConstructorBehavior::Throw);
-    if let Some(data) = data {
-        builder = builder.data(data);
-    }
-    let function = builder
-        .build(scope)
-        .get_function(scope)
-        .expect("operation function");
-    let key = v8_str(scope, name);
-    prototype.define_own_property(
-        scope,
-        key.into(),
-        function.into(),
-        v8::PropertyAttribute::NONE,
-    );
 }
 
 fn navigator_get(
@@ -294,8 +253,7 @@ fn plugin_list_get(
     rv.set(v8::Local::new(scope, list).into());
 }
 
-/// `connection` or `mediaCapabilities`, by `data` index
-/// into [`OBJECTS`].
+/// One of the [`OBJECTS`], by `data` index.
 fn object_get(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
@@ -304,11 +262,13 @@ fn object_get(
     let Some(slot) = this_navigator(scope, &args) else {
         return;
     };
-    let object = match args.data().int32_value(scope) {
-        Some(0) => &slot.connection,
-        _ => &slot.media_capabilities,
-    };
-    rv.set(v8::Local::new(scope, object).into());
+    let object = args
+        .data()
+        .int32_value(scope)
+        .and_then(|index| slot.objects.get(usize::try_from(index).ok()?));
+    if let Some(object) = object {
+        rv.set(v8::Local::new(scope, object).into());
+    }
 }
 
 fn languages_get(

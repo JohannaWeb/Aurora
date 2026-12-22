@@ -143,8 +143,10 @@ pub(super) fn interface_template<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     name: &str,
 ) -> v8::Local<'s, v8::FunctionTemplate> {
-    let template = v8::FunctionTemplate::new(scope, illegal_constructor);
     let class_name = v8_str(scope, name);
+    let template = v8::FunctionTemplate::builder(illegal_constructor)
+        .data(class_name.into())
+        .build(scope);
     template.set_class_name(class_name);
     template.read_only_prototype();
     template.prototype_template(scope).set_with_attr(
@@ -157,10 +159,15 @@ pub(super) fn interface_template<'s>(
 
 fn illegal_constructor(
     scope: &mut v8::PinScope<'_, '_>,
-    _: v8::FunctionCallbackArguments,
+    args: v8::FunctionCallbackArguments,
     _: v8::ReturnValue,
 ) {
-    let message = v8_str(scope, "Illegal constructor");
+    let mut message = "Illegal constructor".to_string();
+    if args.is_construct_call() {
+        let name = args.data().to_rust_string_lossy(scope);
+        message = format!("Failed to construct '{name}': {message}");
+    }
+    let message = v8_str(scope, &message);
     let error = v8::Exception::type_error(scope, message);
     scope.throw_exception(error);
 }

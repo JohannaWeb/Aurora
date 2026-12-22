@@ -12,8 +12,7 @@ use v8::MapFnTo;
 
 use super::super::location::accessor;
 use super::super::node_create::v8_str;
-use super::super::registry::NodeRegistry;
-use super::{illegal_invocation, interface};
+use super::interface::{illegal_invocation, inherit_event_target, interface};
 
 /// The `NetworkInformation` object, for brand checks, and its `onchange`.
 struct IntrinsicConnection {
@@ -54,7 +53,7 @@ pub(super) fn install<'s>(
     let Some(prototype) = prototype else {
         return instance;
     };
-    inherit_event_target(scope, global, prototype);
+    inherit_event_target(scope, global, prototype, "NetworkInformation");
     for (index, (name, _)) in ATTRIBUTES.iter().enumerate() {
         let data = v8::Integer::new(scope, index as i32);
         accessor(
@@ -78,36 +77,6 @@ pub(super) fn install<'s>(
     );
     let _ = instance.set_prototype(scope, prototype.into());
     instance
-}
-
-/// Chain the interface object and its prototype to `EventTarget`'s.
-fn inherit_event_target<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    global: v8::Local<'s, v8::Object>,
-    prototype: v8::Local<'s, v8::Object>,
-) {
-    let Some(registry) = scope.get_current_context().get_slot::<NodeRegistry>() else {
-        return;
-    };
-    let Some(parent) = registry
-        .interface_prototypes
-        .borrow()
-        .get("EventTarget")
-        .map(|parent| v8::Local::new(scope, parent))
-    else {
-        return;
-    };
-    let _ = prototype.set_prototype(scope, parent.into());
-    let key = v8_str(scope, "NetworkInformation");
-    let (Some(ctor), Some(parent_ctor)) = (
-        global.get(scope, key.into()),
-        global.get(scope, v8_str(scope, "EventTarget").into()),
-    ) else {
-        return;
-    };
-    if let Ok(ctor) = v8::Local::<v8::Object>::try_from(ctor) {
-        let _ = ctor.set_prototype(scope, parent_ctor);
-    }
 }
 
 fn this_connection(

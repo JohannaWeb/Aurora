@@ -10,7 +10,7 @@ use std::rc::Rc;
 use v8::MapFnTo;
 
 use super::location::accessor;
-use super::navigator::interface;
+use super::navigator::interface::interface;
 use super::node_create::v8_str;
 
 /// The display Aurora reports, in CSS pixels.
