@@ -235,16 +235,6 @@ impl MseMediaPlayer {
             return;
         }
         let next = self.next_position(now);
-        if let Some(end) = self.end_of_stream_secs()
-            && next + 1e-6 >= end
-        {
-            self.current_time = end;
-            self.ended = true;
-            self.playing = false;
-            self.audio_sink.set_playing(false);
-            return;
-        }
-
         let mut limit = self.current_time + self.playable_secs().unwrap_or(0.0);
         if self.duration.is_finite() && self.duration > 0.0 {
             limit = limit.min(self.duration);
@@ -252,6 +242,15 @@ impl MseMediaPlayer {
         if !self.audio_reaches(next) {
             let decoded_end = self.audio_sink.decoded_end_secs().unwrap_or(0.0);
             limit = limit.min(decoded_end.max(self.current_time));
+        }
+        if let Some(end) = self.end_of_stream_secs()
+            && next.min(limit) + 1e-6 >= end
+        {
+            self.current_time = end;
+            self.ended = true;
+            self.playing = false;
+            self.audio_sink.set_playing(false);
+            return;
         }
         if next >= limit || self.video_cannot_keep_up(now) {
             self.current_time = next.min(limit).max(self.current_time);

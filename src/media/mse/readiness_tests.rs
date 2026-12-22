@@ -157,6 +157,34 @@ fn clock_stops_at_a_hole_and_a_seek_gets_past_it() {
 }
 
 #[test]
+fn end_of_stream_does_not_skip_an_unbuffered_gap() {
+    let mut p = Playback::new();
+    p.add(VIDEO_SB, r#"video/webm; codecs="vp8""#);
+    p.append(VIDEO_SB, VIDEO, 0..3);
+    p.player.set_sb_timestamp_offset(VIDEO_SB, 2.75);
+    p.append(VIDEO_SB, VIDEO, 1..3);
+    p.player.set_duration(4.75);
+    p.player.set_media_source_ended(true);
+    p.settle();
+    p.player.play(p.now);
+    p.run(1.0);
+
+    // At 16x, this tick would pass the end of the stream if the clock
+    // ignored the hole between 2s and 2.75s.
+    p.player.set_playback_rate(16.0, p.now);
+    p.advance(Duration::from_millis(250));
+    assert!(!p.player.ended);
+    assert!((p.position() - 2.0).abs() < 1e-3, "at {}", p.position());
+    assert_eq!(p.state(), ReadyState::CurrentData);
+
+    p.player.seek(3.0, p.now);
+    p.settle();
+    p.run(0.25);
+    assert!(p.player.ended);
+    assert_eq!(p.position(), 4.75);
+}
+
+#[test]
 fn clock_does_not_run_without_media() {
     let mut p = Playback::with_audio_and_video();
     p.player.set_duration(60.0);
