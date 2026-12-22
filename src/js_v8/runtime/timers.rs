@@ -50,23 +50,12 @@ fn add_timer(
         return;
     };
 
-    let mut window = window_rc.borrow_mut();
-    let id = loop {
-        let id = window.next_timer_id;
-        window.next_timer_id = id % i32::MAX as u32 + 1;
-        if !window.timers.contains_key(&id) {
-            break id;
-        }
-    };
-    window.timers.insert(
-        id,
-        TimerEntry {
-            callback: v8::Global::new(scope, callback),
-            arguments,
-            deadline: crate::clock::now() + duration,
-            interval: is_interval.then_some(duration),
-        },
-    );
+    let id = window_rc.borrow_mut().add_timer(TimerEntry {
+        callback: v8::Global::new(scope, callback),
+        arguments,
+        deadline: crate::clock::now() + duration,
+        interval: is_interval.then_some(duration),
+    });
 
     retval.set(v8::Integer::new(scope, id as i32).into());
 }

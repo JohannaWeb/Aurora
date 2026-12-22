@@ -11,14 +11,13 @@
 
 mod clock;
 mod controls;
-mod direct;
 pub(super) mod frame_callbacks;
 mod mime;
 mod source_buffer_cb;
 
 pub(super) use clock::{advance_players, has_active_players, has_pending_decodes};
-pub(super) use direct::inserted;
-pub(super) use mime::{MediaType, codec_named};
+pub(super) use mime::{MediaType, can_play_type, codec_named};
+pub(super) use source_buffer_cb::ranges_to_js;
 
 const BOOTSTRAP_JS: &str = concat!(
     "(function() {\n",
@@ -68,11 +67,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
         "__aurora_mse_highest_buffered__",
         controls::mse_highest_buffered_cb
     );
-    bind_fn!("__aurora_media_load__", direct::media_load_cb);
-    bind_fn!("__aurora_media_buffered__", direct::media_buffered_cb);
-    bind_fn!("__aurora_can_play_type__", direct::can_play_type_cb);
     bind_fn!("__aurora_media_control__", controls::media_control_cb);
-    bind_fn!("__aurora_media_quality__", controls::media_quality_cb);
     bind_fn!(
         "__aurora_fullscreen_change__",
         controls::fullscreen_change_cb

@@ -158,6 +158,7 @@ pub(super) fn enqueue_connected_reactions(registry: &Rc<NodeRegistry>, inserted:
 /// Must be called *before* the subtree is detached.
 pub(super) fn enqueue_disconnected_reactions(registry: &Rc<NodeRegistry>, removed: &NodePtr) {
     crate::js_v8::runtime::frame_navigation::disconnect(registry, removed);
+    crate::js_v8::media_element::removing(registry, removed);
     enqueue_lifecycle_reactions(
         registry,
         std::slice::from_ref(removed),

@@ -9,7 +9,7 @@ use std::sync::mpsc::Sender;
 
 #[cfg(not(feature = "media-ffmpeg"))]
 pub(super) fn run(
-    _candidates: &[MediaResource],
+    _resource: &MediaResource,
     _access: &MediaAccess,
     shared: &Arc<Shared>,
     events: &Sender<LoadEvent>,
@@ -23,12 +23,12 @@ pub(super) fn run(
 
 #[cfg(feature = "media-ffmpeg")]
 pub(super) fn run(
-    candidates: &[MediaResource],
+    resource: &MediaResource,
     access: &MediaAccess,
     shared: &Arc<Shared>,
     events: &Sender<LoadEvent>,
 ) {
-    if let Err(error) = load(candidates, access, shared, events) {
+    if let Err(error) = load(resource, access, shared, events) {
         let _ = events.send(LoadEvent::Failed(error));
     }
     shared.changed.store(true, Ordering::Release);
@@ -66,30 +66,19 @@ mod buffering {
     }
 
     pub(in super::super) fn load(
-        candidates: &[MediaResource],
+        resource: &MediaResource,
         access: &MediaAccess,
         shared: &Arc<Shared>,
         events: &Sender<LoadEvent>,
     ) -> Result<(), String> {
-        let mut error = "no candidate resource".to_string();
-        let opened = candidates.iter().find_map(|resource| {
-            ResourceReader::open(resource, access, shared)
-                .and_then(Container::open)
-                .map_err(|failure| error = failure)
-                .ok()
-                .map(|container| (resource, container))
-        });
-        let (resource, mut container) = opened.ok_or(error)?;
+        let mut container =
+            ResourceReader::open(resource, access, shared).and_then(Container::open)?;
         let tracks: Vec<_> = container
             .tracks()
             .map(|info| (info.clone(), TrackBufferDemuxer::new(info)))
             .collect();
         let buffers: Vec<_> = tracks.iter().map(|(_, buffer)| buffer.clone()).collect();
         let _ = events.send(LoadEvent::Metadata {
-            url: match resource {
-                MediaResource::Url(url) => Some(url.clone()),
-                MediaResource::Bytes(_) => None,
-            },
             tracks,
             duration_us: container.duration_us(),
         });

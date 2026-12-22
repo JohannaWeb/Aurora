@@ -7,8 +7,6 @@ use crate::media::direct::{DirectSource, LoadEvent, MediaAccess, MediaResource};
 /// What loading a URL changed for the media element.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct LoadUpdate {
-    /// The chosen resource, once its metadata is known.
-    pub(crate) url: Option<String>,
     pub(crate) duration: Option<f64>,
     pub(crate) failed: bool,
 }
@@ -20,16 +18,10 @@ impl LoadUpdate {
 }
 
 impl MseMediaPlayer {
-    /// Load the first of `candidates` that can be played, dropping whatever
-    /// was loaded before.
-    pub(crate) fn load(
-        &mut self,
-        candidates: Vec<MediaResource>,
-        access: MediaAccess,
-        playing: bool,
-    ) {
+    /// Load `resource`, dropping whatever was loaded before.
+    pub(crate) fn load(&mut self, resource: MediaResource, access: MediaAccess, playing: bool) {
         self.attach_media_source(playing);
-        self.direct = Some(DirectSource::open(candidates, access));
+        self.direct = Some(DirectSource::open(resource, access));
     }
 
     /// `HTMLMediaElement.buffered` for a loaded URL.
@@ -46,11 +38,9 @@ impl MseMediaPlayer {
         while let Some(event) = self.direct.as_mut().and_then(DirectSource::poll) {
             match event {
                 LoadEvent::Metadata {
-                    url,
                     tracks,
                     duration_us,
                 } => {
-                    update.url = url;
                     for (info, demuxer) in &tracks {
                         if info.track_type == TrackType::Video {
                             self.video_width = info.codec_config.width;

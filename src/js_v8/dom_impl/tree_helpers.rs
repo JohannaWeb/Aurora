@@ -55,6 +55,7 @@ pub(super) fn insert<'n>(
         }
     }
     registry.mark_layout_dirty(parent);
+    crate::js_v8::media_element::run_pending(scope, registry);
     crate::js_v8::script_load::run_inline(scope, registry);
     Ok(())
 }

@@ -25,6 +25,7 @@ mod image_load;
 mod internals;
 mod link_load;
 mod location;
+mod media_element;
 mod media_source;
 mod mutation_observer;
 mod navigator;

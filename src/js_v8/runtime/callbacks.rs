@@ -211,6 +211,8 @@ fn construct_audio(
     };
     let node = Node::element_with_attributes("audio", attributes, vec![]);
     let js_node = create_js_node(scope, node, &registry, &document);
+    // `new Audio(url)` starts selecting before it returns.
+    super::super::media_element::run_pending(scope, &registry);
     retval.set(js_node.into());
 }
 

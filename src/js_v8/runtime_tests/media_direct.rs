@@ -12,10 +12,10 @@ const MP4: &[u8] = include_bytes!("../../../tests/media/index-at-end.mp4");
 const OGG: &[u8] = include_bytes!("../../../tests/media/long-audio.ogg");
 
 /// The `Range` header (or an empty string) of each request, by path.
-type Requests = Arc<Mutex<Vec<(String, String)>>>;
+pub(super) type Requests = Arc<Mutex<Vec<(String, String)>>>;
 
 /// Serves the fixtures with range support; other paths are not found.
-fn serve() -> (String, Requests) {
+pub(super) fn serve() -> (String, Requests) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let origin = format!("http://{}", listener.local_addr().expect("addr"));
     let requests = Requests::default();
@@ -71,14 +71,14 @@ fn serve() -> (String, Requests) {
     (origin, requests)
 }
 
-struct Page {
-    runtime: V8Runtime,
+pub(super) struct Page {
+    pub(super) runtime: V8Runtime,
     now: Instant,
 }
 
 impl Page {
     /// Set up a document in the same order as the page pipeline does.
-    fn open(origin: &str, html: &str, capabilities: Capabilities) -> Self {
+    pub(super) fn open(origin: &str, html: &str, capabilities: Capabilities) -> Self {
         let dom = Parser::new(html).parse_document();
         let mut runtime = V8Runtime::with_capabilities(dom, None, capabilities);
         runtime.set_document_url(&format!("{origin}/page.html"));
@@ -89,12 +89,12 @@ impl Page {
         }
     }
 
-    fn eval(&mut self, script: &str) -> String {
+    pub(super) fn eval(&mut self, script: &str) -> String {
         self.runtime.eval_to_string(script).unwrap()
     }
 
     /// Run until `condition` holds, with 20 ms of media time per turn.
-    fn wait_for(&mut self, condition: &str) {
+    pub(super) fn wait_for(&mut self, condition: &str) {
         let deadline = Instant::now() + Duration::from_secs(10);
         while self.eval(condition) != "true" {
             if Instant::now() > deadline {

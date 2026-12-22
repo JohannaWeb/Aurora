@@ -68,9 +68,6 @@ Object.defineProperty(MediaSource.prototype, 'duration', {
         }
         slot(this).duration = n;
         notifyElementUpdate(this);
-        if (slot(this).mediaElement && isFinite(n) && slot(this).mediaElement.currentTime > n) {
-            slot(this).mediaElement.currentTime = n;
-        }
     },
     enumerable: true,
     configurable: true
@@ -261,20 +258,30 @@ function computeBuffered(ms) {
 
 function notifyElementUpdate(ms) {
     var el = slot(ms).mediaElement;
-    if (el && typeof __aurora.__aurora_media_control__ === 'function') {
-        if (slot(ms).duration >= 0) {
-            __aurora.__aurora_media_control__(el, 'duration', slot(ms).duration);
-        }
-        __aurora.__aurora_media_control__(el, 'ended', slot(ms).readyState === 'ended');
+    if (!el) return;
+    var ended = slot(ms).readyState === 'ended';
+    if (slot(ms).duration >= 0) {
+        __aurora.__aurora_media_control__(el, 'duration', slot(ms).duration);
     }
-    if (!el || !__aurora.__aurora_is_media_element__(el)) return;
+    __aurora.__aurora_media_control__(el, 'ended', ended);
     var items = slot(slot(ms).sourceBuffers).items;
     // Metadata is known once every source buffer has its first init segment.
-    __aurora.__aurora_mse_update__(el, {
-        duration: slot(ms).duration,
-        hasInit: items.length > 0 && items.every(function(sb) { return slot(sb).hasInit; }),
-        ended: slot(ms).readyState === 'ended'
-    });
+    var hasMetadata = items.length > 0 && items.every(function(sb) { return slot(sb).hasInit; });
+    __aurora.__aurora_mse_update__(el, slot(ms).duration, hasMetadata, ended);
+}
+
+// https://w3c.github.io/media-source/#htmlmediaelement-extensions-seekable
+function computeSeekable(ms) {
+    var duration = slot(ms).duration;
+    if (isNaN(duration)) return makeTimeRanges([]);
+    if (isFinite(duration)) return makeTimeRanges([[0, duration]]);
+    var ranges = slot(computeBuffered(ms)).ranges;
+    var live = slot(ms).liveSeekableRange;
+    if (!ranges.length) return makeTimeRanges(live ? [live] : []);
+    var end = ranges[ranges.length - 1][1];
+    return makeTimeRanges([live
+        ? [Math.min(live[0], ranges[0][0]), Math.max(live[1], end)]
+        : [0, end]]);
 }
 
 function attachToElement(ms, el) {
@@ -301,9 +308,6 @@ function detach(ms) {
     slot(ms).mediaElement = null;
     slot(ms).duration = NaN;
     slot(ms).liveSeekableRange = null;
-    if (prevEl && typeof __aurora.__aurora_media_control__ === 'function') {
-        __aurora.__aurora_media_control__(prevEl, 'detach', 0);
-    }
     if (slot(ms).readyState !== 'closed') {
         slot(ms).readyState = 'closed';
         queueEvent(ms, 'sourceclose');
@@ -313,18 +317,14 @@ function detach(ms) {
 // What media elements need from their attached MediaSource.
 __aurora.__aurora_mse__ = {
     timeRanges: makeTimeRanges,
-    attach: function(ms, el) { return attachToElement(ms, el); },
-    detach: function(ms) { detach(ms); },
-    buffered: function(ms) { return computeBuffered(ms); },
-    liveSeekableRange: function(ms) { return slot(ms).liveSeekableRange; }
+    attach: attachToElement,
+    detach: detach,
+    buffered: computeBuffered,
+    seekable: computeSeekable,
+    isProvider: function(obj) { return obj instanceof MediaSource || obj instanceof Blob; }
 };
 globalThis.TimeRanges = TimeRanges;
 globalThis.TrackEvent = TrackEvent;
-// Chrome ships no AudioTrack/VideoTrack interfaces (they sit behind a
-// flag), so the lists stay engine-private: media elements get theirs here.
-__aurora.__aurora_new_media_tracks__ = function() {
-    return { audio: new AudioTrackList(), video: new VideoTrackList() };
-};
 globalThis.SourceBufferList = SourceBufferList;
 globalThis.SourceBuffer = SourceBuffer;
 globalThis.MediaSource = MediaSource;

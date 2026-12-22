@@ -1,4 +1,3 @@
-use crate::js_v8::node_create::v8_str;
 use crate::js_v8::registry::NodeRegistry;
 use crate::media::source_buffer_processor::AppendMode;
 
@@ -153,6 +152,8 @@ pub(super) fn mse_highest_buffered_cb(
     rv.set(arr.into());
 }
 
+/// `(element, "duration" | "ended", value)`: tell the player about its
+/// `MediaSource`.
 pub(super) fn media_control_cb(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
@@ -164,74 +165,21 @@ pub(super) fn media_control_cb(
     let Some(registry) = scope.get_current_context().get_slot::<NodeRegistry>() else {
         return;
     };
-    let cmd = args
-        .get(1)
-        .to_string(scope)
-        .map(|s| s.to_rust_string_lossy(scope))
-        .unwrap_or_default();
-    let now = crate::clock::now();
+    let command = args.get(1).to_rust_string_lossy(scope);
+    let value = args.get(2);
     let mut players = registry.media_players.borrow_mut();
-    if cmd == "detach" {
-        if let Some(player) = players.get_mut(&node_id) {
-            player.reset();
-        }
+    let Some(player) = players.get_mut(&node_id) else {
         return;
-    }
-    let player = players.entry(node_id).or_default();
-    match cmd.as_str() {
-        "attach" => player.attach_media_source(args.get(2).boolean_value(scope)),
-        "play" => player.play(now),
-        "pause" => player.pause(now),
-        "seek" => {
-            if let Some(t) = args.get(2).number_value(scope) {
-                player.seek(t, now);
-            }
-        }
-        "rate" => {
-            if let Some(r) = args.get(2).number_value(scope) {
-                player.set_playback_rate(r, now);
-            }
-        }
-        "volume" => {
-            if let Some(v) = args.get(2).number_value(scope) {
-                player.set_volume(v);
-            }
-        }
-        "muted" => player.set_muted(args.get(2).boolean_value(scope)),
+    };
+    match command.as_str() {
         "duration" => {
-            if let Some(d) = args.get(2).number_value(scope) {
-                player.set_duration(d);
+            if let Some(duration) = value.number_value(scope) {
+                player.set_duration(duration);
             }
         }
-        "ended" => player.set_media_source_ended(args.get(2).boolean_value(scope)),
+        "ended" => player.set_media_source_ended(value.boolean_value(scope)),
         _ => {}
     }
-}
-
-pub(super) fn media_quality_cb(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut rv: v8::ReturnValue,
-) {
-    let (total, dropped) = element_node_id(scope, args.get(0))
-        .and_then(|node_id| {
-            let registry = scope.get_current_context().get_slot::<NodeRegistry>()?;
-            let players = registry.media_players.borrow();
-            players.get(&node_id).map(|p| p.quality_counts())
-        })
-        .unwrap_or((0, 0));
-
-    let obj = v8::Object::new(scope);
-    let tk = v8_str(scope, "totalVideoFrames");
-    let tv = v8::Number::new(scope, total as f64);
-    obj.set(scope, tk.into(), tv.into());
-    let dk = v8_str(scope, "droppedVideoFrames");
-    let dv = v8::Number::new(scope, dropped as f64);
-    obj.set(scope, dk.into(), dv.into());
-    let ck = v8_str(scope, "corruptedVideoFrames");
-    let cv = v8::Number::new(scope, 0.0);
-    obj.set(scope, ck.into(), cv.into());
-    rv.set(obj.into());
 }
 
 pub(super) fn fullscreen_change_cb(

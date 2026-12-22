@@ -21,8 +21,6 @@ use std::sync::{Arc, Condvar, Mutex};
 /// What the loader found out, in order.
 pub(crate) enum LoadEvent {
     Metadata {
-        /// The URL that is played, unless it is a `Blob`.
-        url: Option<String>,
         tracks: Vec<(TrackInfo, TrackBufferDemuxer)>,
         duration_us: Option<i64>,
     },
@@ -65,8 +63,7 @@ impl Shared {
 }
 
 impl DirectSource {
-    /// Load the first of `candidates` that can be played.
-    pub(crate) fn open(candidates: Vec<MediaResource>, access: MediaAccess) -> Self {
+    pub(crate) fn open(resource: MediaResource, access: MediaAccess) -> Self {
         let shared = Arc::new(Shared {
             busy: AtomicBool::new(true),
             ..Shared::default()
@@ -76,7 +73,7 @@ impl DirectSource {
         let loader_sender = sender.clone();
         let spawned = std::thread::Builder::new()
             .name("aurora-media-loader".into())
-            .spawn(move || loader::run(&candidates, &access, &loader_shared, &loader_sender));
+            .spawn(move || loader::run(&resource, &access, &loader_shared, &loader_sender));
         if let Err(error) = spawned {
             let _ = sender.send(LoadEvent::Failed(error.to_string()));
             shared.busy.store(false, Ordering::Release);

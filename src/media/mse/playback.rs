@@ -213,7 +213,6 @@ impl MseMediaPlayer {
         MediaTickUpdate {
             frame: frame_to_present,
             current_time: self.current_time,
-            time_moved,
             video_width: self.video_width,
             video_height: self.video_height,
             dimensions_changed,
@@ -221,6 +220,10 @@ impl MseMediaPlayer {
             newly_ended,
             ready_state,
             seek_completed,
+            at_end: self
+                .end_of_stream_secs()
+                .is_some_and(|end| self.current_time + 1e-4 >= end),
+            loading: self.direct.as_ref().map(DirectSource::is_busy),
             load,
         }
     }

@@ -37,9 +37,14 @@ function defineHandlers(proto, names) {
     });
 }
 
-// The element's track lists, kept by media_element_core.js.
+// The track lists of a media element. Chrome ships no AudioTrack/VideoTrack
+// interfaces (they sit behind a flag), so these stay engine-private.
+var elementTracks = new WeakMap();
 function mediaTracks(el) {
-    return __aurora.__aurora_media_tracks__ ? __aurora.__aurora_media_tracks__(el) : null;
+    if (!elementTracks.has(el)) {
+        elementTracks.set(el, { audio: new AudioTrackList(), video: new VideoTrackList() });
+    }
+    return elementTracks.get(el);
 }
 
 function defineToStringTag(proto, name) {

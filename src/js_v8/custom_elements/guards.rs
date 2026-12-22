@@ -24,6 +24,7 @@ impl<'a, 's, 'p> Drop for CeReactionsGuard<'a, 's, 'p> {
         // still restoring the CEReactions stack at the boundary end.
         let scope = unsafe { &mut *self.scope };
         crate::js_v8::runtime::frames::activate_pending(scope, self.registry);
+        crate::js_v8::media_element::run_pending(scope, self.registry);
         self.registry
             .ce_registry
             .pop_and_restore_reactions_stack(scope, self.registry);

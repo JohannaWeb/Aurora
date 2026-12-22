@@ -104,8 +104,43 @@ interface HTMLObjectElement : HTMLElement {
   [CEReactions] attribute DOMString type;
   [CEReactions] attribute DOMString name;
 };
-interface HTMLMediaElement : HTMLElement {};
-interface HTMLVideoElement : HTMLMediaElement {};
+interface HTMLMediaElement : HTMLElement {
+  [CEReactions] attribute USVString src;
+  readonly attribute USVString currentSrc;
+  [CEReactions] attribute DOMString? crossOrigin;
+  const unsigned short NETWORK_EMPTY = 0;
+  const unsigned short NETWORK_IDLE = 1;
+  const unsigned short NETWORK_LOADING = 2;
+  const unsigned short NETWORK_NO_SOURCE = 3;
+  readonly attribute unsigned short networkState;
+  [CEReactions] attribute DOMString preload;
+  undefined load();
+  DOMString canPlayType(DOMString type);
+  const unsigned short HAVE_NOTHING = 0;
+  const unsigned short HAVE_METADATA = 1;
+  const unsigned short HAVE_CURRENT_DATA = 2;
+  const unsigned short HAVE_FUTURE_DATA = 3;
+  const unsigned short HAVE_ENOUGH_DATA = 4;
+  readonly attribute unsigned short readyState;
+  readonly attribute boolean seeking;
+  attribute double currentTime;
+  readonly attribute unrestricted double duration;
+  readonly attribute boolean paused;
+  attribute double defaultPlaybackRate;
+  attribute double playbackRate;
+  readonly attribute boolean ended;
+  [CEReactions] attribute boolean autoplay;
+  [CEReactions] attribute boolean loop;
+  undefined pause();
+  [CEReactions] attribute boolean controls;
+  attribute double volume;
+  attribute boolean muted;
+  [CEReactions] attribute boolean defaultMuted;
+};
+interface HTMLVideoElement : HTMLMediaElement {
+  readonly attribute unsigned long videoWidth;
+  readonly attribute unsigned long videoHeight;
+};
 interface HTMLAudioElement : HTMLMediaElement {};
 interface HTMLTrackElement : HTMLElement {};
 interface HTMLMapElement : HTMLElement {

@@ -2,7 +2,9 @@ use std::rc::Rc;
 
 use crate::dom::{Node, NodePtr, change::DomChange, edit};
 use crate::js_v8::registry::NodeRegistry;
-use crate::js_v8::{form_associated, image_load, link_load, mutation_observer, script_load};
+use crate::js_v8::{
+    form_associated, image_load, link_load, media_element, mutation_observer, script_load,
+};
 
 use super::apply::schedule_sync_failure;
 use super::reactions::enqueue_attribute_changed_reaction;
@@ -69,6 +71,7 @@ pub(super) fn apply_attribute_edit(
         image_load::src_changed(registry, node);
         if new_value.is_some() {
             script_load::src_set(registry, node);
+            media_element::src_set(registry, node);
         }
     } else if new_value.is_some() && matches!(name, "href" | "rel") {
         link_load::attr_changed(registry, node);

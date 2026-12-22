@@ -34,4 +34,17 @@ impl WindowCapture {
             session: Rc::new(RefCell::new(BTreeMap::new())),
         }
     }
+
+    /// Returns the timer's id.
+    pub fn add_timer(&mut self, timer: TimerEntry) -> u32 {
+        let id = loop {
+            let id = self.next_timer_id;
+            self.next_timer_id = id % i32::MAX as u32 + 1;
+            if !self.timers.contains_key(&id) {
+                break id;
+            }
+        };
+        self.timers.insert(id, timer);
+        id
+    }
 }

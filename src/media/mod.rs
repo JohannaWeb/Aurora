@@ -8,6 +8,7 @@ pub(crate) mod coded_frame;
 pub(crate) mod decoder_producers;
 #[cfg(any(feature = "v8", test))]
 pub(crate) mod direct;
+pub(crate) mod element;
 pub(crate) mod gpu_yuv;
 #[cfg(any(feature = "v8", test))]
 pub(crate) mod mse;

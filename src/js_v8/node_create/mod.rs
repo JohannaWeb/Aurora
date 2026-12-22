@@ -132,7 +132,7 @@ pub(super) fn create_js_node<'s>(
         call_global_hook(scope, "__aurora_install_canvas__", obj);
     }
     if is_media {
-        call_global_hook(scope, "__aurora_install_media_element__", obj);
+        super::media_element::created(registry, &node);
     }
     // Let the custom-elements registry track/upgrade dash-named elements.
     // Inert `<template>` contents must never be upgraded before cloning.

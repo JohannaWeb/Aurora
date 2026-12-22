@@ -218,7 +218,7 @@ pub(super) fn sb_buffered_cb(
 }
 
 /// `[[start, end], …]`
-pub(super) fn ranges_to_js<'s>(
+pub(in crate::js_v8) fn ranges_to_js<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     ranges: &[(f64, f64)],
 ) -> v8::Local<'s, v8::Array> {

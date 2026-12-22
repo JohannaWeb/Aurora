@@ -46,7 +46,6 @@ pub(crate) struct MediaTickUpdate {
     /// New video frame to upload into Blitz (only set when the presented frame changed).
     pub(crate) frame: Option<DecodedVideoFrame>,
     pub(crate) current_time: f64,
-    pub(crate) time_moved: bool,
     pub(crate) video_width: u32,
     pub(crate) video_height: u32,
     pub(crate) dimensions_changed: bool,
@@ -56,6 +55,10 @@ pub(crate) struct MediaTickUpdate {
     pub(crate) ready_state: Option<ReadyState>,
     /// A seek reached its target: every track has decoded media for it.
     pub(crate) seek_completed: bool,
+    /// The position is the end of the media.
+    pub(crate) at_end: bool,
+    /// Whether data is still coming in, unless a `MediaSource` provides it.
+    pub(crate) loading: Option<bool>,
     pub(crate) load: LoadUpdate,
 }
 

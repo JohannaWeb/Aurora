@@ -134,7 +134,7 @@ impl HTMLImageElementMembers for Dom {
 /// <https://html.spec.whatwg.org/multipage/urls-and-fetching.html#cors-settings-attributes>:
 /// null without the attribute, else one of the two keywords, with
 /// `anonymous` for an empty or unknown value.
-fn cors_attribute(this: &NodePtr) -> Option<String> {
+pub(super) fn cors_attribute(this: &NodePtr) -> Option<String> {
     attribute(this, "crossorigin").map(|value| {
         if value.eq_ignore_ascii_case("use-credentials") {
             "use-credentials"
@@ -145,7 +145,11 @@ fn cors_attribute(this: &NodePtr) -> Option<String> {
     })
 }
 
-fn set_cors_attribute(registry: &Rc<NodeRegistry>, this: &NodePtr, value: Option<String>) {
+pub(super) fn set_cors_attribute(
+    registry: &Rc<NodeRegistry>,
+    this: &NodePtr,
+    value: Option<String>,
+) {
     match value {
         Some(value) => set_attribute(registry, this, "crossorigin", &value),
         None => remove_attribute(registry, this, "crossorigin"),

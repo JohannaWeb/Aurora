@@ -96,6 +96,7 @@ mod element;
 mod focus;
 mod global_attributes;
 mod hyperlink;
+mod media;
 mod metrics;
 mod node;
 mod parent_and_markup;
@@ -115,7 +116,7 @@ pub(super) use activation::{
 };
 pub(super) use controls::{edit_text_input, is_text_control};
 pub(super) use document::descendant_elements;
-pub(super) use focus::focus_from_click;
+pub(super) use focus::{fire_event, focus_from_click};
 
 pub(super) struct Dom;
 

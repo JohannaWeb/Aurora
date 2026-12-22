@@ -61,33 +61,3 @@
         el.toBlob = function(cb) { if (typeof cb === 'function') queueMicrotask(function() { cb(null); }); };
         el.transferControlToOffscreen = function() { return el; };
     };
-
-    // MediaError + HTMLMediaElement state constants (W3C HTML / MSE)
-    if (typeof globalThis.MediaError !== 'function') {
-        function MediaError(code, message) {
-            this.code = code || 0;
-            this.message = message || '';
-        }
-        MediaError.MEDIA_ERR_ABORTED = 1;
-        MediaError.MEDIA_ERR_NETWORK = 2;
-        MediaError.MEDIA_ERR_DECODE = 3;
-        MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
-        MediaError.prototype.MEDIA_ERR_ABORTED = 1;
-        MediaError.prototype.MEDIA_ERR_NETWORK = 2;
-        MediaError.prototype.MEDIA_ERR_DECODE = 3;
-        MediaError.prototype.MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
-        globalThis.MediaError = MediaError;
-    }
-    if (typeof globalThis.HTMLMediaElement === 'function') {
-        var mediaConsts = {
-            HAVE_NOTHING: 0, HAVE_METADATA: 1, HAVE_CURRENT_DATA: 2,
-            HAVE_FUTURE_DATA: 3, HAVE_ENOUGH_DATA: 4,
-            NETWORK_EMPTY: 0, NETWORK_IDLE: 1, NETWORK_LOADING: 2, NETWORK_NO_SOURCE: 3
-        };
-        Object.keys(mediaConsts).forEach(function(k) {
-            globalThis.HTMLMediaElement[k] = mediaConsts[k];
-            if (globalThis.HTMLMediaElement.prototype) {
-                globalThis.HTMLMediaElement.prototype[k] = mediaConsts[k];
-            }
-        });
-    }

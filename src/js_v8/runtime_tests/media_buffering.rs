@@ -87,7 +87,7 @@ fn delayed_audio_and_a_replaced_video_buffer() {
     }
     assert_eq!(
         page.log(),
-        "play",
+        "play,waiting",
         "no metadata without the audio init segment"
     );
     assert_eq!(page.runtime.eval_to_string("v.currentTime"), Ok("0".into()));

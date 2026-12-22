@@ -258,7 +258,7 @@ impl crate::js_engine::JsRuntime for V8Runtime {
     fn fire_dom_content_loaded(&mut self) {
         self.registry.ready_state.set("interactive");
         if let Some(document) = self.registry.document.borrow().clone() {
-            super::super::media_source::inserted(&self.registry, &[document]);
+            super::super::media_element::inserted(&self.registry, &[document]);
         }
         self.fire_lifecycle_event("DOMContentLoaded");
     }

@@ -66,11 +66,12 @@ fn v8_media_playback_clock_seeking_and_ended_events() {
     let t1 = t0 + std::time::Duration::from_millis(260);
     wait_for(&mut runtime, t1, "!v.seeking && v.readyState === 4");
     let _ = runtime.advance_media(t1 + std::time::Duration::from_millis(190));
+    // The element pauses in a task, between `timeupdate` and `ended`.
+    runtime.tick(crate::clock::now());
     assert_eq!(
         runtime.eval_to_string("[v.ended, v.paused, v.currentTime].join('|')"),
         Ok("true|true|2".into())
     );
-    runtime.tick(crate::clock::now());
     assert!(!runtime.has_active_media());
     #[cfg(feature = "media-ffmpeg")]
     assert_eq!(

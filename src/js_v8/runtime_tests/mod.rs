@@ -38,6 +38,8 @@ mod layout_and_shadow_dom;
 mod media_buffering;
 #[cfg(feature = "media-ffmpeg")]
 mod media_direct;
+#[cfg(feature = "media-ffmpeg")]
+mod media_element;
 mod media_playback_and_fullscreen;
 mod media_source;
 mod navigation_and_history;

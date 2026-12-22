@@ -126,6 +126,17 @@ pub(super) fn fire_simple_event(
     dispatch_trusted_event(scope, registry, target, "Event", event_type, init);
 }
 
+/// Fires a trusted `Event` that neither bubbles nor leaves a shadow tree.
+pub(in crate::js_v8) fn fire_event(
+    scope: Scope,
+    registry: &Rc<NodeRegistry>,
+    target: &NodePtr,
+    event_type: &str,
+) {
+    let init = v8::Object::new(scope);
+    dispatch_trusted_event(scope, registry, target, "Event", event_type, init);
+}
+
 /// Moves focus to `new` (or nowhere), firing blur/focusout on the old element
 /// and focus/focusin on the new one, and syncing focus to the renderer.
 pub(super) fn set_focus(scope: Scope, registry: &Rc<NodeRegistry>, new: Option<NodePtr>) {

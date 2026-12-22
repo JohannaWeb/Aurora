@@ -15,6 +15,7 @@ use super::identity::v8_str;
 use super::internals::{attach_internals, form_reset};
 use super::shadow::{attach_shadow, get_root_mode, get_shadow_root};
 use super::slots::{assigned_elements, assigned_nodes, get_assigned_slot};
+use crate::js_v8::media_element;
 use crate::js_v8::runtime::frames::{get_content_document, get_content_window};
 use crate::js_v8::runtime::scoped_elements::get_registry;
 
@@ -76,6 +77,20 @@ pub(in crate::js_v8) fn install_prototype_members(
             vec![("attachInternals", attach_internals.map_fn_to(), 0)],
         ),
         "SVGElement" => (vec![("dataset", get_dataset.map_fn_to(), None)], vec![]),
+        "HTMLMediaElement" => (
+            vec![
+                ("error", media_element::error_get.map_fn_to(), None),
+                (
+                    "srcObject",
+                    media_element::src_object_get.map_fn_to(),
+                    Some(media_element::src_object_set.map_fn_to()),
+                ),
+                ("buffered", media_element::buffered_get.map_fn_to(), None),
+                ("played", media_element::played_get.map_fn_to(), None),
+                ("seekable", media_element::seekable_get.map_fn_to(), None),
+            ],
+            vec![("play", media_element::play.map_fn_to(), 0)],
+        ),
         "HTMLVideoElement" => {
             use crate::js_v8::media_source::frame_callbacks;
             (
@@ -90,6 +105,11 @@ pub(in crate::js_v8) fn install_prototype_members(
                         "cancelVideoFrameCallback",
                         frame_callbacks::cancel.map_fn_to(),
                         1,
+                    ),
+                    (
+                        "getVideoPlaybackQuality",
+                        media_element::video_playback_quality.map_fn_to(),
+                        0,
                     ),
                 ],
             )
