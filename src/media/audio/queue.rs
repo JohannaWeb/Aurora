@@ -18,6 +18,12 @@ pub(crate) struct AudioQueue {
     /// Presentation timestamp (seconds) of the most recently rendered audio frame.
     pub(super) clock_secs: Option<f64>,
     pub(super) clock_updated_at: Option<Instant>,
+    /// When the output device last asked for samples.
+    pub(super) last_render: Option<Instant>,
+    /// Counts seeks and clears; decoders tag their output with it.
+    pub(super) epoch: u64,
+    /// Where the next decoded chunk starts to be heard after a seek.
+    pub(super) start_at: Option<f64>,
 }
 
 impl Default for AudioQueue {
@@ -32,11 +38,30 @@ impl Default for AudioQueue {
             playback_rate: 1.0,
             clock_secs: None,
             clock_updated_at: None,
+            last_render: None,
+            epoch: 0,
+            start_at: None,
         }
     }
 }
 
 impl AudioQueue {
+    /// Queue decoder output, unless it was decoded for a position playback has
+    /// since left.
+    #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
+    pub(crate) fn push_decoded(&mut self, epoch: u64, incoming: Vec<DecodedAudioChunk>) {
+        if epoch != self.epoch {
+            return;
+        }
+        self.push_chunks(incoming);
+        if let Some(start) = self.start_at {
+            self.discard_until(start);
+            if !self.chunks.is_empty() {
+                self.start_at = None;
+            }
+        }
+    }
+
     pub(crate) fn push_chunks(&mut self, incoming: Vec<DecodedAudioChunk>) {
         if incoming.is_empty() {
             return;
@@ -122,23 +147,32 @@ impl AudioQueue {
         self.queued_samples = self.chunks.iter().map(|c| c.samples.len()).sum();
     }
 
-    pub(crate) fn seek(&mut self, target_secs: f64) {
-        while let Some(front) = self.chunks.front() {
-            if chunk_end_secs(front) <= target_secs {
-                let dropped = self.chunks.pop_front().unwrap();
-                self.queued_samples = self.queued_samples.saturating_sub(dropped.samples.len());
-            } else {
-                break;
-            }
-        }
-        if let Some(front) = self.chunks.front() {
-            let delta = (target_secs - front.pts_secs).max(0.0);
-            self.frame_cursor = delta * (front.sample_rate as f64);
-        } else {
+    /// Drop everything queued and start over at `target_secs`. Returns the
+    /// epoch that output decoded for the new position must carry.
+    pub(crate) fn seek(&mut self, target_secs: f64) -> u64 {
+        self.clear();
+        self.start_at = Some(target_secs);
+        self.epoch
+    }
+
+    /// Move the cursor to `position_secs`, dropping the chunks before it.
+    pub(crate) fn discard_until(&mut self, position_secs: f64) {
+        while let Some(front) = self.chunks.front()
+            && chunk_end_secs(front) <= position_secs
+        {
+            self.queued_samples = self.queued_samples.saturating_sub(front.samples.len());
+            self.chunks.pop_front();
             self.frame_cursor = 0.0;
         }
-        self.clock_secs = None;
-        self.clock_updated_at = None;
+        if let Some(front) = self.chunks.front() {
+            let offset = (position_secs - front.pts_secs) * f64::from(front.sample_rate);
+            self.frame_cursor = self.frame_cursor.max(offset);
+        }
+    }
+
+    /// Presentation time up to which audio has been decoded.
+    pub(crate) fn decoded_end_secs(&self) -> Option<f64> {
+        self.chunks.back().map(chunk_end_secs)
     }
 
     #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
@@ -152,6 +186,8 @@ impl AudioQueue {
         self.frame_cursor = 0.0;
         self.clock_secs = None;
         self.clock_updated_at = None;
+        self.start_at = None;
+        self.epoch += 1;
     }
 
     /// Render `out_frames` interleaved stereo/multi-channel frames at
@@ -167,6 +203,7 @@ impl AudioQueue {
         device_channels: usize,
         now: Instant,
     ) -> bool {
+        self.last_render = Some(now);
         if device_channels == 0 || device_rate == 0 {
             out.fill(0.0);
             return false;

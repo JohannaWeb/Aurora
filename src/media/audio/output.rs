@@ -1,7 +1,7 @@
 use super::queue::AudioQueue;
 use crate::media::mse::DecodedAudioChunk;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Hardware-backed audio output stream (`cpal`) + shared sample queue.
 pub(crate) struct AudioSink {
@@ -10,7 +10,16 @@ pub(crate) struct AudioSink {
     _stream: Option<cpal::Stream>,
     #[cfg(feature = "media-ffmpeg")]
     stream_attempted: bool,
+    /// When playback last started, for telling a device that is starting up
+    /// from one that has stopped.
+    #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
+    started_at: Option<Instant>,
 }
+
+/// How long the output device may take to ask for samples before playback
+/// goes on without it.
+#[cfg(feature = "media-ffmpeg")]
+const OUTPUT_TIMEOUT: Duration = Duration::from_millis(250);
 
 impl Default for AudioSink {
     fn default() -> Self {
@@ -20,6 +29,7 @@ impl Default for AudioSink {
             _stream: None,
             #[cfg(feature = "media-ffmpeg")]
             stream_attempted: false,
+            started_at: None,
         }
     }
 }
@@ -42,15 +52,55 @@ impl AudioSink {
         }
     }
 
-    pub(crate) fn seek(&self, target_secs: f64) {
-        if let Ok(mut q) = self.queue.lock() {
-            q.seek(target_secs);
+    /// See [`AudioQueue::seek`].
+    pub(crate) fn seek(&self, target_secs: f64) -> u64 {
+        self.queue
+            .lock()
+            .map(|mut q| q.seek(target_secs))
+            .unwrap_or(0)
+    }
+
+    /// Presentation time up to which audio has been decoded.
+    pub(crate) fn decoded_end_secs(&self) -> Option<f64> {
+        self.queue.lock().ok()?.decoded_end_secs()
+    }
+
+    /// Consume audio up to `position_secs` when no device does, so decoding
+    /// keeps up with playback.
+    pub(crate) fn discard_unheard(&self, position_secs: f64) {
+        if !self.output_is_live()
+            && let Ok(mut q) = self.queue.lock()
+        {
+            q.discard_until(position_secs);
         }
+    }
+
+    /// Whether a device has queued audio to play but has not started on it, so
+    /// the clock should wait for it.
+    pub(crate) fn output_is_starting(&self) -> bool {
+        self.output_is_live()
+            && self
+                .queue
+                .lock()
+                .is_ok_and(|q| q.playing && q.clock_secs.is_none() && !q.chunks.is_empty())
+    }
+
+    fn output_is_live(&self) -> bool {
+        #[cfg(feature = "media-ffmpeg")]
+        if self._stream.is_some() {
+            let last_render = self.queue.lock().ok().and_then(|q| q.last_render);
+            return [last_render, self.started_at]
+                .into_iter()
+                .flatten()
+                .any(|at| at.elapsed() < OUTPUT_TIMEOUT);
+        }
+        false
     }
 
     pub(crate) fn set_playing(&mut self, playing: bool) {
         if playing {
             self.ensure_stream();
+            self.started_at = Some(Instant::now());
         }
         if let Ok(mut q) = self.queue.lock() {
             q.playing = playing;

@@ -179,6 +179,7 @@ pub(super) fn media_control_cb(
     }
     let player = players.entry(node_id).or_default();
     match cmd.as_str() {
+        "attach" => player.attach_media_source(args.get(2).boolean_value(scope)),
         "play" => player.play(now),
         "pause" => player.pause(now),
         "seek" => {

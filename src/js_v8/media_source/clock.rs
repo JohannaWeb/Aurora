@@ -23,7 +23,7 @@ pub(in crate::js_v8) fn has_pending_decodes(registry: &NodeRegistry) -> bool {
 }
 
 /// Advance all MSE media players, upload new video frames into Blitz, and sync
-/// playback state (`currentTime`, `videoWidth`/`videoHeight`, `timeupdate`, `ended`)
+/// playback state (`currentTime`, `readyState`, dimensions, `timeupdate`, `seeked`, `ended`)
 /// back to each JS `<video>`/`<audio>` element.
 ///
 /// Returns `true` when at least one video frame was uploaded or JS state changed.
@@ -72,8 +72,8 @@ pub(in crate::js_v8) fn advance_players(
         if (update.timeupdate_due
             || update.dimensions_changed
             || update.newly_ended
-            || update.newly_waiting
-            || update.newly_resumed)
+            || update.ready_state.is_some()
+            || update.seek_completed)
             && let Some(wrapper) = registry.lookup_js_wrapper(scope, node_id)
             && let Some(hook_fn) = crate::js_v8::internals::hook(scope, "__aurora_media_sync__")
         {
@@ -96,12 +96,14 @@ pub(in crate::js_v8) fn advance_players(
             let en_k = v8_str(scope, "ended");
             let en_v = v8::Boolean::new(scope, update.newly_ended);
             info.set(scope, en_k.into(), en_v.into());
-            let wt_k = v8_str(scope, "waiting");
-            let wt_v = v8::Boolean::new(scope, update.newly_waiting);
-            info.set(scope, wt_k.into(), wt_v.into());
-            let rs_k = v8_str(scope, "resumed");
-            let rs_v = v8::Boolean::new(scope, update.newly_resumed);
-            info.set(scope, rs_k.into(), rs_v.into());
+            if let Some(ready_state) = update.ready_state {
+                let rs_k = v8_str(scope, "readyState");
+                let rs_v = v8::Integer::new(scope, ready_state as i32);
+                info.set(scope, rs_k.into(), rs_v.into());
+            }
+            let sk_k = v8_str(scope, "seeked");
+            let sk_v = v8::Boolean::new(scope, update.seek_completed);
+            info.set(scope, sk_k.into(), sk_v.into());
 
             v8::tc_scope!(let tc, scope);
             let recv = v8::undefined(tc).into();

@@ -12,14 +12,20 @@
 //! ```
 
 mod playback;
+mod readiness;
+#[cfg(all(test, feature = "media-ffmpeg"))]
+mod readiness_tests;
 #[cfg(test)]
 mod tests;
 
 use super::audio::AudioSink;
-use super::coded_frame::{TrackType, us_to_secs};
-use super::decoder_producers::{AudioProducer, DisplayingVideoSink, VideoProducer};
+use super::coded_frame::{TrackInfo, TrackType, secs_to_us, us_to_secs};
+use super::decoder_producers::{AudioProducer, AudioSeek, DisplayingVideoSink, VideoProducer};
 use super::source_buffer_processor::{AppendMode, AppendResult, SourceBufferProcessor};
+use super::track_buffer::TrackBufferDemuxer;
 pub(crate) use super::video_frame::{DecodedVideoFrame, VideoFramePixels, YuvColorSpace};
+use readiness::Hold;
+pub(crate) use readiness::ReadyState;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -42,22 +48,43 @@ pub(crate) struct MediaTickUpdate {
     pub(crate) dimensions_changed: bool,
     pub(crate) timeupdate_due: bool,
     pub(crate) newly_ended: bool,
-    pub(crate) newly_waiting: bool,
-    pub(crate) newly_resumed: bool,
+    /// The element's new `readyState`, when it changed.
+    pub(crate) ready_state: Option<ReadyState>,
+    /// A seek reached its target: every track has decoded media for it.
+    pub(crate) seek_completed: bool,
+}
+
+/// The decoder of the track that plays, bound to the `SourceBuffer` that owns
+/// the track: neither outlives the other's removal.
+struct ActiveTrack<P> {
+    sb_id: u32,
+    demuxer: TrackBufferDemuxer,
+    producer: P,
 }
 
 /// Per-`<video>` / `<audio>` MSE playback engine and presentation clock.
 pub(crate) struct MseMediaPlayer {
     source_buffers: BTreeMap<u32, SourceBufferProcessor>,
-    video_producer: Option<VideoProducer>,
+    video: Option<ActiveTrack<VideoProducer>>,
     video_sink: DisplayingVideoSink,
-    audio_producer: Option<AudioProducer>,
+    audio: Option<ActiveTrack<AudioProducer>>,
     audio_sink: AudioSink,
+    /// Frames decoded by video tracks that have since been removed.
+    retired_video_frames: u64,
 
+    /// A `MediaSource` feeds this element; without one the clock runs freely.
+    has_media_source: bool,
     playing: bool,
     ended: bool,
     media_source_ended: bool,
-    stalled_for_buffer: bool,
+    hold: Hold,
+    seeking: bool,
+    ready_state: ReadyState,
+    reported_ready_state: ReadyState,
+    /// Buffered media changed since the last [`MseMediaPlayer::advance`].
+    media_changed: bool,
+    /// Since when the displayed frame has been far behind the clock.
+    video_late_since: Option<Instant>,
     current_time: f64,
     duration: f64,
     playback_rate: f64,
@@ -74,14 +101,21 @@ impl Default for MseMediaPlayer {
     fn default() -> Self {
         Self {
             source_buffers: BTreeMap::new(),
-            video_producer: None,
+            video: None,
             video_sink: DisplayingVideoSink::default(),
-            audio_producer: None,
+            audio: None,
             audio_sink: AudioSink::default(),
+            retired_video_frames: 0,
+            has_media_source: false,
             playing: false,
             ended: false,
             media_source_ended: false,
-            stalled_for_buffer: false,
+            hold: Hold::None,
+            seeking: false,
+            ready_state: ReadyState::Nothing,
+            reported_ready_state: ReadyState::Nothing,
+            media_changed: false,
+            video_late_since: None,
             current_time: 0.0,
             duration: f64::NAN,
             playback_rate: 1.0,
@@ -99,15 +133,69 @@ impl MseMediaPlayer {
     /// Register a new W3C MSE `SourceBufferProcessor` for JS `SourceBuffer` `sb_id`.
     pub(crate) fn add_source_buffer(&mut self, sb_id: u32, mime: &str) -> Result<(), String> {
         let processor = SourceBufferProcessor::new(mime)?;
+        if !self.has_media_source {
+            self.has_media_source = true;
+            self.hold_clock(Hold::Preroll);
+        }
         self.source_buffers.insert(sb_id, processor);
         Ok(())
     }
 
-    /// Remove a `SourceBufferProcessor` when `MediaSource.removeSourceBuffer` is called.
+    /// Remove a `SourceBufferProcessor` when `MediaSource.removeSourceBuffer` is
+    /// called, along with the decoders of its tracks and what they produced.
     pub(crate) fn remove_source_buffer(&mut self, sb_id: u32) {
-        if let Some(sb) = self.source_buffers.remove(&sb_id) {
-            sb.set_reached_end_of_stream();
+        self.source_buffers.remove(&sb_id);
+        if let Some(track) = self.video.take_if(|track| track.sb_id == sb_id) {
+            self.retired_video_frames += track.producer.total_decoded();
+            drop(track);
+            self.video_sink.clear_for_seek();
         }
+        if let Some(track) = self.audio.take_if(|track| track.sb_id == sb_id) {
+            drop(track);
+            self.audio_sink.clear();
+        }
+        self.media_changed = true;
+    }
+
+    /// Decode a newly found track from the current position, if it is the
+    /// first of its type. Playback waits for it.
+    fn activate_track(
+        &mut self,
+        sb_id: u32,
+        track_type: TrackType,
+        demuxer: &TrackBufferDemuxer,
+    ) -> Result<(), String> {
+        let target_us = secs_to_us(self.current_time);
+        match track_type {
+            TrackType::Video if self.video.is_none() => {
+                let producer = VideoProducer::spawn(demuxer.clone(), target_us)
+                    .map_err(|err| format!("failed to start video decoder: {err}"))?;
+                self.video_sink.clear_for_seek();
+                self.video = Some(ActiveTrack {
+                    sb_id,
+                    demuxer: demuxer.clone(),
+                    producer,
+                });
+            }
+            TrackType::Audio if self.audio.is_none() => {
+                self.audio_sink.ensure_hardware_stream();
+                let start = AudioSeek {
+                    target_us,
+                    epoch: self.audio_sink.seek(self.current_time),
+                };
+                let queue = self.audio_sink.queue_handle();
+                let producer = AudioProducer::spawn(demuxer.clone(), queue, start)
+                    .map_err(|err| format!("failed to start audio decoder: {err}"))?;
+                self.audio = Some(ActiveTrack {
+                    sb_id,
+                    demuxer: demuxer.clone(),
+                    producer,
+                });
+            }
+            _ => return Ok(()),
+        }
+        self.hold_clock(Hold::Preroll);
+        Ok(())
     }
 
     /// W3C MSE §3.5.4 Prepare Append + §3.5.12 Coded Frame Eviction.
@@ -136,43 +224,15 @@ impl MseMediaPlayer {
         };
 
         let mut result = sb.append_and_parse(bytes);
+        self.media_changed = true;
 
         if result.append_error.is_none() {
-            for (info, demuxer) in &result.new_tracks {
-                match info.track_type {
-                    TrackType::Video => {
-                        if self.video_producer.is_none() {
-                            match VideoProducer::spawn(demuxer.clone()) {
-                                Ok(producer) => self.video_producer = Some(producer),
-                                Err(err) => {
-                                    log::error!(
-                                        target: "aurora::media",
-                                        "[MEDIA] failed to spawn video decoder thread: {err}"
-                                    );
-                                    result.append_error =
-                                        Some(format!("failed to start video decoder: {err}"));
-                                }
-                            }
-                        }
-                    }
-                    TrackType::Audio => {
-                        if self.audio_producer.is_none() {
-                            self.audio_sink.ensure_hardware_stream();
-                            let q = self.audio_sink.queue_handle();
-                            match AudioProducer::spawn(demuxer.clone(), q) {
-                                Ok(producer) => self.audio_producer = Some(producer),
-                                Err(err) => {
-                                    log::error!(
-                                        target: "aurora::media",
-                                        "[MEDIA] failed to spawn audio decoder thread: {err}"
-                                    );
-                                    result.append_error =
-                                        Some(format!("failed to start audio decoder: {err}"));
-                                }
-                            }
-                        }
-                    }
-                    TrackType::Text => {}
+            let new_tracks: &[(TrackInfo, TrackBufferDemuxer)] = &result.new_tracks;
+            for (info, demuxer) in new_tracks {
+                if let Err(err) = self.activate_track(sb_id, info.track_type, demuxer) {
+                    log::error!(target: "aurora::media", "[MEDIA] {err}");
+                    result.append_error = Some(err);
+                    break;
                 }
             }
         }
@@ -216,9 +276,10 @@ impl MseMediaPlayer {
                 .iter()
                 .any(|d| d.track_type() == TrackType::Audio);
             sb.remove(start, end);
-            if has_audio {
+            if has_audio && self.audio.as_ref().is_some_and(|t| t.sb_id == sb_id) {
                 self.audio_sink.remove_range(start, end);
             }
+            self.media_changed = true;
         }
     }
 

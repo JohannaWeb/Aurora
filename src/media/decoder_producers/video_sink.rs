@@ -55,6 +55,13 @@ impl DisplayingVideoSink {
         }
     }
 
+    /// How far `current_time_secs` is past the end of the displayed frame.
+    pub(crate) fn lag_secs(&self, current_time_secs: f64) -> f64 {
+        self.current_frame.as_ref().map_or(0.0, |frame| {
+            (current_time_secs - frame.pts_secs - frame.duration_secs).max(0.0)
+        })
+    }
+
     pub(crate) fn clear_for_seek(&mut self) {
         self.current_frame = None;
         self.next_frame = None;

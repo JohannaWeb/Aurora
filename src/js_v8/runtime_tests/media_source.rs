@@ -162,10 +162,11 @@ fn v8_media_source_extensions_lifecycle_and_capabilities() {
         runtime.eval_to_string("String(__mseDone)"),
         Ok("true".into())
     );
+    // The samples are not decodable, so readyState stays at HAVE_METADATA.
     assert_eq!(
         runtime.eval_to_string("__mseLog.join('|')"),
         Ok(
-            "url:true|sup_h264:true|sup_hevc:false|closed:closed|open:open|sblen:1|updating:true|meta:19:1|buf:1:0:3:3:3|rem:2:0-1,2-3|bad:NotSupportedError|ended:ended|detached:closed"
+            "url:true|sup_h264:true|sup_hevc:false|closed:closed|open:open|sblen:1|updating:true|meta:19:1|buf:1:0:3:3:1|rem:2:0-1,2-3|bad:NotSupportedError|ended:ended|detached:closed"
                 .into()
         )
     );

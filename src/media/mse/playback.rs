@@ -1,5 +1,5 @@
-use super::{MediaTickUpdate, MseMediaPlayer};
-use crate::media::coded_frame::{secs_to_us, us_to_secs};
+use super::{AudioSeek, Hold, MediaTickUpdate, MseMediaPlayer, ReadyState};
+use crate::media::coded_frame::secs_to_us;
 use crate::media::video_frame::DecodedVideoFrame;
 use std::time::{Duration, Instant};
 
@@ -7,25 +7,33 @@ use std::time::{Duration, Instant};
 const TIMEUPDATE_INTERVAL: Duration = Duration::from_millis(250);
 
 impl MseMediaPlayer {
+    /// Load from a `MediaSource`, dropping whatever was loaded before.
+    pub(crate) fn attach_media_source(&mut self, playing: bool) {
+        self.reset();
+        self.has_media_source = true;
+        self.playing = playing;
+        self.hold_clock(Hold::Preroll);
+    }
+
     pub(crate) fn play(&mut self, now: Instant) {
         if self.ended && self.duration.is_finite() && self.duration > 0.0 {
             self.seek(0.0, now);
         }
         self.playing = true;
         self.ended = false;
-        self.stalled_for_buffer = false;
         self.last_tick = Some(now);
-        self.audio_sink.set_playing(true);
+        self.audio_sink.set_playing(self.hold == Hold::None);
     }
 
     pub(crate) fn pause(&mut self, now: Instant) {
-        self.advance_clock_only(now);
+        self.advance_clock(now);
         self.playing = false;
-        self.stalled_for_buffer = false;
         self.last_tick = None;
         self.audio_sink.set_playing(false);
     }
 
+    /// Move to `target_secs`. With a `MediaSource` the seek completes, and
+    /// playback goes on, once the active tracks have decoded that position.
     pub(crate) fn seek(&mut self, target_secs: f64, now: Instant) {
         let mut t = if target_secs.is_finite() {
             target_secs.max(0.0)
@@ -37,22 +45,27 @@ impl MseMediaPlayer {
         }
         self.current_time = t;
         self.ended = false;
-        self.stalled_for_buffer = false;
         self.last_tick = self.playing.then_some(now);
-        self.audio_sink.seek(t);
-        self.video_sink.clear_for_seek();
-
-        let target_us = secs_to_us(t);
-        if let Some(vp) = self.video_producer.as_ref() {
-            vp.seek(target_us);
+        if self.has_media_source {
+            self.seeking = true;
+            self.ready_state = self.ready_state.min(ReadyState::Metadata);
+            self.reported_ready_state = self.reported_ready_state.min(ReadyState::Metadata);
+            self.hold_clock(Hold::Preroll);
         }
-        if let Some(ap) = self.audio_producer.as_ref() {
-            ap.seek(target_us);
+
+        self.video_sink.clear_for_seek();
+        let target_us = secs_to_us(t);
+        let epoch = self.audio_sink.seek(t);
+        if let Some(track) = self.video.as_ref() {
+            track.producer.seek(target_us);
+        }
+        if let Some(track) = self.audio.as_ref() {
+            track.producer.seek(AudioSeek { target_us, epoch });
         }
     }
 
     pub(crate) fn set_playback_rate(&mut self, rate: f64, now: Instant) {
-        self.advance_clock_only(now);
+        self.advance_clock(now);
         if rate.is_finite() && rate > 0.0 {
             self.playback_rate = rate;
             self.audio_sink.set_playback_rate(rate);
@@ -78,11 +91,8 @@ impl MseMediaPlayer {
     }
 
     pub(crate) fn set_media_source_ended(&mut self, ended: bool) {
+        self.media_changed |= self.media_source_ended != ended;
         self.media_source_ended = ended;
-        if ended && self.stalled_for_buffer && self.playing && !self.ended {
-            self.stalled_for_buffer = false;
-            self.audio_sink.set_playing(true);
-        }
         for sb in self.source_buffers.values() {
             if ended {
                 sb.set_reached_end_of_stream();
@@ -94,16 +104,23 @@ impl MseMediaPlayer {
 
     pub(crate) fn reset(&mut self) {
         // Drop producers first so decoder threads wake and terminate cleanly.
-        self.video_producer = None;
-        self.audio_producer = None;
+        self.video = None;
+        self.audio = None;
+        self.retired_video_frames = 0;
         self.video_sink.clear_for_seek();
         self.source_buffers.clear();
         self.audio_sink.set_playing(false);
         self.audio_sink.clear();
+        self.has_media_source = false;
         self.playing = false;
         self.ended = false;
         self.media_source_ended = false;
-        self.stalled_for_buffer = false;
+        self.hold = Hold::None;
+        self.seeking = false;
+        self.ready_state = ReadyState::Nothing;
+        self.reported_ready_state = ReadyState::Nothing;
+        self.media_changed = false;
+        self.video_late_since = None;
         self.current_time = 0.0;
         self.duration = f64::NAN;
         self.last_tick = None;
@@ -112,27 +129,18 @@ impl MseMediaPlayer {
         self.video_height = 0;
     }
 
-    /// True while video is playing or the video producer is decoding the first frame.
+    /// True while [`MseMediaPlayer::advance`] has something to do: playback, a
+    /// decode that is under way, or a change to buffered media to account for.
     pub(crate) fn is_active(&self) -> bool {
-        (self.playing && !self.ended) || self.has_pending_decode()
-    }
-
-    /// True while the video decoder producer has frames buffered in its demuxer
-    /// and has not yet emitted & presented its first decoded frame.
-    pub(crate) fn has_pending_decode(&self) -> bool {
-        self.video_sink.current_frame().is_none()
-            && self
-                .video_producer
-                .as_ref()
-                .is_some_and(|p| p.awaiting_first_frame() || p.has_queued_frames())
+        (self.playing && !self.ended) || self.media_changed || self.has_pending_decode()
     }
 
     pub(crate) fn quality_counts(&self) -> (u64, u64) {
-        let total = self
-            .video_producer
-            .as_ref()
-            .map(|p| p.total_decoded())
-            .unwrap_or(0);
+        let total = self.retired_video_frames
+            + self
+                .video
+                .as_ref()
+                .map_or(0, |track| track.producer.total_decoded());
         let dropped = self.video_sink.dropped_frames();
         (total, dropped)
     }
@@ -147,22 +155,23 @@ impl MseMediaPlayer {
     pub(crate) fn advance(&mut self, now: Instant) -> MediaTickUpdate {
         let prev_time = self.current_time;
         let prev_ended = self.ended;
-        let prev_stalled = self.stalled_for_buffer;
-        self.advance_clock_only(now);
+        self.media_changed = false;
+        self.advance_clock(now);
 
         let cur_us = secs_to_us(self.current_time);
-        if let Some(ref vp) = self.video_producer {
-            vp.notify_playback_position(cur_us);
+        if let Some(track) = self.video.as_ref() {
+            track.producer.notify_playback_position(cur_us);
         }
-        if let Some(ref ap) = self.audio_producer {
-            ap.notify_playback_position(cur_us);
+        if let Some(track) = self.audio.as_ref() {
+            track.producer.notify_playback_position(cur_us);
         }
+        self.audio_sink.discard_unheard(self.current_time);
 
         let mut frame_to_present: Option<DecodedVideoFrame> = None;
         let mut dimensions_changed = false;
 
-        if let Some(ref producer) = self.video_producer
-            && let Some(frame) = self.video_sink.update(producer, self.current_time)
+        if let Some(track) = self.video.as_ref()
+            && let Some(frame) = self.video_sink.update(&track.producer, self.current_time)
         {
             if frame.width != self.video_width || frame.height != self.video_height {
                 self.video_width = frame.width;
@@ -171,10 +180,12 @@ impl MseMediaPlayer {
             }
             frame_to_present = Some(frame);
         }
+        let seek_completed = self.settle(now);
+        let ready_state =
+            (self.ready_state != self.reported_ready_state).then_some(self.ready_state);
+        self.reported_ready_state = self.ready_state;
 
         let newly_ended = !prev_ended && self.ended;
-        let newly_waiting = !prev_stalled && self.stalled_for_buffer && !self.ended;
-        let newly_resumed = prev_stalled && !self.stalled_for_buffer && self.playing && !self.ended;
         let time_moved = (self.current_time - prev_time).abs() > 1e-4;
         let timeupdate_due = newly_ended
             || (time_moved
@@ -193,89 +204,67 @@ impl MseMediaPlayer {
             dimensions_changed,
             timeupdate_due,
             newly_ended,
-            newly_waiting,
-            newly_resumed,
+            ready_state,
+            seek_completed,
         }
     }
 
-    fn advance_clock_only(&mut self, now: Instant) {
-        if !self.playing || self.ended {
+    /// Move the clock over media that is there to play, up to the first
+    /// position where a track runs out.
+    fn advance_clock(&mut self, now: Instant) {
+        if !self.playing || self.ended || self.hold != Hold::None {
             return;
         }
-        let max_playable = self.max_playable_time();
-        if self.stalled_for_buffer {
-            // Resume automatically once new media data extends past the stall point (or EOS).
-            if self.media_source_ended || max_playable.is_none_or(|m| m > self.current_time + 0.05)
-            {
-                self.stalled_for_buffer = false;
-                self.audio_sink.set_playing(true);
-                self.last_tick = Some(now);
-            } else {
-                self.last_tick = Some(now);
-                return;
-            }
-        }
-
-        let mut next = if let Some(audio_clock) = self.audio_sink.master_clock(now) {
-            self.last_tick = Some(now);
-            audio_clock
-        } else {
-            let Some(last) = self.last_tick else {
-                self.last_tick = Some(now);
-                return;
-            };
-            let dt = now.saturating_duration_since(last).as_secs_f64();
-            self.last_tick = Some(now);
-            if dt <= 0.0 {
-                return;
-            }
-            // Clamp huge single-tick jumps (e.g. window dragged or paused by OS).
-            self.current_time + dt.min(0.25) * self.playback_rate
-        };
-
-        if let Some(max_end) = max_playable
-            && next >= max_end
+        let next = self.next_position(now);
+        if let Some(end) = self.end_of_stream_secs()
+            && next + 1e-6 >= end
         {
-            next = max_end;
-            if self.media_source_ended
-                && (!self.duration.is_finite() || next + 0.05 >= self.duration)
-            {
-                if self.duration.is_finite() && self.duration > 0.0 {
-                    next = self.duration;
-                }
-                self.ended = true;
-                self.playing = false;
-                self.audio_sink.set_playing(false);
-            } else if !self.media_source_ended && max_end > 0.0 {
-                // Reached the end of buffered data while stream is still open:
-                // pause audio output and signal `waiting` until more media arrives.
-                self.stalled_for_buffer = true;
-                self.audio_sink.set_playing(false);
-            }
+            self.current_time = end;
+            self.ended = true;
+            self.playing = false;
+            self.audio_sink.set_playing(false);
+            return;
         }
-        self.current_time = next;
+
+        let mut limit = self.current_time + self.playable_secs().unwrap_or(0.0);
+        if self.duration.is_finite() && self.duration > 0.0 {
+            limit = limit.min(self.duration);
+        }
+        if !self.audio_reaches(next) {
+            let decoded_end = self.audio_sink.decoded_end_secs().unwrap_or(0.0);
+            limit = limit.min(decoded_end.max(self.current_time));
+        }
+        if next >= limit || self.video_cannot_keep_up(now) {
+            self.current_time = next.min(limit).max(self.current_time);
+            self.hold_clock(Hold::Rebuffer);
+        } else {
+            self.current_time = next;
+        }
     }
 
-    fn max_playable_time(&self) -> Option<f64> {
-        // When open, playback cannot advance past the shortest buffered track
-        // (matching `HTMLMediaElement.buffered` intersection); once ended, tracks
-        // extend to the highest buffered end per W3C MSE §2.4.7.
-        let mut bound_us: Option<i64> = None;
-        for sb in self.source_buffers.values() {
-            let end_us = sb.buffered_ranges(self.media_source_ended).highest_end_us();
-            if end_us <= 0 {
-                continue;
-            }
-            bound_us = Some(match bound_us {
-                None => end_us,
-                Some(prev) if self.media_source_ended => prev.max(end_us),
-                Some(prev) => prev.min(end_us),
-            });
+    /// Where the audio device, or else the wall clock, puts playback at `now`.
+    fn next_position(&mut self, now: Instant) -> f64 {
+        let last = self.last_tick.replace(now).unwrap_or(now);
+        if let Some(audio_clock) = self.audio_sink.master_clock(now) {
+            return audio_clock.max(self.current_time);
         }
-        let mut max_t = bound_us.map(us_to_secs);
+        if self.audio_sink.output_is_starting() {
+            return self.current_time;
+        }
+        // Clamp huge single-tick jumps (e.g. window dragged or paused by OS).
+        let elapsed = now.saturating_duration_since(last).as_secs_f64().min(0.25);
+        self.current_time + elapsed * self.playback_rate
+    }
+
+    /// Where playback ends, once the media source has declared an end.
+    fn end_of_stream_secs(&self) -> Option<f64> {
+        if !self.media_source_ended {
+            return None;
+        }
         if self.duration.is_finite() && self.duration > 0.0 {
-            max_t = Some(max_t.map_or(self.duration, |m| m.min(self.duration)));
+            return Some(self.duration);
         }
-        max_t
+        let (_, highest_end) = self.highest_buffered_bounds();
+        (highest_end > 0.0).then_some(highest_end)
     }
 }

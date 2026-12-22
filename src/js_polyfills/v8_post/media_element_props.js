@@ -232,9 +232,9 @@
             state.paused = false;
             state.ended = false;
             mediaControl('play', 0);
-            if (!attachedMediaSource) state.readyState = Math.max(state.readyState, 4);
+            if (!usesMediaSource) state.readyState = Math.max(state.readyState, 4);
             queueMediaEvent('play');
-            if (attachedMediaSource && (state.readyState < 3 || (state.seeking && !isTimeBuffered(state.currentTime)))) {
+            if (usesMediaSource && state.readyState < 3) {
                 if (state.readyState >= 1) {
                     queueMediaEvent('waiting');
                 }

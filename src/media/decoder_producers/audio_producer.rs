@@ -14,8 +14,17 @@ fn lock_unpoisoned<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 struct AudioProducerState {
-    pending_seek_us: Option<i64>,
+    pending_seek: Option<AudioSeek>,
     exit: bool,
+    /// No decoder could be opened for the stream's current configuration.
+    failed: bool,
+}
+
+/// A position to decode from, and the [`AudioQueue`] epoch that wants it.
+#[derive(Clone, Copy)]
+pub(crate) struct AudioSeek {
+    pub(crate) target_us: i64,
+    pub(crate) epoch: u64,
 }
 
 pub(crate) struct AudioProducer {
@@ -25,14 +34,17 @@ pub(crate) struct AudioProducer {
 }
 
 impl AudioProducer {
+    /// Start decoding `demuxer` into `audio_queue` from `start`.
     pub(crate) fn spawn(
         demuxer: TrackBufferDemuxer,
         audio_queue: Arc<Mutex<AudioQueue>>,
+        start: AudioSeek,
     ) -> std::io::Result<Self> {
         let state = Arc::new((
             Mutex::new(AudioProducerState {
-                pending_seek_us: None,
+                pending_seek: Some(start),
                 exit: false,
+                failed: cfg!(not(feature = "media-ffmpeg")),
             }),
             Condvar::new(),
         ));
@@ -60,13 +72,26 @@ impl AudioProducer {
         })
     }
 
-    pub(crate) fn seek(&self, target_us: i64) {
+    pub(crate) fn seek(&self, seek: AudioSeek) {
         {
             let mut st = lock_unpoisoned(&self.state.0);
-            st.pending_seek_us = Some(target_us);
+            st.pending_seek = Some(seek);
         }
+        // The worker seeks too, once it has stopped reading from the old
+        // position. Until then this shows that it has something to do.
+        self.demuxer.seek(seek.target_us);
         self.demuxer.abort_blocking_reads();
         self.state.1.notify_all();
+    }
+
+    /// Whether this track cannot be decoded, so playback must not wait for it.
+    pub(crate) fn has_failed(&self) -> bool {
+        lock_unpoisoned(&self.state.0).failed
+    }
+
+    /// Whether every sample there is to decode is in the audio queue.
+    pub(crate) fn is_exhausted(&self) -> bool {
+        self.demuxer.reader_is_starved()
     }
 
     pub(crate) fn notify_playback_position(&self, current_time_us: i64) {
@@ -99,19 +124,23 @@ fn audio_producer_loop(
 ) {
     let mut decoder: Option<DirectAudioDecoder> = None;
     let mut chunks = Vec::new();
+    let mut epoch = 0;
 
     loop {
-        let seek_target = {
+        // Before looking for a seek or an exit: both are recorded first and
+        // abort reads second, so neither can be missed.
+        demuxer.reset_abort();
+        let seek = {
             let mut st = lock_unpoisoned(&state.0);
             if st.exit {
                 return;
             }
-            st.pending_seek_us.take()
+            st.pending_seek.take()
         };
 
-        if let Some(target_us) = seek_target {
-            demuxer.reset_abort();
-            let _ = demuxer.seek_to_most_recent_keyframe(target_us);
+        if let Some(seek) = seek {
+            epoch = seek.epoch;
+            demuxer.seek(seek.target_us);
             if let Some(dec) = decoder.as_mut() {
                 dec.flush();
             }
@@ -120,10 +149,7 @@ fn audio_producer_loop(
         let buffered = audio_queue.lock().map(|q| q.queued_secs()).unwrap_or(0.0);
         if buffered >= AUDIO_PREBUFFER_SECS {
             let st = lock_unpoisoned(&state.0);
-            if st.exit {
-                return;
-            }
-            if st.pending_seek_us.is_none() {
+            if !st.exit && st.pending_seek.is_none() {
                 let _ = state
                     .1
                     .wait_timeout(st, std::time::Duration::from_millis(25));
@@ -133,19 +159,11 @@ fn audio_producer_loop(
 
         let coded = match demuxer.get_next_sample() {
             Ok(f) => f,
-            Err(DemuxError::Aborted) => {
-                if lock_unpoisoned(&state.0).exit {
-                    return;
-                }
-                demuxer.reset_abort();
-                continue;
-            }
+            Err(DemuxError::Aborted) => continue,
             Err(DemuxError::EndOfStream) => {
+                demuxer.set_reader_idle();
                 let st = lock_unpoisoned(&state.0);
-                if st.exit {
-                    return;
-                }
-                if st.pending_seek_us.is_none() {
+                if !st.exit && st.pending_seek.is_none() {
                     let _ = state
                         .1
                         .wait_timeout(st, std::time::Duration::from_millis(50));
@@ -161,7 +179,9 @@ fn audio_producer_loop(
             None => true,
         };
         if need_reopen {
-            match DirectAudioDecoder::open(Arc::clone(&coded.codec_config)) {
+            let opened = DirectAudioDecoder::open(Arc::clone(&coded.codec_config));
+            lock_unpoisoned(&state.0).failed = opened.is_err();
+            match opened {
                 Ok(d) => decoder = Some(d),
                 Err(err) => {
                     log::warn!(target: "aurora::media", "[MEDIA] audio decoder open failed: {err}");
@@ -179,7 +199,7 @@ fn audio_producer_loop(
         if !chunks.is_empty()
             && let Ok(mut q) = audio_queue.lock()
         {
-            q.push_chunks(std::mem::take(&mut chunks));
+            q.push_decoded(epoch, std::mem::take(&mut chunks));
         }
     }
 }

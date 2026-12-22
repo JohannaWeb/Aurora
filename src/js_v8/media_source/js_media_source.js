@@ -67,7 +67,7 @@ Object.defineProperty(MediaSource.prototype, 'duration', {
             }
         }
         slot(this).duration = n;
-        notifyElementUpdate(this, false);
+        notifyElementUpdate(this);
         if (slot(this).mediaElement && isFinite(n) && slot(this).mediaElement.currentTime > n) {
             slot(this).mediaElement.currentTime = n;
         }
@@ -206,7 +206,7 @@ MediaSource.prototype.endOfStream = function(error) {
     queueEvent(this, 'sourceended');
     if (!error) {
         slot(this).duration = highestBufferedEnd(items);
-        notifyElementUpdate(this, false);
+        notifyElementUpdate(this);
     } else {
         // W3C MSE §2.4.7 End of Stream Algorithm (network / decode error)
         var el = slot(this).mediaElement;
@@ -259,7 +259,7 @@ function computeBuffered(ms) {
     return makeTimeRanges(acc);
 }
 
-function notifyElementUpdate(ms, initReceived) {
+function notifyElementUpdate(ms) {
     var el = slot(ms).mediaElement;
     if (el && typeof __aurora.__aurora_media_control__ === 'function') {
         if (slot(ms).duration >= 0) {
@@ -268,17 +268,11 @@ function notifyElementUpdate(ms, initReceived) {
         __aurora.__aurora_media_control__(el, 'ended', slot(ms).readyState === 'ended');
     }
     if (!el || !__aurora.__aurora_is_media_element__(el)) return;
-    var items = slot(slot(ms).activeSourceBuffers).items;
-    var anyInit = !!initReceived;
-    var anyBuffered = false;
-    for (var i = 0; i < items.length; i++) {
-        if (slot(items[i]).hasInit) anyInit = true;
-        if (bufferedRanges(items[i]).length > 0) anyBuffered = true;
-    }
+    var items = slot(slot(ms).sourceBuffers).items;
+    // Metadata is known once every source buffer has its first init segment.
     __aurora.__aurora_mse_update__(el, {
         duration: slot(ms).duration,
-        hasInit: anyInit,
-        hasBuffered: anyBuffered,
+        hasInit: items.length > 0 && items.every(function(sb) { return slot(sb).hasInit; }),
         ended: slot(ms).readyState === 'ended'
     });
 }

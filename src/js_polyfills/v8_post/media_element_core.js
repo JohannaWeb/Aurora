@@ -107,15 +107,13 @@
             state.videoHeight = height;
         };
         var attachedMediaSource = null;
-        var metadataFired = false;
+        var usesMediaSource = false;
         var loadedDataFired = false;
-        var canPlayFired = false;
-        var canPlayThroughFired = false;
 
         function queueMediaEvent(type) {
-            var source = attachedMediaSource;
+            var gen = attachGen;
             scheduleMediaTask(function() {
-                if (attachedMediaSource === source) fire(type);
+                if (gen === attachGen) fire(type);
             }, 0);
         }
 
@@ -140,10 +138,9 @@
                 state.videoWidth = 0;
                 state.videoHeight = 0;
             }
-            metadataFired = false;
+            if (usesMediaSource) mediaControl('detach', 0);
+            usesMediaSource = false;
             loadedDataFired = false;
-            canPlayFired = false;
-            canPlayThroughFired = false;
             state.ended = false;
             state.seeking = false;
             resolvePendingPlays();
@@ -151,6 +148,9 @@
 
         function attachMediaSource(ms) {
             detachMediaSource();
+            usesMediaSource = true;
+            mediaControl('attach', !state.paused);
+            state.currentTime = 0;
             state.videoWidth = 0;
             state.videoHeight = 0;
             state.readyState = 0;
@@ -184,6 +184,8 @@
                 if (!state.seeking && typeof info.currentTime === 'number' && isFinite(info.currentTime)) {
                     state.currentTime = info.currentTime;
                 }
+                if (info.seeked && state.seeking) finishSeek();
+                if (info.readyState !== undefined) setReadyState(info.readyState);
                 if (info.dimensionsChanged && info.videoWidth > 0 && info.videoHeight > 0) {
                     state.videoWidth = info.videoWidth;
                     state.videoHeight = info.videoHeight;
@@ -192,18 +194,7 @@
                 if (info.timeupdate) {
                     fire('timeupdate');
                 }
-                if (info.waiting && !state.ended && !state.paused) {
-                    if (state.readyState > 2) state.readyState = 2;
-                    canPlayFired = false;
-                    fire('waiting');
-                }
-                if (info.resumed && !state.ended && !state.paused) {
-                    if (state.readyState < 3) state.readyState = 3;
-                    canPlayFired = true;
-                    fire('canplay');
-                    fire('playing');
-                }
-                if (info.ended && !state.ended) {
+                if (info.ended && !state.ended && !state.seeking) {
                     state.ended = true;
                     state.paused = true;
                     fire('ended');
@@ -215,54 +206,38 @@
         var seekGen = 0;
         m.__tracks__ = __aurora.__aurora_new_media_tracks__();
 
-        function isTimeBuffered(t) {
-            if (!attachedMediaSource) return true;
-            var buf = __aurora.__aurora_mse__.buffered(attachedMediaSource);
-            var isEnded = attachedMediaSource.readyState === 'ended';
-            if (t <= 0.001 && buf.length > 0 && buf.start(0) < 0.25 && buf.end(0) > buf.start(0)) {
-                return true;
+        // https://html.spec.whatwg.org/multipage/media.html#ready-states
+        function setReadyState(next) {
+            var prev = state.readyState;
+            state.readyState = next;
+            if (prev < 1 && next >= 1) queueMediaEvent('loadedmetadata');
+            if (prev >= 3 && next < 3 && !state.paused && !state.ended) queueMediaEvent('waiting');
+            if (next >= 2 && !loadedDataFired) {
+                loadedDataFired = true;
+                queueMediaEvent('loadeddata');
             }
-            for (var i = 0; i < buf.length; i++) {
-                var start = buf.start(i);
-                var end = buf.end(i);
-                if (isEnded) {
-                    if (t >= start - 0.05 && t <= end + 0.05) return true;
-                } else {
-                    if (t >= start - 0.05 && t < end - 1e-4) return true;
+            if (prev < 3 && next >= 3) {
+                queueMediaEvent('canplay');
+                if (!state.paused) {
+                    queueMediaEvent('playing');
+                    queueMediaTask(resolvePendingPlays);
+                } else if (state.autoplay) {
+                    el.play();
                 }
             }
-            if (isEnded && buf.length > 0) {
-                var lastEnd = buf.end(buf.length - 1);
-                if (t >= lastEnd - 0.05) return true;
-            }
-            return false;
+            if (prev < 4 && next === 4) queueMediaEvent('canplaythrough');
         }
 
-        function completeSeekIfReady(gen, fromEndOfStream) {
-            if (!state.seeking || gen !== seekGen) return;
-            if (!fromEndOfStream && !isTimeBuffered(state.currentTime)) return;
-            var myGen = gen;
-            queueMediaTask(function() {
-                if (!state.seeking || myGen !== seekGen) return;
-                if (isFinite(state.duration) && state.currentTime > state.duration) {
-                    state.currentTime = state.duration;
-                }
-                mediaControl('seek', state.currentTime);
-                state.seeking = false;
-                var targetReady = (attachedMediaSource && attachedMediaSource.readyState === 'ended') ? 4 : 3;
-                if (state.readyState < targetReady) state.readyState = targetReady;
-                fire('timeupdate');
-                fire('seeked');
-                if (attachedMediaSource && attachedMediaSource.readyState === 'ended'
-                    && isFinite(state.duration) && state.currentTime >= state.duration - 1e-4
-                    && !state.ended) {
-                    state.ended = true;
-                    state.paused = true;
-                    fire('ended');
-                } else if (!state.paused) {
-                    resolvePendingPlays();
-                }
-            });
+        function finishSeek() {
+            state.seeking = false;
+            queueMediaEvent('timeupdate');
+            queueMediaEvent('seeked');
+            if (attachedMediaSource && attachedMediaSource.readyState === 'ended'
+                && state.currentTime >= state.duration - 1e-4 && !state.ended) {
+                state.ended = true;
+                state.paused = true;
+                queueMediaEvent('ended');
+            }
         }
 
         function performSeek(target) {
@@ -279,17 +254,14 @@
             seekGen++;
             var gen = seekGen;
             mediaControl('seek', t);
-            var bufferedNow = isTimeBuffered(t);
-            if (attachedMediaSource && !bufferedNow && state.readyState > 1) {
-                state.readyState = 1;
-                canPlayFired = false;
-            }
             queueMediaEvent('seeking');
-            if (attachedMediaSource && !bufferedNow && !state.paused) {
-                queueMediaEvent('waiting');
-            }
-            if (bufferedNow) {
-                completeSeekIfReady(gen, false);
+            if (usesMediaSource) {
+                // The media clock reports when the target has been decoded.
+                setReadyState(Math.min(state.readyState, 1));
+            } else {
+                queueMediaTask(function() {
+                    if (state.seeking && gen === seekGen) finishSeek();
+                });
             }
         }
 
@@ -304,47 +276,7 @@
                     state.duration = info.duration;
                     queueMediaEvent('durationchange');
                 }
-                if (info.hasInit && !metadataFired) {
-                    metadataFired = true;
-                    if (state.readyState < 1) state.readyState = 1;
-                    queueMediaEvent('loadedmetadata');
-                }
-                var bufferedAtPos = isTimeBuffered(state.currentTime);
-                if (metadataFired && !info.ended && !state.seeking && !bufferedAtPos && state.readyState > 1) {
-                    state.readyState = 1;
-                    canPlayFired = false;
-                    if (!state.paused) {
-                        queueMediaEvent('waiting');
-                    }
-                }
-                var seekReady = state.seeking && (bufferedAtPos || info.ended);
-                if (seekReady) {
-                    completeSeekIfReady(seekGen, !!info.ended);
-                }
-                if (info.hasBuffered && (bufferedAtPos || info.ended)) {
-                    if (!state.seeking || seekReady) {
-                        var targetReady = info.ended ? 4 : 3;
-                        if (state.readyState < targetReady) state.readyState = targetReady;
-                        if (!loadedDataFired) {
-                            loadedDataFired = true;
-                            queueMediaEvent('loadeddata');
-                        }
-                        if (!canPlayFired) {
-                            canPlayFired = true;
-                            queueMediaEvent('canplay');
-                            if (!state.paused) {
-                                queueMediaEvent('playing');
-                                queueMediaTask(resolvePendingPlays);
-                            } else if (state.autoplay) {
-                                el.play();
-                            }
-                        }
-                        if (info.ended && !canPlayThroughFired) {
-                            canPlayThroughFired = true;
-                            queueMediaEvent('canplaythrough');
-                        }
-                    }
-                }
+                if (info.hasInit) setReadyState(Math.max(state.readyState, 1));
                 if (info.ended) {
                     state.networkState = 1;
                 }

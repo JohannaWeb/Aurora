@@ -28,7 +28,7 @@ mod video_decoder;
 mod video_producer;
 mod video_sink;
 
-pub(crate) use audio_producer::AudioProducer;
+pub(crate) use audio_producer::{AudioProducer, AudioSeek};
 pub(crate) use video_producer::VideoProducer;
 pub(crate) use video_sink::DisplayingVideoSink;
 

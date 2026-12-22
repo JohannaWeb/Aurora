@@ -20,7 +20,8 @@ struct VideoProducerState {
     pending_seek_us: Option<i64>,
     exit: bool,
     total_decoded: u64,
-    in_flight_first_frame: bool,
+    /// No decoder could be opened for the stream's current configuration.
+    failed: bool,
 }
 
 pub(crate) struct VideoProducer {
@@ -30,14 +31,15 @@ pub(crate) struct VideoProducer {
 }
 
 impl VideoProducer {
-    pub(crate) fn spawn(demuxer: TrackBufferDemuxer) -> std::io::Result<Self> {
+    /// Start decoding `demuxer` for presentation from `start_us`.
+    pub(crate) fn spawn(demuxer: TrackBufferDemuxer, start_us: i64) -> std::io::Result<Self> {
         let state = Arc::new((
             Mutex::new(VideoProducerState {
                 queue: VecDeque::with_capacity(VIDEO_FRAME_QUEUE_CAPACITY),
-                pending_seek_us: None,
+                pending_seek_us: Some(start_us),
                 exit: false,
                 total_decoded: 0,
-                in_flight_first_frame: cfg!(feature = "media-ffmpeg"),
+                failed: cfg!(not(feature = "media-ffmpeg")),
             }),
             Condvar::new(),
         ));
@@ -77,6 +79,9 @@ impl VideoProducer {
             st.pending_seek_us = Some(target_us);
             st.queue.clear();
         }
+        // The worker seeks too, once it has stopped reading from the old
+        // position. Until then this shows that it has something to do.
+        self.demuxer.seek(target_us);
         self.demuxer.abort_blocking_reads();
         self.state.1.notify_all();
     }
@@ -85,13 +90,15 @@ impl VideoProducer {
         lock_unpoisoned(&self.state.0).total_decoded
     }
 
-    pub(crate) fn awaiting_first_frame(&self) -> bool {
-        let st = lock_unpoisoned(&self.state.0);
-        st.in_flight_first_frame && st.total_decoded == 0 && self.demuxer.frame_count() > 0
+    /// Whether this track cannot be decoded, so playback must not wait for it.
+    pub(crate) fn has_failed(&self) -> bool {
+        lock_unpoisoned(&self.state.0).failed
     }
 
-    pub(crate) fn has_queued_frames(&self) -> bool {
-        !lock_unpoisoned(&self.state.0).queue.is_empty()
+    /// Whether every frame there is to decode has been decoded and pulled.
+    pub(crate) fn is_exhausted(&self) -> bool {
+        // In this order: a starved reader has already queued all its output.
+        self.demuxer.reader_is_starved() && lock_unpoisoned(&self.state.0).queue.is_empty()
     }
 
     pub(crate) fn notify_playback_position(&self, current_time_us: i64) {
@@ -116,16 +123,28 @@ impl Drop for VideoProducer {
     }
 }
 
+/// Discards what is decoded only to reach a seek target.
+#[cfg(feature = "media-ffmpeg")]
+struct SkipToTarget {
+    before_secs: f64,
+    /// Presented after all if the track ends before the target.
+    last_skipped: Option<DecodedVideoFrame>,
+}
+
 #[cfg(feature = "media-ffmpeg")]
 fn video_producer_loop(
     demuxer: TrackBufferDemuxer,
     state: Arc<(Mutex<VideoProducerState>, Condvar)>,
 ) {
     let mut decoder: Option<DirectVideoDecoder> = None;
-    let mut skip_before_secs: Option<f64> = None;
+    let mut skip: Option<SkipToTarget> = None;
     let mut decoded_batch = Vec::new();
+    let mut drained = false;
 
     loop {
+        // Before looking for a seek or an exit: both are recorded first and
+        // abort reads second, so neither can be missed.
+        demuxer.reset_abort();
         let seek_target = {
             let mut st = lock_unpoisoned(&state.0);
             loop {
@@ -143,36 +162,36 @@ fn video_producer_loop(
         };
 
         if let Some(target_us) = seek_target {
-            demuxer.reset_abort();
-            let _ = demuxer.seek_to_most_recent_keyframe(target_us);
+            demuxer.seek(target_us);
             if let Some(dec) = decoder.as_mut() {
                 dec.flush();
             }
-            skip_before_secs = Some((us_to_secs(target_us) - 0.02).max(0.0));
+            drained = false;
+            skip = Some(SkipToTarget {
+                before_secs: us_to_secs(target_us) + 0.001,
+                last_skipped: None,
+            });
         }
 
         let coded = match demuxer.get_next_sample() {
             Ok(f) => f,
-            Err(DemuxError::Aborted) => {
-                if lock_unpoisoned(&state.0).exit {
-                    return;
-                }
-                demuxer.reset_abort();
-                continue;
-            }
+            Err(DemuxError::Aborted) => continue,
             Err(DemuxError::EndOfStream) => {
-                if let Some(dec) = decoder.as_mut() {
+                if !drained {
+                    drained = true;
                     decoded_batch.clear();
-                    dec.send_eof_and_drain(&mut decoded_batch);
-                    dec.flush();
-                    enqueue_video_batch(&state, &mut decoded_batch, &mut skip_before_secs);
+                    if let Some(dec) = decoder.as_mut() {
+                        dec.send_eof_and_drain(&mut decoded_batch);
+                        dec.flush();
+                    }
+                    enqueue_video_batch(&state, &mut decoded_batch, &mut skip);
+                    if let Some(last) = skip.take().and_then(|s| s.last_skipped) {
+                        enqueue_video_batch(&state, &mut vec![last], &mut None);
+                    }
+                    demuxer.set_reader_idle();
                 }
-                let mut st = lock_unpoisoned(&state.0);
-                st.in_flight_first_frame = false;
-                if st.exit {
-                    return;
-                }
-                if st.pending_seek_us.is_none() {
+                let st = lock_unpoisoned(&state.0);
+                if !st.exit && st.pending_seek_us.is_none() {
                     let _ = state
                         .1
                         .wait_timeout(st, std::time::Duration::from_millis(50));
@@ -180,6 +199,7 @@ fn video_producer_loop(
                 continue;
             }
         };
+        drained = false;
 
         let need_reopen = match &decoder {
             Some(d) => {
@@ -191,14 +211,14 @@ fn video_producer_loop(
             if let Some(mut old) = decoder.take() {
                 decoded_batch.clear();
                 old.send_eof_and_drain(&mut decoded_batch);
-                enqueue_video_batch(&state, &mut decoded_batch, &mut skip_before_secs);
+                enqueue_video_batch(&state, &mut decoded_batch, &mut skip);
             }
-            match DirectVideoDecoder::open(Arc::clone(&coded.codec_config)) {
+            let opened = DirectVideoDecoder::open(Arc::clone(&coded.codec_config));
+            lock_unpoisoned(&state.0).failed = opened.is_err();
+            match opened {
                 Ok(d) => decoder = Some(d),
                 Err(err) => {
                     log::warn!(target: "aurora::media", "[MEDIA] video decoder open failed: {err}");
-                    let mut st = lock_unpoisoned(&state.0);
-                    st.in_flight_first_frame = false;
                     continue;
                 }
             }
@@ -210,7 +230,7 @@ fn video_producer_loop(
         {
             log::debug!(target: "aurora::media", "[MEDIA] video packet skipped: {err}");
         }
-        enqueue_video_batch(&state, &mut decoded_batch, &mut skip_before_secs);
+        enqueue_video_batch(&state, &mut decoded_batch, &mut skip);
     }
 }
 
@@ -218,21 +238,26 @@ fn video_producer_loop(
 fn enqueue_video_batch(
     state: &Arc<(Mutex<VideoProducerState>, Condvar)>,
     batch: &mut Vec<DecodedVideoFrame>,
-    skip_before_secs: &mut Option<f64>,
+    skip: &mut Option<SkipToTarget>,
 ) {
     if batch.is_empty() {
         return;
     }
     let mut st = lock_unpoisoned(&state.0);
+    // Frames decoded before a seek must not be shown after it.
+    if st.pending_seek_us.is_some() {
+        batch.clear();
+        return;
+    }
     for frame in batch.drain(..) {
-        if let Some(cutoff) = *skip_before_secs {
-            if frame.pts_secs + frame.duration_secs <= cutoff {
+        if let Some(target) = skip.as_mut() {
+            if frame.pts_secs + frame.duration_secs <= target.before_secs {
+                target.last_skipped = Some(frame);
                 continue;
             }
-            *skip_before_secs = None;
+            *skip = None;
         }
         st.total_decoded += 1;
-        st.in_flight_first_frame = false;
         st.queue.push_back(frame);
     }
 }

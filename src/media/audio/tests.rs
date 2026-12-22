@@ -49,11 +49,16 @@ fn audio_queue_seeks_and_scales_playback_rate() {
         playback_rate: 2.0,
         ..Default::default()
     };
-    q.push_chunks(vec![
+    let chunks = vec![
         make_chunk(0.0, 48_000, 0.2, 0.2),
         make_chunk(1.0, 48_000, 0.6, 0.6),
-    ]);
-    q.seek(1.25);
+    ];
+    q.push_chunks(chunks.clone());
+    let epoch = q.seek(1.25);
+    assert_eq!(q.decoded_end_secs(), None, "a seek drops queued audio");
+    q.push_decoded(epoch - 1, chunks.clone());
+    assert_eq!(q.decoded_end_secs(), None, "output from before the seek");
+    q.push_decoded(epoch, chunks);
 
     let t0 = Instant::now();
     let mut buf = vec![0.0f32; 4800 * 2]; // 0.1s device time -> 0.2s media time at 2x

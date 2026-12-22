@@ -268,7 +268,7 @@ SourceBuffer.prototype.appendBuffer = function(data) {
 
         slot(self).updating = false;
         slot(self).pendingOp = null;
-        notifyElementUpdate(ms, slot(self).hasInit);
+        notifyElementUpdate(ms);
         queueEvent(self, 'update');
         queueEvent(self, 'updateend');
     });
@@ -302,7 +302,7 @@ SourceBuffer.prototype.remove = function(start, end) {
 
         slot(self).updating = false;
         slot(self).pendingOp = null;
-        notifyElementUpdate(ms, slot(self).hasInit);
+        notifyElementUpdate(ms);
         queueEvent(self, 'update');
         queueEvent(self, 'updateend');
     });

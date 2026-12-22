@@ -34,18 +34,22 @@ impl TrackBufferDemuxer {
             if storage.aborted {
                 return Err(DemuxError::Aborted);
             }
-            if storage.read_position < storage.frames.len() && !storage.next_frame_is_in_gap() {
+            storage.resolve_pending_seek();
+            if storage.has_readable_frame() {
                 let idx = storage.read_position;
                 let frame = storage.frames[idx].clone();
                 storage.last_returned_pts_us = Some(frame.pts_us);
                 storage.last_returned_dts_end_us =
                     Some(frame.dts_us.saturating_add(frame.duration_us.max(0)));
                 storage.read_position = idx + 1;
+                storage.reader_idle = false;
                 return Ok(frame);
             }
-            if storage.read_position >= storage.frames.len() && storage.reached_eos {
+            // The reader still has to drain its decoder before it is idle.
+            if storage.reached_eos {
                 return Err(DemuxError::EndOfStream);
             }
+            storage.reader_idle = true;
             storage = self.inner.1.wait(storage).unwrap();
         }
     }
@@ -70,36 +74,28 @@ impl TrackBufferDemuxer {
         }
     }
 
-    /// Seek `read_position` to the most recent keyframe `<= target_us`
-    /// (or the earliest keyframe if all frames are slightly after `target_us`).
-    /// Returns `true` if a suitable keyframe was found.
+    /// Read from the keyframe that presents `target_us` next, as soon as that
+    /// position is buffered.
+    pub(crate) fn seek(&self, target_us: i64) {
+        self.inner.0.lock().unwrap().pending_seek_us = Some(target_us);
+        self.inner.1.notify_all();
+    }
+
+    /// The reader has passed on everything it read before the end of stream.
     #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
-    pub(crate) fn seek_to_most_recent_keyframe(&self, target_us: i64) -> bool {
-        let mut storage = self.inner.0.lock().unwrap();
-        if storage.frames.is_empty() {
-            storage.read_position = 0;
-            storage.last_returned_pts_us = None;
-            storage.last_returned_dts_end_us = None;
-            return false;
-        }
-        let mut best_idx: Option<usize> = None;
-        for (i, f) in storage.frames.iter().enumerate() {
-            if f.pts_us <= target_us + 5_000 && f.is_keyframe {
-                best_idx = Some(i);
-            }
-            if f.pts_us > target_us + 5_000 && best_idx.is_some() {
-                break;
-            }
-        }
-        let chosen = best_idx.or_else(|| storage.frames.iter().position(|f| f.is_keyframe));
-        if let Some(idx) = chosen {
-            storage.read_position = idx;
-            storage.last_returned_pts_us = None;
-            storage.last_returned_dts_end_us = None;
-            self.inner.1.notify_all();
-            true
-        } else {
-            false
-        }
+    pub(crate) fn set_reader_idle(&self) {
+        self.inner.0.lock().unwrap().reader_idle = true;
+    }
+
+    /// Whether the reader has used up all it may read, so that only another
+    /// append, an end of stream or a seek gives it more to do.
+    pub(crate) fn reader_is_starved(&self) -> bool {
+        let storage = self.inner.0.lock().unwrap();
+        storage.reader_idle && !storage.has_readable_frame()
+    }
+
+    /// See [`TrackBufferStorage::playable_end_us`](super::storage::TrackBufferStorage).
+    pub(crate) fn playable_end_us(&self, pos_us: i64) -> Option<i64> {
+        self.inner.0.lock().unwrap().playable_end_us(pos_us)
     }
 }

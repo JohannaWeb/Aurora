@@ -36,40 +36,41 @@ fn v8_media_playback_clock_seeking_and_ended_events() {
         )
         .unwrap();
 
-    for _ in 0..6 {
-        runtime.tick(std::time::Instant::now());
+    // Media time stands still at `now` while real decoders catch up.
+    fn wait_for(runtime: &mut V8Runtime, now: std::time::Instant, condition: &str) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while runtime.eval_to_string(condition) != Ok("true".into()) {
+            assert!(std::time::Instant::now() < deadline, "never: {condition}");
+            runtime.tick(crate::clock::now());
+            runtime.advance_media(now);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
     }
-    let t0 = std::time::Instant::now();
+    let t0 = crate::clock::now();
+    wait_for(&mut runtime, t0, "!v.paused && v.readyState === 4");
     assert!(runtime.has_active_media());
 
     // Advance clock 250ms at 2x speed -> +0.5s (clamped per-tick step 0.25s * 2.0 = 0.5s).
     let _ = runtime.advance_media(t0 + std::time::Duration::from_millis(250));
-    let t_after = runtime
-        .eval_to_string("document.getElementById('v').currentTime.toFixed(2)")
-        .unwrap();
-    assert!(
-        t_after.parse::<f64>().unwrap() >= 0.45,
-        "expected currentTime to advance, got {t_after}"
+    assert_eq!(
+        runtime.eval_to_string("v.currentTime.toFixed(2)"),
+        Ok("0.50".into())
     );
 
     // Seek near the end and let playback finish.
-    runtime
-        .execute("document.getElementById('v').currentTime = 1.9;")
-        .unwrap();
-    runtime.tick(t0 + std::time::Duration::from_millis(260));
-    let _ = runtime.advance_media(t0 + std::time::Duration::from_millis(450));
+    runtime.execute("v.currentTime = 1.9;").unwrap();
     assert_eq!(
-        runtime.eval_to_string(
-            "var v = document.getElementById('v'); [v.ended, v.paused, v.currentTime].join('|')"
-        ),
+        runtime.eval_to_string("[v.seeking, v.readyState].join()"),
+        Ok("true,1".into())
+    );
+    let t1 = t0 + std::time::Duration::from_millis(260);
+    wait_for(&mut runtime, t1, "!v.seeking && v.readyState === 4");
+    let _ = runtime.advance_media(t1 + std::time::Duration::from_millis(190));
+    assert_eq!(
+        runtime.eval_to_string("[v.ended, v.paused, v.currentTime].join('|')"),
         Ok("true|true|2".into())
     );
-    // Real segments can finish decoding after the playback clock reaches EOS.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while runtime.has_active_media() && std::time::Instant::now() < deadline {
-        runtime.advance_media(t0 + std::time::Duration::from_millis(450));
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+    runtime.tick(crate::clock::now());
     assert!(!runtime.has_active_media());
     #[cfg(feature = "media-ffmpeg")]
     assert_eq!(

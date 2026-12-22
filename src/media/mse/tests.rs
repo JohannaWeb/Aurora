@@ -127,35 +127,31 @@ fn mse_player_signals_waiting_on_buffer_starvation_and_resumes_when_refilled() {
     let res = player.append_and_parse(1, webm);
     assert!(res.append_error.is_none());
 
-    let t0 = Instant::now();
-    player.play(t0);
-    // Advance past the 2-second buffered range while MediaSource is still open.
-    let mut saw_waiting = false;
-    let mut t = t0;
-    for _ in 0..25 {
+    let mut t = Instant::now();
+    player.play(t);
+    // Play past the 2-second buffered range while MediaSource is still open.
+    let mut states = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while states.last() != Some(&ReadyState::CurrentData) && Instant::now() < deadline {
         t += Duration::from_millis(100);
         let u = player.advance(t);
-        if u.newly_waiting {
-            saw_waiting = true;
-            assert!(!u.newly_ended);
-            break;
-        }
+        assert!(!u.newly_ended);
+        states.extend(u.ready_state.filter(|&state| state > ReadyState::Metadata));
+        std::thread::sleep(Duration::from_millis(1));
     }
-    assert!(
-        saw_waiting,
-        "expected newly_waiting when hitting end of open buffer"
+    assert_eq!(
+        states,
+        [ReadyState::FutureData, ReadyState::CurrentData],
+        "playback starts, then waits at the end of the open buffer"
     );
+    assert!((player.current_time - 2.0).abs() < 1e-3);
 
-    // Appending more data at timestampOffset=2.0 must clear the stall and emit newly_resumed.
+    // Appending more data at timestampOffset=2.0 must let playback go on.
     player.set_sb_timestamp_offset(1, 2.0);
     let res2 = player.append_and_parse(1, webm);
     assert!(res2.append_error.is_none());
     t += Duration::from_millis(50);
-    let u_res = player.advance(t);
-    assert!(
-        u_res.newly_resumed,
-        "expected newly_resumed once buffer extends past stall"
-    );
+    assert_eq!(player.advance(t).ready_state, Some(ReadyState::FutureData));
 
     // Ending the stream and advancing to end must finish cleanly.
     player.set_media_source_ended(true);

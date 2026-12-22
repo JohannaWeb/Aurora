@@ -1,4 +1,4 @@
-use super::{AudioProducer, VideoProducer};
+use super::{AudioProducer, AudioSeek, VideoProducer};
 use crate::media::audio::AudioQueue;
 use crate::media::coded_frame::{CodecConfig, CodecId, TrackInfo, TrackType};
 use crate::media::track_buffer::TrackBufferDemuxer;
@@ -111,13 +111,18 @@ fn producers_shut_down_and_join_cleanly_while_blocked_on_read() {
     let a_demuxer = TrackBufferDemuxer::new(&test_track_info(TrackType::Audio, CodecId::Opus));
     let audio_queue = Arc::new(Mutex::new(AudioQueue::default()));
 
-    let video = VideoProducer::spawn(v_demuxer.clone()).expect("spawn video producer");
-    let audio = AudioProducer::spawn(a_demuxer.clone(), audio_queue).expect("spawn audio producer");
+    let video = VideoProducer::spawn(v_demuxer.clone(), 0).expect("spawn video producer");
+    let start = AudioSeek {
+        target_us: 0,
+        epoch: 0,
+    };
+    let audio =
+        AudioProducer::spawn(a_demuxer.clone(), audio_queue, start).expect("spawn audio producer");
 
     // Let workers enter `demuxer.get_next_sample()` blocked wait.
     std::thread::sleep(Duration::from_millis(20));
     video.seek(0);
-    audio.seek(0);
+    audio.seek(start);
     std::thread::sleep(Duration::from_millis(10));
 
     // Dropping must wake blocked reads and join both workers promptly.
