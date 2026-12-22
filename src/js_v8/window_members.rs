@@ -45,6 +45,74 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
     readonly(scope, global, "isSecureContext", is_secure_context);
 }
 
+/// Turns what the engine's setup left on `global` as plain values into the
+/// accessors they are on a window. To be called when that is done.
+pub(super) fn finish(scope: &mut v8::PinScope<'_, '_>, global: v8::Local<v8::Object>) {
+    for name in ["crypto", "localStorage", "sessionStorage", "trustedTypes"] {
+        let key = v8_str(scope, name);
+        let own = global.get_own_property_descriptor(scope, key.into());
+        // A sandboxed frame's storage is an accessor already: one that throws.
+        let own = own.and_then(|own| v8::Local::<v8::Object>::try_from(own).ok());
+        let value = v8_str(scope, "value");
+        let value = own.and_then(|own| own.get(scope, value.into()));
+        if let Some(value) = value.filter(|value| !value.is_undefined()) {
+            let getter = getter(scope, name, read_data, Some(value));
+            let undefined = v8::undefined(scope).into();
+            define_accessor(scope, global, name, getter, undefined);
+        }
+    }
+    let renamed = [("clientInformation", "navigator")];
+    let kept = [
+        "devicePixelRatio",
+        "performance",
+        "screen",
+        "visualViewport",
+    ];
+    for (name, source) in renamed.into_iter().chain(kept.map(|name| (name, name))) {
+        let key = v8_str(scope, source);
+        if let Some(value) = global.get(scope, key.into()) {
+            replaceable(scope, global, name, value);
+        }
+    }
+    super::window_tree::install(scope, global);
+    super::window_event::install(scope, global);
+    super::window_browser::install(scope, global);
+}
+
+/// The getter of the attribute `name`.
+pub(super) fn getter<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    name: &str,
+    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+    data: Option<v8::Local<'s, v8::Value>>,
+) -> v8::Local<'s, v8::Function> {
+    let mut builder = v8::Function::builder(callback)
+        .length(0)
+        .constructor_behavior(v8::ConstructorBehavior::Throw);
+    if let Some(data) = data {
+        builder = builder.data(data);
+    }
+    let getter = builder.build(scope).expect("window getter");
+    getter.set_name(v8_str(scope, &format!("get {name}")));
+    getter
+}
+
+/// Defines `name` on `global` with a getter and a setter, or undefined for
+/// none.
+pub(super) fn define_accessor(
+    scope: &mut v8::PinScope<'_, '_>,
+    global: v8::Local<v8::Object>,
+    name: &str,
+    getter: v8::Local<v8::Function>,
+    setter: v8::Local<v8::Value>,
+) {
+    let mut descriptor = v8::PropertyDescriptor::new_from_get_set(getter.into(), setter);
+    descriptor.set_enumerable(true);
+    descriptor.set_configurable(true);
+    let key = v8_str(scope, name);
+    global.define_property(scope, key.into(), &descriptor);
+}
+
 /// Defines `name` on `global` as a getter-only accessor.
 pub(super) fn readonly(
     scope: &mut v8::PinScope<'_, '_>,
@@ -52,18 +120,9 @@ pub(super) fn readonly(
     name: &str,
     callback: impl v8::MapFnTo<v8::FunctionCallback>,
 ) {
-    let getter = v8::Function::builder(callback)
-        .length(0)
-        .constructor_behavior(v8::ConstructorBehavior::Throw)
-        .build(scope)
-        .expect("window getter");
-    getter.set_name(v8_str(scope, &format!("get {name}")));
+    let getter = getter(scope, name, callback, None);
     let undefined = v8::undefined(scope).into();
-    let mut descriptor = v8::PropertyDescriptor::new_from_get_set(getter.into(), undefined);
-    descriptor.set_enumerable(true);
-    descriptor.set_configurable(true);
-    let key = v8_str(scope, name);
-    global.define_property(scope, key.into(), &descriptor);
+    define_accessor(scope, global, name, getter, undefined);
 }
 
 fn cross_origin_isolated(
@@ -76,19 +135,34 @@ fn cross_origin_isolated(
 
 /// Defines `name` on `global` as a [Replaceable] accessor that reads
 /// `value`.
-fn replaceable(
+pub(super) fn replaceable<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    global: v8::Local<v8::Object>,
+    name: &str,
+    value: v8::Local<'s, v8::Value>,
+) {
+    let getter = getter(scope, name, read_data, Some(value));
+    define_replaceable(scope, global, name, getter);
+}
+
+/// Defines `name` on `global` as a [Replaceable] accessor that calls
+/// `callback`.
+pub(super) fn replaceable_getter(
     scope: &mut v8::PinScope<'_, '_>,
     global: v8::Local<v8::Object>,
     name: &str,
-    value: v8::Local<v8::Value>,
+    callback: impl v8::MapFnTo<v8::FunctionCallback>,
 ) {
-    let getter = v8::Function::builder(read_data)
-        .data(value)
-        .length(0)
-        .constructor_behavior(v8::ConstructorBehavior::Throw)
-        .build(scope)
-        .expect("window getter");
-    getter.set_name(v8_str(scope, &format!("get {name}")));
+    let getter = getter(scope, name, callback, None);
+    define_replaceable(scope, global, name, getter);
+}
+
+fn define_replaceable(
+    scope: &mut v8::PinScope<'_, '_>,
+    global: v8::Local<v8::Object>,
+    name: &str,
+    getter: v8::Local<v8::Function>,
+) {
     let key = v8_str(scope, name);
     let setter = v8::Function::builder(replace)
         .data(key.into())
@@ -97,10 +171,7 @@ fn replaceable(
         .build(scope)
         .expect("window setter");
     setter.set_name(v8_str(scope, &format!("set {name}")));
-    let mut descriptor = v8::PropertyDescriptor::new_from_get_set(getter.into(), setter.into());
-    descriptor.set_enumerable(true);
-    descriptor.set_configurable(true);
-    global.define_property(scope, key.into(), &descriptor);
+    define_accessor(scope, global, name, getter, setter.into());
 }
 
 fn read_data(
@@ -112,7 +183,7 @@ fn read_data(
 }
 
 /// [Replaceable]: the assigned value becomes an own data property.
-pub(super) fn replace(
+fn replace(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     _: v8::ReturnValue,

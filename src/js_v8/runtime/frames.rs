@@ -8,7 +8,7 @@ use crate::js_v8::node_create::{create_js_node, this_interface};
 use crate::js_v8::tree::mutation::is_connected_to;
 
 use super::frame_policy::FramePolicy;
-use super::{NetworkTasks, NodeRegistry, WindowCapture, bootstrap, v8_str};
+use super::{NetworkTasks, NodeRegistry, WindowCapture, bootstrap};
 
 pub(in crate::js_v8) struct Frame {
     pub(super) context: v8::Global<v8::Context>,
@@ -45,9 +45,6 @@ impl Source {
         }
     }
 }
-
-// Read the actual top-level WindowProxy, independent of expando properties.
-struct Top(v8::Global<v8::Object>);
 
 pub(in crate::js_v8) fn get_content_window(
     scope: &mut v8::PinScope<'_, '_>,
@@ -300,10 +297,8 @@ fn create_frame(
     let network = Rc::new(RefCell::new(NetworkTasks::new(registry.clone())));
 
     let owner = scope.get_current_context();
-    let parent_global = owner.global(scope);
-    let top = owner
-        .get_slot::<Top>()
-        .unwrap_or_else(|| Rc::new(Top(v8::Global::new(scope, parent_global))));
+    let element = (!policy.opaque_origin).then_some(element);
+    let place = super::super::window_tree::Place::in_current(scope, element);
     #[cfg(not(windows))]
     let (template, proxy) = if let Some(previous) = previous {
         let context = v8::Local::new(scope, &previous.context);
@@ -336,18 +331,8 @@ fn create_frame(
     }
     context.set_allow_generation_from_strings(policy.scripts_allowed);
     let scope = &mut v8::ContextScope::new(scope, context);
-    context.set_slot(top.clone());
+    context.set_slot(place);
     bootstrap::initialize_window(scope, &document, &registry, &window, &network);
-    let global = context.global(scope);
-    let top = v8::Local::new(scope, &top.0);
-    global.set(scope, v8_str(scope, "parent").into(), parent_global.into());
-    global.set(scope, v8_str(scope, "top").into(), top.into());
-    let element = if policy.opaque_origin {
-        v8::null(scope).into()
-    } else {
-        element.into()
-    };
-    global.set(scope, v8_str(scope, "frameElement").into(), element);
     let wrapper = create_js_node(scope, document.clone(), &registry, &document);
     if policy.scripts_allowed && !matches!(source, Source::Blank) {
         super::frame_scripts::prepare(&registry, &document);
@@ -365,7 +350,9 @@ fn create_frame(
 
 /// Snapshot weak references so callbacks may remove themselves, siblings or
 /// ancestors without holding a borrow of the frame tree across script.
-pub(in crate::js_v8) fn descendants(registry: &NodeRegistry) -> impl Iterator<Item = Rc<Frame>> + use<> {
+pub(in crate::js_v8) fn descendants(
+    registry: &NodeRegistry,
+) -> impl Iterator<Item = Rc<Frame>> + use<> {
     let mut frames = Vec::new();
     let mut pending: Vec<_> = registry.frames.borrow().values().cloned().collect();
     while let Some(frame) = pending.pop() {
@@ -377,6 +364,7 @@ pub(in crate::js_v8) fn descendants(registry: &NodeRegistry) -> impl Iterator<It
 
 impl Frame {
     pub(super) fn discard(&self) {
+        self.registry.discarded.set(true);
         self.window.borrow_mut().messages.clear();
         self.window.borrow_mut().timers.clear();
         self.window.borrow_mut().animation_frames.clear();

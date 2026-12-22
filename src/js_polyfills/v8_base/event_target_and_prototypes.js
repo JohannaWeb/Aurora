@@ -81,7 +81,7 @@
                     var entry = snapshot[i];
                     if (entry.capture !== capturePhase) continue;
                     if (entry.once) node.removeEventListener(event.type, entry.listener, entry.capture);
-                    __aurora.__aurora_invoke__(entry.listener, node, event);
+                    __aurora.__aurora_invoke_listener__(entry.listener, node, event);
                     if (state.immediateStop) return;
                 }
             }

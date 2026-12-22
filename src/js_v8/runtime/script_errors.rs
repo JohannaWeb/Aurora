@@ -5,6 +5,7 @@ use std::cell::Cell;
 
 use super::super::history::fire_at_window;
 use super::super::registry::NodeRegistry;
+use super::super::window_event;
 use super::{ctx_registry, type_error, v8_str};
 
 /// Set while a window hears about an exception, so that one thrown by its
@@ -233,6 +234,20 @@ pub(super) fn invoke(
     }
 }
 
+/// `invokeListener(listener, target, event)`: [`invoke`], with `event` as the
+/// `window.event` meanwhile.
+pub(super) fn invoke_listener(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    retval: v8::ReturnValue,
+) {
+    if let Ok(listener) = v8::Local::<v8::Object>::try_from(args.get(0)) {
+        window_event::during(scope, listener, args.get(1), args.get(2), |scope| {
+            invoke(scope, args, retval);
+        });
+    }
+}
+
 /// `invokeHandler(handler, target, event)`: runs an `on…` handler. Returns
 /// whether it cancels the event.
 /// <https://html.spec.whatwg.org/multipage/webappapis.html#the-event-handler-processing-algorithm>
@@ -257,7 +272,12 @@ pub(super) fn invoke_handler(
         retval.set_bool(result.is_some_and(|result| result.is_true()));
         return;
     }
-    let result = call(scope, handler, args.get(1), &[event.into()]);
+    let mut result = None;
+    window_event::during(scope, handler.into(), args.get(1), event.into(), |scope| {
+        let result_here = call(scope, handler, args.get(1), &[event.into()]);
+        result = result_here.map(|result| v8::Global::new(scope, result));
+    });
+    let result = result.map(|result| v8::Local::new(scope, result));
     retval.set_bool(kind != "beforeunload" && result.is_some_and(|result| result.is_false()));
 }
 

@@ -56,7 +56,10 @@ mod text_encoding;
 mod tree;
 mod v8_ext;
 mod web_url;
+mod window_browser;
+mod window_event;
 mod window_members;
 mod window_name;
+mod window_tree;
 
 pub(crate) use runtime::V8Runtime;

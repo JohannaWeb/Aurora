@@ -129,6 +129,11 @@ pub(super) fn install_globals<'s>(
     super::super::internals::set_fn(scope, "__aurora_invoke__", script_errors::invoke);
     super::super::internals::set_fn(
         scope,
+        "__aurora_invoke_listener__",
+        script_errors::invoke_listener,
+    );
+    super::super::internals::set_fn(
+        scope,
         "__aurora_invoke_handler__",
         script_errors::invoke_handler,
     );

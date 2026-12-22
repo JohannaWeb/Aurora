@@ -6,7 +6,7 @@ use crate::dom::{Node, NodePtr};
 
 use super::super::bindings::ToJs;
 use super::super::collections::{Collection, View};
-use super::{NodeRegistry, frames::Frame, v8_str};
+use super::{NodeRegistry, frames::Frame};
 
 pub(super) fn new_context<'s>(scope: &mut v8::PinScope<'s, '_, ()>) -> v8::Local<'s, v8::Context> {
     let template = global_template(scope);
@@ -60,23 +60,7 @@ pub(in crate::js_v8) fn named_properties<'s>(
 }
 
 pub(super) fn install_length(scope: &mut v8::PinScope<'_, '_>, global: v8::Local<v8::Object>) {
-    let key = v8_str(scope, "length");
-    let getter = v8::Function::builder(length)
-        .constructor_behavior(v8::ConstructorBehavior::Throw)
-        .build(scope)
-        .expect("Window.length getter");
-    getter.set_name(v8_str(scope, "get length"));
-    let setter = v8::Function::builder(super::super::window_members::replace)
-        .data(key.into())
-        .length(1)
-        .constructor_behavior(v8::ConstructorBehavior::Throw)
-        .build(scope)
-        .expect("Window.length setter");
-    setter.set_name(v8_str(scope, "set length"));
-    let mut descriptor = v8::PropertyDescriptor::new_from_get_set(getter.into(), setter.into());
-    descriptor.set_enumerable(true);
-    descriptor.set_configurable(true);
-    global.define_property(scope, key.into(), &descriptor);
+    super::super::window_members::replaceable_getter(scope, global, "length", length);
 }
 
 /// The target name (`window.name`) of a frame about to be created for

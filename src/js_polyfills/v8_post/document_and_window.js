@@ -110,9 +110,6 @@
             if (typeof globalThis.onscroll === 'function') globalThis.onscroll(event);
         };
     })();
-    globalThis.frames = globalThis;
-    globalThis.parent = globalThis;
-    globalThis.top = globalThis;
     globalThis.open = function(url) {
         if (url === undefined || url === null) return null;
         var raw = String(url).trim();

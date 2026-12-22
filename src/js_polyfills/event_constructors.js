@@ -137,11 +137,11 @@
                     state.target = state.currentTarget = target;
                     var handler = target.onmessage;
                     if (typeof handler === 'function') {
-                        __aurora.__aurora_invoke__(handler, target, event);
+                        __aurora.__aurora_invoke_listener__(handler, target, event);
                     }
                     var listeners = target.__listeners || [];
                     for (var i = 0; i < listeners.length; i++) {
-                        __aurora.__aurora_invoke__(listeners[i], target, event);
+                        __aurora.__aurora_invoke_listener__(listeners[i], target, event);
                     }
                 });
             };

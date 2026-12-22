@@ -21,6 +21,10 @@ pub(super) struct NodeRegistry {
     pub(super) pending_frames: RefCell<Vec<u32>>,
     pub(super) frame_loads: RefCell<Vec<(u32, std::rc::Weak<super::runtime::frames::Frame>)>>,
     wrappers: RefCell<BTreeMap<u32, v8::Global<v8::Object>>>,
+    /// Whether this window's frame was removed or has another page now.
+    pub(super) discarded: Cell<bool>,
+    /// `window.status`.
+    pub(super) status: RefCell<String>,
     /// When the user last pressed something in this window.
     pub(super) last_activation: Cell<Option<std::time::Instant>>,
     /// The live collections script holds (see `collections`).
@@ -176,6 +180,8 @@ impl NodeRegistry {
             pending_frames: RefCell::default(),
             frame_loads: RefCell::default(),
             wrappers: RefCell::new(BTreeMap::new()),
+            discarded: Cell::default(),
+            status: RefCell::default(),
             last_activation: Cell::default(),
             collections: RefCell::default(),
             templates: RefCell::new(BTreeMap::new()),

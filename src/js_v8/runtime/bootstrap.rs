@@ -91,6 +91,7 @@ pub(super) fn initialize_window(
     let global = context.global(scope);
     install_globals(scope, global, document, registry, window);
     run_bootstrap_scripts(scope, registry);
+    super::super::window_members::finish(scope, global);
     super::frame_properties::install_length(scope, global);
     super::frames::connected(registry, std::slice::from_ref(document));
     registry
