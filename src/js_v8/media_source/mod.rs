@@ -11,6 +11,7 @@
 
 mod clock;
 mod controls;
+pub(super) mod frame_callbacks;
 mod mime;
 mod source_buffer_cb;
 

@@ -76,6 +76,24 @@ pub(in crate::js_v8) fn install_prototype_members(
             vec![("attachInternals", attach_internals.map_fn_to(), 0)],
         ),
         "SVGElement" => (vec![("dataset", get_dataset.map_fn_to(), None)], vec![]),
+        "HTMLVideoElement" => {
+            use crate::js_v8::media_source::frame_callbacks;
+            (
+                vec![],
+                vec![
+                    (
+                        "requestVideoFrameCallback",
+                        frame_callbacks::request.map_fn_to(),
+                        1,
+                    ),
+                    (
+                        "cancelVideoFrameCallback",
+                        frame_callbacks::cancel.map_fn_to(),
+                        1,
+                    ),
+                ],
+            )
+        }
         "HTMLFormElement" => (vec![], vec![("reset", form_reset.map_fn_to(), 0)]),
         "HTMLIFrameElement" => (
             vec![

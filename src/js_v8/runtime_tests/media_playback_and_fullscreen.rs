@@ -238,3 +238,101 @@ fn media_members_live_on_the_prototypes() {
         Ok("0|0|function|function|4|false|4|3|play|TypeError".to_string())
     );
 }
+
+#[cfg(feature = "media-ffmpeg")]
+#[test]
+fn video_frame_callbacks_run_once_per_submitted_frame_and_can_cancel() {
+    use std::time::{Duration, Instant};
+
+    let dom = Parser::new("<video id='v'></video>").parse_document();
+    let mut runtime = super::runtime_with_render_doc(dom);
+    let bytes = include_bytes!("../../../tests/media/two-frames.webm");
+    runtime
+        .execute(&format!("const clip = new Uint8Array({bytes:?})"))
+        .unwrap();
+    runtime
+        .execute(
+            r#"
+            const video = document.getElementById('v');
+            const frames = [];
+            const media = new MediaSource();
+            media.addEventListener('sourceopen', () => {
+                const buffer = media.addSourceBuffer('video/webm; codecs="vp8"');
+                buffer.addEventListener('updateend', () => media.endOfStream());
+                buffer.appendBuffer(clip);
+            }, { once: true });
+            video.src = URL.createObjectURL(media);
+            let cancelled = 0;
+            let pending;
+            function capture(time, metadata) {
+                frames.push([metadata.presentedFrames, metadata.mediaTime,
+                    metadata.width, metadata.height,
+                    time >= metadata.presentationTime &&
+                    metadata.expectedDisplayTime >= metadata.presentationTime]);
+                video.cancelVideoFrameCallback(pending);
+                if (frames.length === 1) video.requestVideoFrameCallback(capture);
+            }
+            video.requestVideoFrameCallback(capture);
+            pending = video.requestVideoFrameCallback(() => cancelled++);
+        "#,
+        )
+        .unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        let now = crate::clock::now();
+        runtime.tick(now);
+        runtime.advance_media(now);
+        if runtime.eval_to_string("frames.length").unwrap() == "1" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        runtime.eval_to_string("JSON.stringify([frames, cancelled])"),
+        Ok("[[[1,0,16,16,true]],0]".into())
+    );
+
+    // A render tick with no new frame must leave the re-registered callback pending.
+    let now = crate::clock::now();
+    runtime.advance_media(now);
+    assert_eq!(runtime.eval_to_string("frames.length"), Ok("1".into()));
+
+    runtime.execute("video.play()").unwrap();
+    let t0 = crate::clock::now();
+    for step in 1..=16 {
+        let tick = t0 + Duration::from_millis(step * 100);
+        runtime.tick(tick);
+        runtime.advance_media(tick);
+        if runtime.eval_to_string("frames.length").unwrap() == "2" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        runtime.eval_to_string("JSON.stringify([frames, cancelled])"),
+        Ok("[[[1,0,16,16,true],[2,1,16,16,true]],0]".into())
+    );
+}
+
+#[test]
+fn video_frame_callback_methods_check_receiver_and_arguments() {
+    let mut runtime = V8Runtime::new(Parser::new("<video id='v'></video>").parse_document());
+    assert_eq!(
+        runtime.eval_to_string(r#"
+            const video = document.getElementById('v');
+            const proto = HTMLVideoElement.prototype;
+            let errors = 0;
+            for (const invoke of [
+                () => video.requestVideoFrameCallback(),
+                () => video.cancelVideoFrameCallback(),
+                () => proto.requestVideoFrameCallback.call(document.createElement('audio'), () => {})
+            ]) {
+                try { invoke(); } catch (e) { if (e instanceof TypeError) errors++; }
+            }
+            [errors, proto.requestVideoFrameCallback.length, proto.cancelVideoFrameCallback.length,
+                Object.hasOwn(video, 'requestVideoFrameCallback')].join('|');
+        "#),
+        Ok("3|1|1|false".into())
+    );
+}

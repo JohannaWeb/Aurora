@@ -35,6 +35,7 @@ impl NodeRegistry {
         self.templates.borrow_mut().clear();
         self.interface_prototypes.borrow_mut().clear();
         self.mo_observers.borrow_mut().clear();
+        self.video_frame_callbacks.borrow_mut().clear();
         *self.all_collection.borrow_mut() = None;
         self.scoped_registries.borrow_mut().clear();
         self.ce_registry.clear_v8_handles();

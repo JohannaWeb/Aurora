@@ -106,6 +106,9 @@ pub(super) struct NodeRegistry {
     pub(super) all_collection: RefCell<Option<v8::Global<v8::Object>>>,
     /// Per-instance streaming state for `TextDecoder`.
     pub(super) text_decoders: RefCell<Vec<super::text_encoding::DecoderState>>,
+    /// Pending callbacks and presented-frame counts keyed by `<video>` DOM node id.
+    pub(super) video_frame_callbacks:
+        RefCell<BTreeMap<u32, super::media_source::frame_callbacks::VideoFrameCallbacks>>,
     /// Active MSE playback engines keyed by `<video>`/`<audio>` DOM node id.
     pub(super) media_players: RefCell<BTreeMap<u32, crate::media::mse::MseMediaPlayer>>,
     /// Pending window fullscreen state transition requested by page script
@@ -201,6 +204,7 @@ impl NodeRegistry {
             history: RefCell::new(super::history::HistoryState::default()),
             all_collection: RefCell::new(None),
             text_decoders: RefCell::new(Vec::new()),
+            video_frame_callbacks: RefCell::default(),
             media_players: RefCell::new(BTreeMap::new()),
             pending_fullscreen: std::cell::Cell::new(None),
             capabilities: RefCell::new(crate::identity::Capabilities::all()),

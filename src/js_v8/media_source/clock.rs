@@ -42,6 +42,7 @@ pub(in crate::js_v8) fn advance_players(
         let mut players = registry.media_players.borrow_mut();
         for (&node_id, player) in players.iter_mut() {
             let mut update = player.advance(now);
+            let new_frame = update.frame.is_some();
             if update.frame.is_none()
                 && let Some(ref doc_rc) = render_doc
                 && let Some(dom_node) = registry.nodes.borrow().get(&node_id).cloned()
@@ -50,18 +51,22 @@ pub(in crate::js_v8) fn advance_players(
             {
                 update.frame = Some(current);
             }
-            updates.push((node_id, update));
+            updates.push((node_id, update, new_frame));
         }
     }
 
     let mut changed = false;
-    for (node_id, update) in updates {
+    for (node_id, update, new_frame) in updates {
+        let mut submitted = None;
         if let Some(frame) = update.frame
             && let Some(ref doc_rc) = render_doc
             && let Some(dom_node) = registry.nodes.borrow().get(&node_id).cloned()
-            && doc_rc.borrow_mut().queue_video_frame(&dom_node, frame)
         {
-            changed = true;
+            let metadata = super::frame_callbacks::FrameMetadata::from(&frame);
+            if doc_rc.borrow_mut().queue_video_frame(&dom_node, frame) {
+                submitted = new_frame.then_some(metadata);
+                changed = true;
+            }
         }
 
         if (update.timeupdate_due
@@ -102,6 +107,9 @@ pub(in crate::js_v8) fn advance_players(
             let recv = v8::undefined(tc).into();
             let _ = hook_fn.call(tc, recv, &[wrapper.into(), info.into()]);
             changed = true;
+        }
+        if let Some(frame) = submitted {
+            super::frame_callbacks::submitted(scope, registry, node_id, frame);
         }
     }
 

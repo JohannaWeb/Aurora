@@ -75,7 +75,7 @@ fn is_codec_supported(container: Container, codec: &str) -> bool {
     let is_mp4_audio = || {
         matches!(
             lc.as_str(),
-            "mp4a.40.2" | "mp4a.40.5" | "mp4a.40.29" | "mp4a.67" | "opus" | "flac"
+            "mp4a.40.2" | "mp4a.40.5" | "mp4a.40.29" | "mp4a.67" | "opus"
         )
     };
     let is_mp4_video = || {
@@ -137,6 +137,7 @@ mod tests {
         assert!(!is_mime_supported(r#"video/mp4; codecs="hvc1.1.6.L93.B0""#));
         assert!(!is_mime_supported(r#"audio/mp4; codecs="ec-3""#));
         assert!(!is_mime_supported(r#"audio/mp4; codecs="ac-3""#));
+        assert!(!is_mime_supported(r#"audio/mp4; codecs="flac""#));
         assert!(!is_mime_supported(r#"audio/mp4; codecs="avc1.4d401f""#));
         assert!(!is_mime_supported(r#"video/ogg; codecs="theora""#));
     }

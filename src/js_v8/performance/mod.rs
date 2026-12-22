@@ -36,7 +36,7 @@ impl PerformanceState {
         }
     }
 
-    fn now_ms(&self) -> f64 {
+    pub(super) fn now_ms(&self) -> f64 {
         if crate::fetch::replay::start_time_ms().is_some() {
             crate::clock::script_elapsed_ms()
         } else {
