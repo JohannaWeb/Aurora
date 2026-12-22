@@ -1,4 +1,5 @@
 use super::*;
+use crate::dom::Attribute;
 use crate::js_v8::registry::NodeRegistry;
 use std::rc::Rc;
 
@@ -73,6 +74,17 @@ pub(crate) enum DomMutation<'a> {
     RemoveAttribute {
         node: &'a NodePtr,
         name: &'a str,
+    },
+    /// An attribute that has a namespace.
+    SetAttributeNs {
+        node: &'a NodePtr,
+        attribute: Attribute,
+    },
+    /// An attribute that has a namespace.
+    RemoveAttributeNs {
+        node: &'a NodePtr,
+        namespace: &'a str,
+        local_name: &'a str,
     },
     SetTextContent {
         node: &'a NodePtr,

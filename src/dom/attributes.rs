@@ -2,18 +2,80 @@
 //! <https://dom.spec.whatwg.org/#concept-element-attribute>
 //!
 //! Attributes keep the order they were added in, which script and
-//! serialization can see. The map-like methods take qualified names, as
-//! `getAttribute` does.
+//! serialization can see. The map-like methods are about attributes without
+//! a namespace, which is what HTML gives a meaning to; [`Attributes::find`]
+//! takes a qualified name, as `getAttribute` does.
 
 use std::collections::BTreeMap;
 
 /// One attribute of an element.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Attribute {
     /// The qualified name, for example `class` or `xlink:href`.
     name: String,
+    /// How much of `name` is the prefix; 0 without one.
+    prefix_len: usize,
+    namespace: Option<Box<str>>,
     value: String,
 }
+
+impl Attribute {
+    pub fn new(
+        namespace: Option<&str>,
+        prefix: Option<&str>,
+        local_name: &str,
+        value: String,
+    ) -> Self {
+        Self {
+            name: match prefix {
+                Some(prefix) => format!("{prefix}:{local_name}"),
+                None => local_name.to_string(),
+            },
+            prefix_len: prefix.map_or(0, str::len),
+            namespace: namespace.map(Into::into),
+            value,
+        }
+    }
+
+    /// The qualified name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn local_name(&self) -> &str {
+        match self.prefix_len {
+            0 => &self.name,
+            len => &self.name[len + 1..],
+        }
+    }
+
+    pub fn prefix(&self) -> Option<&str> {
+        (self.prefix_len > 0).then(|| &self.name[..self.prefix_len])
+    }
+
+    pub fn namespace(&self) -> Option<&str> {
+        self.namespace.as_deref()
+    }
+
+    pub fn value(&self) -> &str {
+        &self.value
+    }
+
+    /// Whether this is the attribute with that namespace and local name,
+    /// which an element has at most one of.
+    fn is(&self, namespace: Option<&str>, local_name: &str) -> bool {
+        self.namespace() == namespace && self.local_name() == local_name
+    }
+}
+
+/// The prefix does not matter: <https://dom.spec.whatwg.org/#concept-node-equals>.
+impl PartialEq for Attribute {
+    fn eq(&self, other: &Self) -> bool {
+        self.is(other.namespace(), other.local_name()) && self.value == other.value
+    }
+}
+
+impl Eq for Attribute {}
 
 /// The ordered attributes of an element. Two lists are equal when they hold
 /// the same attributes, in any order.
@@ -25,10 +87,46 @@ type Iter<'a> = std::iter::Map<std::slice::Iter<'a, Attribute>, fn(&Attribute) -
 
 impl Attributes {
     fn position(&self, name: &str) -> Option<usize> {
-        self.0.iter().position(|attribute| attribute.name == name)
+        self.0
+            .iter()
+            .position(|attribute| attribute.name == name && attribute.namespace.is_none())
     }
 
-    /// The value of the first attribute named `name`.
+    /// The first attribute with that qualified name, in any namespace.
+    pub fn find(&self, qualified_name: &str) -> Option<&Attribute> {
+        self.0
+            .iter()
+            .find(|attribute| attribute.name == qualified_name)
+    }
+
+    pub fn find_ns(&self, namespace: Option<&str>, local_name: &str) -> Option<&Attribute> {
+        self.0
+            .iter()
+            .find(|attribute| attribute.is(namespace, local_name))
+    }
+
+    /// Changes the value of the attribute with the same namespace and local
+    /// name, or appends `attribute`; returns the value it had.
+    pub fn set_ns(&mut self, attribute: Attribute) -> Option<String> {
+        let same = |known: &&mut Attribute| known.is(attribute.namespace(), attribute.local_name());
+        if let Some(known) = self.0.iter_mut().find(same) {
+            return Some(std::mem::replace(&mut known.value, attribute.value));
+        }
+        self.0.push(attribute);
+        None
+    }
+
+    pub fn remove_ns(&mut self, namespace: Option<&str>, local_name: &str) -> Option<Attribute> {
+        let found = |attribute: &Attribute| attribute.is(namespace, local_name);
+        let index = self.0.iter().position(found)?;
+        Some(self.0.remove(index))
+    }
+
+    pub fn as_slice(&self) -> &[Attribute] {
+        &self.0
+    }
+
+    /// The value of the attribute `name`.
     pub fn get(&self, name: &str) -> Option<&String> {
         self.position(name).map(|index| &self.0[index].value)
     }
@@ -37,22 +135,26 @@ impl Attributes {
         self.position(name).is_some()
     }
 
-    /// Sets the first attribute named `name`, or appends one; returns the
-    /// value it had.
+    /// Sets the attribute `name`, or appends one; returns the value it had.
     pub fn insert(&mut self, name: String, value: String) -> Option<String> {
         if let Some(index) = self.position(&name) {
             return Some(std::mem::replace(&mut self.0[index].value, value));
         }
-        self.0.push(Attribute { name, value });
+        self.0.push(Attribute {
+            name,
+            prefix_len: 0,
+            namespace: None,
+            value,
+        });
         None
     }
 
-    /// Removes the first attribute named `name` and returns its value.
+    /// Removes the attribute `name` and returns its value.
     pub fn remove(&mut self, name: &str) -> Option<String> {
         self.position(name).map(|index| self.0.remove(index).value)
     }
 
-    /// The qualified names and values, in order.
+    /// The qualified names and values of all attributes, in order.
     pub fn iter(&self) -> Iter<'_> {
         self.0
             .iter()
@@ -108,7 +210,7 @@ impl From<BTreeMap<String, String>> for Attributes {
 
 #[cfg(test)]
 mod tests {
-    use super::Attributes;
+    use super::{Attribute, Attributes};
 
     fn list(entries: &[(&str, &str)]) -> Attributes {
         entries
@@ -128,6 +230,23 @@ mod tests {
         assert_eq!(attributes.insert("title".into(), "u".into()), None);
         let names: Vec<_> = attributes.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["class", "id", "title"]);
+    }
+
+    #[test]
+    fn attributes_differ_by_namespace() {
+        let mut attributes = list(&[("x", "none")]);
+        let namespaced = |prefix, value: &str| Attribute::new(Some("n"), prefix, "x", value.into());
+        assert_eq!(attributes.set_ns(namespaced(Some("p"), "a")), None);
+        assert_eq!(attributes.set_ns(namespaced(None, "b")), Some("a".into()));
+        assert_eq!(attributes.get("x"), Some(&"none".to_string()));
+        assert_eq!(attributes.get("p:x"), None);
+        let found = attributes.find("p:x").expect("keeps its first prefix");
+        assert_eq!(
+            (found.prefix(), found.local_name(), found.value()),
+            (Some("p"), "x", "b")
+        );
+        assert!(attributes.remove_ns(Some("n"), "x").is_some());
+        assert_eq!(attributes, list(&[("x", "none")]));
     }
 
     #[test]

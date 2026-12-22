@@ -173,7 +173,7 @@ pub(super) fn enqueue_disconnected_reactions(registry: &Rc<NodeRegistry>, remove
 pub(super) fn enqueue_attribute_changed_reaction(
     registry: &Rc<NodeRegistry>,
     node: &NodePtr,
-    name: &str,
+    (namespace, name): (Option<&str>, &str),
     old_value: Option<String>,
     new_value: Option<String>,
 ) {
@@ -202,6 +202,7 @@ pub(super) fn enqueue_attribute_changed_reaction(
             name.to_string(),
             old_value,
             new_value,
+            namespace.map(str::to_string),
         );
     }
 }

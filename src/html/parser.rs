@@ -116,6 +116,17 @@ impl AuroraTreeSink {
     }
 }
 
+/// The parser gives `xlink:href` and the like on foreign elements a namespace.
+fn dom_attribute(attr: &Attribute) -> crate::dom::Attribute {
+    let namespace = &*attr.name.ns;
+    crate::dom::Attribute::new(
+        (!namespace.is_empty()).then_some(namespace),
+        attr.name.prefix.as_deref(),
+        &attr.name.local,
+        attr.value.to_string(),
+    )
+}
+
 impl TreeSink for AuroraTreeSink {
     type Handle = HtmlHandle;
     type Output = NodePtr;
@@ -149,10 +160,10 @@ impl TreeSink for AuroraTreeSink {
         attrs: Vec<Attribute>,
         _flags: ElementFlags,
     ) -> Self::Handle {
-        let attributes = attrs
-            .into_iter()
-            .map(|attr| (attr.name.local.to_string(), attr.value.to_string()))
-            .collect::<Attributes>();
+        let mut attributes = Attributes::default();
+        for attr in &attrs {
+            attributes.set_ns(dom_attribute(attr));
+        }
         let node = Node::element_with_attributes(name.local.to_string(), attributes, Vec::new());
 
         if &*name.local == "template" {
@@ -251,9 +262,12 @@ impl TreeSink for AuroraTreeSink {
             return;
         };
         for attr in attrs {
-            let name = attr.name.local.to_string();
-            if !element.attributes.contains_key(&name) {
-                element.attributes.insert(name, attr.value.to_string());
+            let attr = dom_attribute(&attr);
+            let known = element
+                .attributes
+                .find_ns(attr.namespace(), attr.local_name());
+            if known.is_none() {
+                element.attributes.set_ns(attr);
             }
         }
     }

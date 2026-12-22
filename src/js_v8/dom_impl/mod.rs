@@ -106,6 +106,7 @@ macro_rules! reflect_enumerated {
 }
 
 mod activation;
+mod attributes;
 mod character_data;
 mod child_node;
 mod controls;
@@ -159,8 +160,7 @@ pub(super) fn element_children(node: &NodePtr) -> impl DoubleEndedIterator<Item 
         .filter(|child| node_type(child) == 1)
 }
 
-/// The element's attribute `name`, matched exactly. Aurora keeps no
-/// attribute namespaces or prefixes, and does not lowercase names yet.
+/// The value of the element's attribute `name`, one without a namespace.
 pub(super) fn attribute(this: &NodePtr, name: &str) -> Option<String> {
     match &*this.borrow() {
         Node::Element(el) => el.attributes.get(name).cloned(),

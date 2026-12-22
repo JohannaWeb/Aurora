@@ -46,6 +46,7 @@ pub(super) enum MutationRecordData {
     Attributes {
         target: u32,
         name: String,
+        namespace: Option<String>,
         old_value: Option<String>,
     },
     CharacterData {

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr, change::DomChange, edit};
+use crate::dom::{Attribute, Node, NodePtr, change::DomChange, edit};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::{
     form_associated, image_load, link_load, media_element, mutation_observer, script_load,
@@ -62,7 +62,13 @@ pub(super) fn apply_attribute_edit(
         _ => return result,
     };
 
-    enqueue_attribute_changed_reaction(registry, node, name, old_value.clone(), new_value.cloned());
+    enqueue_attribute_changed_reaction(
+        registry,
+        node,
+        (None, name),
+        old_value.clone(),
+        new_value.cloned(),
+    );
     form_associated::sync_after_attribute_change(registry, node, name);
     if matches!(name, "src" | "srcdoc" | "sandbox") {
         crate::js_v8::runtime::frames::source_changed(registry, node, target_id);
@@ -81,7 +87,7 @@ pub(super) fn apply_attribute_edit(
     } else if new_value.is_some() && matches!(name, "href" | "rel") {
         link_load::attr_changed(registry, node);
     }
-    mutation_observer::queue_attribute(registry, target_id, name, old_value.as_deref());
+    mutation_observer::queue_attribute(registry, target_id, (None, name), old_value.as_deref());
     registry.mark_style_dirty(node);
 
     let sync_attribute = || match new_value {
@@ -99,4 +105,94 @@ pub(super) fn apply_attribute_edit(
     }
     result.changed = true;
     result
+}
+
+/// Sets an attribute that has a namespace. HTML gives those no meaning, so
+/// unlike [`apply_attribute_edit`] this has no effects beyond the attribute.
+pub(super) fn set_namespaced_attribute(
+    registry: &Rc<NodeRegistry>,
+    node: &NodePtr,
+    attribute: Attribute,
+) -> DomMutationResult {
+    let old_value = match &mut *node.borrow_mut() {
+        Node::Element(el) => el.attributes.set_ns(attribute.clone()),
+        _ => None,
+    };
+    let kind = DomMutationKind::SetAttribute;
+    let value = Some(attribute.value());
+    namespaced_attribute_changed(
+        registry,
+        node,
+        kind,
+        &attribute,
+        old_value.as_deref(),
+        value,
+    )
+}
+
+pub(super) fn remove_namespaced_attribute(
+    registry: &Rc<NodeRegistry>,
+    node: &NodePtr,
+    namespace: &str,
+    local_name: &str,
+) -> DomMutationResult {
+    let removed = match &mut *node.borrow_mut() {
+        Node::Element(el) => el.attributes.remove_ns(Some(namespace), local_name),
+        _ => None,
+    };
+    let kind = DomMutationKind::RemoveAttribute;
+    match removed {
+        Some(removed) => {
+            let old_value = Some(removed.value());
+            namespaced_attribute_changed(registry, node, kind, &removed, old_value, None)
+        }
+        None => DomMutationResult {
+            kind,
+            render_synced: true,
+            target_id: registry.register(node.clone()),
+            changed: false,
+        },
+    }
+}
+
+fn namespaced_attribute_changed(
+    registry: &Rc<NodeRegistry>,
+    node: &NodePtr,
+    kind: DomMutationKind,
+    attribute: &Attribute,
+    old_value: Option<&str>,
+    new_value: Option<&str>,
+) -> DomMutationResult {
+    let target_id = registry.register(node.clone());
+    let name = (attribute.namespace(), attribute.local_name());
+    enqueue_attribute_changed_reaction(
+        registry,
+        node,
+        name,
+        old_value.map(str::to_string),
+        new_value.map(str::to_string),
+    );
+    mutation_observer::queue_attribute(registry, target_id, name, old_value);
+    registry.mark_style_dirty(node);
+    // The renderer knows attributes by qualified name; another attribute may
+    // share this one's.
+    let shown = match &*node.borrow() {
+        Node::Element(el) => el.attributes.find(attribute.name()).cloned(),
+        _ => None,
+    };
+    let render_synced = match shown {
+        Some(shown) => {
+            registry.sync_attribute_to_render_document(node, shown.name(), shown.value())
+        }
+        None => registry.sync_remove_attribute_from_render_document(node, attribute.name()),
+    };
+    if !render_synced {
+        schedule_sync_failure(registry);
+    }
+    DomMutationResult {
+        kind,
+        render_synced,
+        target_id,
+        changed: true,
+    }
 }

@@ -79,6 +79,7 @@ impl CeRegistry {
         name: String,
         old_value: Option<String>,
         new_value: Option<String>,
+        namespace: Option<String>,
     ) {
         self.reaction_queues
             .borrow_mut()
@@ -89,6 +90,7 @@ impl CeRegistry {
                 name,
                 old_value,
                 new_value,
+                namespace,
             });
         self.enqueue_element_id(node_id);
     }

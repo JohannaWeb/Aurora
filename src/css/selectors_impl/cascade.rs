@@ -130,38 +130,21 @@ impl<'a> selectors::Element for CascadeElement<'a> {
         local_name: &CssString,
         operation: &AttrSelectorOperation<&CssString>,
     ) -> bool {
-        // Ignore namespace for HTML.
-        if let NamespaceConstraint::Specific(ns) = ns
-            && !ns.0.is_empty()
-        {
-            return false;
-        }
         let name = local_name.0.to_ascii_lowercase();
-        let actual = self.element.attributes.get(&name).map(String::as_str);
-
-        match operation {
-            AttrSelectorOperation::Exists => actual.is_some(),
-            AttrSelectorOperation::WithValue {
-                operator,
-                case_sensitivity,
-                value,
-            } => {
-                let Some(actual) = actual else { return false };
-                let (a, e) = match case_sensitivity {
-                    CaseSensitivity::AsciiCaseInsensitive => {
-                        (actual.to_ascii_lowercase(), value.0.to_ascii_lowercase())
-                    }
-                    CaseSensitivity::CaseSensitive => (actual.to_string(), value.0.clone()),
-                };
-                match operator {
-                    AttrSelectorOperator::Equal => a == e,
-                    AttrSelectorOperator::Includes => a.split_whitespace().any(|w| w == e),
-                    AttrSelectorOperator::DashMatch => a == e || a.starts_with(&format!("{e}-")),
-                    AttrSelectorOperator::Prefix => a.starts_with(e.as_str()),
-                    AttrSelectorOperator::Suffix => a.ends_with(e.as_str()),
-                    AttrSelectorOperator::Substring => a.contains(e.as_str()),
-                }
+        let attributes = &self.element.attributes;
+        match ns {
+            // `[attr]`, and as Aurora declares no `@namespace`, `[|attr]`.
+            NamespaceConstraint::Specific(ns) => {
+                ns.0.is_empty()
+                    && attributes
+                        .get(&name)
+                        .is_some_and(|value| attribute_value_matches(value, operation))
             }
+            // `[*|attr]`
+            NamespaceConstraint::Any => attributes.as_slice().iter().any(|attribute| {
+                attribute.local_name() == name
+                    && attribute_value_matches(attribute.value(), operation)
+            }),
         }
     }
 
@@ -312,4 +295,29 @@ pub fn element_matches(
         MatchingForInvalidation::No,
     );
     matches_selector(selector, 0, None, &el, &mut ctx)
+}
+
+fn attribute_value_matches(actual: &str, operation: &AttrSelectorOperation<&CssString>) -> bool {
+    let AttrSelectorOperation::WithValue {
+        operator,
+        case_sensitivity,
+        value,
+    } = operation
+    else {
+        return true;
+    };
+    let (a, e) = match case_sensitivity {
+        CaseSensitivity::AsciiCaseInsensitive => {
+            (actual.to_ascii_lowercase(), value.0.to_ascii_lowercase())
+        }
+        CaseSensitivity::CaseSensitive => (actual.to_string(), value.0.clone()),
+    };
+    match operator {
+        AttrSelectorOperator::Equal => a == e,
+        AttrSelectorOperator::Includes => a.split_whitespace().any(|w| w == e),
+        AttrSelectorOperator::DashMatch => a == e || a.starts_with(&format!("{e}-")),
+        AttrSelectorOperator::Prefix => a.starts_with(e.as_str()),
+        AttrSelectorOperator::Suffix => a.ends_with(e.as_str()),
+        AttrSelectorOperator::Substring => a.contains(e.as_str()),
+    }
 }

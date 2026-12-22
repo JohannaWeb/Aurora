@@ -46,7 +46,7 @@ fn element_attributes_are_generated_and_toggle_attribute_works() {
             ids.join('|'), seen.join(','), arity].join(' / ');
     })()"#
         ),
-        Ok("0 /  / 1||true|true|1|true|false / true||false|false|false|false|true|true| / x|x|true / flag:null>,flag:>on,flag:on>null / true".into())
+        Ok("0 /  / 1||true|true|1|false|false / true||false|false|false|false|true|true| / x|x|true / flag:null>,flag:>on,flag:on>null / true".into())
     );
 }
 

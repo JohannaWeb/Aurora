@@ -143,16 +143,13 @@ pub(super) fn run_upgrade_constructor(
             let _ = hook.call(scope, wrapper.into(), &[ctor.into()]);
         }
 
-        let attributes: Vec<(String, String)> = match &*node.borrow() {
-            Node::Element(el) => el
-                .attributes
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect(),
+        let attributes = match &*node.borrow() {
+            Node::Element(el) => el.attributes.as_slice().to_vec(),
             _ => Vec::new(),
         };
-        for (name, value) in attributes {
-            if !definition.observed_attributes.contains(&name) {
+        for attribute in attributes {
+            let name = attribute.local_name();
+            if !definition.observed_attributes.contains(name) {
                 continue;
             }
             if let Some(callback) = &definition.attribute_changed {
@@ -163,9 +160,10 @@ pub(super) fn run_upgrade_constructor(
                     node_id,
                     Reaction::AttributeChanged {
                         callback: callback.clone(),
-                        name,
+                        name: name.to_string(),
                         old_value: None,
-                        new_value: Some(value),
+                        new_value: Some(attribute.value().to_string()),
+                        namespace: attribute.namespace().map(str::to_string),
                     },
                 );
             }

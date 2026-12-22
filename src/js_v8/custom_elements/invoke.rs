@@ -152,12 +152,13 @@ pub(super) fn invoke_reaction(
             name,
             old_value,
             new_value,
+            namespace,
         } => {
             let cb = v8::Local::new(scope, callback);
             let name_arg = string_or_null(scope, &Some(name));
             let old_arg = string_or_null(scope, &old_value);
             let new_arg = string_or_null(scope, &new_value);
-            let namespace_arg: v8::Local<v8::Value> = v8::null(scope).into();
+            let namespace_arg = string_or_null(scope, &namespace);
             let _ = cb.call(
                 scope,
                 recv.into(),

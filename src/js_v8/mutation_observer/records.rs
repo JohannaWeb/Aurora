@@ -43,7 +43,7 @@ pub(in crate::js_v8) fn queue_childlist(
 pub(in crate::js_v8) fn queue_attribute(
     registry: &Rc<NodeRegistry>,
     target_id: u32,
-    name: &str,
+    (namespace, name): (Option<&str>, &str),
     old_value: Option<&str>,
 ) {
     queue_record(
@@ -53,6 +53,7 @@ pub(in crate::js_v8) fn queue_attribute(
         |e| MutationRecordData::Attributes {
             target: target_id,
             name: name.to_string(),
+            namespace: namespace.map(str::to_string),
             old_value: e
                 .attribute_old_value
                 .then(|| old_value.map(str::to_string))
@@ -195,7 +196,12 @@ fn build_record<'s>(
     rec: &MutationRecordData,
 ) -> v8::Local<'s, v8::Object> {
     let obj = v8::Object::new(scope);
-    for k in ["oldValue", "previousSibling", "nextSibling"] {
+    for k in [
+        "attributeNamespace",
+        "oldValue",
+        "previousSibling",
+        "nextSibling",
+    ] {
         let key = v8_str(scope, k);
         let null = v8::null(scope);
         obj.set(scope, key.into(), null.into());
@@ -223,11 +229,15 @@ fn build_record<'s>(
         MutationRecordData::Attributes {
             target,
             name,
+            namespace,
             old_value,
         } => {
             set_str(scope, obj, "type", "attributes");
             set_target(scope, obj, registry, &document, *target);
             set_str(scope, obj, "attributeName", name);
+            if let Some(namespace) = namespace {
+                set_str(scope, obj, "attributeNamespace", namespace);
+            }
             if let Some(old_value) = old_value {
                 set_str(scope, obj, "oldValue", old_value);
             }

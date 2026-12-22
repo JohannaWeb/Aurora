@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::{Attribute, Node, NodePtr};
 use crate::js_v8::bindings::{ElementMembers, Fallible};
 use crate::js_v8::node_create::{interface_for, node_type, parent_of};
 use crate::js_v8::registry::NodeRegistry;
@@ -10,10 +10,8 @@ use crate::js_v8::tree::mutation;
 use super::document::{
     elements_by_class_name, elements_by_tag_name, parse_selectors, selector_root,
 };
-use super::{Dom, Scope, attribute, remove_attribute, set_attribute};
+use super::{Dom, Scope, attribute, attributes, remove_attribute, set_attribute};
 
-/// The `NS` forms ignore the namespace, as the hand-written ones did, until
-/// Aurora stores attribute namespaces.
 const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
 const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 
@@ -104,17 +102,22 @@ impl ElementMembers for Dom {
         this: &NodePtr,
         name: String,
     ) -> Fallible<Option<String>> {
-        Ok(attribute(this, &name))
+        Ok(attributes::find(this, name, |found| {
+            found.value().to_string()
+        }))
     }
 
     fn get_attribute_ns(
         _: Scope,
         _: &Rc<NodeRegistry>,
         this: &NodePtr,
-        _namespace: Option<String>,
+        namespace: Option<String>,
         local_name: String,
     ) -> Fallible<Option<String>> {
-        Ok(attribute(this, &local_name))
+        let namespace = namespace.as_deref();
+        Ok(attributes::find_ns(this, namespace, &local_name, |found| {
+            found.value().to_string()
+        }))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-element-setattribute>
@@ -125,19 +128,20 @@ impl ElementMembers for Dom {
         name: String,
         value: String,
     ) -> Fallible<()> {
-        set_attribute(registry, this, &name, &value);
-        Ok(())
+        attributes::set_by_name(registry, this, name, value)
     }
 
+    /// <https://dom.spec.whatwg.org/#dom-element-setattributens>
     fn set_attribute_ns(
         _: Scope,
         registry: &Rc<NodeRegistry>,
         this: &NodePtr,
-        _namespace: Option<String>,
+        namespace: Option<String>,
         qualified_name: String,
         value: String,
     ) -> Fallible<()> {
-        set_attribute(registry, this, &qualified_name, &value);
+        let attribute = attributes::validate_and_extract(namespace, &qualified_name, value)?;
+        attributes::set(registry, this, attribute);
         Ok(())
     }
 
@@ -148,7 +152,9 @@ impl ElementMembers for Dom {
         this: &NodePtr,
         name: String,
     ) -> Fallible<()> {
-        remove_attribute(registry, this, &name);
+        if let Some(found) = attributes::find(this, name, Attribute::clone) {
+            attributes::remove(registry, this, &found);
+        }
         Ok(())
     }
 
@@ -156,10 +162,13 @@ impl ElementMembers for Dom {
         _: Scope,
         registry: &Rc<NodeRegistry>,
         this: &NodePtr,
-        _namespace: Option<String>,
+        namespace: Option<String>,
         local_name: String,
     ) -> Fallible<()> {
-        remove_attribute(registry, this, &local_name);
+        let namespace = namespace.as_deref();
+        if let Some(found) = attributes::find_ns(this, namespace, &local_name, Attribute::clone) {
+            attributes::remove(registry, this, &found);
+        }
         Ok(())
     }
 
@@ -173,17 +182,18 @@ impl ElementMembers for Dom {
         name: String,
         force: Option<bool>,
     ) -> Fallible<bool> {
-        let present = attribute(this, &name).is_some();
-        Ok(match (present, force) {
-            (false, None | Some(true)) => {
-                set_attribute(registry, this, &name, "");
+        let name = attributes::valid_local_name(name)?;
+        let known = attributes::find(this, name.clone(), Attribute::clone);
+        Ok(match (known, force) {
+            (None, None | Some(true)) => {
+                attributes::set_by_name(registry, this, name, String::new())?;
                 true
             }
-            (true, None | Some(false)) => {
-                remove_attribute(registry, this, &name);
+            (Some(known), None | Some(false)) => {
+                attributes::remove(registry, this, &known);
                 false
             }
-            (present, _) => present,
+            (known, _) => known.is_some(),
         })
     }
 
@@ -194,17 +204,17 @@ impl ElementMembers for Dom {
         this: &NodePtr,
         name: String,
     ) -> Fallible<bool> {
-        Ok(attribute(this, &name).is_some())
+        Ok(attributes::find(this, name, |_| ()).is_some())
     }
 
     fn has_attribute_ns(
         _: Scope,
         _: &Rc<NodeRegistry>,
         this: &NodePtr,
-        _namespace: Option<String>,
+        namespace: Option<String>,
         local_name: String,
     ) -> Fallible<bool> {
-        Ok(attribute(this, &local_name).is_some())
+        Ok(attributes::find_ns(this, namespace.as_deref(), &local_name, |_| ()).is_some())
     }
 
     /// <https://dom.spec.whatwg.org/#dom-element-closest>

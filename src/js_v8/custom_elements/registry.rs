@@ -53,6 +53,7 @@ pub(super) enum Reaction {
         name: String,
         old_value: Option<String>,
         new_value: Option<String>,
+        namespace: Option<String>,
     },
     /// `adoptedCallback(oldDocument, newDocument)`, enqueued by the adopting
     /// steps when an element moves between documents. Unreachable while Aurora

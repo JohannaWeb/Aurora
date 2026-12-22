@@ -1,4 +1,6 @@
-use super::attributes::apply_attribute_edit;
+use super::attributes::{
+    apply_attribute_edit, remove_namespaced_attribute, set_namespaced_attribute,
+};
 use super::mirror::{
     insertion_nodes, needs_composed_sync, node_ids, sync_inserted_nodes_to_render_document,
     sync_removed_node_from_render_document,
@@ -186,6 +188,14 @@ pub(crate) fn apply_dom_mutation(
         DomMutation::RemoveAttribute { node, name } => {
             apply_attribute_edit(registry, node, name, None)
         }
+        DomMutation::SetAttributeNs { node, attribute } => {
+            set_namespaced_attribute(registry, node, attribute)
+        }
+        DomMutation::RemoveAttributeNs {
+            node,
+            namespace,
+            local_name,
+        } => remove_namespaced_attribute(registry, node, namespace, local_name),
         DomMutation::SetTextContent { node, text } => {
             let is_element = matches!(&*node.borrow(), Node::Element(_));
             if is_element {

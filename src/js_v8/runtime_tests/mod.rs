@@ -9,6 +9,7 @@ use crate::identity::{Capabilities, Identity, IdentityKind};
 #[path = "../mirror_mutation_tests/mod.rs"]
 mod mirror_mutation_tests;
 
+mod attribute_namespaces;
 mod basics_and_timers;
 mod ce_form_associated;
 mod ce_native_reactions;

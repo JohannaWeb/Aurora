@@ -13,7 +13,7 @@ pub mod shadow;
 #[cfg(test)]
 mod tests_moves;
 
-pub use attributes::Attributes;
+pub use attributes::{Attribute, Attributes};
 pub use node::{
     DocumentMode, ElementNode, Node, NodePtr, clear_parent, parent_ptr, reparent_subtree,
     set_parent,

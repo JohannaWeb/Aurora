@@ -78,8 +78,8 @@ only, as arrays), the ChildNode mixin (`before`, `after`, `replaceWith`,
 `remove` on Element, CharacterData and DocumentType) and ParentNode's
 `append`, `prepend` and `replaceChildren` (no @@unscopables yet),
 and attribute methods (`get`/`set`/`remove`/`has`/`toggle`
-`Attribute`, their `NS` forms, `hasAttributes`; names match exactly and the
-`NS` forms ignore the namespace until Aurora stores one); the
+`Attribute`, their `NS` forms, `hasAttributes`; HTML elements lowercase
+qualified names); the
 `HTMLHyperlinkElementUtils` mixin on `<a>` and `<area>` (`href`, `origin`,
 `protocol`, `username`, `password`, `host`, `hostname`, `port`, `pathname`,
 `search`, `hash`, via `url::quirks`, resolved against `location.href`;
