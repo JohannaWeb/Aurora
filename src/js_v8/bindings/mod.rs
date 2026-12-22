@@ -117,7 +117,7 @@ fn window_prototype_chain(scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegis
     let window = v8::Local::new(scope, prototypes.get("Window").expect("Window interface"));
     let event_target = v8::Local::new(scope, prototypes.get("EventTarget").expect("EventTarget"));
     drop(prototypes);
-    let properties = v8::Object::new(scope);
+    let properties = super::runtime::frame_properties::named_properties(scope);
     properties.set_prototype(scope, event_target.into());
     properties.define_own_property(
         scope,

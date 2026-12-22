@@ -62,6 +62,7 @@ mod web_headers;
 mod web_request;
 mod web_url;
 mod window_name;
+mod window_named_access;
 
 fn blank_dom() -> crate::dom::NodePtr {
     Parser::new("<html><body></body></html>").parse_document()

@@ -6,9 +6,35 @@
 //! a namespace, which is what HTML gives a meaning to; [`Attributes::find`]
 //! takes a qualified name, as `getAttribute` does.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::node::{Node, NodePtr, ParentLink};
+
+thread_local! {
+    /// Hashes of every `id` and `name` an element of this thread ever had.
+    static NAMES: RefCell<HashSet<u64>> = RefCell::default();
+}
+
+fn name_hash(name: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    name.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Whether an element can have the `id` or `name`. False means that none
+/// has, without a look at the tree.
+pub(crate) fn may_be_named(name: &str) -> bool {
+    NAMES.with_borrow(|names| names.contains(&name_hash(name)))
+}
+
+/// To be called with each value an attribute gets.
+fn note_name(namespace: Option<&str>, attribute: &str, value: &str) {
+    if namespace.is_none() && matches!(attribute, "id" | "name") {
+        NAMES.with_borrow_mut(|names| names.insert(name_hash(value)));
+    }
+}
 
 /// One attribute of an element.
 #[derive(Debug, Clone)]
@@ -166,6 +192,7 @@ impl Attributes {
     /// Changes the value of the attribute with the same namespace and local
     /// name, or appends `attribute`; returns the value it had.
     pub fn set_ns(&mut self, attribute: Attribute) -> Option<String> {
+        note_name(attribute.namespace(), &attribute.name, &attribute.value);
         let same = |known: &&mut Attribute| known.is(attribute.namespace(), attribute.local_name());
         if let Some(known) = self.0.iter_mut().find(same) {
             return Some(std::mem::replace(&mut known.value, attribute.value));
@@ -195,6 +222,7 @@ impl Attributes {
 
     /// Sets the attribute `name`, or appends one; returns the value it had.
     pub fn insert(&mut self, name: String, value: String) -> Option<String> {
+        note_name(None, &name, &value);
         if let Some(index) = self.position(&name) {
             return Some(std::mem::replace(&mut self.0[index].value, value));
         }

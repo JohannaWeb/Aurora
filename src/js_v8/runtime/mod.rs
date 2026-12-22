@@ -8,7 +8,7 @@ mod event_loop;
 mod fetch_bridge;
 pub(super) mod frame_navigation;
 pub(super) mod frame_policy;
-mod frame_properties;
+pub(super) mod frame_properties;
 pub(super) mod frame_scripts;
 pub(super) mod frames;
 mod globals;

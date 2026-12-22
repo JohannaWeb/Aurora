@@ -1,8 +1,10 @@
-//! Window's indexed and named access to its child browsing contexts.
+//! Window's indexed access to its child browsing contexts, and named access
+//! to those and to elements.
 use std::rc::Rc;
 
 use crate::dom::{Node, NodePtr};
 
+use super::super::bindings::ToJs;
 use super::{NodeRegistry, frames::Frame, v8_str};
 
 pub(super) fn new_context<'s>(scope: &mut v8::PinScope<'s, '_, ()>) -> v8::Local<'s, v8::Context> {
@@ -26,15 +28,34 @@ pub(super) fn global_template<'s>(
             .query(indexed_query)
             .enumerator(indexed_keys),
     );
+    template
+}
+
+/// The named properties object, which `Window.prototype` inherits from.
+/// <https://webidl.spec.whatwg.org/#named-properties-object>
+pub(in crate::js_v8) fn named_properties<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+) -> v8::Local<'s, v8::Object> {
+    let template = v8::ObjectTemplate::new(scope);
+    // Non-masking: a name never hides what the window has or inherits.
     template.set_named_property_handler(
         v8::NamedPropertyHandlerConfiguration::new()
             .getter(named_get)
+            .setter(named_set)
+            .definer(named_define)
             .flags(
                 v8::PropertyHandlerFlags::NON_MASKING
                     | v8::PropertyHandlerFlags::ONLY_INTERCEPT_STRINGS,
             ),
     );
+    template.set_indexed_property_handler(
+        v8::IndexedPropertyHandlerConfiguration::new()
+            .getter(numbered_get)
+            .flags(v8::PropertyHandlerFlags::NON_MASKING),
+    );
     template
+        .new_instance(scope)
+        .expect("a template without a constructor makes an object")
 }
 
 pub(super) fn install_length(scope: &mut v8::PinScope<'_, '_>, global: v8::Local<v8::Object>) {
@@ -172,23 +193,96 @@ fn named_get<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     name: v8::Local<'s, v8::Name>,
     args: v8::PropertyCallbackArguments<'s>,
+    retval: v8::ReturnValue<v8::Value>,
+) -> v8::Intercepted {
+    let name = name.to_rust_string_lossy(scope);
+    get_named(scope, &name, args.holder(), retval)
+}
+
+/// A number past the child browsing contexts is a name like any other.
+fn numbered_get<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    index: u32,
+    args: v8::PropertyCallbackArguments<'s>,
+    retval: v8::ReturnValue<v8::Value>,
+) -> v8::Intercepted {
+    get_named(scope, &index.to_string(), args.holder(), retval)
+}
+
+fn named_set<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    _: v8::Local<'s, v8::Name>,
+    _: v8::Local<'s, v8::Value>,
+    _: v8::PropertyCallbackArguments<'s>,
+    _: v8::ReturnValue<()>,
+) -> v8::Intercepted {
+    refuse(scope)
+}
+
+fn named_define<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    _: v8::Local<'s, v8::Name>,
+    _: &v8::PropertyDescriptor,
+    _: v8::PropertyCallbackArguments<'s>,
+    _: v8::ReturnValue<()>,
+) -> v8::Intercepted {
+    refuse(scope)
+}
+
+/// Script can't add properties to the named properties object.
+fn refuse(scope: &mut v8::PinScope<'_, '_>) -> v8::Intercepted {
+    super::type_error(scope, "Named properties object cannot be changed");
+    v8::Intercepted::kYes
+}
+
+/// <https://html.spec.whatwg.org/multipage/nav-history-apis.html#named-access-on-the-window-object>
+fn get_named(
+    scope: &mut v8::PinScope<'_, '_>,
+    name: &str,
+    holder: v8::Local<v8::Object>,
     mut retval: v8::ReturnValue<v8::Value>,
 ) -> v8::Intercepted {
-    let Some(registry) = owner(scope, args.holder()) else {
+    let Some(registry) = owner(scope, holder).filter(|_| !name.is_empty()) else {
         return v8::Intercepted::kNo;
     };
-    if registry.frames.borrow().is_empty() {
-        return v8::Intercepted::kNo;
-    }
-    let name = name.to_rust_string_lossy(scope);
-    if name.is_empty() {
-        return v8::Intercepted::kNo;
-    }
     for (_, frame) in ordered_frames(&registry) {
-        if frame.registry.target_name.borrow().as_ref() == Some(&name) {
+        if frame.registry.target_name.borrow().as_deref() == Some(name) {
             retval.set(v8::Local::new(scope, &frame.context).global(scope).into());
             return v8::Intercepted::kYes;
         }
     }
-    v8::Intercepted::kNo
+    // Scripts look for globals that don't exist all the time.
+    if !crate::dom::may_be_named(name) {
+        return v8::Intercepted::kNo;
+    }
+    let mut elements = named_elements(&registry, name);
+    let value = match elements.len() {
+        0 => return v8::Intercepted::kNo,
+        1 => elements.remove(0).to_js(scope, &registry),
+        _ => elements.to_js(scope, &registry),
+    };
+    retval.set(value);
+    v8::Intercepted::kYes
+}
+
+/// The document's elements with that `id`, and those of the kinds that may be
+/// found by their `name`.
+fn named_elements(registry: &NodeRegistry, name: &str) -> Vec<NodePtr> {
+    let mut found = Vec::new();
+    let mut nodes: Vec<_> = registry.document.borrow().iter().cloned().collect();
+    while let Some(node) = nodes.pop() {
+        match &*node.borrow() {
+            Node::Element(el) => {
+                let has = |attribute| el.attributes.get(attribute).is_some_and(|v| v == name);
+                let by_name = matches!(el.tag_name.as_str(), "embed" | "form" | "img" | "object");
+                if has("id") || by_name && has("name") {
+                    found.push(node.clone());
+                }
+                nodes.extend(el.children.iter().rev().cloned());
+            }
+            Node::Document { children, .. } => nodes.extend(children.iter().rev().cloned()),
+            _ => {}
+        }
+    }
+    found
 }
