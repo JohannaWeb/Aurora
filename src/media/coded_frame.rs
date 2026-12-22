@@ -118,8 +118,25 @@ impl TimeRanges {
         if end_us <= start_us {
             return;
         }
-        self.ranges.push((start_us, end_us));
-        self.normalize(0);
+        // Media mostly arrives in order, so it extends or follows the end.
+        match self.ranges.last_mut() {
+            Some(last) if start_us >= last.0 && start_us <= last.1 => {
+                last.1 = last.1.max(end_us);
+            }
+            Some(last) if start_us < last.0 => {
+                self.ranges.push((start_us, end_us));
+                self.normalize(0);
+            }
+            _ => self.ranges.push((start_us, end_us)),
+        }
+    }
+
+    /// Whether any range overlaps `[start_us, end_us)`.
+    pub(crate) fn intersects(&self, start_us: i64, end_us: i64) -> bool {
+        let next = self.ranges.partition_point(|&(_, end)| end <= start_us);
+        self.ranges
+            .get(next)
+            .is_some_and(|&(start, _)| start < end_us)
     }
 
     #[allow(dead_code)]
@@ -238,11 +255,40 @@ mod tests {
         c.remove_range(500_000, 1_500_000);
         assert_eq!(c.as_slice(), &[(0, 500_000), (1_500_000, 2_000_000)]);
 
+        for (start, end, expected) in [
+            (500_000, 1_500_000, false),
+            (499_999, 500_000, true),
+            (1_500_000, 1_500_001, true),
+            (2_000_000, 3_000_000, false),
+        ] {
+            assert_eq!(c.intersects(start, end), expected, "[{start}, {end})");
+        }
+
         let mut b = TimeRanges::new();
         b.add_range(250_000, 1_750_000);
         assert_eq!(
             c.intersection(&b).as_slice(),
             &[(250_000, 500_000), (1_500_000, 1_750_000)]
         );
+    }
+
+    #[test]
+    fn time_ranges_do_not_depend_on_insertion_order() {
+        let intervals = [(0, 10), (10, 20), (30, 40), (35, 38), (32, 50), (60, 70)];
+        let expected = [(0, 20), (30, 50), (60, 70)];
+        for rotation in 0..intervals.len() {
+            for reverse in [false, true] {
+                let mut order = intervals;
+                order.rotate_left(rotation);
+                if reverse {
+                    order.reverse();
+                }
+                let mut ranges = TimeRanges::new();
+                for (start, end) in order {
+                    ranges.add_range(start, end);
+                }
+                assert_eq!(ranges.as_slice(), &expected, "added as {order:?}");
+            }
+        }
     }
 }

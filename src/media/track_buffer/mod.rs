@@ -136,10 +136,11 @@ impl TrackBufferDemuxer {
             return Vec::new();
         }
         let mut storage = self.inner.0.lock().unwrap();
-        let len = storage.frames.len();
-        if len == 0 {
+        // Runs for every appended frame, and normally there is nothing there.
+        if !storage.ranges.intersects(start_us, end_us) {
             return Vec::new();
         }
+        let len = storage.frames.len();
 
         // Mark frames whose presentation timestamp falls in [start_us, end_us),
         // then extend forward in decode order from any marked frame up to the next keyframe.
