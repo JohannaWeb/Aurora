@@ -189,7 +189,12 @@ fn is_secure_context(
         retval.set_bool(false);
         return;
     };
-    retval.set_bool(potentially_trustworthy(&registry.origin_url()));
+    retval.set_bool(is_secure(&registry));
+}
+
+/// Whether the window of `registry` is a secure context.
+pub(super) fn is_secure(registry: &NodeRegistry) -> bool {
+    potentially_trustworthy(&registry.origin_url())
 }
 
 fn potentially_trustworthy(url: &url::Url) -> bool {

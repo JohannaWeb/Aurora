@@ -182,19 +182,21 @@ pub(super) fn accessor<'s>(
     data: Option<v8::Local<'s, v8::Value>>,
     configurable: bool,
 ) {
-    let function = |scope: &mut v8::PinScope<'s, '_>, callback: v8::FunctionCallback| {
+    let function = |scope: &mut v8::PinScope<'s, '_>, kind, callback: v8::FunctionCallback| {
         let mut builder = v8::FunctionTemplate::builder_raw(callback);
         if let Some(data) = data {
             builder = builder.data(data);
         }
-        builder
+        let function = builder
             .build(scope)
             .get_function(scope)
-            .expect("accessor function")
+            .expect("accessor function");
+        function.set_name(v8_str(scope, &format!("{kind} {name}")));
+        function
     };
-    let getter = function(scope, getter);
+    let getter = function(scope, "get", getter);
     let setter: v8::Local<v8::Value> = match setter {
-        Some(setter) => function(scope, setter).into(),
+        Some(setter) => function(scope, "set", setter).into(),
         None => v8::undefined(scope).into(),
     };
     let mut descriptor = v8::PropertyDescriptor::new_from_get_set(getter.into(), setter);

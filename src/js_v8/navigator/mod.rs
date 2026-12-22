@@ -10,6 +10,7 @@ mod beacon;
 mod connection;
 pub(super) mod interface;
 mod media_capabilities;
+pub(super) mod media_devices;
 mod permissions;
 mod plugins;
 pub(super) mod user_activation;
@@ -174,6 +175,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         None,
         true,
     );
+    media_devices::expose_if_secure(scope);
 }
 
 fn frozen_languages<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Array> {
@@ -184,6 +186,15 @@ fn frozen_languages<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::A
     let array = v8::Array::new_with_elements(scope, &elements);
     let _ = array.set_integrity_level(scope, v8::IntegrityLevel::Frozen);
     array
+}
+
+/// The current window's `Navigator.prototype`.
+fn prototype_of<'s>(scope: &mut v8::PinScope<'s, '_>) -> Option<v8::Local<'s, v8::Object>> {
+    let slot = scope
+        .get_current_context()
+        .get_slot::<IntrinsicNavigator>()?;
+    let prototype = v8::Local::new(scope, &slot.instance).get_prototype(scope)?;
+    prototype.try_into().ok()
 }
 
 /// Whether `this` is the `Navigator`; throws a TypeError if not.

@@ -45,6 +45,7 @@ mod media_direct;
 #[cfg(feature = "media-ffmpeg")]
 mod live_collections;
 mod media_element;
+mod media_devices;
 mod media_playback_and_fullscreen;
 mod media_source;
 mod namespace_lookup;

@@ -5,19 +5,17 @@
 //! suggests for an unknown fast connection, as Chrome does before it has
 //! samples; `change` never fires.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use v8::MapFnTo;
 
 use super::super::location::accessor;
 use super::super::node_create::v8_str;
-use super::interface::{illegal_invocation, inherit_event_target, interface};
+use super::interface::{event_handler, illegal_invocation, inherit_event_target, interface};
 
-/// The `NetworkInformation` object, for brand checks, and its `onchange`.
+/// The `NetworkInformation` object, for brand checks.
 struct IntrinsicConnection {
     instance: v8::Global<v8::Object>,
-    onchange: RefCell<Option<v8::Global<v8::Value>>>,
 }
 
 /// Read-only attributes and their values; the getter's `data` is the index.
@@ -48,7 +46,6 @@ pub(super) fn install<'s>(
         .get_current_context()
         .set_slot(Rc::new(IntrinsicConnection {
             instance: v8::Global::new(scope, instance),
-            onchange: RefCell::new(None),
         }));
     let Some(prototype) = prototype else {
         return instance;
@@ -66,15 +63,7 @@ pub(super) fn install<'s>(
             true,
         );
     }
-    accessor(
-        scope,
-        prototype,
-        "onchange",
-        onchange_get.map_fn_to(),
-        Some(onchange_set.map_fn_to()),
-        None,
-        true,
-    );
+    event_handler(scope, prototype, "NetworkInformation", "onchange").start(scope, instance);
     let _ = instance.set_prototype(scope, prototype.into());
     instance
 }
@@ -113,33 +102,4 @@ fn attribute_get(
         Value::Number(number) => rv.set_double(*number),
         Value::Bool(flag) => rv.set_bool(*flag),
     }
-}
-
-fn onchange_get(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut rv: v8::ReturnValue,
-) {
-    let Some(slot) = this_connection(scope, &args) else {
-        return;
-    };
-    match &*slot.onchange.borrow() {
-        Some(handler) => rv.set(v8::Local::new(scope, handler)),
-        None => rv.set_null(),
-    }
-}
-
-/// An event handler IDL attribute: a callable object is kept, anything
-/// else clears it.
-fn onchange_set(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    _: v8::ReturnValue,
-) {
-    let Some(slot) = this_connection(scope, &args) else {
-        return;
-    };
-    let value = args.get(0);
-    let handler = value.is_function().then(|| v8::Global::new(scope, value));
-    *slot.onchange.borrow_mut() = handler;
 }

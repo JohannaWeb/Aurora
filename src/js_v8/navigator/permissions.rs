@@ -11,7 +11,10 @@ use v8::MapFnTo;
 
 use super::super::location::{accessor, interface_template};
 use super::super::node_create::v8_str;
-use super::interface::{expose, illegal_invocation, inherit_event_target, interface, operation};
+use super::interface::{
+    EventHandler, Failure, event_handler, expose, illegal_invocation, inherit_event_target,
+    interface, operation, settle,
+};
 
 /// The names of <https://w3c.github.io/permissions-registry/> that browsers
 /// know without a flag. Not `storage-access`: Aurora lacks that API, but a page
@@ -42,9 +45,8 @@ const NAMES: [&str; 21] = [
 
 /// Internal fields of a `PermissionStatus`.
 const NAME_FIELD: usize = 0;
-const ONCHANGE_FIELD: usize = 1;
 /// Holds the realm's `Permissions`, which script can't put there.
-const BRAND_FIELD: usize = 2;
+const BRAND_FIELD: usize = 1;
 
 /// The `Permissions` object, for brand checks, and what makes a
 /// `PermissionStatus`.
@@ -73,17 +75,13 @@ pub(super) fn install<'s>(
         .set_internal_field_count(BRAND_FIELD + 1);
     if let Some(prototype) = expose(scope, global, status, "PermissionStatus") {
         inherit_event_target(scope, global, prototype, "PermissionStatus");
-        for (name, getter, setter) in [
-            ("name", name_get.map_fn_to(), None),
-            ("state", state_get.map_fn_to(), None),
-            (
-                "onchange",
-                onchange_get.map_fn_to(),
-                Some(onchange_set.map_fn_to()),
-            ),
+        for (name, getter) in [
+            ("name", name_get.map_fn_to()),
+            ("state", state_get.map_fn_to()),
         ] {
-            accessor(scope, prototype, name, getter, setter, None, true);
+            accessor(scope, prototype, name, getter, None, None, true);
         }
+        event_handler(scope, prototype, "PermissionStatus", "onchange");
     }
     scope
         .get_current_context()
@@ -94,83 +92,53 @@ pub(super) fn install<'s>(
     instance
 }
 
-/// Why a query failed: with this message, or with what script threw.
-enum Failure {
-    TypeError(String),
-    Thrown(v8::Global<v8::Value>),
-}
-
-/// <https://w3c.github.io/permissions/#query-method>: a promise for the
-/// `PermissionStatus`, which also carries every error.
+/// <https://w3c.github.io/permissions/#query-method>
 fn query<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
-    mut rv: v8::ReturnValue,
+    rv: v8::ReturnValue,
 ) {
-    let Some(resolver) = v8::PromiseResolver::new(scope) else {
-        return;
-    };
-    rv.set(resolver.get_promise(scope).into());
-    let name = {
-        v8::tc_scope!(let tc, scope);
-        match requested_name(tc, &args) {
-            Ok(name) => Ok(name),
-            Err(message) => Err(match tc.exception() {
-                Some(exception) => Failure::Thrown(v8::Global::new(tc, exception)),
-                None => Failure::TypeError(message),
-            }),
-        }
-    };
-    match name {
-        Ok(name) => {
-            if let Some(status) = permission_status(scope, name) {
-                resolver.resolve(scope, status.into());
-            }
-        }
-        Err(Failure::Thrown(exception)) => {
-            let exception = v8::Local::new(scope, exception);
-            resolver.reject(scope, exception);
-        }
-        Err(Failure::TypeError(message)) => {
-            let message = format!("Failed to execute 'query' on 'Permissions': {message}");
-            let message = v8_str(scope, &message);
-            let error = v8::Exception::type_error(scope, message);
-            resolver.reject(scope, error);
-        }
-    }
+    settle(scope, rv, "'query' on 'Permissions'", |scope| {
+        let name = requested_name(scope, &args)?;
+        permission_status(scope, name)
+            .map(Into::into)
+            .ok_or(Failure::Thrown)
+    });
 }
 
-/// The permission the descriptor in `args` names. After an Err, `tc` holds
-/// the exception if reading the descriptor threw one.
+/// The permission that the descriptor in `args` names.
 fn requested_name(
-    tc: &mut v8::PinScope<'_, '_>,
+    scope: &mut v8::PinScope<'_, '_>,
     args: &v8::FunctionCallbackArguments,
-) -> Result<&'static str, String> {
-    let is_ours = tc
+) -> Result<&'static str, Failure> {
+    let fail = |message: &str| Err(Failure::Type(message.into()));
+    let is_ours = scope
         .get_current_context()
         .get_slot::<IntrinsicPermissions>()
-        .is_some_and(|slot| v8::Local::new(tc, &slot.instance) == args.this());
+        .is_some_and(|slot| v8::Local::new(scope, &slot.instance) == args.this());
     if !is_ours {
-        return Err("Illegal invocation".into());
+        return fail("Illegal invocation");
     }
     if args.length() == 0 {
-        return Err("1 argument required, but only 0 present.".into());
+        return fail("1 argument required, but only 0 present.");
     }
     let Ok(descriptor) = v8::Local::<v8::Object>::try_from(args.get(0)) else {
-        return Err("parameter 1 is not of type 'object'.".into());
+        return fail("parameter 1 is not of type 'object'.");
     };
     let context = "Failed to read the 'name' property from 'PermissionDescriptor'";
-    let key = v8_str(tc, "name");
-    let name = descriptor.get(tc, key.into()).ok_or("")?;
+    let key = v8_str(scope, "name");
+    let name = descriptor.get(scope, key.into()).ok_or(Failure::Thrown)?;
     if name.is_undefined() {
-        return Err(format!("{context}: Required member is undefined."));
+        return fail(&format!("{context}: Required member is undefined."));
     }
-    let name = name.to_string(tc).ok_or("")?.to_rust_string_lossy(tc);
-    NAMES.into_iter().find(|known| *known == name).ok_or_else(|| {
-        format!(
-            "{context}: The provided value '{name}' is not a valid enum value of type PermissionName."
-        )
-    })
+    let name = name.to_string(scope).ok_or(Failure::Thrown)?;
+    let name = name.to_rust_string_lossy(scope);
+    if let Some(known) = NAMES.into_iter().find(|known| *known == name) {
+        return Ok(known);
+    }
+    fail(&format!(
+        "{context}: The provided value '{name}' is not a valid enum value of type PermissionName."
+    ))
 }
 
 fn permission_status<'s>(
@@ -184,19 +152,16 @@ fn permission_status<'s>(
     let status = template.instance_template(scope).new_instance(scope)?;
     let name = v8_str(scope, name);
     status.set_internal_field(NAME_FIELD, name.into());
-    let none = v8::null(scope);
-    status.set_internal_field(ONCHANGE_FIELD, none.into());
+    EventHandler::new(scope, "PermissionStatus", "onchange").start(scope, status);
     let brand = v8::Local::new(scope, &slot.instance);
     status.set_internal_field(BRAND_FIELD, brand.into());
     Some(status)
 }
 
-/// The value of an internal `field` of `this`; throws if that is not a
-/// `PermissionStatus`.
-fn field<'s>(
+/// The name `this` is the status of; throws if it isn't one.
+fn status_name<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: &v8::FunctionCallbackArguments<'s>,
-    field: usize,
 ) -> Option<v8::Local<'s, v8::Value>> {
     let this = args.this();
     let is_status = this.internal_field_count() == BRAND_FIELD + 1
@@ -213,10 +178,7 @@ fn field<'s>(
         illegal_invocation(scope);
         return None;
     }
-    args.this()
-        .get_internal_field(scope, field)?
-        .try_into()
-        .ok()
+    this.get_internal_field(scope, NAME_FIELD)?.try_into().ok()
 }
 
 fn name_get<'s>(
@@ -224,7 +186,7 @@ fn name_get<'s>(
     args: v8::FunctionCallbackArguments<'s>,
     mut rv: v8::ReturnValue,
 ) {
-    if let Some(name) = field(scope, &args, NAME_FIELD) {
+    if let Some(name) = status_name(scope, &args) {
         rv.set(name);
     }
 }
@@ -234,34 +196,7 @@ fn state_get<'s>(
     args: v8::FunctionCallbackArguments<'s>,
     mut rv: v8::ReturnValue,
 ) {
-    if field(scope, &args, NAME_FIELD).is_some() {
+    if status_name(scope, &args).is_some() {
         rv.set(v8_str(scope, "denied").into());
     }
-}
-
-fn onchange_get<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    args: v8::FunctionCallbackArguments<'s>,
-    mut rv: v8::ReturnValue,
-) {
-    if let Some(handler) = field(scope, &args, ONCHANGE_FIELD) {
-        rv.set(handler);
-    }
-}
-
-/// An event handler IDL attribute: an object is kept, anything else clears it.
-fn onchange_set<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    args: v8::FunctionCallbackArguments<'s>,
-    _: v8::ReturnValue,
-) {
-    if field(scope, &args, ONCHANGE_FIELD).is_none() {
-        return;
-    }
-    let handler = match args.get(0) {
-        handler if handler.is_object() => handler,
-        _ => v8::null(scope).into(),
-    };
-    args.this()
-        .set_internal_field(ONCHANGE_FIELD, handler.into());
 }

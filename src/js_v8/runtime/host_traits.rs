@@ -7,7 +7,7 @@ use crate::dom::NodePtr;
 use crate::layout::{LayoutTree, ViewportSize};
 use crate::render::SnapshotRebuildReason;
 
-use super::super::navigator::user_activation;
+use super::super::navigator::{media_devices, user_activation};
 use super::super::node_create::create_js_node;
 use super::{V8Runtime, compile_and_run, compile_and_run_at, exception_message, v8_str};
 
@@ -159,6 +159,9 @@ impl crate::js_engine::NavigationHost for V8Runtime {
     fn set_document_url(&mut self, url: &str) {
         if let Ok(url) = url::Url::parse(url) {
             super::super::history::set_current_url(&self.registry, url);
+            let _entered = self.entered();
+            v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+            media_devices::expose_if_secure(scope);
         }
     }
 }
