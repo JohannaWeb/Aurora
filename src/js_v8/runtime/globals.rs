@@ -34,6 +34,7 @@ pub(super) fn install_globals<'s>(
     global.set(scope, v8_str(scope, "window").into(), global.into());
     global.set(scope, v8_str(scope, "self").into(), global.into());
     super::super::bindings::install(scope, registry);
+    super::super::create_event::install(scope, registry);
     super::super::dom_exception::install(scope);
     super::super::text_encoding::install(scope);
     super::super::web_url::install(scope);

@@ -39,10 +39,6 @@
         }
         return fragment;
     };
-    documentMethods.createEvent = function createEvent(kind) {
-        var Ctor = globalThis[kind] || globalThis.Event;
-        return new Ctor('');
-    };
     documentMethods.createRange = function createRange() {
         return {
             selectNode: function() {}, selectNodeContents: function() {},

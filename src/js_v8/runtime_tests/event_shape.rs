@@ -1,3 +1,4 @@
+use super::blank_dom;
 use crate::html::Parser;
 use crate::js_v8::V8Runtime;
 
@@ -77,5 +78,37 @@ fn window_reports_its_position_bars_and_security() {
             })()"#
         ),
         Ok("0|0||boolean|true|[object BarProp]|true|true|get screenX|function|0|5|number|TypeError|undefined|false".to_string())
+    );
+}
+
+#[test]
+fn create_event_knows_the_legacy_names_and_rejects_the_rest() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                const kind = name => {
+                    try {
+                        const event = document.createEvent(name);
+                        const proto = Object.getPrototypeOf(event);
+                        return proto.constructor.name + (event.type === '' ? '' : '?');
+                    } catch (e) { return e.name; }
+                };
+                const none = (() => {
+                    try { document.createEvent(); } catch (e) { return e.name; }
+                })();
+                return [kind('MouseEvents'), kind('mouseevent'), kind('UIEvents'),
+                    kind('HTMLEvents'), kind('SVGEvents'), kind('CustomEvent'),
+                    kind('PointerEvent'), kind('TouchEvent'), kind('Object'), kind('U\u0130Event'), none,
+                    document.createEvent.length,
+                    Object.prototype.hasOwnProperty.call(Document.prototype, 'createEvent')
+                ].join('|');
+            })()"#
+        ),
+        Ok(
+            "MouseEvent|MouseEvent|UIEvent|Event|Event|CustomEvent|NotSupportedError\
+            |NotSupportedError|NotSupportedError|NotSupportedError|TypeError|1|true"
+                .to_string()
+        )
     );
 }
