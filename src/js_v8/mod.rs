@@ -8,6 +8,7 @@ mod bindings;
 #[cfg(test)]
 mod bindings_tests;
 mod capture;
+mod collections;
 mod create_event;
 mod crypto;
 mod css_namespace;

@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::node::{Node, NodePtr, ParentLink};
+use super::version::attributes_changed;
 
 thread_local! {
     /// Hashes of every `id` and `name` an element of this thread ever had.
@@ -31,6 +32,7 @@ pub(crate) fn may_be_named(name: &str) -> bool {
 
 /// To be called with each value an attribute gets.
 fn note_name(namespace: Option<&str>, attribute: &str, value: &str) {
+    attributes_changed();
     if namespace.is_none() && matches!(attribute, "id" | "name") {
         NAMES.with_borrow_mut(|names| names.insert(name_hash(value)));
     }
@@ -204,6 +206,7 @@ impl Attributes {
     pub fn remove_ns(&mut self, namespace: Option<&str>, local_name: &str) -> Option<Attribute> {
         let found = |attribute: &Attribute| attribute.is(namespace, local_name);
         let index = self.0.iter().position(found)?;
+        attributes_changed();
         Some(self.0.remove(index))
     }
 
@@ -237,6 +240,7 @@ impl Attributes {
 
     /// Removes the attribute `name` and returns its value.
     pub fn remove(&mut self, name: &str) -> Option<String> {
+        attributes_changed();
         self.position(name).map(|index| self.0.remove(index).value)
     }
 

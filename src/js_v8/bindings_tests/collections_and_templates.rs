@@ -62,7 +62,7 @@ fn document_all_collection_exposes_same_object_and_live_lookups() {
         const itemOob = all.item(after + 5) === null;
         const namedSingle = all.single.id + ',' + all.namedItem('hero').localName;
         const namedIgnored = all.ignored === undefined && all.namedItem('ignored') === null;
-        const namedMultiple = all.dup.length + ',' + all.item('dup').map(e => e.localName).join(':');
+        const namedMultiple = all.dup.length + ',' + Array.from(all.item('dup'), e => e.localName).join(':');
         const emptyArg = all.item() === null && all.namedItem('') === null;
 
         return [

@@ -7,6 +7,7 @@
 mod handlers;
 
 use super::bindings::{ToJs, unwrap_this};
+use super::collections::{Collection, View};
 use super::dom_impl::descendant_elements;
 use super::node_create::v8_str;
 use super::registry::NodeRegistry;
@@ -21,19 +22,20 @@ const NAME_ELEMENTS: &[&str] = &[
 ];
 
 fn all_elements(registry: &NodeRegistry) -> Vec<NodePtr> {
-    let Some(doc) = registry.document.borrow().clone() else {
-        return Vec::new();
-    };
     let mut elements = Vec::new();
-    descendant_elements(&doc, &mut elements);
+    if let Some(document) = &*registry.document.borrow() {
+        descendant_elements(document, &mut elements);
+    }
     elements
 }
 
-fn named_matches(registry: &NodeRegistry, name: &str) -> Vec<NodePtr> {
+pub(super) fn named_matches(document: &NodePtr, name: &str) -> Vec<NodePtr> {
     if name.is_empty() {
         return Vec::new();
     }
-    all_elements(registry)
+    let mut elements = Vec::new();
+    descendant_elements(document, &mut elements);
+    elements
         .into_iter()
         .filter(|node| {
             let Node::Element(el) = &*node.borrow() else {
@@ -54,11 +56,12 @@ fn named_value<'s>(
     registry: &Rc<NodeRegistry>,
     name: &str,
 ) -> Option<v8::Local<'s, v8::Value>> {
-    let mut matches = named_matches(registry, name);
+    let document = registry.document.borrow().clone()?;
+    let mut matches = named_matches(&document, name);
     match matches.len() {
         0 => None,
         1 => Some(matches.remove(0).to_js(scope, registry)),
-        _ => Some(matches.to_js(scope, registry)),
+        _ => Some(Collection::named(View::OnAll, &document, name.into()).to_js(scope, registry)),
     }
 }
 

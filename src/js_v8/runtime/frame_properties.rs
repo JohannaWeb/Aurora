@@ -5,6 +5,7 @@ use std::rc::Rc;
 use crate::dom::{Node, NodePtr};
 
 use super::super::bindings::ToJs;
+use super::super::collections::{Collection, View};
 use super::{NodeRegistry, frames::Frame, v8_str};
 
 pub(super) fn new_context<'s>(scope: &mut v8::PinScope<'s, '_, ()>) -> v8::Local<'s, v8::Context> {
@@ -255,11 +256,14 @@ fn get_named(
     if !crate::dom::may_be_named(name) {
         return v8::Intercepted::kNo;
     }
-    let mut elements = named_elements(&registry, name);
+    let Some(document) = registry.document.borrow().clone() else {
+        return v8::Intercepted::kNo;
+    };
+    let mut elements = named_elements(&document, name);
     let value = match elements.len() {
         0 => return v8::Intercepted::kNo,
         1 => elements.remove(0).to_js(scope, &registry),
-        _ => elements.to_js(scope, &registry),
+        _ => Collection::named(View::OnWindow, &document, name.into()).to_js(scope, &registry),
     };
     retval.set(value);
     v8::Intercepted::kYes
@@ -267,9 +271,9 @@ fn get_named(
 
 /// The document's elements with that `id`, and those of the kinds that may be
 /// found by their `name`.
-fn named_elements(registry: &NodeRegistry, name: &str) -> Vec<NodePtr> {
+pub(in crate::js_v8) fn named_elements(document: &NodePtr, name: &str) -> Vec<NodePtr> {
     let mut found = Vec::new();
-    let mut nodes: Vec<_> = registry.document.borrow().iter().cloned().collect();
+    let mut nodes = vec![document.clone()];
     while let Some(node) = nodes.pop() {
         match &*node.borrow() {
             Node::Element(el) => {

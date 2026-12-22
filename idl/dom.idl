@@ -80,6 +80,9 @@ interface Document : Node {
   readonly attribute HTMLCollection links;
   readonly attribute HTMLCollection forms;
   readonly attribute HTMLCollection scripts;
+  readonly attribute HTMLCollection anchors;
+  readonly attribute HTMLCollection applets;
+  NodeList getElementsByName(DOMString elementName);
   attribute DOMString domain;
   attribute USVString cookie;
 };

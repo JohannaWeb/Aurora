@@ -13,6 +13,7 @@ use super::dom_impl::Dom;
 pub(super) use super::node_create::{interface_for, node_from_js, v8_str};
 use super::registry::NodeRegistry;
 use crate::dom::NodePtr;
+use crate::js_v8::collections::Collection;
 use std::rc::Rc;
 
 pub(super) use conv::string;
@@ -46,6 +47,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<NodeRegist
     // data, so it lives exactly as long as the context.
     scope.get_current_context().set_slot(registry.clone());
     super::html_all_collection::install(scope);
+    super::collections::install(scope, registry);
     install_interfaces(scope, registry);
     window_prototype_chain(scope, registry);
     super::event_handlers::install_on_window(scope);

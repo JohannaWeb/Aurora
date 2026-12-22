@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use crate::dom::NodePtr;
 use crate::js_v8::bindings::{DocumentMembers, Error, Fallible};
+use crate::js_v8::collections::{Collection, View};
 use crate::js_v8::location;
 use crate::js_v8::node_create::{child_nodes_of, node_type};
 use crate::js_v8::registry::NodeRegistry;
@@ -9,7 +10,7 @@ use crate::js_v8::selectors::query;
 use crate::js_v8::tree::mutation;
 
 use super::element::{is_svg, tag_name_of};
-use super::{Dom, Scope, attribute, document, element_children, local_name};
+use super::{Dom, Scope, attribute, document, element_children};
 
 /// The root selectors match against: the node's shadow root when it is in
 /// one (ShadyDOM-scoped CSS), otherwise the document.
@@ -42,7 +43,7 @@ pub(in crate::js_v8) fn descendant_elements(node: &NodePtr, out: &mut Vec<NodePt
 
 /// <https://dom.spec.whatwg.org/#concept-getelementsbytagname>. HTML
 /// elements match case-insensitively, SVG elements exactly.
-pub(super) fn elements_by_tag_name(root: &NodePtr, name: &str) -> Vec<NodePtr> {
+pub(in crate::js_v8) fn elements_by_tag_name(root: &NodePtr, name: &str) -> Vec<NodePtr> {
     let mut all = Vec::new();
     descendant_elements(root, &mut all);
     if name == "*" {
@@ -61,7 +62,7 @@ pub(super) fn elements_by_tag_name(root: &NodePtr, name: &str) -> Vec<NodePtr> {
 
 /// <https://dom.spec.whatwg.org/#concept-getelementsbyclassname>: elements
 /// carrying every class in `names` (split on ASCII whitespace).
-pub(super) fn elements_by_class_name(root: &NodePtr, names: &str) -> Vec<NodePtr> {
+pub(in crate::js_v8) fn elements_by_class_name(root: &NodePtr, names: &str) -> Vec<NodePtr> {
     let ascii_ws = |c: char| matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' ');
     let wanted: Vec<&str> = names.split(ascii_ws).filter(|s| !s.is_empty()).collect();
     if wanted.is_empty() {
@@ -160,15 +161,14 @@ impl DocumentMembers for Dom {
         Ok(())
     }
 
-    /// <https://dom.spec.whatwg.org/#dom-document-getelementsbytagname>,
-    /// as a fresh array until HTMLCollection exists.
+    /// <https://dom.spec.whatwg.org/#dom-document-getelementsbytagname>
     fn get_elements_by_tag_name(
         _: Scope,
         _: &Rc<NodeRegistry>,
         this: &NodePtr,
         name: String,
-    ) -> Fallible<Vec<NodePtr>> {
-        Ok(elements_by_tag_name(this, &name))
+    ) -> Fallible<Collection> {
+        Ok(Collection::named(View::ByTag, this, name))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-document-getelementsbyclassname>
@@ -177,51 +177,60 @@ impl DocumentMembers for Dom {
         _: &Rc<NodeRegistry>,
         this: &NodePtr,
         names: String,
-    ) -> Fallible<Vec<NodePtr>> {
-        Ok(elements_by_class_name(this, &names))
+    ) -> Fallible<Collection> {
+        Ok(Collection::named(View::ByClass, this, names))
     }
 
     /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-images>
-    fn images(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
-        Ok(html_elements(this, |name, _| name == "img"))
+    fn images(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Collection> {
+        Ok(Collection::live(View::Images, this))
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/obsolete.html#dom-document-anchors>
+    fn anchors(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Collection> {
+        Ok(Collection::live(View::Anchors, this))
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/obsolete.html#dom-document-applets>:
+    /// always empty.
+    fn applets(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Collection> {
+        Ok(Collection::live(View::Applets, this))
+    }
+
+    /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-getelementsbyname>
+    fn get_elements_by_name(
+        _: Scope,
+        _: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        name: String,
+    ) -> Fallible<Collection> {
+        Ok(Collection::named(View::ByName, this, name))
     }
 
     /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-embeds>
-    fn embeds(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
-        Ok(html_elements(this, |name, _| name == "embed"))
+    fn embeds(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Collection> {
+        Ok(Collection::live(View::Embeds, this))
     }
 
     /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-plugins>:
     /// the same elements as `embeds`.
-    fn plugins(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
-        Ok(html_elements(this, |name, _| name == "embed"))
+    fn plugins(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Collection> {
+        Ok(Collection::live(View::Embeds, this))
     }
 
     /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-links>:
     /// `a` and `area` elements with an `href`.
-    fn links(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
-        Ok(html_elements(this, |name, el| {
-            matches!(name, "a" | "area") && attribute(el, "href").is_some()
-        }))
+    fn links(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Collection> {
+        Ok(Collection::live(View::Links, this))
     }
 
     /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-forms>
-    fn forms(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
-        Ok(html_elements(this, |name, _| name == "form"))
+    fn forms(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Collection> {
+        Ok(Collection::live(View::Forms, this))
     }
 
     /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-scripts>
-    fn scripts(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
-        Ok(html_elements(this, |name, _| name == "script"))
+    fn scripts(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Collection> {
+        Ok(Collection::live(View::Scripts, this))
     }
-}
-
-/// The document's HTML elements, in tree order, whose local name and element
-/// pass `keep`. Aurora has no element namespaces yet, so an `a` or `script`
-/// inside `<svg>` counts as HTML here too.
-fn html_elements(document: &NodePtr, keep: impl Fn(&str, &NodePtr) -> bool) -> Vec<NodePtr> {
-    let mut all = Vec::new();
-    descendant_elements(document, &mut all);
-    all.retain(|el| !is_svg(el) && keep(&local_name(el), el));
-    all
 }

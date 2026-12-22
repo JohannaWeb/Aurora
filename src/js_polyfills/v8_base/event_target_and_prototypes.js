@@ -206,8 +206,6 @@
         configurable: true
     });
 
-    globalThis.NodeList = function NodeList() {};
-    globalThis.HTMLCollection = function HTMLCollection() {};
     globalThis.NamedNodeMap = function NamedNodeMap() {};
     globalThis.DOMTokenList = function DOMTokenList() {};
     globalThis.MutationRecord = function MutationRecord() {};

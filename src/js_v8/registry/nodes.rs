@@ -32,6 +32,7 @@ impl NodeRegistry {
     pub(in crate::js_v8) fn clear_v8_handles(&self) {
         self.frames.borrow_mut().clear();
         self.wrappers.borrow_mut().clear();
+        self.collections.borrow_mut().clear();
         self.templates.borrow_mut().clear();
         self.interface_prototypes.borrow_mut().clear();
         self.mo_observers.borrow_mut().clear();

@@ -22,6 +22,8 @@ pub(super) enum TemplateKind {
     NamedNodeMap,
     ElementInternals,
     Dataset,
+    NodeList,
+    HtmlCollection,
 }
 
 /// What the ID in an object's internal fields refers to.
@@ -34,6 +36,8 @@ enum NativeTag {
     Style = 2,
     /// A `getComputedStyle(el, pseudo)` declaration backed by a target ID.
     ComputedStyle = 3,
+    /// A `NodeList` or `HTMLCollection` backed by its root's node ID.
+    Collection = 4,
 }
 
 const ID_FIELD: usize = 0;
@@ -58,6 +62,26 @@ pub(super) fn cached<'s>(
         .borrow_mut()
         .insert(kind, v8::Global::new(scope, template));
     template
+}
+
+/// Keeps `template`, which has the fields for an ID, as the one for `kind`.
+pub(super) fn store(
+    scope: &mut v8::PinScope<'_, '_>,
+    registry: &NodeRegistry,
+    kind: TemplateKind,
+    template: v8::Local<v8::ObjectTemplate>,
+) {
+    let template = v8::Global::new(scope, template);
+    registry.templates.borrow_mut().insert(kind, template);
+}
+
+/// The template that was kept for `kind`.
+pub(super) fn stored<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    registry: &NodeRegistry,
+    kind: TemplateKind,
+) -> v8::Local<'s, v8::ObjectTemplate> {
+    v8::Local::new(scope, &registry.templates.borrow()[&kind])
 }
 
 fn instantiate_id<'s>(
@@ -108,6 +132,33 @@ pub(super) fn instantiate_node<'s>(
     node_id: u32,
 ) -> v8::Local<'s, v8::Object> {
     instantiate_id(scope, template, NativeTag::Node, node_id)
+}
+
+/// Instantiate a collection of the node `root_id`.
+pub(super) fn instantiate_collection<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    template: v8::Local<'s, v8::ObjectTemplate>,
+    root_id: u32,
+) -> v8::Local<'s, v8::Object> {
+    instantiate_id(scope, template, NativeTag::Collection, root_id)
+}
+
+/// The node ID of the root of `obj`, if that is a collection, of any window.
+pub(super) fn collection_root(
+    scope: &v8::PinScope<'_, '_>,
+    obj: v8::Local<v8::Object>,
+    field_count: usize,
+) -> Option<u32> {
+    if obj.internal_field_count() != field_count {
+        return None;
+    }
+    let field = |index| -> Option<v8::Local<v8::Value>> {
+        obj.get_internal_field(scope, index)?.try_into().ok()
+    };
+    if field(TAG_FIELD)?.int32_value(scope)? != NativeTag::Collection as i32 {
+        return None;
+    }
+    field(ID_FIELD)?.uint32_value(scope)
 }
 
 /// Instantiate an inline `CSSStyleDeclaration` bound to `node_id`.

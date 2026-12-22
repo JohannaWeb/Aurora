@@ -27,6 +27,7 @@ impl Eq for ParentLink {}
 
 /// Set `child`'s parent back-pointer to `parent` (no-op for non-element/text children).
 pub fn set_parent(child: &NodePtr, parent: &NodePtr) {
+    super::version::tree_changed();
     match &mut *child.borrow_mut() {
         Node::Element(el) => el.parent = ParentLink(Rc::downgrade(parent)),
         Node::Text(text) | Node::Comment(text) => text.parent = ParentLink(Rc::downgrade(parent)),
@@ -36,6 +37,7 @@ pub fn set_parent(child: &NodePtr, parent: &NodePtr) {
 
 /// Clear `child`'s parent back-pointer (e.g. when detaching it from the tree).
 pub fn clear_parent(child: &NodePtr) {
+    super::version::tree_changed();
     match &mut *child.borrow_mut() {
         Node::Element(el) => el.parent = ParentLink(Weak::new()),
         Node::Text(text) | Node::Comment(text) => text.parent = ParentLink(Weak::new()),
@@ -89,6 +91,7 @@ pub fn link_children(root: &NodePtr) {
 /// an explicit stack (safe for arbitrarily deep DOM trees, including template
 /// contents and shadow roots).
 pub fn reparent_subtree(root: &NodePtr) {
+    super::version::tree_changed();
     let mut stack = vec![root.clone()];
     while let Some(node) = stack.pop() {
         let (children, template_contents, shadow_root): (

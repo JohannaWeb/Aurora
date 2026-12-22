@@ -110,6 +110,7 @@ mod attr;
 mod attributes;
 mod character_data;
 mod child_node;
+pub(super) mod collected;
 mod controls;
 mod document;
 mod document_state;

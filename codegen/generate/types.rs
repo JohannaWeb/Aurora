@@ -36,7 +36,7 @@ pub(super) fn base_type(kind: &TypeKind) -> String {
         TypeKind::Float { double, .. } => if *double { "f64" } else { "f32" }.into(),
         TypeKind::Undefined => "()".into(),
         TypeKind::Interface(_) => "NodePtr".into(),
-        TypeKind::NodeArray => "Vec<NodePtr>".into(),
+        TypeKind::NodeArray => "Collection".into(),
         TypeKind::NodeOrString => "NodeOrString".into(),
         TypeKind::Dictionary(name) => name.clone(),
     }

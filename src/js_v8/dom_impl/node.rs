@@ -3,6 +3,7 @@ use std::rc::Rc;
 use crate::dom::{Node, NodePtr};
 use crate::js_v8::attr_nodes;
 use crate::js_v8::bindings::{Fallible, GetRootNodeOptions, NodeMembers};
+use crate::js_v8::collections::{Collection, View};
 use crate::js_v8::node_create::{
     call_global_hook, child_nodes_of, create_js_node, is_document_fragment, node_name, node_type,
     parent_of, sibling_of,
@@ -60,10 +61,9 @@ impl NodeMembers for Dom {
         Ok(parent_of(this).filter(|p| node_type(p) == 1))
     }
 
-    /// <https://dom.spec.whatwg.org/#dom-node-childnodes>, as a fresh array
-    /// until NodeList exists.
-    fn child_nodes(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
-        Ok(child_nodes_of(this))
+    /// <https://dom.spec.whatwg.org/#dom-node-childnodes>
+    fn child_nodes(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Collection> {
+        Ok(Collection::live(View::ChildNodes, this))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-textcontent>

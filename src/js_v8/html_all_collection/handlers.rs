@@ -172,7 +172,8 @@ pub(super) fn named_query<'s>(
         return v8::Intercepted::kNo;
     };
     let key = name.to_rust_string_lossy(scope);
-    if named_matches(&registry, &key).is_empty() {
+    let document = registry.document.borrow().clone();
+    if document.is_none_or(|document| named_matches(&document, &key).is_empty()) {
         return v8::Intercepted::kNo;
     }
     let attrs = (v8::PropertyAttribute::READ_ONLY

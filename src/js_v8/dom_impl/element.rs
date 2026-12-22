@@ -2,14 +2,13 @@ use std::rc::Rc;
 
 use crate::dom::{Attribute, Node, NodePtr};
 use crate::js_v8::bindings::{ElementMembers, Fallible};
+use crate::js_v8::collections::{Collection, View};
 use crate::js_v8::node_create::{interface_for, node_type, parent_of};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::selectors::query;
 use crate::js_v8::tree::mutation;
 
-use super::document::{
-    elements_by_class_name, elements_by_tag_name, parse_selectors, selector_root,
-};
+use super::document::{parse_selectors, selector_root};
 use super::{Dom, Scope, attribute, attributes, remove_attribute, set_attribute};
 
 const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
@@ -17,7 +16,7 @@ const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
 
 /// Aurora keeps no element namespace: SVG elements are the tags
 /// `interface_for` maps to SVGElement, every other element is HTML.
-pub(super) fn is_svg(this: &NodePtr) -> bool {
+pub(in crate::js_v8) fn is_svg(this: &NodePtr) -> bool {
     interface_for(this) == "SVGElement"
 }
 
@@ -267,8 +266,8 @@ impl ElementMembers for Dom {
         _: &Rc<NodeRegistry>,
         this: &NodePtr,
         name: String,
-    ) -> Fallible<Vec<NodePtr>> {
-        Ok(elements_by_tag_name(this, &name))
+    ) -> Fallible<Collection> {
+        Ok(Collection::named(View::ByTag, this, name))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-element-getelementsbyclassname>
@@ -277,8 +276,8 @@ impl ElementMembers for Dom {
         _: &Rc<NodeRegistry>,
         this: &NodePtr,
         names: String,
-    ) -> Fallible<Vec<NodePtr>> {
-        Ok(elements_by_class_name(this, &names))
+    ) -> Fallible<Collection> {
+        Ok(Collection::named(View::ByClass, this, names))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-element-classname>

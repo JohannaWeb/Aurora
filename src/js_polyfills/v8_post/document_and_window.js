@@ -1,9 +1,6 @@
     // readyState, currentScript, visibility, encoding and scrollingElement
     // are native (dom_impl/document_state.rs).
     defineDocumentMethods({
-        getElementsByName: function getElementsByName(name) {
-            return document.querySelectorAll('[name="' + String(name) + '"]');
-        },
         write: function write() {},
         writeln: function writeln() {},
         open: function open() { return document; },

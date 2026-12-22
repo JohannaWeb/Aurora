@@ -5,6 +5,7 @@ use crate::js_v8::bindings::{
     Error, Fallible, InnerHTMLMembers, NodeOrString, NonDocumentTypeChildNodeMembers,
     ParentNodeMembers,
 };
+use crate::js_v8::collections::{Collection, View};
 use crate::js_v8::node_create::{child_nodes_of, inner_html_target, parsed_html_nodes, sibling_of};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::selectors::query;
@@ -103,26 +104,21 @@ impl ParentNodeMembers for Dom {
         ))
     }
 
-    /// <https://dom.spec.whatwg.org/#dom-parentnode-queryselectorall>, as a
-    /// fresh array until NodeList exists.
+    /// <https://dom.spec.whatwg.org/#dom-parentnode-queryselectorall>
     fn query_selector_all(
         _: Scope,
         registry: &Rc<NodeRegistry>,
         this: &NodePtr,
         selectors: String,
-    ) -> Fallible<Vec<NodePtr>> {
+    ) -> Fallible<Collection> {
         let parsed = parse_selectors(&selectors)?;
-        Ok(query::all_matches(
-            &selector_root(registry, this),
-            &parsed,
-            this,
-        ))
+        let nodes = query::all_matches(&selector_root(registry, this), &parsed, this);
+        Ok(Collection::fixed(this, nodes))
     }
 
-    /// <https://dom.spec.whatwg.org/#dom-parentnode-children>, as a fresh
-    /// array until HTMLCollection exists.
-    fn children(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Vec<NodePtr>> {
-        Ok(element_children(this).collect())
+    /// <https://dom.spec.whatwg.org/#dom-parentnode-children>
+    fn children(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Collection> {
+        Ok(Collection::live(View::Children, this))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-parentnode-firstelementchild>

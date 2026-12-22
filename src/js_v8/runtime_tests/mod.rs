@@ -43,6 +43,7 @@ mod media_buffering;
 #[cfg(feature = "media-ffmpeg")]
 mod media_direct;
 #[cfg(feature = "media-ffmpeg")]
+mod live_collections;
 mod media_element;
 mod media_playback_and_fullscreen;
 mod media_source;
