@@ -28,7 +28,7 @@ impl V8Runtime {
                 .children
                 .iter()
                 .any(|c| crate::dom::parent_ptr(c).is_none()),
-            Node::Text(_) | Node::Comment(_) => false,
+            Node::Text(_) | Node::Comment(_) | Node::Attr(_) => false,
         };
         if needs_parent_link {
             crate::dom::reparent_subtree(&document);

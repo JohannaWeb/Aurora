@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use crate::dom::{Node, NodePtr};
+use crate::js_v8::attr_nodes;
 use crate::js_v8::bindings::{Fallible, GetRootNodeOptions, NodeMembers};
 use crate::js_v8::node_create::{
     call_global_hook, child_nodes_of, create_js_node, is_document_fragment, node_name, node_type,
@@ -10,8 +11,10 @@ use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::{mutation, navigation};
 
 use super::namespaces::{locate, locate_prefix};
-use super::tree_helpers::{ancestors_from_root, insert, nodes_equal, normalize_children};
+use super::tree_helpers::{insert, nodes_equal, normalize_children};
 use super::{Dom, Scope, document};
+
+const ATTRIBUTE_NODE: i32 = 2;
 
 impl NodeMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-node-nodetype>
@@ -75,6 +78,10 @@ impl NodeMembers for Dom {
         value: Option<String>,
     ) -> Fallible<()> {
         let text = value.unwrap_or_default();
+        if node_type(this) == ATTRIBUTE_NODE {
+            attr_nodes::set_value(registry, this, text);
+            return Ok(());
+        }
         mutation::apply_dom_mutation(
             registry,
             mutation::DomMutation::SetTextContent { node: this, text },
@@ -169,24 +176,27 @@ impl NodeMembers for Dom {
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-nodevalue>: the data of text
-    /// and comment nodes, null for every other node.
+    /// and comment nodes, an attribute's value, null for every other node.
     fn node_value(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
         Ok(match &*this.borrow() {
             Node::Text(text) | Node::Comment(text) => Some(text.content.clone()),
+            Node::Attr(attr) => Some(attr.attribute().value().to_string()),
             _ => None,
         })
     }
 
-    /// Setting it replaces a text or comment node's data (null as `""`) and
-    /// does nothing on other nodes.
+    /// Setting it replaces a text or comment node's data or an attribute's
+    /// value (null as `""`) and does nothing on other nodes.
     fn set_node_value(
         _: Scope,
         registry: &Rc<NodeRegistry>,
         this: &NodePtr,
         value: Option<String>,
     ) -> Fallible<()> {
-        if matches!(&*this.borrow(), Node::Text(_) | Node::Comment(_)) {
-            let text = value.unwrap_or_default();
+        let text = value.unwrap_or_default();
+        if node_type(this) == ATTRIBUTE_NODE {
+            attr_nodes::set_value(registry, this, text);
+        } else if matches!(&*this.borrow(), Node::Text(_) | Node::Comment(_)) {
             mutation::apply_dom_mutation(
                 registry,
                 mutation::DomMutation::SetTextContent { node: this, text },
@@ -206,54 +216,14 @@ impl NodeMembers for Dom {
         Ok(other.is_some_and(|other| nodes_equal(this, &other)))
     }
 
-    /// <https://dom.spec.whatwg.org/#dom-node-comparedocumentposition>.
-    /// Aurora has no Attr nodes, so the attribute steps never apply.
+    /// <https://dom.spec.whatwg.org/#dom-node-comparedocumentposition>
     fn compare_document_position(
         _: Scope,
         _: &Rc<NodeRegistry>,
         this: &NodePtr,
         other: NodePtr,
     ) -> Fallible<u16> {
-        const DISCONNECTED: u16 = 0x01;
-        const PRECEDING: u16 = 0x02;
-        const FOLLOWING: u16 = 0x04;
-        const CONTAINS: u16 = 0x08;
-        const CONTAINED_BY: u16 = 0x10;
-        const IMPLEMENTATION_SPECIFIC: u16 = 0x20;
-        if Rc::ptr_eq(this, &other) {
-            return Ok(0);
-        }
-        let this_chain = ancestors_from_root(this);
-        let other_chain = ancestors_from_root(&other);
-        if !Rc::ptr_eq(&this_chain[0], &other_chain[0]) {
-            // Different trees: disconnected, ordered consistently by address.
-            let order = if Rc::as_ptr(&other) < Rc::as_ptr(this) {
-                PRECEDING
-            } else {
-                FOLLOWING
-            };
-            return Ok(DISCONNECTED | IMPLEMENTATION_SPECIFIC | order);
-        }
-        let shared = this_chain
-            .iter()
-            .zip(&other_chain)
-            .take_while(|(a, b)| Rc::ptr_eq(a, b))
-            .count();
-        if shared == other_chain.len() {
-            return Ok(CONTAINS | PRECEDING); // `other` is an ancestor
-        }
-        if shared == this_chain.len() {
-            return Ok(CONTAINED_BY | FOLLOWING); // `other` is a descendant
-        }
-        // Siblings under the deepest common ancestor decide tree order.
-        let siblings = child_nodes_of(&this_chain[shared - 1]);
-        let index = |node: &NodePtr| siblings.iter().position(|n| Rc::ptr_eq(n, node));
-        Ok(
-            match (index(&this_chain[shared]), index(&other_chain[shared])) {
-                (Some(mine), Some(theirs)) if theirs < mine => PRECEDING,
-                _ => FOLLOWING,
-            },
-        )
+        Ok(super::position::compare(this, &other))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-issamenode>

@@ -3,6 +3,7 @@
 //! Executes real JavaScript in a V8 isolate behind the `JsRuntime` trait used by
 //! the runner.
 
+mod attr_nodes;
 mod bindings;
 #[cfg(test)]
 mod bindings_tests;

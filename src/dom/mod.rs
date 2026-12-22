@@ -13,7 +13,7 @@ pub mod shadow;
 #[cfg(test)]
 mod tests_moves;
 
-pub use attributes::{Attribute, Attributes};
+pub use attributes::{AttrNode, Attribute, Attributes};
 pub use node::{
     DocumentMode, ElementNode, Node, NodePtr, clear_parent, parent_ptr, reparent_subtree,
     set_parent,
@@ -60,7 +60,7 @@ fn serialize_node(node: &NodePtr, out: &mut String) {
             out.push_str(&html_escape(&text.content));
         }
         // Comments never contribute to SVG markup handed to usvg.
-        Node::Comment(_) => {}
+        Node::Comment(_) | Node::Attr(_) => {}
         Node::Document { children, .. } => {
             for child in children {
                 serialize_node(child, out);

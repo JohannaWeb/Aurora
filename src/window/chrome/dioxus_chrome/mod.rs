@@ -55,7 +55,7 @@ fn dom_telemetry(root: &NodePtr) -> DomTelemetry {
                     walk(tc, t);
                 }
             }
-            Node::Comment(_) => {
+            Node::Comment(_) | Node::Attr(_) => {
                 t.total += 1;
             }
             Node::Text(_) => {

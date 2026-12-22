@@ -268,7 +268,7 @@ fn determine_layout_kind(styled_node: &StyledNode) -> LayoutKind {
             text: text.content.clone(),
         },
         // Comments produce no boxes; an empty text run lays out to nothing.
-        Node::Comment(_) => LayoutKind::Text {
+        Node::Comment(_) | Node::Attr(_) => LayoutKind::Text {
             text: String::new(),
         },
         Node::Document { .. } => LayoutKind::Viewport,

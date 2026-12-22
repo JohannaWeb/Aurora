@@ -151,6 +151,7 @@ pub(super) fn nodes_equal(a: &NodePtr, b: &NodePtr) -> bool {
         (Node::Text(x), Node::Text(y)) | (Node::Comment(x), Node::Comment(y)) => {
             x.content == y.content
         }
+        (Node::Attr(x), Node::Attr(y)) => x.attribute() == y.attribute(),
         (Node::Document { .. }, Node::Document { .. }) => true,
         _ => false,
     };

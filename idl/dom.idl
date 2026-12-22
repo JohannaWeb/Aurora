@@ -229,7 +229,30 @@ interface mixin ARIAMixin {
   [CEReactions] attribute DOMString? ariaValueText;
 };
 Element includes ARIAMixin;
-interface Attr : Node {};
+interface Attr : Node {
+  readonly attribute DOMString? namespaceURI;
+  readonly attribute DOMString? prefix;
+  readonly attribute DOMString localName;
+  readonly attribute DOMString name;
+  [CEReactions] attribute DOMString value;
+  readonly attribute Element? ownerElement;
+  readonly attribute boolean specified; // useless; always returns true
+};
+// Element's and Document's members about Attr nodes, as mixins so their
+// behaviour can live with Attr's.
+interface mixin ElementAttrNodes {
+  Attr? getAttributeNode(DOMString qualifiedName);
+  Attr? getAttributeNodeNS(DOMString? namespace, DOMString localName);
+  [CEReactions] Attr? setAttributeNode(Attr attr);
+  [CEReactions] Attr? setAttributeNodeNS(Attr attr);
+  [CEReactions] Attr removeAttributeNode(Attr attr);
+};
+Element includes ElementAttrNodes;
+interface mixin DocumentAttrNodes {
+  [NewObject] Attr createAttribute(DOMString localName);
+  [NewObject] Attr createAttributeNS(DOMString? namespace, DOMString qualifiedName);
+};
+Document includes DocumentAttrNodes;
 interface CharacterData : Node {
   attribute [LegacyNullToEmptyString] DOMString data;
   readonly attribute unsigned long length;

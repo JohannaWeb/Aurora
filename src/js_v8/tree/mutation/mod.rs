@@ -106,11 +106,18 @@ pub(crate) enum DomMutation<'a> {
 /// inserting `node` into `parent` is invalid. The child/doctype checks of
 /// steps 3, 5 and 6 are not enforced yet.
 pub(crate) fn hierarchy_error(parent: &NodePtr, node: &NodePtr) -> Option<&'static str> {
-    if matches!(&*parent.borrow(), Node::Text(_) | Node::Comment(_)) {
+    let parent_kind = &*parent.borrow();
+    if matches!(
+        parent_kind,
+        Node::Text(_) | Node::Comment(_) | Node::Attr(_)
+    ) {
         return Some("This node type does not support children.");
     }
     if matches!(&*node.borrow(), Node::Document { .. }) {
         return Some("Nodes of type '#document' may not be inserted inside nodes.");
+    }
+    if matches!(&*node.borrow(), Node::Attr(_)) {
+        return Some("Nodes of type 'Attr' may not be inserted inside nodes.");
     }
     // Shadow trees hang off their host's children, so this also covers the
     // spec's host-including ancestors.

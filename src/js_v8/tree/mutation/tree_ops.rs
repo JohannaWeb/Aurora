@@ -18,6 +18,7 @@ pub(crate) fn collect_text(node: &NodePtr) -> String {
         // comment contributes nothing to an ancestor's aggregation (the
         // descendant walk below only descends through Text children).
         Node::Text(t) | Node::Comment(t) => t.content.clone(),
+        Node::Attr(attr) => attr.attribute().value().to_string(),
         Node::Element(el) => el
             .children
             .iter()
@@ -50,7 +51,7 @@ pub(crate) fn set_text_content(node: &NodePtr, text: &str) {
         // rewriting `[[expr]]` annotations) were silently dropped. Comments
         // behave the same (character data).
         Node::Text(t) | Node::Comment(t) => t.content = text.to_string(),
-        Node::Document { .. } => {}
+        Node::Document { .. } | Node::Attr(_) => {}
     }
 }
 
@@ -248,6 +249,7 @@ pub(crate) fn clone_node(node: &NodePtr, deep: bool) -> NodePtr {
     match &*b {
         Node::Text(t) => Node::text(t.content.clone()),
         Node::Comment(t) => Node::comment(t.content.clone()),
+        Node::Attr(attr) => crate::js_v8::attr_nodes::detached(attr.attribute()),
         Node::Element(el) => {
             let children: Vec<NodePtr> = if deep {
                 el.children.iter().map(|c| clone_node(c, true)).collect()

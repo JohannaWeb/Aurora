@@ -3,7 +3,8 @@ use std::rc::Rc;
 use crate::dom::{Attribute, Node, NodePtr, change::DomChange, edit};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::{
-    form_associated, image_load, link_load, media_element, mutation_observer, script_load,
+    attr_nodes, form_associated, image_load, link_load, media_element, mutation_observer,
+    script_load,
 };
 
 use super::apply::schedule_sync_failure;
@@ -72,6 +73,9 @@ pub(super) fn apply_attribute_edit(
     form_associated::sync_after_attribute_change(registry, node, name);
     if matches!(name, "src" | "srcdoc" | "sandbox") {
         crate::js_v8::runtime::frames::source_changed(registry, node, target_id);
+    }
+    if new_value.is_none() {
+        attr_nodes::removed(registry, target_id, (None, name), old_value.as_deref());
     }
     if name == "name"
         && let Some(frame) = registry.frames.borrow().get(&target_id)
@@ -165,6 +169,9 @@ fn namespaced_attribute_changed(
 ) -> DomMutationResult {
     let target_id = registry.register(node.clone());
     let name = (attribute.namespace(), attribute.local_name());
+    if new_value.is_none() {
+        attr_nodes::removed(registry, target_id, name, old_value);
+    }
     enqueue_attribute_changed_reaction(
         registry,
         node,

@@ -166,7 +166,7 @@ impl StyledNode {
 
             // Comments generate no boxes; a display:none leaf keeps the
             // styled tree's child indices aligned with the DOM.
-            Node::Comment(_) => {
+            Node::Comment(_) | Node::Attr(_) => {
                 let mut styles = StyleMap::default();
                 styles.set("display", "none");
                 Self {

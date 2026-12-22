@@ -161,7 +161,7 @@ impl BlitzDocument {
                     ));
                 }
             },
-            Node::Comment(_) => {
+            Node::Comment(_) | Node::Attr(_) => {
                 if !matches!(blitz_node.data, blitz_dom::NodeData::Comment { .. }) {
                     return Err(MirrorIntegrityError::new(
                         operation,

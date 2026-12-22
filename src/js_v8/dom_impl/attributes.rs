@@ -56,7 +56,7 @@ pub(super) fn find_ns<T>(
 }
 
 /// <https://dom.spec.whatwg.org/#concept-element-attributes-set>
-pub(super) fn set(registry: &Rc<NodeRegistry>, this: &NodePtr, attribute: Attribute) {
+pub(in crate::js_v8) fn set(registry: &Rc<NodeRegistry>, this: &NodePtr, attribute: Attribute) {
     if attribute.namespace().is_none() {
         return set_attribute(registry, this, attribute.name(), attribute.value());
     }
@@ -90,13 +90,7 @@ pub(super) fn set_by_name(
     let name = known_name(this, valid_local_name(name)?);
     let known = find(this, name.clone(), |known| {
         known.namespace()?;
-        let (namespace, prefix) = (known.namespace(), known.prefix());
-        Some(Attribute::new(
-            namespace,
-            prefix,
-            known.local_name(),
-            value.clone(),
-        ))
+        Some(known.with_value(value.clone()))
     });
     match known.flatten() {
         Some(attribute) => set(registry, this, attribute),

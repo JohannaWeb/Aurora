@@ -70,7 +70,7 @@ impl AuroraTreeSink {
         match &mut *parent.borrow_mut() {
             Node::Document { children, .. } => append_or_merge_text(children, child.clone()),
             Node::Element(element) => append_or_merge_text(&mut element.children, child.clone()),
-            Node::Text(_) | Node::Comment(_) => return,
+            Node::Text(_) | Node::Comment(_) | Node::Attr(_) => return,
         }
         self.parents.borrow_mut().insert(key, parent.clone());
     }
@@ -83,7 +83,7 @@ impl AuroraTreeSink {
         let children = match &mut *parent_borrow {
             Node::Document { children, .. } => children,
             Node::Element(element) => &mut element.children,
-            Node::Text(_) | Node::Comment(_) => return,
+            Node::Text(_) | Node::Comment(_) | Node::Attr(_) => return,
         };
         children.retain(|child| !Rc::ptr_eq(child, target));
     }
@@ -96,7 +96,7 @@ impl AuroraTreeSink {
         let children = match &mut *parent_borrow {
             Node::Document { children, .. } => children,
             Node::Element(element) => &mut element.children,
-            Node::Text(_) | Node::Comment(_) => return,
+            Node::Text(_) | Node::Comment(_) | Node::Attr(_) => return,
         };
         let index = children
             .iter()
@@ -280,7 +280,7 @@ impl TreeSink for AuroraTreeSink {
         let children = match &mut *node.node.borrow_mut() {
             Node::Document { children, .. } => std::mem::take(children),
             Node::Element(element) => std::mem::take(&mut element.children),
-            Node::Text(_) | Node::Comment(_) => Vec::new(),
+            Node::Text(_) | Node::Comment(_) | Node::Attr(_) => Vec::new(),
         };
         for child in children {
             self.append_child(&new_parent.node, child);
@@ -323,7 +323,7 @@ fn prune_whitespace_text(node: &NodePtr, preserve_text_whitespace: bool) {
     let children = match &mut *node_borrow {
         Node::Document { children, .. } => children,
         Node::Element(element) => &mut element.children,
-        Node::Text(_) | Node::Comment(_) => return,
+        Node::Text(_) | Node::Comment(_) | Node::Attr(_) => return,
     };
 
     children.retain(|child| {

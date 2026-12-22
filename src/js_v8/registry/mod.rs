@@ -84,6 +84,9 @@ pub(super) struct NodeRegistry {
     /// against; `None` forces a check.
     pub(super) resizes_checked: std::cell::Cell<Option<u64>>,
     pub(super) observes_resizes: std::cell::Cell<bool>,
+    /// The `Attr` nodes script asked for, by the id of the element that has
+    /// the attribute.
+    pub(super) attr_nodes: RefCell<BTreeMap<u32, Vec<NodePtr>>>,
     /// Images script set `src` on or asked about, by node id.
     pub(super) images: RefCell<BTreeMap<u32, super::image_load::ImageState>>,
     /// Promises `img.decode()` returned that wait for their image.
@@ -198,6 +201,7 @@ impl NodeRegistry {
             observes_intersections: std::cell::Cell::new(false),
             resizes_checked: std::cell::Cell::new(None),
             observes_resizes: std::cell::Cell::new(false),
+            attr_nodes: RefCell::default(),
             images: RefCell::new(BTreeMap::new()),
             image_decodes: RefCell::default(),
             links: RefCell::new(BTreeMap::new()),

@@ -97,6 +97,6 @@ fn child_nodes(node: &NodePtr) -> Vec<NodePtr> {
     match &*node.borrow() {
         Node::Element(el) => el.children.clone(),
         Node::Document { children, .. } => children.clone(),
-        Node::Text(_) | Node::Comment(_) => Vec::new(),
+        Node::Text(_) | Node::Comment(_) | Node::Attr(_) => Vec::new(),
     }
 }

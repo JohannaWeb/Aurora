@@ -16,6 +16,7 @@ fn child_tags(parent: &NodePtr) -> Vec<String> {
                 Node::Text(t) => format!("#text({})", t.content),
                 Node::Comment(c) => format!("#comment({})", c.content),
                 Node::Document { .. } => "#document".to_string(),
+                Node::Attr(a) => format!("#attr({})", a.attribute().name()),
             })
             .collect(),
         _ => Vec::new(),

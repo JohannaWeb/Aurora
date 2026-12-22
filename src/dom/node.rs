@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use super::Attributes;
+use super::{AttrNode, Attributes};
 
 /// Shared mutable DOM node pointer.
 ///
@@ -145,6 +145,8 @@ pub enum Node {
     /// check `nodeType === 8`, so faking these as text nodes corrupts both
     /// their marker logic and sibling indices recorded at template-parse time.
     Comment(TextNode),
+    /// Never in a tree: an element's attributes are not its children.
+    Attr(AttrNode),
 }
 
 /// HTML text node.

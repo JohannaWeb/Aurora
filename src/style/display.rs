@@ -13,6 +13,7 @@ impl StyledNode {
             Node::Element(el) => writeln!(f, "{indent}<{}> {}", el.tag_name, self.styles)?,
             Node::Text(text) => writeln!(f, "{indent}\"{}\" {}", text.content, self.styles)?,
             Node::Comment(text) => writeln!(f, "{indent}<!--{}--> {}", text.content, self.styles)?,
+            Node::Attr(attr) => writeln!(f, "{indent}{}", attr.attribute().name())?,
         }
 
         drop(node_borrow);

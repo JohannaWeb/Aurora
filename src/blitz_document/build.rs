@@ -196,6 +196,13 @@ fn create_dom_node(
             maps.blitz_to_legacy.insert(id, node.clone());
             id
         }
+        // Attributes are never tree children; an empty comment shows nothing.
+        Node::Attr(_) => {
+            let id = mutator.create_comment_node("");
+            maps.legacy_to_blitz.insert(legacy_node_key(node), id);
+            maps.blitz_to_legacy.insert(id, node.clone());
+            id
+        }
         Node::Document { .. } => {
             let fragment_id =
                 mutator.create_element(element_qual_name_from_str("div", parent_ns), Vec::new());

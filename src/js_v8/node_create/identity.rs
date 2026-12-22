@@ -96,6 +96,7 @@ pub(in crate::js_v8) fn interface_for(node: &NodePtr) -> &'static str {
         Node::Element(_) => "DocumentFragment",
         Node::Text(_) => "Text",
         Node::Comment(_) => "Comment",
+        Node::Attr(_) => "Attr",
         Node::Document { .. } => "HTMLDocument",
     }
 }
@@ -104,6 +105,7 @@ pub(in crate::js_v8) fn node_type(node: &NodePtr) -> i32 {
     match &*node.borrow() {
         Node::Element(el) if el.tag_name == "#document-fragment" => 11,
         Node::Element(_) => 1,
+        Node::Attr(_) => 2,
         Node::Text(_) => 3,
         Node::Comment(_) => 8,
         Node::Document { .. } => 9,
@@ -120,6 +122,7 @@ pub(in crate::js_v8) fn node_name(node: &NodePtr) -> String {
         Node::Element(el) => el.tag_name.to_uppercase(),
         Node::Text(_) => "#text".to_string(),
         Node::Comment(_) => "#comment".to_string(),
+        Node::Attr(attr) => attr.attribute().name().to_string(),
         Node::Document { .. } => "#document".to_string(),
     }
 }

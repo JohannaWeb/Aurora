@@ -62,6 +62,8 @@ fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
             out.push_str(&t.content);
             out.push_str("-->");
         }
+        // Written with its element, never on its own.
+        Node::Attr(_) => {}
     }
 }
 

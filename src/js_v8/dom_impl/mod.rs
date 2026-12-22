@@ -106,6 +106,7 @@ macro_rules! reflect_enumerated {
 }
 
 mod activation;
+mod attr;
 mod attributes;
 mod character_data;
 mod child_node;
@@ -123,6 +124,7 @@ mod metrics;
 mod namespaces;
 mod node;
 mod parent_and_markup;
+mod position;
 mod reflect;
 mod resources;
 mod tree_helpers;
@@ -137,6 +139,7 @@ use crate::js_v8::tree::mutation;
 pub(super) use activation::{
     activate, implicit_submission, request_navigation, scroll_to_document_fragment,
 };
+pub(in crate::js_v8) use attributes::set as set_element_attribute;
 pub(super) use controls::{edit_text_input, is_text_control};
 pub(super) use document::descendant_elements;
 pub(super) use focus::{fire_event, focus_from_click};

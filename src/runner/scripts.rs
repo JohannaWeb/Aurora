@@ -50,7 +50,9 @@ pub(crate) fn extract_scripts(root: &crate::dom::NodePtr) -> Vec<ExtractedScript
                     stack.push(child.clone());
                 }
             }
-            crate::dom::Node::Text(_) | crate::dom::Node::Comment(_) => {}
+            crate::dom::Node::Text(_)
+            | crate::dom::Node::Comment(_)
+            | crate::dom::Node::Attr(_) => {}
         }
     }
 

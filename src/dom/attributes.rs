@@ -8,6 +8,8 @@
 
 use std::collections::BTreeMap;
 
+use super::node::{Node, NodePtr, ParentLink};
+
 /// One attribute of an element.
 #[derive(Debug, Clone)]
 pub struct Attribute {
@@ -61,9 +63,19 @@ impl Attribute {
         &self.value
     }
 
+    /// The same attribute with another value.
+    pub fn with_value(&self, value: String) -> Self {
+        Self {
+            name: self.name.clone(),
+            prefix_len: self.prefix_len,
+            namespace: self.namespace.clone(),
+            value,
+        }
+    }
+
     /// Whether this is the attribute with that namespace and local name,
     /// which an element has at most one of.
-    fn is(&self, namespace: Option<&str>, local_name: &str) -> bool {
+    pub fn is(&self, namespace: Option<&str>, local_name: &str) -> bool {
         self.namespace() == namespace && self.local_name() == local_name
     }
 }
@@ -76,6 +88,52 @@ impl PartialEq for Attribute {
 }
 
 impl Eq for Attribute {}
+
+/// An `Attr` node: an attribute that script holds on its own, whether or not
+/// an element has it. <https://dom.spec.whatwg.org/#interface-attr>
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttrNode {
+    /// Its value is out of date while an element has the attribute.
+    attribute: Attribute,
+    element: ParentLink,
+}
+
+impl AttrNode {
+    /// An attribute no element has.
+    pub fn new(attribute: Attribute) -> Self {
+        Self {
+            attribute,
+            element: ParentLink::default(),
+        }
+    }
+
+    pub fn element(&self) -> Option<NodePtr> {
+        self.element.0.upgrade()
+    }
+
+    pub fn attach(&mut self, element: &NodePtr) {
+        self.element = ParentLink(std::rc::Rc::downgrade(element));
+    }
+
+    /// Its element lost it, when it had `value`.
+    pub fn detach(&mut self, value: String) {
+        self.attribute.value = value;
+        self.element = ParentLink::default();
+    }
+
+    /// The attribute with its current value, which the element keeps.
+    pub fn attribute(&self) -> Attribute {
+        let (namespace, name) = (self.attribute.namespace(), self.attribute.local_name());
+        let current = self.element().and_then(|element| match &*element.borrow() {
+            Node::Element(el) => Some(el.attributes.find_ns(namespace, name)?.value.clone()),
+            _ => None,
+        });
+        match current {
+            Some(value) => self.attribute.with_value(value),
+            None => self.attribute.clone(),
+        }
+    }
+}
 
 /// The ordered attributes of an element. Two lists are equal when they hold
 /// the same attributes, in any order.

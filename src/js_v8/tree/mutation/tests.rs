@@ -37,7 +37,7 @@ fn find_element_by_id(node: &NodePtr, id: &str) -> Option<NodePtr> {
         Node::Document { children, .. } => children
             .iter()
             .find_map(|child| find_element_by_id(child, id)),
-        Node::Text(_) | Node::Comment(_) => None,
+        Node::Text(_) | Node::Comment(_) | Node::Attr(_) => None,
     }
 }
 
