@@ -8,6 +8,9 @@ scripts/vendor_patches.py apply   # once, see "Run"
 cargo run --release -- "https://www.youtube.com/watch?v=9Y8OA70vmeY"
 ```
 
+<img width="1433" height="1036" alt="image" src="https://github.com/user-attachments/assets/ff5218d5-b881-4b92-8c7e-5395e9e9bad1" />
+
+
 Youtube results page:
 <img width="2048" height="1126" alt="image" src="https://github.com/user-attachments/assets/7c85966b-87c6-4b53-bc73-7eb273e23530" />
 <img width="2556" height="1404" alt="image" src="https://github.com/user-attachments/assets/35eb31b3-a4c8-4f09-a0c7-d58f096c4ce9" />
