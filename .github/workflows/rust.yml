@@ -14,6 +14,14 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # What the build needs; the last two lines are for media (FFmpeg and ALSA,
+  # and libclang for the FFmpeg bindings). Keep in step with README.md.
+  BUILD_PACKAGES: >-
+    pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev
+    libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev
+    libxcb-shape0-dev libxcb-xfixes0-dev
+    libclang-dev libasound2-dev libavcodec-dev libavdevice-dev libavfilter-dev
+    libavformat-dev libavutil-dev libswresample-dev libswscale-dev
 
 jobs:
   test:
@@ -40,17 +48,7 @@ jobs:
       # machine the snapshots were rendered on.
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends \
-          libfontconfig1-dev \
-          libwayland-dev \
-          libx11-dev \
-          libx11-xcb-dev \
-          libxcb1-dev \
-          libxcb-render0-dev \
-          libxcb-shape0-dev \
-          libxcb-xfixes0-dev \
-          libxkbcommon-dev \
-          pkg-config \
+        sudo apt-get install -y --no-install-recommends $BUILD_PACKAGES \
           fonts-noto-core \
           fonts-liberation \
           fonts-dejavu-core
@@ -93,17 +91,7 @@ jobs:
     - name: Install Linux dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends \
-          libfontconfig1-dev \
-          libwayland-dev \
-          libx11-dev \
-          libx11-xcb-dev \
-          libxcb1-dev \
-          libxcb-render0-dev \
-          libxcb-shape0-dev \
-          libxcb-xfixes0-dev \
-          libxkbcommon-dev \
-          pkg-config
+        sudo apt-get install -y --no-install-recommends $BUILD_PACKAGES
 
     # The pinned nightly in rust-toolchain.toml is installed automatically by
     # rustup; add rustfmt and clippy components to it.
@@ -136,17 +124,7 @@ jobs:
     - name: Install Linux dependencies
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends \
-          libfontconfig1-dev \
-          libwayland-dev \
-          libx11-dev \
-          libx11-xcb-dev \
-          libxcb1-dev \
-          libxcb-render0-dev \
-          libxcb-shape0-dev \
-          libxcb-xfixes0-dev \
-          libxkbcommon-dev \
-          pkg-config
+        sudo apt-get install -y --no-install-recommends $BUILD_PACKAGES
 
     - name: Cache cargo build
       uses: Swatinem/rust-cache@v2

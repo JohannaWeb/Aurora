@@ -7,6 +7,13 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         git \
         python3 \
+        libasound2-dev \
+        libavcodec-dev \
+        libavdevice-dev \
+        libavfilter-dev \
+        libavformat-dev \
+        libavutil-dev \
+        libclang-dev \
         libfontconfig1-dev \
         libwayland-dev \
         libx11-dev \
@@ -15,6 +22,8 @@ RUN apt-get update \
         libxcb-render0-dev \
         libxcb-shape0-dev \
         libxcb-xfixes0-dev \
+        libswresample-dev \
+        libswscale-dev \
         libxkbcommon-dev \
         pkg-config \
     && rm -rf /var/lib/apt/lists/*
@@ -31,7 +40,9 @@ FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
+        ffmpeg \
         fontconfig \
+        libasound2 \
         libgcc-s1 \
         libwayland-client0 \
         libwayland-cursor0 \
