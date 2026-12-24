@@ -134,9 +134,9 @@ sudo apt-get install \
   libavformat-dev libavutil-dev libswresample-dev libswscale-dev
 ```
 
-The last two lines are for media; development uses FFmpeg 6.1. To build without
-media, use `--no-default-features --features v8`. The first build also downloads
-a prebuilt V8.
+The last two lines are for media, which needs FFmpeg 6.0 or newer (Ubuntu 24.04,
+Debian 13). To build without media, use `--no-default-features --features v8`.
+The first build also downloads a prebuilt V8.
 
 ## Run
 

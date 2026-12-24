@@ -1,6 +1,6 @@
 {
   "name": "Aurora",
-  "image": "mcr.microsoft.com/devcontainers/rust:1-bookworm",
+  "image": "mcr.microsoft.com/devcontainers/rust:1-trixie",
   "onCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libavcodec-dev libavdevice-dev libavfilter-dev libavformat-dev libavutil-dev libclang-dev libfontconfig1-dev libswresample-dev libswscale-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev pkg-config && sudo rm -rf /var/lib/apt/lists/* && scripts/vendor_patches.py apply",
   "customizations": {
     "vscode": {
