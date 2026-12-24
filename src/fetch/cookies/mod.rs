@@ -110,6 +110,7 @@ impl CookieJar {
         let cookies: Vec<RawCookie<'static>> = set_cookie
             .into_iter()
             .filter_map(|header| RawCookie::parse(header.as_ref().to_owned()).ok())
+            .filter_map(|cookie| within_one_site(cookie, url))
             .collect();
         if cookies.is_empty() {
             return;
@@ -171,7 +172,10 @@ impl CookieJar {
         if !is_http(url) {
             return;
         }
-        let Ok(raw) = RawCookie::parse(cookie.to_owned()) else {
+        let Some(raw) = RawCookie::parse(cookie.to_owned())
+            .ok()
+            .and_then(|cookie| within_one_site(cookie, url))
+        else {
             return;
         };
         if raw.http_only().unwrap_or(false) {
@@ -187,6 +191,24 @@ impl CookieJar {
             self.save(&store);
         }
     }
+}
+
+/// Refuses a cookie for a public suffix such as `co.uk`, which every site
+/// below it would receive. A host that is itself a public suffix may set one,
+/// for that host alone.
+/// <https://httpwg.org/http-extensions/draft-ietf-httpbis-rfc6265bis.html#name-storage-model>
+fn within_one_site(mut cookie: RawCookie<'static>, url: &Url) -> Option<RawCookie<'static>> {
+    let Some(domain) = cookie.domain() else {
+        return Some(cookie);
+    };
+    let domain = domain.trim_start_matches('.').to_ascii_lowercase();
+    if psl::suffix_str(&domain) == Some(domain.as_str()) {
+        if url.host_str() != Some(domain.as_str()) {
+            return None;
+        }
+        cookie.unset_domain();
+    }
+    Some(cookie)
 }
 
 #[cfg(any(feature = "v8", test))]

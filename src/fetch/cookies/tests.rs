@@ -162,3 +162,31 @@ fn replayed_set_cookie_headers_reach_the_shared_jar() {
         Some("VISITOR=v1")
     );
 }
+
+#[test]
+fn a_site_cannot_set_cookies_for_a_whole_public_suffix() {
+    let jar = CookieJar::new();
+    let site = url("https://shop.example.co.uk/");
+    jar.store(
+        &site,
+        [
+            "all=1; Domain=co.uk",
+            "dot=1; Domain=.CO.UK",
+            "own=1; Domain=example.co.uk",
+        ],
+    );
+    jar.set_script_cookie(&site, "script=1; Domain=co.uk");
+    jar.store(&url("https://a.github.io/"), ["pages=1; Domain=github.io"]);
+
+    assert_eq!(jar.header_for(&url("https://other.co.uk/")), None);
+    assert_eq!(jar.header_for(&url("https://b.github.io/")), None);
+    assert_eq!(jar.header_for(&site).as_deref(), Some("own=1"));
+
+    // A host that is itself a public suffix may, but only for itself.
+    jar.store(&url("https://github.io/"), ["self=1; Domain=github.io"]);
+    assert_eq!(
+        jar.header_for(&url("https://github.io/")).as_deref(),
+        Some("self=1")
+    );
+    assert_eq!(jar.header_for(&url("https://b.github.io/")), None);
+}
