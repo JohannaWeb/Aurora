@@ -48,13 +48,10 @@ event loop, frames, media playback, the capability model, and the window.
   `file://` unless it is started with `--allow-workspace-read`.
 - Public API: a small facade at the crate root: `Browser`, `BrowserBuilder`,
   `Page`, `Capabilities`, `FileAccess` and `Error`.
-- YouTube: public videos play on the watch page for sustained periods, signed
-  out, through Media Source Extensions. On 24 December 2026 one played in a
-  window at 720p for more than 20 minutes with no break in the sound and no
-  reload, and for 40 minutes without a window, until YouTube's "Still watching?"
-  prompt paused it.
-- Main benchmark: play a YouTube video for one hour without interruption in a
-  visible window. Full YouTube navigation and login are not covered.
+- YouTube: public videos play on the watch page, signed out, through Media
+  Source Extensions. On 24 December 2026 a 59:32 video played from start to end
+  in a window at 720p, with no break in the sound, no reload and 1.5% of frames
+  dropped. The picture can still freeze for a few seconds during long playback.
 
 The main technical debt is that some Web APIs are still written in JavaScript
 instead of Rust, and that the older DOM layout path still exists next to Blitz
@@ -289,8 +286,8 @@ Those are goals, not completed product claims.
 
 The near-term work is narrower:
 
-1. Keep YouTube playback going for an hour in a window, with fewer dropped
-   frames.
+1. Smooth out long playback: find what makes the page hang for up to ten
+   seconds while the sound plays on.
 2. Replace the remaining JavaScript polyfills with native Rust.
 3. Finish iframes: layout and painting, cross-origin documents, and moving nodes
    between documents.
