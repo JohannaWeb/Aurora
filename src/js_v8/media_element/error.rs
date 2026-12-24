@@ -3,6 +3,7 @@
 
 use crate::js_v8::location::interface_template;
 use crate::js_v8::node_create::v8_str;
+use crate::js_v8::receiver::in_own_window;
 use crate::media::element::MediaError;
 
 const CODES: [(&str, i32); 4] = [
@@ -24,7 +25,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>, global: v8::Local<v8::Ob
     let template = interface_template(scope, "MediaError");
     let prototype = template.prototype_template(scope);
     for field in ["code", "message"] {
-        let getter = v8::FunctionTemplate::builder(get_field)
+        let getter = v8::FunctionTemplate::builder_raw(in_own_window(get_field))
             .data(v8_str(scope, field).into())
             .constructor_behavior(v8::ConstructorBehavior::Throw)
             .build(scope);

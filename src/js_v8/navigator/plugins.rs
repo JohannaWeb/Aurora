@@ -5,9 +5,8 @@
 //! empty, as the spec requires. `Plugin` and `MimeType` exist as interfaces
 //! with no instances.
 
+use crate::js_v8::receiver::in_own_window;
 use std::rc::Rc;
-
-use v8::MapFnTo;
 
 use super::super::location::accessor;
 use super::super::node_create::v8_str;
@@ -74,7 +73,7 @@ fn list_interface<'s>(
         scope,
         prototype,
         "length",
-        length_get.map_fn_to(),
+        in_own_window(length_get),
         None,
         Some(data.into()),
         true,
@@ -114,7 +113,7 @@ fn no_instance_accessor<'s>(
         scope,
         prototype,
         name,
-        no_instance_get.map_fn_to(),
+        in_own_window(no_instance_get),
         None,
         Some(data.into()),
         true,

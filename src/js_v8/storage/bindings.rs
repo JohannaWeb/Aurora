@@ -1,3 +1,4 @@
+use crate::js_v8::receiver::{Callback, in_own_window};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -28,7 +29,7 @@ pub(in crate::js_v8) fn install<'s>(
     ctor_template.read_only_prototype();
 
     let proto = ctor_template.prototype_template(scope);
-    let length_getter = v8::FunctionTemplate::builder(get_length)
+    let length_getter = v8::FunctionTemplate::builder_raw(in_own_window(get_length))
         .length(0)
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope);
@@ -128,9 +129,9 @@ fn install_proto_method(
     proto: &v8::Local<'_, v8::ObjectTemplate>,
     name: &str,
     length: i32,
-    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+    callback: impl Callback,
 ) {
-    let func = v8::FunctionTemplate::builder(callback)
+    let func = v8::FunctionTemplate::builder_raw(in_own_window(callback))
         .length(length)
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope);

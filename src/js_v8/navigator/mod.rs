@@ -15,9 +15,8 @@ mod permissions;
 mod plugins;
 pub(super) mod user_activation;
 
+use crate::js_v8::receiver::in_own_window;
 use std::rc::Rc;
-
-use v8::MapFnTo;
 
 use super::location::{accessor, interface_template};
 use super::node_create::v8_str;
@@ -92,7 +91,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
             scope,
             prototype,
             name,
-            attribute_get.map_fn_to(),
+            in_own_window(attribute_get),
             None,
             Some(data.into()),
             true,
@@ -102,7 +101,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         scope,
         prototype,
         "languages",
-        languages_get.map_fn_to(),
+        in_own_window(languages_get),
         None,
         None,
         true,
@@ -111,7 +110,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         scope,
         prototype,
         "doNotTrack",
-        do_not_track_get.map_fn_to(),
+        in_own_window(do_not_track_get),
         None,
         None,
         true,
@@ -122,7 +121,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
             scope,
             prototype,
             name,
-            plugin_list_get.map_fn_to(),
+            in_own_window(plugin_list_get),
             None,
             Some(data.into()),
             true,
@@ -132,7 +131,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
     operation(scope, prototype, "sendBeacon", 1, beacon::send_beacon, None);
     for (index, name) in OBJECTS.into_iter().enumerate() {
         let data = v8::Integer::new(scope, index as i32);
-        let getter = object_get.map_fn_to();
+        let getter = in_own_window(object_get);
         accessor(
             scope,
             prototype,
@@ -170,7 +169,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         scope,
         global,
         "navigator",
-        navigator_get.map_fn_to(),
+        in_own_window(navigator_get),
         None,
         None,
         true,

@@ -5,6 +5,7 @@
 //! per-context SplitMix64 generator under `AURORA_REPLAY` so replayed runs stay
 //! bit-identical).
 
+use crate::js_v8::receiver::in_own_window;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -31,7 +32,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
     template.read_only_prototype();
 
     let proto = template.prototype_template(scope);
-    let get_random_values_fn = v8::FunctionTemplate::builder(get_random_values)
+    let get_random_values_fn = v8::FunctionTemplate::builder_raw(in_own_window(get_random_values))
         .length(1)
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope);
@@ -40,17 +41,15 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         get_random_values_fn.into(),
     );
 
-    let random_uuid_fn = v8::FunctionTemplate::builder(random_uuid)
+    let random_uuid_fn = v8::FunctionTemplate::builder_raw(in_own_window(random_uuid))
         .length(0)
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope);
     proto.set(v8_str(scope, "randomUUID").into(), random_uuid_fn.into());
 
     super::subtle_crypto::install(scope, global);
-    let subtle_getter = {
-        use v8::MapFnTo;
-        crate::js_v8::bindings::function(scope, get_subtle.map_fn_to(), "get subtle", 0)
-    };
+    let subtle_getter =
+        { crate::js_v8::bindings::function(scope, in_own_window(get_subtle), "get subtle", 0) };
     proto.set_accessor_property(
         v8_str(scope, "subtle").into(),
         Some(subtle_getter),

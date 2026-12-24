@@ -36,6 +36,7 @@ mod mutation_observer;
 mod navigator;
 mod node_create;
 mod performance;
+mod receiver;
 mod registry;
 mod runtime;
 #[cfg(test)]

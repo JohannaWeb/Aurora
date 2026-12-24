@@ -5,9 +5,8 @@
 //! user for one, so every permission it knows is `denied`, and `change` never
 //! fires. A feature that arrives has to report its own state here.
 
+use crate::js_v8::receiver::in_own_window;
 use std::rc::Rc;
-
-use v8::MapFnTo;
 
 use super::super::location::{accessor, interface_template};
 use super::super::node_create::v8_str;
@@ -76,8 +75,8 @@ pub(super) fn install<'s>(
     if let Some(prototype) = expose(scope, global, status, "PermissionStatus") {
         inherit_event_target(scope, global, prototype, "PermissionStatus");
         for (name, getter) in [
-            ("name", name_get.map_fn_to()),
-            ("state", state_get.map_fn_to()),
+            ("name", in_own_window(name_get)),
+            ("state", in_own_window(state_get)),
         ] {
             accessor(scope, prototype, name, getter, None, None, true);
         }

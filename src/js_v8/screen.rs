@@ -5,9 +5,8 @@
 //! 1920×1080 display with no taskbar, or the viewport where that is larger,
 //! since a window does not outgrow its screen.
 
+use crate::js_v8::receiver::in_own_window;
 use std::rc::Rc;
-
-use v8::MapFnTo;
 
 use super::location::accessor;
 use super::navigator::interface::interface;
@@ -44,7 +43,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
             scope,
             screen_prototype,
             name,
-            screen_get.map_fn_to(),
+            in_own_window(screen_get),
             None,
             Some(data.into()),
             true,
@@ -54,7 +53,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         scope,
         screen_prototype,
         "orientation",
-        orientation_get.map_fn_to(),
+        in_own_window(orientation_get),
         None,
         None,
         true,
@@ -63,7 +62,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         scope,
         screen_prototype,
         "isExtended",
-        is_extended_get.map_fn_to(),
+        in_own_window(is_extended_get),
         None,
         None,
         true,
@@ -80,7 +79,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
             scope,
             orientation_prototype,
             name,
-            orientation_attribute_get.map_fn_to(),
+            in_own_window(orientation_attribute_get),
             None,
             Some(data.into()),
             true,
@@ -103,7 +102,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         scope,
         global,
         "screen",
-        window_screen_get.map_fn_to(),
+        in_own_window(window_screen_get),
         None,
         None,
         true,

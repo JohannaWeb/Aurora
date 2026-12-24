@@ -6,9 +6,8 @@
 //! one finds none, and there are no constraints to choose one by.
 //! `getDisplayMedia()` is left out so that pages don't offer screen sharing.
 
+use crate::js_v8::receiver::in_own_window;
 use std::rc::Rc;
-
-use v8::MapFnTo;
 
 use super::super::location::accessor;
 use super::super::node_create::v8_str;
@@ -53,17 +52,17 @@ pub(in crate::js_v8) fn expose_if_secure(scope: &mut v8::PinScope<'_, '_>) {
         function.set_name(key);
         prototype.set(scope, key.into(), function.into());
     };
-    method("enumerateDevices", enumerate_devices.map_fn_to());
+    method("enumerateDevices", in_own_window(enumerate_devices));
     method(
         "getSupportedConstraints",
-        get_supported_constraints.map_fn_to(),
+        in_own_window(get_supported_constraints),
     );
-    method("getUserMedia", get_user_media.map_fn_to());
+    method("getUserMedia", in_own_window(get_user_media));
     let _ = instance.set_prototype(scope, prototype.into());
     context.set_slot(Rc::new(IntrinsicMediaDevices {
         instance: v8::Global::new(scope, instance),
     }));
-    let getter = media_devices_get.map_fn_to();
+    let getter = in_own_window(media_devices_get);
     accessor(scope, navigator, "mediaDevices", getter, None, None, true);
 }
 

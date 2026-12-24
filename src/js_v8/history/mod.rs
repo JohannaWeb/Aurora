@@ -7,10 +7,9 @@
 mod callbacks;
 mod navigation;
 
+use crate::js_v8::receiver::{Callback, in_own_window};
 use std::collections::VecDeque;
 use std::rc::Rc;
-
-use v8::MapFnTo;
 
 use super::location::{accessor, interface_template};
 use super::node_create::v8_str;
@@ -140,7 +139,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         scope,
         prototype,
         "length",
-        callbacks::length_get.map_fn_to(),
+        in_own_window(callbacks::length_get),
         None,
         None,
         true,
@@ -149,7 +148,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         scope,
         prototype,
         "state",
-        callbacks::state_get.map_fn_to(),
+        in_own_window(callbacks::state_get),
         None,
         None,
         true,
@@ -158,8 +157,8 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         scope,
         prototype,
         "scrollRestoration",
-        callbacks::scroll_restoration_get.map_fn_to(),
-        Some(callbacks::scroll_restoration_set.map_fn_to()),
+        in_own_window(callbacks::scroll_restoration_get),
+        Some(in_own_window(callbacks::scroll_restoration_set)),
         None,
         true,
     );
@@ -189,7 +188,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         scope,
         global,
         "history",
-        callbacks::history_get.map_fn_to(),
+        in_own_window(callbacks::history_get),
         None,
         None,
         true,
@@ -201,9 +200,9 @@ fn prototype_method<'s>(
     prototype: v8::Local<'s, v8::Object>,
     name: &str,
     length: i32,
-    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+    callback: impl Callback,
 ) {
-    let function = v8::FunctionTemplate::builder(callback)
+    let function = v8::FunctionTemplate::builder_raw(in_own_window(callback))
         .length(length)
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope)

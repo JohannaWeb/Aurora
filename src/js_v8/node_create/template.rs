@@ -17,6 +17,7 @@ use super::shadow::{attach_shadow, get_root_mode, get_shadow_root};
 use super::slots::{assigned_elements, assigned_nodes, get_assigned_slot};
 use crate::js_v8::image_decode::decode;
 use crate::js_v8::media_element;
+use crate::js_v8::receiver::{Callback, in_own_window};
 use crate::js_v8::runtime::frames::{get_content_document, get_content_window};
 use crate::js_v8::runtime::scoped_elements::get_registry;
 
@@ -33,65 +34,64 @@ pub(in crate::js_v8) fn install_prototype_members(
     interface: &str,
     prototype: v8::Local<v8::ObjectTemplate>,
 ) {
-    use v8::MapFnTo;
     let (accessors, operations): (Vec<Accessor>, Vec<Operation>) = match interface {
         "Element" => (
             vec![
-                ("assignedSlot", get_assigned_slot.map_fn_to(), None),
-                ("customElementRegistry", get_registry.map_fn_to(), None),
-                ("shadowRoot", get_shadow_root.map_fn_to(), None),
-                ("outerHTML", get_outer_html.map_fn_to(), None),
-                ("classList", get_classlist.map_fn_to(), None),
-                ("attributes", get_attributes.map_fn_to(), None),
+                ("assignedSlot", in_own_window(get_assigned_slot), None),
+                ("customElementRegistry", in_own_window(get_registry), None),
+                ("shadowRoot", in_own_window(get_shadow_root), None),
+                ("outerHTML", in_own_window(get_outer_html), None),
+                ("classList", in_own_window(get_classlist), None),
+                ("attributes", in_own_window(get_attributes), None),
             ],
             vec![
                 (
                     "getBoundingClientRect",
-                    get_bounding_client_rect.map_fn_to(),
+                    in_own_window(get_bounding_client_rect),
                     0,
                 ),
-                ("getClientRects", get_client_rects.map_fn_to(), 0),
-                ("getAttributeNames", get_attribute_names.map_fn_to(), 0),
-                ("insertAdjacentHTML", insert_adjacent_html.map_fn_to(), 2),
+                ("getClientRects", in_own_window(get_client_rects), 0),
+                ("getAttributeNames", in_own_window(get_attribute_names), 0),
+                ("insertAdjacentHTML", in_own_window(insert_adjacent_html), 2),
                 (
                     "insertAdjacentElement",
-                    insert_adjacent_element.map_fn_to(),
+                    in_own_window(insert_adjacent_element),
                     2,
                 ),
-                ("insertAdjacentText", insert_adjacent_text.map_fn_to(), 2),
-                ("attachShadow", attach_shadow.map_fn_to(), 1),
+                ("insertAdjacentText", in_own_window(insert_adjacent_text), 2),
+                ("attachShadow", in_own_window(attach_shadow), 1),
             ],
         ),
         "HTMLElement" => (
             vec![
                 (
                     "innerText",
-                    get_text_content.map_fn_to(),
-                    Some(set_text_content.map_fn_to()),
+                    in_own_window(get_text_content),
+                    Some(in_own_window(set_text_content)),
                 ),
                 (
                     "hidden",
-                    get_hidden.map_fn_to(),
-                    Some(set_hidden.map_fn_to()),
+                    in_own_window(get_hidden),
+                    Some(in_own_window(set_hidden)),
                 ),
-                ("dataset", get_dataset.map_fn_to(), None),
+                ("dataset", in_own_window(get_dataset), None),
             ],
-            vec![("attachInternals", attach_internals.map_fn_to(), 0)],
+            vec![("attachInternals", in_own_window(attach_internals), 0)],
         ),
-        "SVGElement" => (vec![("dataset", get_dataset.map_fn_to(), None)], vec![]),
+        "SVGElement" => (vec![("dataset", in_own_window(get_dataset), None)], vec![]),
         "HTMLMediaElement" => (
             vec![
-                ("error", media_element::error_get.map_fn_to(), None),
+                ("error", in_own_window(media_element::error_get), None),
                 (
                     "srcObject",
-                    media_element::src_object_get.map_fn_to(),
-                    Some(media_element::src_object_set.map_fn_to()),
+                    in_own_window(media_element::src_object_get),
+                    Some(in_own_window(media_element::src_object_set)),
                 ),
-                ("buffered", media_element::buffered_get.map_fn_to(), None),
-                ("played", media_element::played_get.map_fn_to(), None),
-                ("seekable", media_element::seekable_get.map_fn_to(), None),
+                ("buffered", in_own_window(media_element::buffered_get), None),
+                ("played", in_own_window(media_element::played_get), None),
+                ("seekable", in_own_window(media_element::seekable_get), None),
             ],
-            vec![("play", media_element::play.map_fn_to(), 0)],
+            vec![("play", in_own_window(media_element::play), 0)],
         ),
         "HTMLVideoElement" => {
             use crate::js_v8::media_source::frame_callbacks;
@@ -100,32 +100,32 @@ pub(in crate::js_v8) fn install_prototype_members(
                 vec![
                     (
                         "requestVideoFrameCallback",
-                        frame_callbacks::request.map_fn_to(),
+                        in_own_window(frame_callbacks::request),
                         1,
                     ),
                     (
                         "cancelVideoFrameCallback",
-                        frame_callbacks::cancel.map_fn_to(),
+                        in_own_window(frame_callbacks::cancel),
                         1,
                     ),
                     (
                         "getVideoPlaybackQuality",
-                        media_element::video_playback_quality.map_fn_to(),
+                        in_own_window(media_element::video_playback_quality),
                         0,
                     ),
                 ],
             )
         }
-        "HTMLImageElement" => (vec![], vec![("decode", decode.map_fn_to(), 0)]),
-        "HTMLFormElement" => (vec![], vec![("reset", form_reset.map_fn_to(), 0)]),
+        "HTMLImageElement" => (vec![], vec![("decode", in_own_window(decode), 0)]),
+        "HTMLFormElement" => (vec![], vec![("reset", in_own_window(form_reset), 0)]),
         "HTMLIFrameElement" => (
             vec![
-                ("contentWindow", get_content_window.map_fn_to(), None),
-                ("contentDocument", get_content_document.map_fn_to(), None),
+                ("contentWindow", in_own_window(get_content_window), None),
+                ("contentDocument", in_own_window(get_content_document), None),
                 (
                     "sandbox",
-                    get_sandbox.map_fn_to(),
-                    Some(set_sandbox.map_fn_to()),
+                    in_own_window(get_sandbox),
+                    Some(in_own_window(set_sandbox)),
                 ),
             ],
             vec![],
@@ -133,30 +133,30 @@ pub(in crate::js_v8) fn install_prototype_members(
         "HTMLSlotElement" => (
             vec![],
             vec![
-                ("assignedNodes", assigned_nodes.map_fn_to(), 0),
-                ("assignedElements", assigned_elements.map_fn_to(), 0),
+                ("assignedNodes", in_own_window(assigned_nodes), 0),
+                ("assignedElements", in_own_window(assigned_elements), 0),
             ],
         ),
         "Text" => (
-            vec![("assignedSlot", get_assigned_slot.map_fn_to(), None)],
+            vec![("assignedSlot", in_own_window(get_assigned_slot), None)],
             vec![],
         ),
         "ShadowRoot" => (
             vec![
-                ("host", get_shadow_host.map_fn_to(), None),
-                ("mode", get_root_mode.map_fn_to(), None),
-                ("customElementRegistry", get_registry.map_fn_to(), None),
+                ("host", in_own_window(get_shadow_host), None),
+                ("mode", in_own_window(get_root_mode), None),
+                ("customElementRegistry", in_own_window(get_registry), None),
             ],
             vec![],
         ),
         "Document" => (
             vec![
-                ("defaultView", get_default_view.map_fn_to(), None),
-                ("customElementRegistry", get_registry.map_fn_to(), None),
+                ("defaultView", in_own_window(get_default_view), None),
+                ("customElementRegistry", in_own_window(get_registry), None),
             ],
             vec![
-                ("importNode", import_node.map_fn_to(), 1),
-                ("adoptNode", adopt_node.map_fn_to(), 1),
+                ("importNode", in_own_window(import_node), 1),
+                ("adoptNode", in_own_window(adopt_node), 1),
             ],
         ),
         _ => return,
@@ -183,9 +183,9 @@ pub(super) fn install_method<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     template: v8::Local<v8::ObjectTemplate>,
     name: &str,
-    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+    callback: impl Callback,
 ) {
-    let t = v8::FunctionTemplate::builder(callback).build(scope);
+    let t = v8::FunctionTemplate::builder_raw(in_own_window(callback)).build(scope);
     template.set(v8_str(scope, name).into(), t.into());
 }
 

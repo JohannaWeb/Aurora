@@ -2,10 +2,9 @@
 //! <https://html.spec.whatwg.org/multipage/interaction.html#the-useractivation-interface>:
 //! whether the user has pressed the mouse or a key in this window.
 
+use crate::js_v8::receiver::in_own_window;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
-
-use v8::MapFnTo;
 
 use super::super::location::accessor;
 use super::super::registry::NodeRegistry;
@@ -57,8 +56,8 @@ pub(super) fn install<'s>(
         }));
     if let Some(prototype) = prototype {
         for (name, getter) in [
-            ("hasBeenActive", has_been_active.map_fn_to()),
-            ("isActive", is_active.map_fn_to()),
+            ("hasBeenActive", in_own_window(has_been_active)),
+            ("isActive", in_own_window(is_active)),
         ] {
             accessor(scope, prototype, name, getter, None, None, true);
         }

@@ -10,6 +10,7 @@ use super::bindings::{ToJs, unwrap_this};
 use super::collections::{Collection, View};
 use super::dom_impl::descendant_elements;
 use super::node_create::v8_str;
+use super::receiver::in_own_window;
 use super::registry::NodeRegistry;
 use crate::dom::{Node, NodePtr};
 use std::rc::Rc;
@@ -130,7 +131,7 @@ pub(super) fn install_on_document_proto<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     proto: v8::Local<'s, v8::ObjectTemplate>,
 ) {
-    let getter = v8::FunctionTemplate::builder(get_document_all)
+    let getter = v8::FunctionTemplate::builder_raw(in_own_window(get_document_all))
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope);
     getter.set_class_name(v8_str(scope, "get all"));

@@ -1,4 +1,5 @@
 use crate::js_v8::node_create::v8_str;
+use crate::js_v8::receiver::in_own_window;
 
 use super::{install_accessor, throw_type_error};
 
@@ -14,11 +15,11 @@ pub(super) fn install_encoder(scope: &mut v8::PinScope<'_, '_>) {
     template.read_only_prototype();
     let proto = template.prototype_template(scope);
     install_accessor(scope, proto, "encoding", encoder_encoding);
-    let encode_fn = v8::FunctionTemplate::builder(encoder_encode)
+    let encode_fn = v8::FunctionTemplate::builder_raw(in_own_window(encoder_encode))
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope);
     proto.set(v8_str(scope, "encode").into(), encode_fn.into());
-    let encode_into_fn = v8::FunctionTemplate::builder(encoder_encode_into)
+    let encode_into_fn = v8::FunctionTemplate::builder_raw(in_own_window(encoder_encode_into))
         .length(2)
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope);

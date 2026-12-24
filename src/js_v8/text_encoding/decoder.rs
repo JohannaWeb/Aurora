@@ -1,3 +1,4 @@
+use crate::js_v8::receiver::in_own_window;
 use std::rc::Rc;
 
 use crate::js_v8::node_create::v8_str;
@@ -20,7 +21,7 @@ pub(super) fn install_decoder(scope: &mut v8::PinScope<'_, '_>) {
     install_accessor(scope, proto, "encoding", decoder_encoding);
     install_accessor(scope, proto, "fatal", decoder_fatal);
     install_accessor(scope, proto, "ignoreBOM", decoder_ignore_bom);
-    let decode_fn = v8::FunctionTemplate::builder(decoder_decode)
+    let decode_fn = v8::FunctionTemplate::builder_raw(in_own_window(decoder_decode))
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope);
     proto.set(v8_str(scope, "decode").into(), decode_fn.into());

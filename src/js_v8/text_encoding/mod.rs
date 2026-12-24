@@ -9,6 +9,7 @@ mod decoder_state;
 mod encoder;
 
 use super::node_create::v8_str;
+use crate::js_v8::receiver::{Callback, in_own_window};
 
 pub(super) use decoder::buffer_source_bytes;
 pub(super) use decoder_state::DecoderState;
@@ -35,9 +36,9 @@ fn install_accessor<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     proto: v8::Local<'s, v8::ObjectTemplate>,
     name: &str,
-    getter_fn: impl v8::MapFnTo<v8::FunctionCallback>,
+    getter_fn: impl Callback,
 ) {
-    let getter = v8::FunctionTemplate::builder(getter_fn)
+    let getter = v8::FunctionTemplate::builder_raw(in_own_window(getter_fn))
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope);
     getter.set_class_name(v8_str(scope, &format!("get {name}")));

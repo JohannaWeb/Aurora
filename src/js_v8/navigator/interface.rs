@@ -1,11 +1,10 @@
 //! What the interfaces of `navigator`'s objects are made with.
 
-use v8::MapFnTo;
-
 use super::super::dom_exception;
 use super::super::location::{accessor, interface_template};
 use super::super::node_create::v8_str;
 use super::super::registry::NodeRegistry;
+use crate::js_v8::receiver::{Callback, in_own_window};
 
 /// The interface object `name` on `global`, its template and its prototype.
 pub(in crate::js_v8) fn interface<'s>(
@@ -81,10 +80,10 @@ pub(super) fn operation<'s>(
     prototype: v8::Local<'s, v8::Object>,
     name: &str,
     length: i32,
-    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+    callback: impl Callback,
     data: Option<v8::Local<'s, v8::Value>>,
 ) {
-    let mut builder = v8::FunctionTemplate::builder(callback)
+    let mut builder = v8::FunctionTemplate::builder_raw(in_own_window(callback))
         .length(length)
         .constructor_behavior(v8::ConstructorBehavior::Throw);
     if let Some(data) = data {
@@ -161,8 +160,8 @@ pub(super) fn event_handler<'s>(
     name: &str,
 ) -> EventHandler<'s> {
     let key = EventHandler::new(scope, interface, name);
-    let getter = handler_get.map_fn_to();
-    let setter = Some(handler_set.map_fn_to());
+    let getter = in_own_window(handler_get);
+    let setter = Some(in_own_window(handler_set));
     accessor(
         scope,
         prototype,

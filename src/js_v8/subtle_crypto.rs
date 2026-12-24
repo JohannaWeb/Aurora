@@ -6,9 +6,8 @@
 //! `NotSupportedError`, which is what the spec gives for an algorithm a
 //! browser does not support.
 
+use crate::js_v8::receiver::in_own_window;
 use std::rc::Rc;
-
-use v8::MapFnTo;
 
 use super::node_create::v8_str;
 
@@ -39,9 +38,9 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
     let prototype = template.prototype_template(scope);
     for (index, (name, length)) in OPERATIONS.into_iter().enumerate() {
         let callback: v8::FunctionCallback = if index == 0 {
-            digest.map_fn_to()
+            in_own_window(digest)
         } else {
-            unsupported.map_fn_to()
+            in_own_window(unsupported)
         };
         let operation = v8::FunctionTemplate::builder_raw(callback)
             .data(v8_str(scope, name).into())

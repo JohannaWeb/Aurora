@@ -11,6 +11,7 @@ mod to_js;
 use super::custom_elements::CeReactionsGuard;
 use super::dom_impl::Dom;
 pub(super) use super::node_create::{interface_for, node_from_js, v8_str};
+use super::receiver::{Callback, in_own_window};
 use super::registry::NodeRegistry;
 use crate::dom::NodePtr;
 use crate::js_v8::collections::Collection;
@@ -187,7 +188,6 @@ fn constructor(
 
 // ─── Helpers used by generated code ──────────────────────────────────────────
 
-/// A non-constructor function for an operation or accessor.
 /// A non-constructible function for a member, named and sized like the
 /// built-ins.
 pub(super) fn function<'s>(
@@ -207,17 +207,11 @@ pub(super) fn function<'s>(
 
 fn accessor<'s>(
     scope: &mut v8::PinScope<'s, '_>,
-    callback: impl v8::MapFnTo<v8::FunctionCallback>,
+    callback: impl Callback,
     name: &str,
     length: i32,
 ) -> v8::Local<'s, v8::FunctionTemplate> {
-    let function = v8::FunctionTemplate::builder(callback)
-        .length(length)
-        .constructor_behavior(v8::ConstructorBehavior::Throw)
-        .build(scope);
-    function.set_class_name(v8_str(scope, name));
-    function.remove_prototype();
-    function
+    function(scope, in_own_window(callback), name, length)
 }
 
 /// Constants live on both the interface object and its prototype.

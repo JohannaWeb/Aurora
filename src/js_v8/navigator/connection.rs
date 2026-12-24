@@ -5,9 +5,8 @@
 //! suggests for an unknown fast connection, as Chrome does before it has
 //! samples; `change` never fires.
 
+use crate::js_v8::receiver::in_own_window;
 use std::rc::Rc;
-
-use v8::MapFnTo;
 
 use super::super::location::accessor;
 use super::super::node_create::v8_str;
@@ -57,7 +56,7 @@ pub(super) fn install<'s>(
             scope,
             prototype,
             name,
-            attribute_get.map_fn_to(),
+            in_own_window(attribute_get),
             None,
             Some(data.into()),
             true,

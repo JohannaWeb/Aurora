@@ -6,6 +6,7 @@
 //! through the property, so an assigned handler runs like a listener.
 
 use super::node_create::v8_str;
+use crate::js_v8::receiver::in_own_window;
 
 /// `GlobalEventHandlers` as desktop Chrome exposes it on `HTMLElement`,
 /// `SVGElement`, `Document` and `Window` (touch handlers only exist on
@@ -206,13 +207,13 @@ fn accessor_templates<'s>(
     v8::Local<'s, v8::FunctionTemplate>,
 ) {
     let data = v8_str(scope, name);
-    let getter = v8::FunctionTemplate::builder(get_handler)
+    let getter = v8::FunctionTemplate::builder_raw(in_own_window(get_handler))
         .data(data.into())
         .length(0)
         .constructor_behavior(v8::ConstructorBehavior::Throw)
         .build(scope);
     getter.set_class_name(v8_str(scope, &format!("get {name}")));
-    let setter = v8::FunctionTemplate::builder(set_handler)
+    let setter = v8::FunctionTemplate::builder_raw(in_own_window(set_handler))
         .data(data.into())
         .length(1)
         .constructor_behavior(v8::ConstructorBehavior::Throw)
