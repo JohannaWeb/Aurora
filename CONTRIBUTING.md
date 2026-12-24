@@ -8,16 +8,17 @@ Aurora is an experimental browser engine written in Rust. It is early-stage, opi
 
 Aurora is not a hobbyist project and not trying to become a general-purpose browser. It is a serious attempt to build a sovereign, GPU-accelerated browser engine from the ground up in Rust, aligned with the Bastion stack. The long-term differentiator is capability-gated identity and decentralized protocol support — not just another Chromium wrapper.
 
-That means some decisions that look like shortcuts are intentional. Survival stubs exist on purpose. Some Web APIs will remain partial forever if full compliance is not load-bearing for the goal.
+That means some decisions that look like shortcuts are intentional. Some Web APIs will remain partial forever if full compliance is not load-bearing for the goal.
 
-Read [`docs/current/IMPLEMENTATION_PLAN.md`](docs/current/IMPLEMENTATION_PLAN.md) and the phase files before pitching large features.
+Read the [README](README.md), especially *Known Limits* and *Roadmap*, before pitching large features. [SECURITY.md](SECURITY.md) describes the security model.
 
 ---
 
 ## Ways to contribute
 
 - **Bug reports** — open an issue using the bug report template
-- **Phase work** — pick up a checked item from a phase file; most phases have clear open tasks
+- **Roadmap work** — pick something from the README's roadmap or the table below
+- **Web Platform Tests** — make a failing test pass and record it with `make wpt-update`
 - **Test coverage** — new unit tests and snapshot additions are always useful
 - **Documentation fixes** — if something in the docs is wrong or misleading, fix it
 
@@ -27,41 +28,34 @@ If you want to work on something significant, open an issue first so the work is
 
 ## Setting up the environment
 
-### Option 1 — GitHub Codespaces (recommended)
+### Option 1 — GitHub Codespaces
 
-The repo ships a devcontainer. Click **Code → Codespaces → New codespace** on GitHub. All system dependencies (Wayland/X11 dev headers, pkg-config, Rust toolchain) are installed automatically.
+The repo ships a devcontainer. Click **Code → Codespaces → New codespace** on GitHub. The system packages are installed and the vendored crates are patched automatically.
 
 ### Option 2 — Local Linux
 
-You need:
+You need [rustup](https://rustup.rs), which installs the nightly pinned in `rust-toolchain.toml`, and the system packages listed under [Requirements](README.md#requirements) in the README.
 
-- Rust stable (1.80+)
-- The system packages installed by the devcontainer:
+### macOS / Windows
 
-```bash
-sudo apt-get install -y \
-  libfontconfig1-dev libwayland-dev libx11-dev libx11-xcb-dev libxcb1-dev \
-  libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-  libxkbcommon-dev pkg-config
-```
-
-### Option 3 — macOS / Windows
-
-wgpu and winit support both platforms. You do not need the Wayland packages above. A GPU capable of Vulkan, Metal, or DX12 is required for the windowed renderer.
+Not tested. The libraries Aurora uses support both, so reports and fixes are welcome.
 
 ---
 
 ## Building and running
 
 ```bash
+# Patch the vendored crates: once, and after scripts/patches/ changes
+scripts/vendor_patches.py apply
+
 # Build
 cargo build
 
 # Run with the default demo fixture
 cargo run -- --fixture demo
 
-# Fetch a live page
-cargo run -- https://example.com/
+# Fetch a live page (debug builds are slow on real sites)
+cargo run --release -- https://example.com/
 
 # Debug flags
 cargo run -- --fixture google-homepage --debug-dom --debug-style --debug-layout
@@ -78,17 +72,26 @@ make screenshot FIXTURE=demo
 ## Testing
 
 ```bash
-# Unit and integration tests
-cargo test
+# Library tests; run them on one thread
+cargo test --lib -- --test-threads=1
+
+# What CI also checks
+cargo fmt --all -- --check
+cargo clippy --all-targets -- -D warnings
+make check-line-cap
 
 # Visual regression tests (compares against stored snapshots)
 make check-snapshots
 
 # Regenerate snapshots after an intentional visual change
 make update-snapshots
+
+# Web Platform Tests, compared with tests/wpt/expectations/
+make wpt-fetch
+make wpt WPT_PATHS="dom/nodes"
 ```
 
-`cargo test` must pass before any PR is merged. Visual regression failures need to be explained in the PR description.
+These must pass before any PR is merged. Visual regression failures need to be explained in the PR description.
 
 ---
 
@@ -104,9 +107,15 @@ make check-line-cap
 
 The cap is deliberate — it keeps modules focused. If a file is growing beyond 400 lines, split it into a module directory with logical sub-files, following the pattern used throughout `src/`.
 
-### PR size limit
+### One purpose per PR
 
-**Pull requests must be 400 lines or fewer** (diff lines, not counting generated files or lock files). Larger changes should be broken into a series of stacked PRs.
+**A pull request does one thing.** Aim for about 400 changed lines, not counting generated files or lock files, and split larger work into stacked PRs.
+
+### Web APIs are Rust
+
+New Web APIs are native Rust, not JavaScript. Don't add to `src/js_polyfills`; moving something out of it is always welcome. Members that fit are declared in [`idl/`](idl/README.md), which generates their bindings and type conversions.
+
+An API describes what Aurora can really do. Don't claim a feature, plugin or permission it doesn't have to satisfy a site.
 
 ### Comments
 
@@ -118,21 +127,20 @@ Do not add fallbacks or error handling for scenarios that cannot happen. Trust i
 
 ### No speculative features
 
-Do not add abstractions, generics, or configuration for hypothetical future requirements. Implement exactly what the current phase task describes.
+Do not add abstractions, generics, or configuration for hypothetical future requirements. Implement exactly what the task needs.
 
 ---
 
 ## Where help is most useful
 
-Check the phase files in [`docs/current/phases/`](docs/current/phases/) for open checkboxes. The most actionable areas right now:
-
-| Area | Phase file | Example open tasks |
+| Area | Where | Example open tasks |
 |---|---|---|
-| CSS media query evaluation | [PHASE_2](docs/current/phases/PHASE_2.md) | Evaluate `max-width` conditions against viewport |
-| CSS `@keyframes` | [PHASE_2](docs/current/phases/PHASE_2.md) | Parse and ignore initially, unblock later |
-| Layout invalidation | [PHASE_5](docs/current/phases/PHASE_5.md) | Per-node dirty tracking |
-| Visual regression CI | [PHASE_8](docs/current/phases/PHASE_8.md) | Snapshot diffing in CI pipeline |
-| JS timer scheduling | [PHASE_9](docs/current/phases/PHASE_9.md) | `clearTimeout` after fire, idle callback semantics |
+| Polyfills to Rust | `src/js_polyfills` | `Event`, `Response`, `XMLHttpRequest`, `Blob`, `FormData`, `AbortController`, streams |
+| Forms | `src/js_v8/collections` | `form.elements`, `select.options`, `table.rows` |
+| Object shapes | `src/js_v8` | `getBoundingClientRect()`, `createRange()`, `dataset` and `element.style` return plain objects |
+| Iframes | `src/js_v8/runtime/frames.rs` | Painting frame content, cross-origin documents, `postMessage` from sandboxed frames |
+| Web security | `src/fetch` | CSP for pages, `SameSite` cookies, `Referrer-Policy` |
+| Media | `src/media` | Dropped frames in long playback, text tracks, `progress` events |
 
 If you want to pick up a task, comment on the relevant issue or open a new one so work is not duplicated.
 
@@ -141,10 +149,10 @@ If you want to pick up a task, comment on the relevant issue or open a new one s
 ## Submitting a pull request
 
 1. Fork the repo, create a branch from `main`.
-2. Keep the PR under 400 diff lines. Stack smaller PRs if needed.
-3. Make sure `cargo test` passes and `make check-line-cap` is clean.
-4. Fill in the PR template — the phase reference and test plan fields are required.
-5. Link to the issue or phase task the PR closes.
+2. Keep the PR to one purpose, and stack smaller PRs if needed.
+3. Make sure the checks under [Testing](#testing) pass.
+4. Fill in the PR template, including the test plan.
+5. Link to the issue the PR closes, if there is one.
 
 First-time contributors: a small PR fixing a bug or adding a test is a good starting point.
 

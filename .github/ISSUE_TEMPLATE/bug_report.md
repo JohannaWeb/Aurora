@@ -28,6 +28,6 @@ labels: bug
 
 <!-- Paste any panic message, error log, or debug dump (`--debug-dom --debug-style --debug-layout`). -->
 
-## Phase / module
+## Area
 
-<!-- Which area does this touch? e.g. CSS cascade (Phase 2), layout (Phase 3), JS bridge (Phase 9) -->
+<!-- Which part does this touch, if you know? e.g. CSS, layout, Web APIs, media, networking, window -->

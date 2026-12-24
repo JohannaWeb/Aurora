@@ -126,11 +126,11 @@ Aurora is developed on Linux. On Debian or Ubuntu the build needs:
 
 ```bash
 sudo apt-get install \
-  git python3 pkg-config clang \
+  build-essential git python3 pkg-config \
   libfontconfig1-dev libwayland-dev libxkbcommon-dev \
   libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
   libxcb-shape0-dev libxcb-xfixes0-dev \
-  libasound2-dev libavcodec-dev libavdevice-dev libavfilter-dev \
+  libclang-dev libasound2-dev libavcodec-dev libavdevice-dev libavfilter-dev \
   libavformat-dev libavutil-dev libswresample-dev libswscale-dev
 ```
 
@@ -276,9 +276,7 @@ docker run --rm \
   aurora --fixture google-homepage
 ```
 
-The image copies the release binary plus `fixtures/` and `fonts/`. The
-`Dockerfile` does not install the FFmpeg and ALSA packages listed above yet, so
-it needs updating before it builds with media.
+The image copies the release binary plus `fixtures/` and `fonts/`.
 
 ## Longer-Term Direction
 

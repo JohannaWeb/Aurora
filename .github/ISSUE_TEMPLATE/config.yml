@@ -1,5 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Implementation plan
-    url: https://github.com/JohannaWeb/Aurora/blob/main/docs/current/IMPLEMENTATION_PLAN.md
-    about: Check the phase plan before opening a feature request
+  - name: Roadmap
+    url: https://github.com/JohannaWeb/Aurora#roadmap
+    about: Check the roadmap before opening a feature request
+  - name: Security problem
+    url: https://github.com/JohannaWeb/Aurora/security/advisories/new
+    about: Report security problems privately, not as an issue

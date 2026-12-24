@@ -1,6 +1,6 @@
 ---
-name: Feature / phase task
-about: A new capability or an open task from one of the phase plans
+name: Feature request
+about: A new capability or an item from the roadmap
 labels: enhancement
 ---
 
@@ -8,9 +8,9 @@ labels: enhancement
 
 <!-- One paragraph describing the feature or capability. -->
 
-## Which phase does this belong to
+## Where does it fit
 
-<!-- Check docs/current/phases/ — link the relevant phase file and the specific open checkbox if there is one. -->
+<!-- The roadmap item in README.md it belongs to, if there is one. -->
 
 ## Why it matters
 

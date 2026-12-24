@@ -2,9 +2,9 @@
 
 <!-- What does this PR do? One or two sentences. -->
 
-## Phase reference
+## Related issue
 
-<!-- Which phase task(s) does this close or advance? Link the phase file and checkbox. -->
+<!-- Which issue or roadmap item does this close or advance, if any? -->
 
 ## Changes
 
@@ -12,8 +12,9 @@
 
 ## Test plan
 
-- [ ] `cargo test` passes
-- [ ] `make check-line-cap` is clean (no source file over 200 lines)
+- [ ] `cargo test --lib -- --test-threads=1` passes
+- [ ] `cargo fmt --all -- --check` and `cargo clippy --all-targets -- -D warnings` are clean
+- [ ] `make check-line-cap` is clean (no tracked text file over 400 lines)
 - [ ] Visual regression snapshots updated if rendering changed (`make update-snapshots`)
 - [ ] Manually tested with `cargo run -- <url or --fixture>` if behaviour changed
 
