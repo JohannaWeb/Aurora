@@ -1,6 +1,7 @@
 # Aurora
 
-**Aurora plays YouTube videos, with picture and sound.** Pass it a watch page:
+**Aurora plays YouTube videos for sustained periods, with picture and sound.**
+Pass it a watch page:
 
 ```bash
 scripts/vendor_patches.py apply   # once, see "Run"
@@ -48,9 +49,11 @@ browser surface.
   `ReadWorkspace` capability.
 - Public API: small facade re-exported from the crate root:
   `Browser`, `BrowserBuilder`, `Capabilities`, `Page`, and `Error`.
-- YouTube: public videos play on the watch page through Media Source Extensions,
-  signed out. In tests on 24 December 2026 a video played at 720p for 40 minutes
-  without a stall or reload, until YouTube's "Still watching?" prompt paused it.
+- YouTube: public videos play on the watch page for sustained periods, signed
+  out, through Media Source Extensions. On 24 December 2026 one played in a
+  window at 720p for more than 20 minutes with no break in the sound and no
+  reload, and for 40 minutes without a window, until YouTube's "Still watching?"
+  prompt paused it.
 - Main benchmark: play a YouTube video for one hour without interruption in a
   visible window. Full YouTube navigation and login are not covered.
 
