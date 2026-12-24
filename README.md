@@ -23,35 +23,31 @@ Youtube consent:
 Wikipedia:
 <img width="1080" height="794" alt="image" src="https://github.com/user-attachments/assets/6cc98bcf-0cea-42de-8d1c-707923a3ef52" />
 
-Aurora is an experimental Rust browser-engine prototype. Today it is a crate
-and a binary for loading HTML from a string, URL, or fixture; running a partial
-V8-backed DOM/BOM bridge; laying out and painting enough of the document to
-produce pixels; and showing the result in a native window or writing it to an
-image file.
+Aurora is an experimental browser engine in Rust. It is a crate and a binary
+that load pages from a URL, a string or a fixture, run their JavaScript, lay
+them out, and show them in a native window or write them to an image file.
 
 It is not a production browser, a spec-complete engine, or a from-scratch
-implementation of every browser subsystem. Aurora integrates the hard browser
-parts it needs: V8 for JavaScript, blitz-dom/Stylo for much of DOM/CSS/layout,
-blitz-paint plus Vello/WGPU for rendering, and reqwest/rustls for network
-fetching. The Aurora-owned work is the integration layer, runner, capability
-model, DOM bridge, rendering glue, and the path toward an agent-controlled
-browser surface.
+implementation of every browser subsystem. Aurora integrates the hard parts it
+needs: V8 for JavaScript, Blitz and Stylo for CSS and layout, Vello and WGPU for
+painting, FFmpeg for decoding, and reqwest/rustls for the network. The
+Aurora-owned work is what turns those into a browser: the DOM and Web APIs, the
+event loop, frames, media playback, the capability model, and the window.
 
 ## Current Status
 
 - Package: `aurora-engine`; import path: `aurora`.
 - Binary: `aurora`.
-- Rust: edition 2024, minimum toolchain 1.85.
-- JavaScript: V8 only. Earlier SpiderMonkey and Boa experiments were removed;
-  unsupported `AURORA_JS_ENGINE` values fall back to V8.
-- Rendering: windowed rendering uses winit, WGPU, Vello, blitz-dom, and
-  blitz-paint. Headless rendering uses an offscreen renderer and has a legacy
-  layout fallback.
-- Fetching: `http://`, `https://`, `file://`, and `data:` are supported by the
-  internal fetch path. `file://` access is gated by the runner identity's
-  `ReadWorkspace` capability.
-- Public API: small facade re-exported from the crate root:
-  `Browser`, `BrowserBuilder`, `Capabilities`, `Page`, and `Error`.
+- Rust: edition 2024, version 1.102 or newer. `rust-toolchain.toml` pins the
+  nightly that rustup installs.
+- JavaScript: V8, with a separate context for each window and same-origin frame.
+- Rendering: Blitz and Stylo do style and layout, Vello and WGPU paint. Headless
+  renders use the same path offscreen and fall back to Aurora's older layout
+  engine if painting fails.
+- Fetching: `http://`, `https://`, `file://` and `data:`. The runner refuses
+  `file://` unless it is started with `--allow-workspace-read`.
+- Public API: a small facade at the crate root: `Browser`, `BrowserBuilder`,
+  `Page`, `Capabilities`, `FileAccess` and `Error`.
 - YouTube: public videos play on the watch page for sustained periods, signed
   out, through Media Source Extensions. On 24 December 2026 one played in a
   window at 720p for more than 20 minutes with no break in the sound and no
@@ -60,10 +56,9 @@ browser surface.
 - Main benchmark: play a YouTube video for one hour without interruption in a
   visible window. Full YouTube navigation and login are not covered.
 
-The most important technical debt is that Aurora still has both a legacy DOM /
-layout path and a Blitz render document. The live renderer is moving toward
-Blitz as the authoritative rendering path, but the legacy tree is still used for
-tests, screenshots, JS layout accessors, and some input paths.
+The main technical debt is that some Web APIs are still written in JavaScript
+instead of Rust, and that the older DOM layout path still exists next to Blitz
+for tests, debug dumps and fallbacks. Both are being removed step by step.
 
 ## Embedding API
 
@@ -79,59 +74,74 @@ let png = page.render_png(800, 600).unwrap();
 std::fs::write("hello.png", png).unwrap();
 ```
 
-`Browser::load_html` renders in-memory HTML without fetching. `Browser::load_url`
-currently checks the public `network` capability before accepting a URL. The
-binary runner has the fuller identity/capability path for network and local
-workspace reads.
+`Browser::load_html` loads in-memory HTML, and `Browser::load_url` fetches a
+page. Both are sandboxed by default: network and local file access are off until
+`Capabilities` grants them, and `load_url` returns `Error::CapabilityDenied`
+otherwise.
 
 ## Architecture
 
 | Area | Current implementation |
 |------|------------------------|
-| Runner | CLI parsing, fixture loading, startup pipeline, script fetching |
-| Window | `winit` event loop, scroll/input handling, browser chrome |
+| Runner | CLI parsing, startup pipeline, script loading, screenshots |
+| Window | `winit` event loop, tabs, address bar, session history, input. The browser chrome is written in Dioxus and drawn by Aurora itself |
 | JavaScript | V8 runtime in `src/js_v8`, behind the `JsRuntime` trait |
-| DOM bridge | Rust-side node registry plus partial DOM/BOM bindings |
-| Rendering document | `blitz-dom` plus `blitz-paint` for the primary render path |
-| Legacy DOM/layout | Hand-rolled parser, style tree, and layout tree still used by tests and compatibility paths |
-| GPU rendering | Vello and WGPU through `anyrender_vello` |
-| Networking | Custom fetch module over reqwest/rustls plus local file/data URL support |
+| Web APIs | Bindings generated from the WebIDL in `idl/`, plus native Rust interfaces. The rest are scripts in `src/js_polyfills` that are being replaced |
+| Style and layout | `blitz-dom` with Stylo, Taffy and Parley, kept in step with Aurora's DOM |
+| Painting | `blitz-paint` with Vello and WGPU |
+| Networking | reqwest/rustls with an HTTP cache, cookies, CORS and `Sec-Fetch-*` headers |
 | Media | Media Source Extensions and direct playback of URLs and Blobs, decoded with FFmpeg, with audio output (`media-ffmpeg`, on by default) |
+| Older layout | Aurora's own style and layout trees, used by tests, debug dumps and fallbacks |
 
-The JavaScript bridge is intentionally partial. It includes enough document,
-element, node, timer, observer, storage, location, fetch, and XHR surface area
-for real-world scripts to initialize more often, but many APIs are stubs or
-compatibility shims rather than browser-correct implementations.
+Aurora builds against patched copies of `blitz-dom`, `blitz-paint`, `stylo` and
+`fontique`. The patches are in `scripts/patches/`.
 
 ## What Works Best
 
 - Playing public YouTube videos from their watch page.
-- Rendering local fixtures from `fixtures/<name>/index.html`.
-- Capturing screenshots for visual regression tests.
-- Exercising HTML/CSS/layout/rendering behavior in focused tests.
-- Running simple pages and some modern-page bootstrap paths.
-- Investigating YouTube hydration and custom-element behavior as a benchmark.
+- Rendering YouTube's home, search and channel pages, signed out.
+- Custom elements, Shadow DOM and slots, as large component-based sites use them.
+- Same-origin iframes with their own window, scripts and messaging.
+- Loading simple pages and local fixtures, and taking screenshots of them.
 
 ## Known Limits
 
 Aurora does not yet claim:
 
-- full HTML parser correctness;
-- broad CSS property and layout coverage;
-- browser-grade JavaScript scheduling semantics;
-- full DOM, BOM, Web API, storage, cookie, navigation, or media behavior;
-- robust security isolation suitable for hostile content;
-- full YouTube rendering, navigation, or account state;
+- robust security isolation suitable for hostile content: pages run in the
+  browser's own process, without an operating system sandbox;
+- full YouTube navigation or account state;
 - playback of every YouTube video: live streams, DRM-protected videos and
   signed-in playback are untested or unsupported, some frames can be dropped, and
   a change on YouTube's side can break playback;
-- Web Platform Tests compliance.
+- cross-origin iframes, or complete layout and painting inside iframes;
+- workers, service workers, IndexedDB, WebRTC, Web Audio or DRM;
+- complete DOM, CSS, form, storage or navigation behavior;
+- Web Platform Tests compliance: on 24 December 2026 it passed 6,135 of 9,884
+  subtests in `dom/nodes` and `dom/events`.
+
+## Requirements
+
+Aurora is developed on Linux. On Debian or Ubuntu the build needs:
+
+```bash
+sudo apt-get install \
+  git python3 pkg-config clang \
+  libfontconfig1-dev libwayland-dev libxkbcommon-dev \
+  libx11-dev libx11-xcb-dev libxcb1-dev libxcb-render0-dev \
+  libxcb-shape0-dev libxcb-xfixes0-dev \
+  libasound2-dev libavcodec-dev libavdevice-dev libavfilter-dev \
+  libavformat-dev libavutil-dev libswresample-dev libswscale-dev
+```
+
+The last two lines are for media; development uses FFmpeg 6.1. To build without
+media, use `--no-default-features --features v8`. The first build also downloads
+a prebuilt V8.
 
 ## Run
 
-Aurora builds against patched copies of blitz-dom, blitz-paint and stylo.
-Build them once before the first `cargo` command, and again after pulling a
-change to `scripts/patches/` (it is a no-op otherwise):
+Build the patched crates once before the first `cargo` command, and again after
+pulling a change to `scripts/patches/` (it is a no-op otherwise):
 
 ```bash
 scripts/vendor_patches.py apply
@@ -141,8 +151,8 @@ scripts/vendor_patches.py apply
 # Bundled demo page
 cargo run
 
-# Fetch a URL
-cargo run -- https://example.com/
+# A real site; use a release build, debug builds are slow
+cargo run --release -- https://example.com/
 
 # Run a fixture from fixtures/<name>/index.html
 cargo run -- --fixture google-homepage
@@ -158,6 +168,13 @@ cargo run -- --fixture google-homepage --debug-dom --debug-style --debug-layout
 
 If no display server is available, the runner skips window creation unless a
 screenshot path is provided.
+
+In the window, `Ctrl+L` edits the address, `Ctrl+T` and `Ctrl+W` open and close
+tabs, `Ctrl+Tab` switches between them, `Alt+Left` and `Alt+Right` go back and
+forward, and `F11` toggles fullscreen. Media keys control the page's player.
+
+Cookies and `localStorage` are kept in `~/.local/share/aurora/profiles/`. Set
+`AURORA_PROFILE=<name>` to use a separate profile.
 
 ## Screenshots
 
@@ -228,15 +245,22 @@ unknown capture names are rejected before replay starts.
 Run the scorecard tooling tests with
 `python3 -B -m unittest discover -s scripts -p 'test_*.py'`.
 
+## Tests
 
 ```bash
-cargo test
+# Library tests; run them on one thread
+cargo test --lib -- --test-threads=1
 
 # Visual regression tests
 make check-snapshots
 
 # Refresh visual snapshots
 make update-snapshots
+
+# Web Platform Tests: fetch the pinned checkout once, then compare with
+# tests/wpt/expectations/
+make wpt-fetch
+make wpt WPT_PATHS="dom/nodes shadow-dom"
 ```
 
 ## Docker
@@ -252,7 +276,9 @@ docker run --rm \
   aurora --fixture google-homepage
 ```
 
-The image copies the release binary plus `fixtures/` and `fonts/`.
+The image copies the release binary plus `fixtures/` and `fonts/`. The
+`Dockerfile` does not install the FFmpeg and ALSA packages listed above yet, so
+it needs updating before it builds with media.
 
 ## Longer-Term Direction
 
@@ -265,13 +291,13 @@ Those are goals, not completed product claims.
 
 The near-term work is narrower:
 
-1. Keep the V8 DOM bridge stable enough for large modern bundles.
-2. Reduce dual-DOM divergence between the JS-visible tree and the Blitz render
-   document.
-3. Keep YouTube playback going for an hour in a window, with fewer dropped
+1. Keep YouTube playback going for an hour in a window, with fewer dropped
    frames.
-4. Expand from the watch page toward broader navigation, media, input, and
-   performance work.
+2. Replace the remaining JavaScript polyfills with native Rust.
+3. Finish iframes: layout and painting, cross-origin documents, and moving nodes
+   between documents.
+4. Retire the older layout path.
+5. Broaden navigation, forms and input beyond the pages tested today.
 
 ## License
 
