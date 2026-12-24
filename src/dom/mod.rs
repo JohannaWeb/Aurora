@@ -15,7 +15,6 @@ mod tests_moves;
 mod version;
 
 pub(crate) use attributes::may_be_named;
-pub(crate) use version::version;
 pub use attributes::{AttrNode, Attribute, Attributes};
 pub use node::{
     DocumentMode, ElementNode, Node, NodePtr, clear_parent, parent_ptr, reparent_subtree,
@@ -24,6 +23,7 @@ pub use node::{
 #[cfg(any(feature = "v8", test))]
 pub(crate) use serialize_html::serialize_outer_html;
 pub use shadow::{ShadowTreeBackend, SyntheticShadowTreeBackend};
+pub(crate) use version::version;
 
 /// Serialize an SVG DOM node back to an SVG markup string.
 /// Used by the painter to render inline `<svg>` elements via usvg.

@@ -115,8 +115,8 @@ impl V8Runtime {
                 _ => break,
             }
         }
-        let skipped = depth >= 0.0
-            && self.call_number_hook("__aurora_resize_loop__", depth) == Some(1.0);
+        let skipped =
+            depth >= 0.0 && self.call_number_hook("__aurora_resize_loop__", depth) == Some(1.0);
         if skipped {
             self.report_text("ResizeObserver loop completed with undelivered notifications.");
         }

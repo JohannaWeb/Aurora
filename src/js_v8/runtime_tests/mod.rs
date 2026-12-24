@@ -39,22 +39,22 @@ mod input_focus_and_forms;
 mod input_pointer_move;
 mod layout_and_shadow_dom;
 mod legacy_event_init;
+mod live_collections;
 #[cfg(feature = "media-ffmpeg")]
 mod media_buffering;
+mod media_devices;
 #[cfg(feature = "media-ffmpeg")]
 mod media_direct;
 #[cfg(feature = "media-ffmpeg")]
-mod live_collections;
 mod media_element;
-mod media_devices;
 mod media_playback_and_fullscreen;
 mod media_source;
 mod namespace_lookup;
 mod navigation_and_history;
 mod navigator;
-mod permissions;
 mod navigator_beacon;
 mod observers_and_events;
+mod permissions;
 mod reflected_attributes;
 mod resources_image_and_link;
 mod shady_compat;
