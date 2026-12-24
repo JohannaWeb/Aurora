@@ -34,15 +34,17 @@ pub(crate) fn object<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::
     v8::Local::new(scope, &slot.object)
 }
 
-/// Whether `function` was compiled from one of the engine's own scripts.
+/// Whether `function` was compiled from one of the engine's own scripts. Each
+/// window runs its own copies, so the function's own window has the answer:
+/// frames can ask about each other's functions.
 pub(crate) fn is_engine_function(
     scope: &mut v8::PinScope<'_, '_>,
     function: v8::Local<v8::Function>,
 ) -> bool {
     let id = function.script_id();
-    scope
-        .get_current_context()
-        .get_slot::<Internals>()
+    function
+        .get_creation_context(scope)
+        .and_then(|context| context.get_slot::<Internals>())
         .is_some_and(|slot| slot.scripts.borrow().contains(&id))
 }
 

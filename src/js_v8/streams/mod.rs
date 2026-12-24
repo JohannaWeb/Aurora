@@ -16,7 +16,7 @@ const SOURCE: &str = concat!(
 /// `ReadableStreamDefaultController` into the current V8 context.
 pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
     v8::tc_scope!(let scope, scope);
-    if let Err(e) = super::runtime::compile_and_run(scope, SOURCE) {
+    if let Err(e) = super::internals::run_script(scope, SOURCE) {
         log::warn!(target: "aurora::js", "[JS] streams install failed: {e}");
     }
 }

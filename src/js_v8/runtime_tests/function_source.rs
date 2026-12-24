@@ -83,3 +83,54 @@ fn platform_members_are_unconstructible_named_functions() {
         Ok("true|a=1&b=2|hi|p|1|TypeError|true|2|true".to_string())
     );
 }
+
+#[test]
+fn engine_functions_report_native_source_to_other_frames() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    let result = runtime.eval_to_string(
+        r#"
+        const frame = document.createElement('iframe');
+        (document.body || document.documentElement).append(frame);
+        const child = frame.contentWindow;
+        // Every function `owner` offers, as `reader`'s toString shows it.
+        function visible(reader, owner) {
+            const show = reader.Function.prototype.toString, found = [];
+            const check = (path, object) => {
+                for (const key of Reflect.ownKeys(object)) {
+                    const member = Object.getOwnPropertyDescriptor(object, key);
+                    for (const part of ['value', 'get', 'set']) {
+                        const f = member[part];
+                        if (typeof f === 'function' && !show.call(f).endsWith('{ [native code] }'))
+                            found.push(path + String(key));
+                    }
+                }
+            };
+            for (const key of Object.getOwnPropertyNames(owner)) {
+                const value = Object.getOwnPropertyDescriptor(owner, key).value;
+                if (!/^[A-Z]/.test(key) || typeof value !== 'function') continue;
+                if (!show.call(value).endsWith('{ [native code] }')) found.push(key);
+                check(key + '.', value);
+                if (value.prototype) check(key + '#', value.prototype);
+            }
+            return found.join() || 'none';
+        }
+        const page = function page(a) { return a; };
+        [
+            visible(window, window), visible(child, window), visible(window, child),
+            child.Function.prototype.toString.call(Event),
+            child.Function.prototype.toString.call(page),
+        ].join('|')
+        "#,
+    );
+    assert_eq!(
+        result,
+        Ok([
+            "none",
+            "none",
+            "none",
+            "function Event() { [native code] }",
+            "function page(a) { return a; }",
+        ]
+        .join("|"))
+    );
+}
