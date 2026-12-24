@@ -1,4 +1,12 @@
 # Aurora
+
+**Aurora plays YouTube videos, with picture and sound.** Pass it a watch page:
+
+```bash
+scripts/vendor_patches.py apply   # once, see "Run"
+cargo run --release -- "https://www.youtube.com/watch?v=9Y8OA70vmeY"
+```
+
 Youtube results page:
 <img width="2048" height="1126" alt="image" src="https://github.com/user-attachments/assets/7c85966b-87c6-4b53-bc73-7eb273e23530" />
 <img width="2556" height="1404" alt="image" src="https://github.com/user-attachments/assets/35eb31b3-a4c8-4f09-a0c7-d58f096c4ce9" />
@@ -40,8 +48,11 @@ browser surface.
   `ReadWorkspace` capability.
 - Public API: small facade re-exported from the crate root:
   `Browser`, `BrowserBuilder`, `Capabilities`, `Page`, and `Error`.
-- Main benchmark: make one real, content-bearing YouTube route bootstrap and
-  paint reliably. This is not full YouTube navigation, login, or playback.
+- YouTube: public videos play on the watch page through Media Source Extensions,
+  signed out. In tests on 24 December 2026 a video played at 720p for 40 minutes
+  without a stall or reload, until YouTube's "Still watching?" prompt paused it.
+- Main benchmark: play a YouTube video for one hour without interruption in a
+  visible window. Full YouTube navigation and login are not covered.
 
 The most important technical debt is that Aurora still has both a legacy DOM /
 layout path and a Blitz render document. The live renderer is moving toward
@@ -79,7 +90,7 @@ workspace reads.
 | Legacy DOM/layout | Hand-rolled parser, style tree, and layout tree still used by tests and compatibility paths |
 | GPU rendering | Vello and WGPU through `anyrender_vello` |
 | Networking | Custom fetch module over reqwest/rustls plus local file/data URL support |
-| Media | Optional FFmpeg-backed video frames with `media-ffmpeg` |
+| Media | Media Source Extensions and direct playback of URLs and Blobs, decoded with FFmpeg, with audio output (`media-ffmpeg`, on by default) |
 
 The JavaScript bridge is intentionally partial. It includes enough document,
 element, node, timer, observer, storage, location, fetch, and XHR surface area
@@ -88,6 +99,7 @@ compatibility shims rather than browser-correct implementations.
 
 ## What Works Best
 
+- Playing public YouTube videos from their watch page.
 - Rendering local fixtures from `fixtures/<name>/index.html`.
 - Capturing screenshots for visual regression tests.
 - Exercising HTML/CSS/layout/rendering behavior in focused tests.
@@ -103,7 +115,10 @@ Aurora does not yet claim:
 - browser-grade JavaScript scheduling semantics;
 - full DOM, BOM, Web API, storage, cookie, navigation, or media behavior;
 - robust security isolation suitable for hostile content;
-- full YouTube rendering, navigation, account state, or playback;
+- full YouTube rendering, navigation, or account state;
+- playback of every YouTube video: live streams, DRM-protected videos and
+  signed-in playback are untested or unsupported, some frames can be dropped, and
+  a change on YouTube's side can break playback;
 - Web Platform Tests compliance.
 
 ## Run
@@ -247,9 +262,9 @@ The near-term work is narrower:
 1. Keep the V8 DOM bridge stable enough for large modern bundles.
 2. Reduce dual-DOM divergence between the JS-visible tree and the Blitz render
    document.
-3. Render one real, content-bearing YouTube route reliably in both windowed and
-   screenshot runs.
-4. Expand from that route toward broader navigation, media, input, and
+3. Keep YouTube playback going for an hour in a window, with fewer dropped
+   frames.
+4. Expand from the watch page toward broader navigation, media, input, and
    performance work.
 
 ## License
