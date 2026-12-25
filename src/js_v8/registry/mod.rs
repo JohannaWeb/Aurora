@@ -3,7 +3,7 @@ mod nodes;
 mod render_sync;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use crate::dom::NodePtr;
@@ -19,6 +19,8 @@ pub(super) struct NodeRegistry {
     pub(super) frame_requests: RefCell<BTreeMap<u32, crate::fetch::http::frame::FrameLoad>>,
     pub(super) parsed_frames: RefCell<BTreeSet<u32>>,
     pub(super) pending_frames: RefCell<Vec<u32>>,
+    /// Frames that wait for the scripts before them.
+    pub(super) parser_frames: RefCell<VecDeque<super::runtime::parser_frames::Step>>,
     pub(super) frame_loads: RefCell<Vec<(u32, std::rc::Weak<super::runtime::frames::Frame>)>>,
     wrappers: RefCell<BTreeMap<u32, v8::Global<v8::Object>>>,
     /// Whether this window's frame was removed or has another page now.
@@ -178,6 +180,7 @@ impl NodeRegistry {
             frame_requests: RefCell::default(),
             parsed_frames: RefCell::default(),
             pending_frames: RefCell::default(),
+            parser_frames: RefCell::default(),
             frame_loads: RefCell::default(),
             wrappers: RefCell::new(BTreeMap::new()),
             discarded: Cell::default(),

@@ -98,6 +98,7 @@ pub(super) fn initialize_window(
         .parsed_frames
         .borrow_mut()
         .extend(registry.pending_frames.borrow().iter().copied());
+    super::parser_frames::hold(registry, document);
 }
 
 fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRegistry) {

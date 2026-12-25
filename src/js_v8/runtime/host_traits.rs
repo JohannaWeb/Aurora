@@ -184,6 +184,9 @@ impl crate::js_engine::JsRuntime for V8Runtime {
     /// The parser runs each of its scripts as `document.currentScript`, the
     /// same slot `run_inserted_scripts` sets for inserted ones.
     fn set_current_script(&mut self, script: Option<&NodePtr>) {
+        if let Some(script) = script {
+            super::parser_frames::reached(&self.registry, script);
+        }
         *self.registry.current_script.borrow_mut() = script.cloned();
     }
 
@@ -275,6 +278,12 @@ impl crate::js_engine::JsRuntime for V8Runtime {
     }
 
     fn fire_dom_content_loaded(&mut self) {
+        {
+            let _entered = self.entered();
+            v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+            super::parser_frames::finished(&self.registry);
+            super::frames::activate_pending(scope, &self.registry);
+        }
         self.registry.ready_state.set("interactive");
         if let Some(document) = self.registry.document.borrow().clone() {
             super::super::media_element::inserted(&self.registry, &[document]);

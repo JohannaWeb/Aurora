@@ -134,6 +134,7 @@ pub(in crate::js_v8) fn activate_pending(
     };
     let pending = std::mem::take(&mut *registry.pending_frames.borrow_mut());
     for id in pending {
+        super::parser_frames::forget(registry, id);
         let Some(node) = registry.lookup(id) else {
             continue;
         };
@@ -371,6 +372,7 @@ impl Frame {
         *self.registry.startup_scripts.borrow_mut() = Default::default();
         self.registry.frame_requests.borrow_mut().clear();
         self.registry.pending_frames.borrow_mut().clear();
+        self.registry.parser_frames.borrow_mut().clear();
         self.registry.frame_loads.borrow_mut().clear();
         *self.registry.target_name.borrow_mut() = None;
         let children = std::mem::take(&mut *self.registry.frames.borrow_mut());

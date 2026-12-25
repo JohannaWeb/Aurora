@@ -16,6 +16,7 @@ mod hooks;
 mod host_traits;
 pub(super) mod messages;
 mod network;
+pub(super) mod parser_frames;
 mod pointer_move;
 mod polyfills;
 mod rejections;

@@ -7,7 +7,7 @@ use crate::dom::NodePtr;
 use crate::js_v8::{internals, script_load};
 use crate::runner::scripts::{ExtractedScript, ScriptSource, extract_scripts};
 
-use super::{NodeRegistry, frames::Frame};
+use super::{NodeRegistry, frames::Frame, parser_frames};
 
 #[derive(Default)]
 pub(in crate::js_v8) struct StartupScripts {
@@ -21,12 +21,16 @@ pub(super) fn prepare(registry: &NodeRegistry, document: &NodePtr) {
             if !matches!(script.source, ScriptSource::External(_)) {
                 return true;
             }
-            let node = script.node.borrow();
-            !node.as_element().is_some_and(|el| {
-                el.attributes.contains_key("defer") && !el.attributes.contains_key("async")
-            })
+            !is_deferred(&script.node)
         });
     registry.startup_scripts.borrow_mut().queue = regular.into_iter().chain(deferred).collect();
+}
+
+/// Whether the parser runs this external script after the whole document.
+fn is_deferred(script: &NodePtr) -> bool {
+    script.borrow().as_element().is_some_and(|el| {
+        el.attributes.contains_key("defer") && !el.attributes.contains_key("async")
+    })
 }
 
 struct ScriptTask {
@@ -34,6 +38,7 @@ struct ScriptTask {
     source: Result<String, String>,
     url: Option<String>,
     external: bool,
+    deferred: bool,
 }
 
 fn next_startup_script(registry: &NodeRegistry) -> Option<ScriptTask> {
@@ -58,6 +63,7 @@ fn next_startup_script(registry: &NodeRegistry) -> Option<ScriptTask> {
     scripts.pending.take();
     let node = scripts.queue.pop_front()?.node;
     Some(ScriptTask {
+        deferred: external && is_deferred(&node),
         node,
         source,
         url,
@@ -73,6 +79,11 @@ pub(super) fn run(isolate: &mut v8::OwnedIsolate, frame: &Frame) -> bool {
     v8::scope_with_context!(let scope, &mut *isolate, &frame.context);
     let mut progressed = false;
     while let Some(task) = next_startup_script(registry) {
+        if task.deferred {
+            parser_frames::finished(registry);
+        } else {
+            parser_frames::reached(registry, &task.node);
+        }
         run_script(scope, registry, task);
         progressed = true;
     }
@@ -80,6 +91,9 @@ pub(super) fn run(isolate: &mut v8::OwnedIsolate, frame: &Frame) -> bool {
         return progressed;
     }
 
+    if registry.ready_state.get() == "loading" {
+        parser_frames::finished(registry);
+    }
     script_load::run_inline(scope, registry);
     for (node, source) in script_load::take_ready(registry) {
         let url = node
@@ -96,6 +110,7 @@ pub(super) fn run(isolate: &mut v8::OwnedIsolate, frame: &Frame) -> bool {
                 source,
                 url,
                 external: true,
+                deferred: false,
             },
         );
         progressed = true;

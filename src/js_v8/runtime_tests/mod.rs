@@ -54,6 +54,7 @@ mod navigation_and_history;
 mod navigator;
 mod navigator_beacon;
 mod observers_and_events;
+mod parser_frames;
 mod permissions;
 mod reflected_attributes;
 mod resources_image_and_link;
