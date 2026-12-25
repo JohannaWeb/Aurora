@@ -132,30 +132,8 @@
                     ' own=' + ceOwnStamp(el) +
                     ' connectedType=' + typeof el.connectedCallback + ' ' + ceContent(el));
                 maybeCallCreated(el, name);
-                // Polymer stamps in ready(), which in a browser waits for
-                // connection. Readying an element inside a detached fragment
-                // stamps its template into a clone that a template engine is
-                // still walking by child index (YouTube's PolySi `importNode`
-                // + `cNo`), so leave those to the connect path, which readies
-                // them first. Other disconnected elements, and children of a
-                // Polymer stamp that has finished indexing, keep the eager
-                // ready they rely on.
-                if (flushingStampedUpgrades || isActuallyConnected(el) || !inDetachedFragment(el)) {
-                    readyUpgraded(el, name);
-                }
-            }
-
-            function inDetachedFragment(el) {
-                var node = el, top = el;
-                try {
-                    for (var i = 0; node && i < 10000; i++) {
-                        top = node;
-                        node = node.parentNode;
-                    }
-                    return !!top && top !== el && top.nodeType === 11 && !top.host;
-                } catch (e) {
-                    return false;
-                }
+                // Polymer stamps in ready(), which waits for connection.
+                if (isActuallyConnected(el)) readyUpgraded(el, name);
             }
 
             // ── installRichGridFallback removed ──

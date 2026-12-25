@@ -6,8 +6,6 @@
             var originalCreateElement = null;
             var hasOwn = Object.prototype.hasOwnProperty;
             var suppressTrackedConnect = 0;
-            // Nonzero while flushDeferredStampedUpgrades runs; see afterConstruct.
-            var flushingStampedUpgrades = 0;
             var deferredStampedUpgrades = [];
             var trackedCustomElements = [];
             var stampTraceIds = typeof WeakMap === 'function' ? new WeakMap() : null;

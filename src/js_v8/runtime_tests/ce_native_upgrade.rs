@@ -312,6 +312,9 @@ fn v8_never_connected_custom_element_stops_retrying() {
 
 #[test]
 fn v8_custom_element_connects_only_after_append() {
+    // Creating an element must not stamp it either: YouTube's watch page looks
+    // for its player's container as soon as it is connected, and finds none if
+    // the page was stamped before.
     let mut runtime = V8Runtime::new(blank_dom());
 
     assert_eq!(
@@ -335,6 +338,6 @@ fn v8_custom_element_connects_only_after_append() {
             })()
             "#
         ),
-        Ok("ready:false|ready:false,connected:true".to_string())
+        Ok("|ready:true,connected:true".to_string())
     );
 }

@@ -54,7 +54,7 @@ fn v8_defers_stamped_child_upgrade_until_polymer_finishes_indexing() {
             "#
         ),
         Ok(
-            "stamp-start|during:false|stamp-end|child-ctor|child-ready|after:true|parent:true"
+            "stamp-start|during:false|stamp-end|child-ctor|after:true|child-ready|parent:true"
                 .to_string()
         )
     );
@@ -166,7 +166,7 @@ fn v8_defers_controller_stamped_child_upgrade_until_indexing_finishes() {
             "#
         ),
         Ok(
-            "stamp-start|during:false|stamp-end|child-ctor|child-ready|after:true"
+            "stamp-start|during:false|stamp-end|child-ctor|after:true|child-ready"
                 .to_string()
         )
     );
@@ -205,7 +205,7 @@ fn v8_polymer_id_map_exposes_direct_and_camel_aliases_before_ready() {
                 ].join('|');
             };
             customElements.define('test-polymer-id-map', TestPolymerIdMap);
-            document.createElement('test-polymer-id-map');
+            document.body.append(document.createElement('test-polymer-id-map'));
             const tpl = document.createElement('template');
             tpl.innerHTML = '<div id="secondary"></div><div id="player-container"></div>';
             function TestLazyIdMap() { HTMLElement.call(this); }
@@ -223,7 +223,7 @@ fn v8_polymer_id_map_exposes_direct_and_camel_aliases_before_ready() {
                 ].join('|');
             };
             customElements.define('test-lazy-id-map', TestLazyIdMap);
-            document.createElement('test-lazy-id-map');
+            document.body.append(document.createElement('test-lazy-id-map'));
             return globalThis.idMapProbe + '||' + globalThis.lazyIdMapProbe;
             })()
             "#

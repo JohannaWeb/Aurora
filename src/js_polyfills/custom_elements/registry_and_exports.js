@@ -35,17 +35,10 @@
                 if (suppressTrackedConnect || !deferredStampedUpgrades.length) return;
                 var list = deferredStampedUpgrades;
                 deferredStampedUpgrades = [];
-                // Polymer has finished indexing this stamp, so its children
-                // may ready (and stamp) now; see afterConstruct.
-                flushingStampedUpgrades++;
-                try {
-                    for (var i = 0; i < list.length; i++) {
-                        var el = list[i];
-                        try { el.__aurora_stamp_upgrade_deferred__ = false; } catch (e) {}
-                        try { tryUpgrade(el, false); } catch (e) {}
-                    }
-                } finally {
-                    flushingStampedUpgrades--;
+                for (var i = 0; i < list.length; i++) {
+                    var el = list[i];
+                    try { el.__aurora_stamp_upgrade_deferred__ = false; } catch (e) {}
+                    try { tryUpgrade(el, false); } catch (e) {}
                 }
                 var connect = function() {
                     for (var j = 0; j < list.length; j++) {
