@@ -6,25 +6,16 @@ use crate::js_v8::collections::{Collection, View};
 use crate::js_v8::location;
 use crate::js_v8::node_create::{child_nodes_of, node_type};
 use crate::js_v8::registry::NodeRegistry;
-use crate::js_v8::selectors::query;
+use crate::js_v8::selectors::{self, Selectors};
 use crate::js_v8::tree::mutation;
 
 use super::element::{is_svg, tag_name_of};
-use super::{Dom, Scope, attribute, document, element_children};
-
-/// The root selectors match against: the node's shadow root when it is in
-/// one (ShadyDOM-scoped CSS), otherwise the document.
-pub(super) fn selector_root(registry: &NodeRegistry, this: &NodePtr) -> NodePtr {
-    use crate::dom::ShadowTreeBackend;
-    crate::dom::SyntheticShadowTreeBackend
-        .nearest_shadow_root(this)
-        .unwrap_or_else(|| document(registry, this))
-}
+use super::{Dom, Scope, attribute, element_children};
 
 /// <https://dom.spec.whatwg.org/#scope-match-a-selectors-string>: an
 /// invalid selector throws SyntaxError.
-pub(super) fn parse_selectors(selectors: &str) -> Fallible<query::Selectors> {
-    query::parse(selectors).ok_or_else(|| Error::Dom {
+pub(super) fn parse_selectors(selectors: &str) -> Fallible<Selectors> {
+    selectors::parse(selectors).ok_or_else(|| Error::Dom {
         name: "SyntaxError",
         message: format!("'{selectors}' is not a valid selector."),
     })

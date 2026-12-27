@@ -8,11 +8,11 @@ use crate::js_v8::bindings::{
 use crate::js_v8::collections::{Collection, View};
 use crate::js_v8::node_create::{child_nodes_of, inner_html_target, parsed_html_nodes, sibling_of};
 use crate::js_v8::registry::NodeRegistry;
-use crate::js_v8::selectors::query;
+use crate::js_v8::selectors::{self, query};
 use crate::js_v8::tree::{mutation, navigation};
 
 use super::child_node::nodes_into_a_node;
-use super::document::{parse_selectors, selector_root};
+use super::document::parse_selectors;
 use super::tree_helpers::insert;
 use super::{Dom, Scope, element_children};
 
@@ -104,27 +104,21 @@ impl ParentNodeMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-parentnode-queryselector>
     fn query_selector(
         _: Scope,
-        registry: &Rc<NodeRegistry>,
+        _: &Rc<NodeRegistry>,
         this: &NodePtr,
         selectors: String,
     ) -> Fallible<Option<NodePtr>> {
-        let parsed = parse_selectors(&selectors)?;
-        Ok(query::first_match(
-            &selector_root(registry, this),
-            &parsed,
-            this,
-        ))
+        Ok(selectors::first_match(this, &parse_selectors(&selectors)?))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-parentnode-queryselectorall>
     fn query_selector_all(
         _: Scope,
-        registry: &Rc<NodeRegistry>,
+        _: &Rc<NodeRegistry>,
         this: &NodePtr,
         selectors: String,
     ) -> Fallible<Collection> {
-        let parsed = parse_selectors(&selectors)?;
-        let nodes = query::all_matches(&selector_root(registry, this), &parsed, this);
+        let nodes = selectors::all_matches(this, &parse_selectors(&selectors)?);
         Ok(Collection::fixed(this, nodes))
     }
 

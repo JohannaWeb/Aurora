@@ -66,9 +66,9 @@ html5ever = "0.40.1"
 markup5ever = "0.40.0"
 cssparser = "0.37.0"
 # The cssparser Stylo is built on, for handing input to Stylo's own parsers
-# (`CSS.supports`). Aurora's legacy selector code still uses 0.37 above.
+# (`CSS.supports`).
 stylo_cssparser = { version = "0.38.0", package = "cssparser" }
-selectors = "0.38.0"
+selectors = "0.43.0"
 precomputed-hash = "0.1"
 reqwest = { version = "0.12", features = ["rustls-tls", "http2", "gzip", "deflate", "brotli", "cookies"], default-features = false }
 tokio = { version = "1", features = ["rt", "sync", "time"] }

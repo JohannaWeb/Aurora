@@ -2,8 +2,8 @@ use crate::dom::Node;
 use crate::js_v8::custom_elements::CeRegistry;
 
 use super::super::dom_exception::throw_dom_exception;
+use super::super::dom_impl::descendant_elements;
 use super::super::node_create::create_js_node;
-use super::super::selectors::query;
 use super::{ctx_registry, ctx_registry_and_document, v8_str};
 
 /// Read a lifecycle callback (`connectedCallback`, …) off a constructor's
@@ -245,7 +245,8 @@ pub(super) fn ce_upgrade_candidates_native<'s>(
         return;
     };
 
-    let candidates = query::query_all(&root, "*", &root);
+    let mut candidates = Vec::new();
+    descendant_elements(&root, &mut candidates);
     let include_root = matches!(&*root.borrow(), Node::Element(_));
     let total = candidates.len() + usize::from(include_root);
     let array = v8::Array::new(scope, total as i32);

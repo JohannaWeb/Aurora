@@ -3,12 +3,12 @@ use std::rc::Rc;
 use crate::dom::{Attribute, Node, NodePtr};
 use crate::js_v8::bindings::{ElementMembers, Fallible};
 use crate::js_v8::collections::{Collection, View};
-use crate::js_v8::node_create::{interface_for, node_type, parent_of};
+use crate::js_v8::node_create::interface_for;
 use crate::js_v8::registry::NodeRegistry;
-use crate::js_v8::selectors::query;
+use crate::js_v8::selectors;
 use crate::js_v8::tree::mutation;
 
-use super::document::{parse_selectors, selector_root};
+use super::document::parse_selectors;
 use super::{Dom, Scope, attribute, attributes, remove_attribute, set_attribute};
 
 const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
@@ -220,35 +220,21 @@ impl ElementMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-element-closest>
     fn closest(
         _: Scope,
-        registry: &Rc<NodeRegistry>,
+        _: &Rc<NodeRegistry>,
         this: &NodePtr,
         selectors: String,
     ) -> Fallible<Option<NodePtr>> {
-        let parsed = parse_selectors(&selectors)?;
-        let root = selector_root(registry, this);
-        let mut current = Some(this.clone());
-        while let Some(node) = current.filter(|n| node_type(n) == 1) {
-            if query::matches_any(&node, &parsed, &root) {
-                return Ok(Some(node));
-            }
-            current = parent_of(&node);
-        }
-        Ok(None)
+        Ok(selectors::closest(this, &parse_selectors(&selectors)?))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-element-matches>
     fn matches(
         _: Scope,
-        registry: &Rc<NodeRegistry>,
+        _: &Rc<NodeRegistry>,
         this: &NodePtr,
         selectors: String,
     ) -> Fallible<bool> {
-        let parsed = parse_selectors(&selectors)?;
-        Ok(query::matches_any(
-            this,
-            &parsed,
-            &selector_root(registry, this),
-        ))
+        Ok(selectors::matches(this, &parse_selectors(&selectors)?))
     }
 
     fn webkit_matches_selector(
