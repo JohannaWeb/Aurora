@@ -1,5 +1,5 @@
 use crate::js_engine::EventLoopScheduler;
-use crate::runner::event_loop::{EventLoopPhase, FrameScheduler};
+use crate::runner::event_loop::{EventLoopPhase, FrameScheduler, needs_frames};
 use std::env;
 use std::time::{Duration, Instant};
 
@@ -180,9 +180,8 @@ pub(crate) fn pump_ready_work_with_clock(
         }
 
         let next_timer = runtime.next_deadline();
-        let next_raf = (runtime.has_animation_frame_callbacks() || runtime.has_active_media())
-            .then_some(scheduler.next_frame());
-        let scheduled = [next_timer, next_raf].into_iter().flatten().min();
+        let next_frame = needs_frames(runtime).then_some(scheduler.next_frame());
+        let scheduled = [next_timer, next_frame].into_iter().flatten().min();
 
         if scheduled.is_none() && runtime.has_pending_loads() {
             let remaining = active_budget.saturating_sub(now.duration_since(start));

@@ -1,5 +1,6 @@
 #![cfg_attr(not(any(feature = "v8", test)), allow(dead_code))]
 
+mod animation;
 mod attrs;
 mod build;
 mod computed_style;
@@ -36,6 +37,7 @@ use crate::media::video_frame::DecodedVideoFrame;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 const MAX_CONSECUTIVE_PANICS: u32 = 5;
 
@@ -83,6 +85,8 @@ pub struct BlitzDocument {
     identity: Identity,
     base_url: Option<url::Url>,
     net_state: Arc<net::NetResourceState>,
+    /// Where the document's animation timeline starts.
+    created: Instant,
     /// Counts successful layouts, so others can tell when geometry may have changed.
     layout_generation: u64,
     /// Unique generation identifying this render projection; rejects stale

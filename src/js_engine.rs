@@ -102,6 +102,15 @@ pub(crate) trait EventLoopScheduler {
     fn deliver_mutation_records(&mut self) -> bool;
     fn has_animation_frame_callbacks(&self) -> bool;
     fn drain_animation_frame_callbacks(&mut self, now: Instant) -> bool;
+    /// Starts a frame at `now` for CSS animations and transitions. Returns
+    /// whether any is running, which needs a new style and frame.
+    fn advance_animations(&mut self, _now: Instant) -> bool {
+        false
+    }
+    /// Whether a CSS animation or transition is running.
+    fn is_animating(&self) -> bool {
+        false
+    }
     /// Recompute style and layout for the current document.
     fn perform_style_and_layout(&mut self) -> bool;
     fn take_needs_reflow(&mut self) -> bool;

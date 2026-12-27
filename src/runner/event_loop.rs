@@ -125,8 +125,11 @@ impl FrameScheduler {
     ) -> TurnOutcome {
         let frame_due = force_frame || now >= self.next_frame;
         let mut media_advanced = false;
-        let mut ran_frame_step = false;
-        let mut ran_js_or_layout = false;
+        // Before the tasks, so that a transition one of them starts begins
+        // now and not at the last frame.
+        let animating = frame_due && runtime.advance_animations(now);
+        let mut ran_frame_step = animating;
+        let mut ran_js_or_layout = animating;
 
         let fired_phases = run_event_loop_turn(|phase| match phase {
             EventLoopPhase::RunTask => {
@@ -187,14 +190,18 @@ impl FrameScheduler {
         pending_load_poll: Duration,
     ) -> Option<Instant> {
         let next_timer = runtime.next_deadline();
-        let next_frame = (runtime.has_animation_frame_callbacks() || runtime.has_active_media())
-            .then_some(self.next_frame);
+        let next_frame = needs_frames(runtime).then_some(self.next_frame);
         let next_load = runtime.has_pending_loads().then(|| now + pending_load_poll);
         [next_timer, next_frame, next_load]
             .into_iter()
             .flatten()
             .min()
     }
+}
+
+/// Whether something on the page moves or runs with every frame.
+pub(crate) fn needs_frames(runtime: &dyn EventLoopScheduler) -> bool {
+    runtime.has_animation_frame_callbacks() || runtime.has_active_media() || runtime.is_animating()
 }
 
 /// Run the tasks that are due at `now`, then keep running tasks that become

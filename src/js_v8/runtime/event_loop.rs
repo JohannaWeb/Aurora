@@ -70,17 +70,28 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
         active
     }
 
+    fn advance_animations(&mut self, now: Instant) -> bool {
+        self.registry
+            .render_document()
+            .is_some_and(|document| document.borrow_mut().begin_frame(now))
+    }
+
+    fn is_animating(&self) -> bool {
+        self.registry
+            .render_document()
+            .is_some_and(|document| document.borrow().is_animating())
+    }
+
     fn perform_style_and_layout(&mut self) -> bool {
-        if !self.registry.has_dirty_bits() {
-            return false;
-        }
         let Some(doc) = self.registry.render_document() else {
             return false;
         };
-        if !self.registry.take_needs_reflow() {
+        let mut doc = doc.borrow_mut();
+        let next_animation_frame = doc.is_animating() && doc.needs_repaint();
+        if !self.registry.take_needs_reflow() && !next_animation_frame {
             return false;
         }
-        doc.borrow_mut().perform_layout()
+        doc.perform_layout()
     }
 
     fn take_needs_reflow(&mut self) -> bool {
