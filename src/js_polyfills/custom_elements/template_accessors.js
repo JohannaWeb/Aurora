@@ -176,3 +176,20 @@
                 }
                 return tpl;
             }
+
+            function registerDomModule(el) {
+                var id = getElementId(el);
+                if (!id) return null;
+                var tpl = findTemplateForDomModule(el);
+                if (!tpl) return null;
+                domModules[id] = tpl;
+                if (__aurora.__aurora_debug_youtube__ && debugProbeName(id)) {
+                    trace('dom-module registered ' + id +
+                        ' template=' + (!!tpl) +
+                        ' content=' + (!!(tpl && tpl.content)) +
+                        ' contentKids=' + (tpl && tpl.content && tpl.content.childNodes ? tpl.content.childNodes.length : '?'));
+                }
+                return tpl;
+            }
+
+            var probedTemplateBuild = false;

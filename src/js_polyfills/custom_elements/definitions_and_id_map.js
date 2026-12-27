@@ -122,18 +122,11 @@
                                 }
                             }
                             if (template) {
-                                var shimId = definition.name || '';
-                                if (shimId && !shimmedStyleScopes[shimId]) {
-                                    try { shimDomModuleStyles(shimId, template); } catch (e) {}
-                                }
                                 installTemplateIdAccessors(ctor, template);
                                 return template;
                             }
                             var moduleId = definition.name || (this && this.is) || '';
                             if (moduleId && domModules[moduleId]) {
-                                if (!shimmedStyleScopes[moduleId]) {
-                                    try { shimDomModuleStyles(moduleId, domModules[moduleId]); } catch (e) {}
-                                }
                                 installTemplateIdAccessors(ctor, domModules[moduleId]);
                                 return domModules[moduleId];
                             }

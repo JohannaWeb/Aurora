@@ -184,13 +184,4 @@ fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRe
             );
         }
     }
-    if matches!(
-        std::env::var("AURORA_DEBUG_SHADYCSS").as_deref(),
-        Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
-    ) {
-        let _ = super::super::internals::run_script(
-            scope,
-            "__aurora.__aurora_debug_shadycss__ = true;",
-        );
-    }
 }

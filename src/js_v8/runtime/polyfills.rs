@@ -34,8 +34,6 @@ pub(super) const CUSTOM_ELEMENTS_JS: &str = concat!(
     "\n",
     include_str!("../../js_polyfills/custom_elements/template_accessors.js"),
     "\n",
-    include_str!("../../js_polyfills/custom_elements/shady_css.js"),
-    "\n",
     include_str!("../../js_polyfills/custom_elements/probe.js"),
     "\n",
     include_str!("../../js_polyfills/custom_elements/definitions_and_id_map.js"),
