@@ -22,10 +22,10 @@ index 414e670..6a29bb2 100644
  mod stylo_to_cursor_icon;
 diff --git a/src/slots.rs b/src/slots.rs
 new file mode 100644
-index 0000000..fca4c17
+index 0000000..ccbf8ff
 --- /dev/null
 +++ b/src/slots.rs
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,253 @@
 +//! Slot assignment: which slot of a shadow tree each child of its host is
 +//! rendered in. See [`crate::node::ShadowRootData`].
 +
@@ -228,7 +228,7 @@ index 0000000..fca4c17
 +        }
 +    }
 +
-+    /// Nodes that aren't rendered have no styles. When they are rendered again
++    /// Nodes that aren't rendered have no styles or boxes. When they are rendered again
 +    /// they get new styles and boxes, like nodes that were just inserted.
 +    fn clear_styles(&mut self, node_id: NodeId) {
 +        self.clear_subtree_hoisted_children(node_id);
@@ -238,6 +238,9 @@ index 0000000..fca4c17
 +            if let Some(data) = node.try_stylo_element_data_mut() {
 +                // SAFETY: there is no style traversal while the tree changes
 +                unsafe { data.clear() };
++            }
++            if let Some(element) = node.element_data_mut() {
++                element.layout_data = None;
 +            }
 +            node.insert_damage(ALL_DAMAGE);
 +            node.set_dirty_descendants();

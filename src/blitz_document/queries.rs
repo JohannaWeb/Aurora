@@ -18,7 +18,7 @@ impl BlitzDocument {
             {
                 return Some(href.to_string());
             }
-            node_id = node.parent?;
+            node_id = node.flat_parent()?;
         }
     }
 
@@ -65,8 +65,9 @@ impl BlitzDocument {
             {
                 return false;
             }
-            let Some(parent) = blitz_node.parent else {
-                return true;
+            let Some(parent) = blitz_node.flat_parent() else {
+                // Only the document has no parent in the tree that is rendered
+                return current == self.inner.root_node().id;
             };
             current = parent;
         }

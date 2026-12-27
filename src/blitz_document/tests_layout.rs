@@ -126,19 +126,18 @@ fn abspos_root_beside_display_none_siblings_spans_viewport() {
 }
 
 #[test]
-fn display_contents_shadow_container_keeps_host_a_block_container() {
-    // Regression: a host's only Blitz child is the `display: contents`
-    // synthetic shadow container. Its block children must be classified
-    // through it, not treated as inline boxes laid out side by side.
+fn shadow_tree_is_laid_out_in_its_host() {
     let host = Node::element("x-host", Vec::new());
     let first = Node::element_with_attributes("div", attr("class", "a"), Vec::new());
     let second = Node::element_with_attributes("div", attr("class", "b"), Vec::new());
-    with_shadow_root(&host, vec![first.clone(), second.clone()]);
-    let document = styled_document(
-        "body{margin:0} x-host{display:block} \
-         .a{display:block;height:10px} .b{display:block;height:20px}",
-        vec![host],
+    let style = Node::element(
+        "style",
+        vec![Node::text(
+            ":host{display:block} .a{height:10px} .b{height:20px}",
+        )],
     );
+    with_shadow_root(&host, vec![style, first.clone(), second.clone()]);
+    let document = styled_document("body{margin:0}", vec![host]);
     let blitz_doc = laid_out(&document);
 
     let a = blitz_doc.dom_node_layout_metrics(&first).unwrap();
@@ -148,22 +147,20 @@ fn display_contents_shadow_container_keeps_host_a_block_container() {
 }
 
 #[test]
-fn child_combinator_matches_through_synthetic_shadow_container() {
-    // ShadyDOM-scoped CSS (`ytd-page-manager > .ytd-page-manager`)
-    // expects shadow content to be the host's direct children.
+fn page_styles_stop_at_a_shadow_root() {
     let host = Node::element("x-host", Vec::new());
     let item = Node::element_with_attributes("div", attr("class", "item"), Vec::new());
     with_shadow_root(&host, vec![item.clone()]);
     let document = styled_document(
         "body{margin:0} x-host{display:block} \
-         x-host > .item{display:block;width:123px;height:5px}",
+         .item, x-host > div, x-host div{width:123px}",
         vec![host],
     );
     let blitz_doc = laid_out(&document);
 
     assert_eq!(
         blitz_doc.dom_node_layout_metrics(&item).unwrap().width,
-        123.0
+        800.0
     );
 }
 

@@ -207,7 +207,7 @@ index bc57b6a..5c23cf7 100644
  pub(crate) mod scrollbar;
  mod serialize;
 diff --git a/src/node/node.rs b/src/node/node.rs
-index f6d43c2..f5012bc 100644
+index 150df96..9aa5a8a 100644
 --- a/src/node/node.rs
 +++ b/src/node/node.rs
 @@ -584,7 +584,7 @@ impl Node {

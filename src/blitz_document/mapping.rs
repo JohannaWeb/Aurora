@@ -1,11 +1,9 @@
-use blitz_dom::NodeId;
+use blitz_dom::{BaseDocument, NodeId};
 
 use crate::dom::NodePtr;
 
-use std::collections::BTreeMap;
-
 use super::BlitzDocument;
-use super::build::{child_nodes_for_blitz, is_shadow_root_node};
+use super::build::{BlitzNodeMaps, is_shadow_root_node};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirrorMutationResult {
@@ -135,6 +133,11 @@ impl BlitzDocument {
                 out.push('"');
             }
             out.push('>');
+            if let Some(root_id) = node.shadow_root_id() {
+                out.push_str("#shadow-root(");
+                self.write_normalized_node(root_id, out);
+                out.push(')');
+            }
             for &child_id in &node.children {
                 self.write_normalized_node(child_id, out);
             }
@@ -265,31 +268,19 @@ impl crate::dom::change::RenderSink for BlitzDocument {
     }
 }
 
+/// Forgets the nodes of a Blitz subtree, shadow trees included.
 pub(super) fn remove_subtree_mapping(
-    node: &NodePtr,
-    legacy_to_blitz: &mut BTreeMap<usize, NodeId>,
-    blitz_to_legacy: &mut BTreeMap<NodeId, NodePtr>,
+    inner: &BaseDocument,
+    root_id: NodeId,
+    maps: &mut BlitzNodeMaps<'_>,
 ) {
-    if let Some(blitz_id) = legacy_to_blitz.remove(&legacy_node_key(node)) {
-        blitz_to_legacy.remove(&blitz_id);
-    }
-    for child in child_nodes_for_blitz(node) {
-        remove_subtree_mapping(&child, legacy_to_blitz, blitz_to_legacy);
-    }
-}
-
-pub(super) fn remove_blitz_subtree_mapping(
-    node_id: NodeId,
-    legacy_to_blitz: &mut BTreeMap<usize, NodeId>,
-    blitz_to_legacy: &mut BTreeMap<NodeId, NodePtr>,
-) {
-    let Some(dom_node) = blitz_to_legacy.remove(&node_id) else {
-        return;
-    };
-    legacy_to_blitz.remove(&legacy_node_key(&dom_node));
-    for child in child_nodes_for_blitz(&dom_node) {
-        if let Some(child_id) = legacy_to_blitz.get(&legacy_node_key(&child)).copied() {
-            remove_blitz_subtree_mapping(child_id, legacy_to_blitz, blitz_to_legacy);
+    let mut stack = vec![root_id];
+    while let Some(id) = stack.pop() {
+        if let Some(dom_node) = maps.blitz_to_legacy.remove(&id) {
+            maps.legacy_to_blitz.remove(&legacy_node_key(&dom_node));
+        }
+        if let Some(node) = inner.get_node(id) {
+            stack.extend(node.children.iter().copied().chain(node.shadow_root_id()));
         }
     }
 }

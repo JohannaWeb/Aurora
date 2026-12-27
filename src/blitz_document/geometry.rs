@@ -200,7 +200,7 @@ impl BlitzDocument {
             // Stop descending once we are clearly inside a collapsed subtree but
             // still show the first couple of children for context.
             let limit = if depth < 6 { 400 } else { 3 };
-            for &cid in node.children.iter().take(limit) {
+            for &cid in node.flat_children().iter().take(limit) {
                 self.dump_node(cid, depth + 1, out);
             }
         }
@@ -239,7 +239,7 @@ impl BlitzDocument {
 
 fn document_bottom(node: &blitz_dom::Node) -> f32 {
     let own_bottom = node.final_layout().location.y + node.final_layout().size.height;
-    node.children
+    node.flat_children()
         .iter()
         .map(|&child_id| document_bottom(node.with(child_id)))
         .fold(own_bottom, f32::max)

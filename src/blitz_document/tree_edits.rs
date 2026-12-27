@@ -1,18 +1,13 @@
+use blitz_dom::node::ShadowRootMode;
 use markup5ever::ns;
 
 use crate::dom::NodePtr;
 
-use std::rc::Rc;
-
 use super::BlitzDocument;
 use super::build::{
-    BlitzNodeMaps, blitz_ids_for_dom_child, child_nodes_for_blitz, create_shadow_root_node,
-    is_shadow_root_node,
+    BlitzNodeMaps, attach_shadow_root, blitz_ids_for_dom_child, dom_children, is_shadow_root_node,
 };
-use super::mapping::{
-    MirrorMutationFailure, MirrorOp, legacy_node_key, remove_blitz_subtree_mapping,
-    remove_subtree_mapping,
-};
+use super::mapping::{MirrorMutationFailure, MirrorOp, legacy_node_key, remove_subtree_mapping};
 use super::paint::catch_stylo_panic;
 
 impl BlitzDocument {
@@ -128,7 +123,11 @@ impl BlitzDocument {
         })
         .unwrap_or(false);
         if updated {
-            remove_subtree_mapping(child, &mut self.legacy_to_blitz, &mut self.blitz_to_legacy);
+            let mut maps = BlitzNodeMaps {
+                legacy_to_blitz: &mut self.legacy_to_blitz,
+                blitz_to_legacy: &mut self.blitz_to_legacy,
+            };
+            remove_subtree_mapping(&self.inner, child_id, &mut maps);
         }
         self.finish_mirror_mutation(&op, Some(child_id), updated);
         updated
@@ -180,11 +179,11 @@ impl BlitzDocument {
         })
         .unwrap_or(false);
         if updated {
-            remove_subtree_mapping(
-                old_child,
-                &mut self.legacy_to_blitz,
-                &mut self.blitz_to_legacy,
-            );
+            let mut maps = BlitzNodeMaps {
+                legacy_to_blitz: &mut self.legacy_to_blitz,
+                blitz_to_legacy: &mut self.blitz_to_legacy,
+            };
+            remove_subtree_mapping(&self.inner, old_id, &mut maps);
         }
         let new_id = self.blitz_node_id_for_dom(new_child);
         self.finish_mirror_mutation(&op, new_id.or(Some(old_id)), updated);
@@ -208,60 +207,17 @@ impl BlitzDocument {
             self.record_mirror_failure(&op, MirrorMutationFailure::MissingMapping);
             return false;
         };
-        let host_ns = self.node_namespace(host_id).unwrap_or(ns!(html));
+        let mode = match mode {
+            "closed" => ShadowRootMode::Closed,
+            _ => ShadowRootMode::Open,
+        };
         let updated = catch_stylo_panic("attaching ShadowRoot in Blitz document", || {
-            // Attaching a shadow root changes the host's *entire composed child
-            // list*: light children that were previously rendered are replaced
-            // by the synthetic shadow container. Appending the container while
-            // retaining those old Blitz children leaves the two trees divergent.
-            let existing_child_ids = self
-                .inner
-                .get_node(host_id)
-                .map(|node| node.children.clone())
-                .unwrap_or_default();
-            for child_id in existing_child_ids {
-                remove_blitz_subtree_mapping(
-                    child_id,
-                    &mut self.legacy_to_blitz,
-                    &mut self.blitz_to_legacy,
-                );
-            }
-            {
-                let mut mutator = self.inner.mutate();
-                mutator.remove_and_drop_all_children(host_id);
-            }
-
-            let child_ids = {
-                let mut maps = BlitzNodeMaps {
-                    legacy_to_blitz: &mut self.legacy_to_blitz,
-                    blitz_to_legacy: &mut self.blitz_to_legacy,
-                };
-                let mut mutator = self.inner.mutate();
-                let mut ids = Vec::new();
-                for child in child_nodes_for_blitz(host) {
-                    if Rc::ptr_eq(&child, shadow_root) {
-                        ids.push(create_shadow_root_node(
-                            &mut mutator,
-                            &child,
-                            &host_ns,
-                            mode,
-                            &mut maps,
-                        ));
-                    } else {
-                        ids.extend(blitz_ids_for_dom_child(
-                            &mut mutator,
-                            &child,
-                            &host_ns,
-                            &mut maps,
-                        ));
-                    }
-                }
-                ids
+            let mut maps = BlitzNodeMaps {
+                legacy_to_blitz: &mut self.legacy_to_blitz,
+                blitz_to_legacy: &mut self.blitz_to_legacy,
             };
-            if !child_ids.is_empty() {
-                let mut mutator = self.inner.mutate();
-                mutator.append_children(host_id, &child_ids);
-            }
+            let mut mutator = self.inner.mutate();
+            attach_shadow_root(&mut mutator, host_id, shadow_root, mode, &mut maps);
             true
         })
         .unwrap_or(false);
@@ -283,12 +239,12 @@ impl BlitzDocument {
                 .get_node(parent_id)
                 .map(|node| node.children.clone())
                 .unwrap_or_default();
+            let mut maps = BlitzNodeMaps {
+                legacy_to_blitz: &mut self.legacy_to_blitz,
+                blitz_to_legacy: &mut self.blitz_to_legacy,
+            };
             for child_id in existing_child_ids {
-                remove_blitz_subtree_mapping(
-                    child_id,
-                    &mut self.legacy_to_blitz,
-                    &mut self.blitz_to_legacy,
-                );
+                remove_subtree_mapping(&self.inner, child_id, &mut maps);
             }
             {
                 let mut mutator = self.inner.mutate();
@@ -302,7 +258,7 @@ impl BlitzDocument {
                 };
                 let mut mutator = self.inner.mutate();
                 let mut ids = Vec::new();
-                for child in child_nodes_for_blitz(parent) {
+                for child in dom_children(parent) {
                     ids.extend(blitz_ids_for_dom_child(
                         &mut mutator,
                         &child,

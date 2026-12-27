@@ -21,10 +21,10 @@ index 6a29bb2..a81ce3d 100644
  mod stylo;
 diff --git a/src/shadow_tree_tests.rs b/src/shadow_tree_tests.rs
 new file mode 100644
-index 0000000..3fb2459
+index 0000000..1fdfd39
 --- /dev/null
 +++ b/src/shadow_tree_tests.rs
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,339 @@
 +use crate::node::ShadowRootMode;
 +use crate::{Attribute, BaseDocument, DocumentConfig, DocumentMutator, NodeId, QualName};
 +use blitz_traits::shell::{ColorScheme, Viewport};
@@ -215,6 +215,7 @@ index 0000000..3fb2459
 +    let root = doc.mutate().attach_shadow(host, ShadowRootMode::Closed);
 +    doc.resolve_at_frame_time();
 +    assert_eq!(height(&doc, host), 0.0);
++    assert_eq!(height(&doc, light), 0.0);
 +
 +    let mut m = doc.mutate();
 +    let slot = el(&mut m, "slot", &[], &[]);

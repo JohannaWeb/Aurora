@@ -122,7 +122,7 @@ index e97afd6..bc57b6a 100644
  #[cfg(feature = "svg")]
  pub use svg::{SvgImageData, SvgIntrinsicDimensions};
 diff --git a/src/node/node.rs b/src/node/node.rs
-index bf0fcf1..f6d43c2 100644
+index ce7d9b1..150df96 100644
 --- a/src/node/node.rs
 +++ b/src/node/node.rs
 @@ -62,6 +62,8 @@ bitflags! {
@@ -193,7 +193,7 @@ index bf0fcf1..f6d43c2 100644
              NodeData::AnonymousBlock(_) => write!(s, "AnonymousBlock"),
              NodeData::Element(data) => {
                  let name = &data.name;
-@@ -1379,7 +1397,7 @@ impl Node {
+@@ -1371,7 +1389,7 @@ impl Node {
              NodeData::Text(data) => {
                  out.push_str(&data.content);
              }

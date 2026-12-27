@@ -11,22 +11,6 @@ use super::apply::schedule_sync_failure;
 use super::reactions::enqueue_attribute_changed_reaction;
 use super::{DomMutationKind, DomMutationResult};
 
-fn slot_reassignment_host(node: &NodePtr, attr_name: &str) -> Option<NodePtr> {
-    use crate::dom::ShadowTreeBackend;
-    if attr_name == "slot" {
-        let parent = crate::dom::parent_ptr(node)?;
-        let is_shadow_host =
-            matches!(&*parent.borrow(), Node::Element(el) if el.shadow_root.is_some());
-        return is_shadow_host.then_some(parent);
-    }
-    if attr_name == "name" && matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "slot")
-    {
-        let sr = crate::dom::SyntheticShadowTreeBackend.nearest_shadow_root(node)?;
-        return crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(&sr);
-    }
-    None
-}
-
 pub(super) fn apply_attribute_edit(
     registry: &Rc<NodeRegistry>,
     node: &NodePtr,
@@ -94,15 +78,9 @@ pub(super) fn apply_attribute_edit(
     mutation_observer::queue_attribute(registry, target_id, (None, name), old_value.as_deref());
     registry.mark_style_dirty(node);
 
-    let sync_attribute = || match new_value {
+    result.render_synced = match new_value {
         Some(value) => registry.sync_attribute_to_render_document(node, name, value),
         None => registry.sync_remove_attribute_from_render_document(node, name),
-    };
-    result.render_synced = if let Some(host) = slot_reassignment_host(node, name) {
-        (!registry.has_render_mapping(node) || sync_attribute())
-            && registry.sync_children_to_render_document(&host)
-    } else {
-        sync_attribute()
     };
     if !result.render_synced {
         schedule_sync_failure(registry);

@@ -2,7 +2,7 @@ use super::attributes::{
     apply_attribute_edit, remove_namespaced_attribute, set_namespaced_attribute,
 };
 use super::mirror::{
-    insertion_nodes, needs_composed_sync, node_ids, sync_inserted_nodes_to_render_document,
+    insertion_nodes, node_ids, sync_inserted_nodes_to_render_document,
     sync_removed_node_from_render_document,
 };
 use super::reactions::{
@@ -116,11 +116,7 @@ pub(crate) fn apply_dom_mutation(
             remove_child_ptr(parent, child);
             mutation_observer::queue_childlist(registry, target_id, vec![], vec![child_id]);
 
-            let render_synced = if needs_composed_sync(parent, std::slice::from_ref(child)) {
-                registry.sync_children_to_render_document(parent)
-            } else {
-                sync_removed_node_from_render_document(registry, child)
-            };
+            let render_synced = sync_removed_node_from_render_document(registry, child);
             if !render_synced {
                 schedule_sync_failure(registry);
             }
@@ -163,14 +159,8 @@ pub(crate) fn apply_dom_mutation(
             }
             mutation_observer::queue_childlist(registry, target_id, added_ids, vec![old_id]);
 
-            let render_synced = if needs_composed_sync(parent, std::slice::from_ref(old_child))
-                || needs_composed_sync(parent, &inserted_nodes)
-            {
-                registry.sync_children_to_render_document(parent)
-            } else {
-                sync_removed_node_from_render_document(registry, old_child)
-                    && sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes)
-            };
+            let render_synced = sync_removed_node_from_render_document(registry, old_child)
+                && sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes);
             if !render_synced {
                 schedule_sync_failure(registry);
             }

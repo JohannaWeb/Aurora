@@ -12,7 +12,7 @@ obstacle. Only an @scope without a prelude inside a shadow tree needs it, and
 matches nothing for now.
 
 diff --git a/src/stylo/dom.rs b/src/stylo/dom.rs
-index 6a77ff6..59eace0 100644
+index 1f65fe9..c6bb528 100644
 --- a/src/stylo/dom.rs
 +++ b/src/stylo/dom.rs
 @@ -40,6 +40,7 @@ use style_dom::ElementState;
@@ -80,7 +80,7 @@ index 6a77ff6..59eace0 100644
      }
  }
 
-@@ -183,8 +188,7 @@ impl selectors::Element for BlitzNode<'_> {
+@@ -183,23 +188,27 @@ impl selectors::Element for BlitzNode<'_> {
          // which is required to implement the `implicit_scope_for_sheet_in_shadow_root` method below
          //
          // We should see if selectors will accept a PR that allows us to use 128bits for the OpaqueElement. Or
@@ -90,17 +90,11 @@ index 6a77ff6..59eace0 100644
          let non_null =
              NonNull::new((self.id.as_u64() as usize).wrapping_add(1) as *mut ()).unwrap();
          OpaqueElement::from_ptr(non_null)
-@@ -196,19 +200,24 @@ impl selectors::Element for BlitzNode<'_> {
-         // artifact, not a DOM element, so selector matching must see through
-         // it: ShadyDOM-scoped CSS such as `ytd-page-manager > .ytd-page-manager`
-         // expects shadow content to be the host's direct children.
--        let mut parent = TElement::traversal_parent(self)?;
-+        let mut parent = TNode::parent_node(self)?.as_element()?;
-         while parent.is_synthetic_shadow_container() {
--            parent = TElement::traversal_parent(&parent)?;
-+            parent = TNode::parent_node(&parent)?.as_element()?;
-         }
-         Some(parent)
+     }
+
+     fn parent_element(&self) -> Option<Self> {
+-        TElement::traversal_parent(self)
++        TNode::parent_node(self)?.as_element()
      }
 
      fn parent_node_is_shadow_root(&self) -> bool {
@@ -119,7 +113,7 @@ index 6a77ff6..59eace0 100644
      }
 
      fn is_pseudo_element(&self) -> bool {
-@@ -374,7 +383,7 @@ impl selectors::Element for BlitzNode<'_> {
+@@ -365,7 +374,7 @@ impl selectors::Element for BlitzNode<'_> {
      }
 
      fn is_html_slot_element(&self) -> bool {
@@ -128,7 +122,7 @@ index 6a77ff6..59eace0 100644
      }
 
      fn has_id(
-@@ -400,15 +409,26 @@ impl selectors::Element for BlitzNode<'_> {
+@@ -391,15 +400,26 @@ impl selectors::Element for BlitzNode<'_> {
          })
      }
 
@@ -159,7 +153,7 @@ index 6a77ff6..59eace0 100644
      }
 
      fn is_empty(&self) -> bool {
-@@ -420,9 +440,9 @@ impl selectors::Element for BlitzNode<'_> {
+@@ -411,9 +431,9 @@ impl selectors::Element for BlitzNode<'_> {
      }
 
      fn is_root(&self) -> bool {
@@ -172,7 +166,7 @@ index 6a77ff6..59eace0 100644
      }
 
      fn has_custom_state(
-@@ -454,8 +474,8 @@ impl<'a> TElement for BlitzNode<'a> {
+@@ -445,8 +465,8 @@ impl<'a> TElement for BlitzNode<'a> {
          // We cannot currently implement this as we are using the NodeId as the OpaqueElement,
          // and need a reference to the Slab to convert it back into an Element
          //
@@ -183,7 +177,7 @@ index 6a77ff6..59eace0 100644
      }
 
      fn traversal_children(&self) -> style::dom::LayoutIterator<Self::TraversalChildrenIterator> {
-@@ -466,6 +486,11 @@ impl<'a> TElement for BlitzNode<'a> {
+@@ -457,6 +477,11 @@ impl<'a> TElement for BlitzNode<'a> {
          })
      }
 
@@ -195,7 +189,7 @@ index 6a77ff6..59eace0 100644
      fn is_html_element(&self) -> bool {
          self.is_element()
      }
-@@ -493,11 +518,34 @@ impl<'a> TElement for BlitzNode<'a> {
+@@ -484,11 +509,34 @@ impl<'a> TElement for BlitzNode<'a> {
      }
 
      fn has_part_attr(&self) -> bool {
@@ -232,7 +226,7 @@ index 6a77ff6..59eace0 100644
      }
 
      fn id(&self) -> Option<&style::Atom> {
-@@ -660,11 +708,12 @@ impl<'a> TElement for BlitzNode<'a> {
+@@ -651,11 +699,12 @@ impl<'a> TElement for BlitzNode<'a> {
      }
 
      fn shadow_root(&self) -> Option<<Self::ConcreteNode as TNode>::ConcreteShadowRoot> {
@@ -247,7 +241,7 @@ index 6a77ff6..59eace0 100644
      }
 
      fn get_attr(&self, attr: &style::LocalName, ns: &style::Namespace) -> Option<String> {
-@@ -790,7 +839,7 @@ impl<'a> Iterator for Traverser<'a> {
+@@ -781,7 +830,7 @@ impl<'a> Iterator for Traverser<'a> {
      type Item = BlitzNode<'a>;
 
      fn next(&mut self) -> Option<Self::Item> {

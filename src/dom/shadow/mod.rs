@@ -1,19 +1,11 @@
-//! Shadow DOM backend abstraction.
+//! Shadow trees in Aurora's own DOM, which script works on.
 //!
-//! Aurora does not implement native Shadow DOM. Instead it models a shadow root
-//! as a `#document-fragment` parented under its host element, and the Blitz
-//! mirror flattens that fragment into a synthetic
-//! `<div data-aurora-shadow-root="true">` (see
-//! `BlitzDocument::sync_attach_shadow_root`). The composed-tree visibility and
-//! shadow-boundary checks used by selector queries are derived from those
-//! synthetic markers.
-//!
-//! That behavior is currently spread across `blitz_document.rs` and the V8
-//! bridge. This module isolates it behind [`ShadowTreeBackend`] so the synthetic
-//! semantics can be tightened — or eventually replaced with native shadow
-//! semantics — without reworking every call site. The only implementation today
-//! is [`SyntheticShadowTreeBackend`], which reproduces the existing behavior
-//! exactly; this is an abstraction step, not a behavior change.
+//! A shadow root is a `#document-fragment` parented under its host element and
+//! kept in the host's `shadow_root`, apart from its children. The renderer has
+//! real shadow roots (`BlitzDocument::sync_attach_shadow_root`) and does its own
+//! slot assignment. The one here answers `assignedNodes()` and `assignedSlot`,
+//! which also work in trees that aren't in the document. It goes away with this
+//! DOM, once Blitz's is the only one.
 
 use super::node::{Node, NodePtr};
 use super::{parent_ptr, set_parent};
@@ -24,8 +16,7 @@ mod tests;
 
 /// Strategy for representing Shadow DOM in Aurora.
 ///
-/// Operates on the authoritative legacy DOM (`NodePtr` tree); the Blitz mirror's
-/// synthetic shadow node is a rendering detail produced separately. Every method
+/// Operates on the authoritative legacy DOM (`NodePtr` tree). Every method
 /// describes shadow structure as JS can observe it.
 ///
 /// `attach_shadow` and the shadow-boundary predicates are wired into the live
@@ -55,9 +46,8 @@ pub trait ShadowTreeBackend {
     /// Append `child` into `shadow_root`'s flattened child list.
     fn append_shadow_child(&self, shadow_root: &NodePtr, child: &NodePtr);
 
-    /// The composed-tree children of `node`: its light-DOM children followed by
-    /// its shadow root fragment, if any. This mirrors how the renderer flattens
-    /// a host (light children plus the synthetic shadow container).
+    /// The composed-tree children of `node`: a host's shadow root, or the nodes
+    /// a slot shows, or its children with their slots expanded.
     fn composed_children(&self, node: &NodePtr) -> Vec<NodePtr>;
 
     /// Distribute light-DOM children of `host` into its shadow tree's slots.
@@ -84,8 +74,7 @@ pub trait ShadowTreeBackend {
     }
 }
 
-/// The current synthetic shadow implementation backed by `#document-fragment`
-/// shadow roots and `data-aurora-shadow-*` Blitz markers.
+/// The implementation backed by `#document-fragment` shadow roots.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SyntheticShadowTreeBackend;
 

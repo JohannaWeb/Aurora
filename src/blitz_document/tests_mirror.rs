@@ -1,5 +1,3 @@
-use blitz_dom::NodeId;
-
 #[cfg(debug_assertions)]
 use crate::dom::set_parent;
 use crate::dom::{Node, NodePtr};
@@ -10,9 +8,7 @@ use std::collections::BTreeMap;
 use super::BlitzDocument;
 #[cfg(debug_assertions)]
 use super::attrs::blitz_attrs_to_map;
-use super::mapping::{
-    MirrorMutationFailure, MirrorMutationResult, legacy_node_key, remove_blitz_subtree_mapping,
-};
+use super::mapping::{MirrorMutationFailure, MirrorMutationResult, legacy_node_key};
 
 pub(super) fn test_identity() -> Identity {
     Identity::new(
@@ -191,7 +187,7 @@ fn debug_mirror_integrity_accepts_synced_shadow_root() {
 
 #[cfg(debug_assertions)]
 #[test]
-fn sync_shadow_root_replaces_previously_mirrored_light_children() {
+fn attaching_a_shadow_root_keeps_the_host_children_mirrored() {
     let light = Node::element("span", vec![Node::text("light")]);
     let host = Node::element("x-host", vec![light.clone()]);
     let document = document_with_body_children(vec![host.clone()]);
@@ -209,13 +205,14 @@ fn sync_shadow_root_replaces_previously_mirrored_light_children() {
 
     assert!(blitz_doc.sync_attach_shadow_root(&host, &shadow_root, "open"));
     blitz_doc.validate_mirror_integrity().unwrap();
-    assert!(blitz_doc.blitz_node_id_for_dom(&light).is_none());
+    assert!(blitz_doc.blitz_node_id_for_dom(&light).is_some());
+    assert!(!blitz_doc.is_rendered(&light));
     assert!(blitz_doc.blitz_node_id_for_dom(&shadow_root).is_some());
 }
 
 #[cfg(debug_assertions)]
 #[test]
-fn initial_snapshot_uses_synthetic_container_for_existing_shadow_root() {
+fn initial_snapshot_includes_an_existing_shadow_root() {
     let host = Node::element("x-host", Vec::new());
     let shadow_root =
         Node::document_fragment(vec![Node::element("span", vec![Node::text("shadow")])]);
@@ -310,34 +307,31 @@ fn mirror_mutation_trace_records_missing_mapping_failures() {
 }
 
 #[test]
-fn remove_blitz_subtree_mapping_removes_dom_subtree_recursively() {
-    let removed_text = Node::text("old");
-    let removed = Node::element("p", vec![removed_text.clone()]);
-    let retained = Node::element("span", vec![Node::text("new")]);
+fn replacing_children_forgets_the_whole_old_subtree() {
+    let in_shadow = Node::element("b", Vec::new());
+    let host = Node::element("x-host", vec![Node::text("old")]);
+    let shadow_root = Node::document_fragment(vec![in_shadow.clone()]);
+    if let Node::Element(host_el) = &mut *host.borrow_mut() {
+        host_el.shadow_root = Some(shadow_root.clone());
+    }
+    let parent = Node::element("p", vec![host.clone()]);
+    let document = document_with_body_children(vec![parent.clone()]);
+    let mut blitz_doc = BlitzDocument::try_from_dom(&document, None, &test_identity(), 800, 600)
+        .expect("Blitz document should build");
+    assert!(blitz_doc.blitz_node_id_for_dom(&in_shadow).is_some());
 
-    let mut legacy_to_blitz = BTreeMap::new();
-    legacy_to_blitz.insert(legacy_node_key(&removed), NodeId::from_u64(2));
-    legacy_to_blitz.insert(legacy_node_key(&removed_text), NodeId::from_u64(3));
-    legacy_to_blitz.insert(legacy_node_key(&retained), NodeId::from_u64(4));
+    let new_child = Node::element("span", Vec::new());
+    if let Node::Element(el) = &mut *parent.borrow_mut() {
+        el.children = vec![new_child.clone()];
+    }
+    crate::dom::reparent_subtree(&parent);
+    let count = blitz_doc.blitz_to_legacy.len();
+    assert!(blitz_doc.sync_replace_children(&parent));
 
-    let mut blitz_to_legacy = BTreeMap::new();
-    blitz_to_legacy.insert(NodeId::from_u64(2), removed.clone());
-    blitz_to_legacy.insert(NodeId::from_u64(3), removed_text.clone());
-    blitz_to_legacy.insert(NodeId::from_u64(4), retained.clone());
-
-    remove_blitz_subtree_mapping(
-        NodeId::from_u64(2),
-        &mut legacy_to_blitz,
-        &mut blitz_to_legacy,
-    );
-
-    assert!(!legacy_to_blitz.contains_key(&legacy_node_key(&removed)));
-    assert!(!legacy_to_blitz.contains_key(&legacy_node_key(&removed_text)));
-    assert!(!blitz_to_legacy.contains_key(&NodeId::from_u64(2)));
-    assert!(!blitz_to_legacy.contains_key(&NodeId::from_u64(3)));
-    assert_eq!(
-        legacy_to_blitz.get(&legacy_node_key(&retained)),
-        Some(&NodeId::from_u64(4))
-    );
-    assert!(blitz_to_legacy.contains_key(&NodeId::from_u64(4)));
+    for gone in [&host, &shadow_root, &in_shadow] {
+        assert!(blitz_doc.blitz_node_id_for_dom(gone).is_none());
+    }
+    assert!(blitz_doc.blitz_node_id_for_dom(&new_child).is_some());
+    // The host, its text, its shadow root and that one's child, for a new child
+    assert_eq!(blitz_doc.blitz_to_legacy.len(), count - 4 + 1);
 }

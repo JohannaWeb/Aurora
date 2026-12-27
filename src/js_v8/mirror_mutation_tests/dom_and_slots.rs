@@ -135,7 +135,7 @@ fn native_input_contents_are_not_dom_children() {
 }
 
 #[test]
-fn shadow_slots_keep_the_composed_render_tree_in_sync() {
+fn shadow_trees_and_slots_stay_mirrored() {
     let dom = blank_dom();
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
@@ -183,6 +183,33 @@ fn slots_inside_an_inserted_subtree_render_the_host_children() {
     runtime.execute("root.removeChild(wrapper);").unwrap();
     runtime.perform_style_and_layout();
     assert_eq!(runtime.eval_to_string(height), Ok("0".into()));
+}
+
+#[test]
+fn a_shadow_tree_has_its_own_styles() {
+    let mut runtime = runtime_with_render_doc(blank_dom());
+    runtime
+        .execute(
+            r#"
+        document.body.innerHTML = '<style>p { width: 50px }</style><p id="page"></p><div id="host"><p id="slotted" slot="s"></p></div>';
+        var root = document.getElementById('host').attachShadow({mode:'open'});
+        root.innerHTML = '<style>:host { width: 300px } p { width: 100px } ::slotted(p) { height: 7px }</style><p></p><slot name="s"></slot>';
+        var size = (e) => getComputedStyle(e).width + ' ' + getComputedStyle(e).height;
+        var sizes = () => [document.getElementById('page'), root.host, root.querySelector('p'), document.getElementById('slotted')].map(size).join('|');
+    "#,
+        )
+        .unwrap();
+    assert_eq!(
+        runtime.eval_to_string("sizes()"),
+        Ok("50px 0px|300px 7px|100px 0px|50px 7px".into())
+    );
+    runtime
+        .execute("root.querySelector('style').textContent = 'p { width: 20px }';")
+        .unwrap();
+    assert_eq!(
+        runtime.eval_to_string("sizes().split('|')[2]"),
+        Ok("20px 0px".into())
+    );
 }
 
 #[test]

@@ -1,16 +1,14 @@
 #[cfg(any(test, debug_assertions))]
-use blitz_dom::NodeId;
-#[cfg(any(test, debug_assertions))]
-use markup5ever::LocalName;
-
 #[cfg(any(test, debug_assertions))]
 use crate::dom::{Node, NodePtr};
+#[cfg(any(test, debug_assertions))]
+use blitz_dom::NodeId;
 
 use super::BlitzDocument;
 #[cfg(any(test, debug_assertions))]
 use super::attrs::blitz_attrs_to_map;
 #[cfg(any(test, debug_assertions))]
-use super::build::{child_nodes_for_blitz, is_shadow_root_node};
+use super::build::{dom_children, is_shadow_root_node};
 #[cfg(any(test, debug_assertions))]
 use super::mapping::legacy_node_key;
 
@@ -171,75 +169,23 @@ impl BlitzDocument {
                     ));
                 }
             }
-            Node::Element(el) if is_shadow_root_node(dom_node) => {
-                let Some(blitz_el) = blitz_node.data.downcast_element() else {
-                    return Err(MirrorIntegrityError::new(
-                        operation,
-                        Some(legacy_id),
-                        Some(blitz_id),
-                        "shadow root maps to non-element Blitz node",
-                    ));
-                };
-                if &*blitz_el.name.local != "div" {
-                    return Err(MirrorIntegrityError::new(
-                        operation,
-                        Some(legacy_id),
-                        Some(blitz_id),
-                        format!(
-                            "shadow root synthetic node is <{}>, expected <div>",
-                            blitz_el.name.local
-                        ),
-                    ));
-                }
-                if blitz_node
-                    .data
-                    .attr(LocalName::from("data-aurora-shadow-root"))
-                    != Some("true")
+            Node::Element(_) if is_shadow_root_node(dom_node) => {
+                let host_id =
+                    crate::dom::parent_ptr(dom_node).and_then(|h| self.blitz_node_id_for_dom(&h));
+                let hosted = host_id
+                    .and_then(|id| self.inner.get_node(id))
+                    .and_then(blitz_dom::Node::shadow_root_id);
+                if !blitz_node.is_shadow_root()
+                    || blitz_node.parent != host_id
+                    || hosted != Some(blitz_id)
                 {
                     return Err(MirrorIntegrityError::new(
                         operation,
                         Some(legacy_id),
                         Some(blitz_id),
-                        "shadow root synthetic node is missing data-aurora-shadow-root=true",
+                        format!("shadow root is not that of Blitz node {host_id:?}"),
                     ));
                 }
-                let Some(host) = crate::dom::parent_ptr(dom_node) else {
-                    return Err(MirrorIntegrityError::new(
-                        operation,
-                        Some(legacy_id),
-                        Some(blitz_id),
-                        "shadow root has no legacy host parent",
-                    ));
-                };
-                if let Some(host_id) = self.blitz_node_id_for_dom(&host)
-                    && blitz_node.parent != Some(host_id)
-                {
-                    return Err(MirrorIntegrityError::new(
-                        operation,
-                        Some(legacy_id),
-                        Some(blitz_id),
-                        format!(
-                            "shadow root parent mismatch: blitz={:?} expected={host_id}",
-                            blitz_node.parent
-                        ),
-                    ));
-                }
-                if let Node::Element(host_el) = &*host.borrow() {
-                    let expected_host_tag = host_el.tag_name.as_str();
-                    if blitz_node
-                        .data
-                        .attr(LocalName::from("data-aurora-shadow-host"))
-                        != Some(expected_host_tag)
-                    {
-                        return Err(MirrorIntegrityError::new(
-                            operation,
-                            Some(legacy_id),
-                            Some(blitz_id),
-                            format!("shadow host marker mismatch: expected {expected_host_tag}"),
-                        ));
-                    }
-                }
-                let _ = el;
             }
             Node::Element(el) => {
                 let Some(blitz_el) = blitz_node.data.downcast_element() else {
@@ -285,7 +231,7 @@ impl BlitzDocument {
             }
         }
 
-        let expected_children = child_nodes_for_blitz(dom_node)
+        let expected_children = dom_children(dom_node)
             .into_iter()
             .filter_map(|child| self.blitz_node_id_for_dom(&child))
             .collect::<Vec<_>>();

@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr, ShadowTreeBackend};
+use crate::dom::NodePtr;
 use crate::render::SnapshotRebuildReason;
 
 use super::NodeRegistry;
@@ -223,21 +223,7 @@ impl NodeRegistry {
     }
 
     pub(in crate::js_v8) fn sync_children_to_render_document(&self, parent: &NodePtr) -> bool {
-        let backend = crate::dom::SyntheticShadowTreeBackend;
-        if let Some(root) = backend.nearest_shadow_root(parent)
-            && let Some(host) = backend.host_for_shadow_root(&root)
-        {
-            backend.distribute_slots(&host);
-        }
-        // Slots are flattened by the renderer, so rebuild their containing tree.
-        let mut target = parent.clone();
-        while matches!(&*target.borrow(), Node::Element(el) if el.tag_name == "slot") {
-            let Some(ancestor) = crate::dom::parent_ptr(&target) else {
-                return true;
-            };
-            target = ancestor;
-        }
-        if !self.has_render_mapping(&target) {
+        if !self.has_render_mapping(parent) {
             return true;
         }
         self.render_document
@@ -245,7 +231,7 @@ impl NodeRegistry {
             .as_ref()
             .cloned()
             .is_none_or(|render_document| {
-                render_document.borrow_mut().sync_replace_children(&target)
+                render_document.borrow_mut().sync_replace_children(parent)
             })
     }
 }

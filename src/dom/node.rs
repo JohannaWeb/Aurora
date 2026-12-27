@@ -170,8 +170,7 @@ pub struct ElementNode {
     pub children: Vec<NodePtr>,
     /// Parsed `<template>` contents, stored separately from light DOM children.
     pub template_contents: Option<NodePtr>,
-    /// Open shadow root, stored separately from light DOM children. Rendering
-    /// may flatten this into Blitz while JS keeps distinct ShadowRoot identity.
+    /// Open shadow root, stored separately from light DOM children.
     pub shadow_root: Option<NodePtr>,
     /// Whether this element is "defined" for the `:defined` selector: false
     /// only for a custom element still in the `undefined` or `failed` state.

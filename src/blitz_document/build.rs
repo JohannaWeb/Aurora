@@ -1,3 +1,4 @@
+use blitz_dom::node::ShadowRootMode;
 use blitz_dom::{Attribute, BaseDocument, DocumentConfig, DocumentMutator, NodeId};
 use blitz_html::HtmlDocument;
 use blitz_traits::shell::{ColorScheme, Viewport};
@@ -155,7 +156,7 @@ fn append_dom_children(
     parent_ns: &markup5ever::Namespace,
     maps: &mut BlitzNodeMaps<'_>,
 ) {
-    for child in child_nodes_for_blitz(node) {
+    for child in dom_children(node) {
         let child_id = create_dom_node(mutator, &child, parent_ns, maps);
         mutator.append_children(parent_id, &[child_id]);
     }
@@ -174,10 +175,6 @@ fn create_dom_node(
 ) -> NodeId {
     if let Some(&existing) = maps.legacy_to_blitz.get(&legacy_node_key(node)) {
         return existing;
-    }
-
-    if is_shadow_root_node(node) {
-        return create_shadow_root_node(mutator, node, parent_ns, "open", maps);
     }
 
     match &*node.borrow() {
@@ -227,53 +224,27 @@ fn create_dom_node(
             maps.legacy_to_blitz.insert(legacy_node_key(node), id);
             maps.blitz_to_legacy.insert(id, node.clone());
             append_dom_children(mutator, id, node, &child_ns, maps);
+            if let Some(shadow_root) = &el.shadow_root {
+                attach_shadow_root(mutator, id, shadow_root, ShadowRootMode::Open, maps);
+            }
             id
         }
     }
 }
 
-pub(super) fn create_shadow_root_node(
+/// Gives `host_id` its shadow root, with the shadow tree in it.
+pub(super) fn attach_shadow_root(
     mutator: &mut DocumentMutator<'_>,
+    host_id: NodeId,
     shadow_root: &NodePtr,
-    parent_ns: &markup5ever::Namespace,
-    mode: &str,
+    mode: ShadowRootMode,
     maps: &mut BlitzNodeMaps<'_>,
-) -> NodeId {
-    if let Some(&existing) = maps.legacy_to_blitz.get(&legacy_node_key(shadow_root)) {
-        return existing;
-    }
-    let host_tag = crate::dom::parent_ptr(shadow_root)
-        .and_then(|host| {
-            host.try_borrow().ok().and_then(|node| match &*node {
-                Node::Element(el) => Some(el.tag_name.clone()),
-                _ => None,
-            })
-        })
-        .unwrap_or_default();
-    let attrs = vec![
-        Attribute {
-            name: attr_qual_name_from_str("style"),
-            value: "display: contents".to_string(),
-        },
-        Attribute {
-            name: attr_qual_name_from_str("data-aurora-shadow-root"),
-            value: "true".to_string(),
-        },
-        Attribute {
-            name: attr_qual_name_from_str("data-aurora-shadow-mode"),
-            value: mode.to_string(),
-        },
-        Attribute {
-            name: attr_qual_name_from_str("data-aurora-shadow-host"),
-            value: host_tag,
-        },
-    ];
-    let id = mutator.create_element(element_qual_name_from_str("div", parent_ns), attrs);
+) {
+    let id = mutator.attach_shadow(host_id, mode);
     maps.legacy_to_blitz
         .insert(legacy_node_key(shadow_root), id);
     maps.blitz_to_legacy.insert(id, shadow_root.clone());
-    append_dom_children(mutator, id, shadow_root, parent_ns, maps);
-    id
+    append_dom_children(mutator, id, shadow_root, &ns!(html), maps);
 }
 
 pub(super) fn blitz_ids_for_dom_child(
@@ -282,8 +253,8 @@ pub(super) fn blitz_ids_for_dom_child(
     parent_ns: &markup5ever::Namespace,
     maps: &mut BlitzNodeMaps<'_>,
 ) -> Vec<NodeId> {
-    if is_document_fragment(child) && !is_shadow_root_node(child) {
-        child_nodes_for_blitz(child)
+    if is_document_fragment(child) {
+        dom_children(child)
             .into_iter()
             .map(|child| create_dom_node(mutator, &child, parent_ns, maps))
             .collect()
@@ -292,10 +263,12 @@ pub(super) fn blitz_ids_for_dom_child(
     }
 }
 
-pub(super) fn child_nodes_for_blitz(node: &NodePtr) -> Vec<NodePtr> {
-    let backend = crate::dom::SyntheticShadowTreeBackend;
-    backend.distribute_slots(node);
-    backend.composed_children(node)
+pub(super) fn dom_children(node: &NodePtr) -> Vec<NodePtr> {
+    match &*node.borrow() {
+        Node::Element(el) => el.children.clone(),
+        Node::Document { children, .. } => children.clone(),
+        Node::Text(_) | Node::Comment(_) | Node::Attr(_) => Vec::new(),
+    }
 }
 
 pub(super) fn is_element_node(node: &NodePtr) -> bool {

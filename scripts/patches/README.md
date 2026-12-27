@@ -14,7 +14,7 @@ at those trees. A tree whose series is unchanged is left alone, so running
 
 | Series | Patches | Why |
 |---|---|---|
-| `blitz-dom-0.3.0-beta.7` | 15 | Selectors see through the synthetic shadow container; late stylesheet loads for removed nodes; message receiver survives a caught handler panic; two blank lines in `events/driver.rs` carried over from the fork; text and comment nodes read as an empty layout instead of panicking; elements first styled when a `display: none` ancestor is shown get their layout children constructed; image requests carry the image `Accept` value, so Aurora can tell them from fonts; shadow DOM (0008-0015): shadow root nodes, the flat tree, slots, and styles per shadow tree |
+| `blitz-dom-0.3.0-beta.7` | 14 | Late stylesheet loads for removed nodes; message receiver survives a caught handler panic; two blank lines in `events/driver.rs` carried over from the fork; text and comment nodes read as an empty layout instead of panicking; elements first styled when a `display: none` ancestor is shown get their layout children constructed; image requests carry the image `Accept` value, so Aurora can tell them from fonts; shadow DOM (0007-0014): shadow root nodes, the flat tree, slots, and styles per shadow tree |
 | `blitz-paint-0.3.0-beta.7` | 2 | `<body>`'s overflow propagates to the viewport (CSS Overflow 3 §3.3); shadow root nodes have no box |
 | `stylo-0.25.0` | 2 | An unstyled element is not `display: none` (stylo#387); Servo mode implements the Media Queries 4/5 features it lacked (`display-mode`, `color-gamut`, `dynamic-range`, `forced-colors`, `scripting`, ...) |
 | `stylo_atoms-0.25.0` | 1 | Atoms for those media feature names |
