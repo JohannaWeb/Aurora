@@ -1,6 +1,6 @@
 #[cfg(any(test, debug_assertions))]
 #[cfg(any(test, debug_assertions))]
-use crate::dom::{Node, NodePtr};
+use crate::dom::{NodeKind, NodePtr};
 #[cfg(any(test, debug_assertions))]
 use blitz_dom::NodeId;
 
@@ -8,7 +8,7 @@ use super::BlitzDocument;
 #[cfg(any(test, debug_assertions))]
 use super::attrs::blitz_attrs_to_map;
 #[cfg(any(test, debug_assertions))]
-use super::build::{dom_children, is_shadow_root_node};
+use super::build::is_shadow_root_node;
 #[cfg(any(test, debug_assertions))]
 use super::mapping::legacy_node_key;
 
@@ -115,6 +115,68 @@ impl BlitzDocument {
         Ok(())
     }
 
+    /// What is wrong with a mirrored node, apart from its children.
+    #[cfg(any(test, debug_assertions))]
+    fn content_mismatch(
+        &self,
+        dom_node: &NodePtr,
+        blitz_id: NodeId,
+        blitz_node: &blitz_dom::Node,
+    ) -> Option<String> {
+        use blitz_dom::NodeData;
+        let problem = |is_wrong: bool, message: &str| is_wrong.then(|| message.to_string());
+        let blitz_el = blitz_node.data.downcast_element();
+        match dom_node.kind() {
+            NodeKind::Document => problem(
+                !matches!(blitz_node.data, NodeData::Document(..)) && blitz_el.is_none(),
+                "legacy document maps to non-document/non-fragment Blitz node",
+            ),
+            NodeKind::Text => {
+                let NodeData::Text(shown) = &blitz_node.data else {
+                    return problem(true, "legacy text node maps to non-text Blitz node");
+                };
+                let text = dom_node.text().unwrap_or_default();
+                let shown = &shown.content;
+                (*shown != text).then(|| format!("text mismatch: legacy={text:?} blitz={shown:?}"))
+            }
+            NodeKind::Comment | NodeKind::Attr => problem(
+                !matches!(blitz_node.data, NodeData::Comment { .. }),
+                "legacy comment node maps to non-comment Blitz node",
+            ),
+            NodeKind::Fragment if is_shadow_root_node(dom_node) => {
+                let host = dom_node.parent();
+                let host_id = host.and_then(|host| self.blitz_node_id_for_dom(&host));
+                let hosted = host_id
+                    .and_then(|id| self.inner.get_node(id))
+                    .and_then(blitz_dom::Node::shadow_root_id);
+                let is_right = blitz_node.is_shadow_root()
+                    && blitz_node.parent == host_id
+                    && hosted == Some(blitz_id);
+                (!is_right).then(|| format!("shadow root is not that of Blitz node {host_id:?}"))
+            }
+            NodeKind::Element | NodeKind::Fragment => {
+                let Some(blitz_el) = blitz_el else {
+                    return problem(true, "legacy element maps to non-element Blitz node");
+                };
+                let shown = &*blitz_el.name.local;
+                if !dom_node.is_tag(shown) {
+                    let tag = dom_node.tag_name().unwrap_or_default();
+                    return Some(format!("tag mismatch: legacy=<{tag}> blitz=<{shown}>"));
+                }
+                let shown = blitz_attrs_to_map(blitz_el);
+                dom_node.read_attributes(|attributes| {
+                    for (name, value) in attributes {
+                        if shown.get(name) != Some(value) {
+                            return Some(format!("attribute mismatch for {name:?}"));
+                        }
+                    }
+                    let extra = shown.keys().find(|name| !attributes.contains_key(name))?;
+                    Some(format!("unexpected Blitz attribute {extra:?}"))
+                })?
+            }
+        }
+    }
+
     #[cfg(any(test, debug_assertions))]
     fn validate_mapped_node_state(
         &self,
@@ -124,123 +186,29 @@ impl BlitzDocument {
         blitz_id: NodeId,
         blitz_node: &blitz_dom::Node,
     ) -> Result<(), MirrorIntegrityError> {
-        match &*dom_node.borrow() {
-            Node::Document { .. } => {
-                if !matches!(blitz_node.data, blitz_dom::NodeData::Document(..))
-                    && blitz_node.data.downcast_element().is_none()
-                {
-                    return Err(MirrorIntegrityError::new(
-                        operation,
-                        Some(legacy_id),
-                        Some(blitz_id),
-                        "legacy document maps to non-document/non-fragment Blitz node",
-                    ));
-                }
-            }
-            Node::Text(text) => match &blitz_node.data {
-                blitz_dom::NodeData::Text(blitz_text) if blitz_text.content == text.content => {}
-                blitz_dom::NodeData::Text(blitz_text) => {
-                    return Err(MirrorIntegrityError::new(
-                        operation,
-                        Some(legacy_id),
-                        Some(blitz_id),
-                        format!(
-                            "text mismatch: legacy={:?} blitz={:?}",
-                            text.content, blitz_text.content
-                        ),
-                    ));
-                }
-                _ => {
-                    return Err(MirrorIntegrityError::new(
-                        operation,
-                        Some(legacy_id),
-                        Some(blitz_id),
-                        "legacy text node maps to non-text Blitz node",
-                    ));
-                }
-            },
-            Node::Comment(_) | Node::Attr(_) => {
-                if !matches!(blitz_node.data, blitz_dom::NodeData::Comment { .. }) {
-                    return Err(MirrorIntegrityError::new(
-                        operation,
-                        Some(legacy_id),
-                        Some(blitz_id),
-                        "legacy comment node maps to non-comment Blitz node",
-                    ));
-                }
-            }
-            Node::Element(_) if is_shadow_root_node(dom_node) => {
-                let host_id = dom_node
-                    .parent()
-                    .and_then(|h| self.blitz_node_id_for_dom(&h));
-                let hosted = host_id
-                    .and_then(|id| self.inner.get_node(id))
-                    .and_then(blitz_dom::Node::shadow_root_id);
-                if !blitz_node.is_shadow_root()
-                    || blitz_node.parent != host_id
-                    || hosted != Some(blitz_id)
-                {
-                    return Err(MirrorIntegrityError::new(
-                        operation,
-                        Some(legacy_id),
-                        Some(blitz_id),
-                        format!("shadow root is not that of Blitz node {host_id:?}"),
-                    ));
-                }
-            }
-            Node::Element(el) => {
-                let Some(blitz_el) = blitz_node.data.downcast_element() else {
-                    return Err(MirrorIntegrityError::new(
-                        operation,
-                        Some(legacy_id),
-                        Some(blitz_id),
-                        "legacy element maps to non-element Blitz node",
-                    ));
-                };
-                if &*blitz_el.name.local != el.tag_name.as_str() {
-                    return Err(MirrorIntegrityError::new(
-                        operation,
-                        Some(legacy_id),
-                        Some(blitz_id),
-                        format!(
-                            "tag mismatch: legacy=<{}> blitz=<{}>",
-                            el.tag_name, blitz_el.name.local
-                        ),
-                    ));
-                }
-                let blitz_attrs = blitz_attrs_to_map(blitz_el);
-                for (name, value) in &el.attributes {
-                    if blitz_attrs.get(name) != Some(value) {
-                        return Err(MirrorIntegrityError::new(
-                            operation,
-                            Some(legacy_id),
-                            Some(blitz_id),
-                            format!("attribute mismatch for {name:?}"),
-                        ));
-                    }
-                }
-                for name in blitz_attrs.keys() {
-                    if !el.attributes.contains_key(name) {
-                        return Err(MirrorIntegrityError::new(
-                            operation,
-                            Some(legacy_id),
-                            Some(blitz_id),
-                            format!("unexpected Blitz attribute {name:?}"),
-                        ));
-                    }
-                }
-            }
+        if let Some(message) = self.content_mismatch(dom_node, blitz_id, blitz_node) {
+            return Err(MirrorIntegrityError::new(
+                operation,
+                Some(legacy_id),
+                Some(blitz_id),
+                message,
+            ));
         }
 
-        let expected_children = dom_children(dom_node)
+        let expected_children = dom_node
+            .children()
             .into_iter()
             .filter_map(|child| self.blitz_node_id_for_dom(&child))
             .collect::<Vec<_>>();
         // Blitz gives native input controls internal button/label/text children.
         // Those have no JS DOM counterparts; mapped children still must match.
-        let native_input = matches!(&*dom_node.borrow(), Node::Element(el)
-            if el.tag_name == "input" && matches!(el.attributes.get("type").map(String::as_str),
-                Some("file" | "button" | "submit" | "reset")));
+        let input_type = dom_node
+            .attribute("type")
+            .filter(|_| dom_node.is_tag("input"));
+        let native_input = matches!(
+            input_type.as_deref(),
+            Some("file" | "button" | "submit" | "reset")
+        );
         let actual_children: Vec<_> = blitz_node
             .children
             .iter()
@@ -254,10 +222,7 @@ impl BlitzDocument {
                 Some(blitz_id),
                 format!(
                     "child mapping mismatch for {}: blitz={:?} expected={expected_children:?}",
-                    match &*dom_node.borrow() {
-                        Node::Element(el) => el.tag_name.as_str(),
-                        _ => "#node",
-                    },
+                    dom_node.tag_name().as_deref().unwrap_or("#node"),
                     actual_children,
                 ),
             ));

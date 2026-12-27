@@ -5,7 +5,7 @@ use crate::dom::NodePtr;
 
 use super::BlitzDocument;
 use super::build::{
-    BlitzNodeMaps, attach_shadow_root, blitz_ids_for_dom_child, dom_children, is_shadow_root_node,
+    BlitzNodeMaps, attach_shadow_root, blitz_ids_for_dom_child, is_shadow_root_node,
 };
 use super::mapping::{MirrorMutationFailure, MirrorOp, legacy_node_key, remove_subtree_mapping};
 use super::paint::catch_stylo_panic;
@@ -258,7 +258,7 @@ impl BlitzDocument {
                 };
                 let mut mutator = self.inner.mutate();
                 let mut ids = Vec::new();
-                for child in dom_children(parent) {
+                for child in parent.children() {
                     ids.extend(blitz_ids_for_dom_child(
                         &mut mutator,
                         &child,

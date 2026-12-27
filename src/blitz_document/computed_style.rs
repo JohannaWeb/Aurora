@@ -4,7 +4,6 @@ use crate::dom::NodePtr;
 
 use std::sync::{OnceLock, PoisonError};
 
-use super::build::is_element_node;
 use super::paint::catch_stylo_panic;
 use super::{BlitzDocument, ComputedPseudo, STYLO_TRAVERSAL_LOCK};
 
@@ -90,7 +89,7 @@ impl BlitzDocument {
         node: &NodePtr,
         pseudo: Option<ComputedPseudo>,
     ) -> Option<NodeId> {
-        if !is_element_node(node) {
+        if !node.is_element() {
             return None;
         }
         let host_id = self.blitz_node_id_for_dom(node)?;

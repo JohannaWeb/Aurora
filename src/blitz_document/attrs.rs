@@ -1,12 +1,12 @@
 use markup5ever::{LocalName, QualName, namespace_prefix, ns};
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 
 #[cfg(any(test, debug_assertions))]
 use std::collections::BTreeMap;
 
 use super::BlitzDocument;
-use super::mapping::{MirrorMutationFailure, MirrorMutationResult, MirrorOp};
+use super::mapping::{MirrorMutationFailure, MirrorOp};
 use super::paint::catch_stylo_panic;
 
 impl BlitzDocument {
@@ -67,24 +67,10 @@ impl BlitzDocument {
             self.record_mirror_failure(&op, MirrorMutationFailure::MissingMapping);
             return false;
         };
-        let Ok(node_borrow) = node.try_borrow() else {
-            self.record_mirror_mutation(
-                &op,
-                Some(node_id),
-                MirrorMutationResult::Failed,
-                Some(MirrorMutationFailure::SyncOperationFailed),
-            );
-            return false;
-        };
-        let attrs = match &*node_borrow {
-            Node::Element(el) => el
-                .attributes
-                .iter()
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect::<Vec<_>>(),
-            _ => Vec::new(),
-        };
-        drop(node_borrow);
+        let copied = |(name, value): (&String, &String)| (name.clone(), value.clone());
+        let attrs: Vec<_> = node
+            .read_attributes(|attributes| attributes.iter().map(copied).collect())
+            .unwrap_or_default();
         let updated = catch_stylo_panic("replacing DOM attributes in Blitz document", || {
             // Diff existing Blitz attributes against the desired DOM attributes
             // and apply only real changes. A blanket clear-all-then-set-all

@@ -14,7 +14,7 @@ use dioxus::prelude::*;
 
 use self::hit_test::TAB_LABEL_MAX_CHARS;
 use super::display::chrome_display_url;
-use crate::dom::{Node, NodePtr};
+use crate::dom::{NodeKind, NodePtr};
 use crate::identity::Identity;
 
 pub(in crate::window) use hit_test::{ChromeHit, chrome_hit_test};
@@ -31,65 +31,34 @@ struct DomTelemetry {
 /// Walk the real DOM (light children + parsed `<template>` contents) and tally
 /// node counts.
 fn dom_telemetry(root: &NodePtr) -> DomTelemetry {
-    fn walk(node: &NodePtr, t: &mut DomTelemetry) {
-        let b = node.borrow();
-        match &*b {
-            Node::Document { children, .. } => {
-                t.total += 1;
-                for c in children {
-                    walk(c, t);
-                }
-            }
-            Node::Element(el) => {
-                t.total += 1;
-                t.elements += 1;
-                for c in &el.children {
-                    walk(c, t);
-                }
-                if let Some(tc) = &el.template_contents {
-                    walk(tc, t);
-                }
-            }
-            Node::Comment(_) | Node::Attr(_) => {
-                t.total += 1;
-            }
-            Node::Text(_) => {
-                t.total += 1;
-                t.text += 1;
-            }
-        }
-    }
-    let mut t = DomTelemetry {
+    let mut telemetry = DomTelemetry {
         total: 0,
         elements: 0,
         text: 0,
     };
-    walk(root, &mut t);
-    t
-}
-
-/// First non-empty `<title>` text, searched depth-first with early exit so
-/// labelling background tabs doesn't walk their entire (possibly huge) DOMs.
-fn page_title(root: &NodePtr) -> Option<String> {
-    fn walk(node: &NodePtr, in_title: bool) -> Option<String> {
-        let b = node.borrow();
-        match &*b {
-            Node::Document { children, .. } => children.iter().find_map(|c| walk(c, false)),
-            Node::Element(el) => {
-                let is_title = el.tag_name.eq_ignore_ascii_case("title");
-                el.children
-                    .iter()
-                    .find_map(|c| walk(c, is_title))
-                    .or_else(|| el.template_contents.as_ref().and_then(|tc| walk(tc, false)))
+    let mut roots = vec![root.clone()];
+    while let Some(root) = roots.pop() {
+        for node in root.subtree() {
+            telemetry.total += 1;
+            match node.kind() {
+                NodeKind::Element | NodeKind::Fragment => telemetry.elements += 1,
+                NodeKind::Text => telemetry.text += 1,
+                _ => {}
             }
-            Node::Text(txt) if in_title => {
-                let s = txt.content.trim();
-                (!s.is_empty()).then(|| s.to_string())
-            }
-            _ => None,
+            roots.extend(node.template_contents());
         }
     }
-    walk(root, false)
+    telemetry
+}
+
+/// The first `<title>` that is not empty.
+fn page_title(root: &NodePtr) -> Option<String> {
+    let titles = root.subtree().filter(|node| node.is_tag("title"));
+    titles
+        .flat_map(|title| title.children())
+        .filter_map(|child| child.text())
+        .map(|text| text.trim().to_string())
+        .find(|text| !text.is_empty())
 }
 
 /// Tab-strip label for a page: its `<title>`, else its URL host.
