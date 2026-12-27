@@ -19,7 +19,7 @@ fn inherited(this: &NodePtr, attr: &str) -> Option<String> {
         if let Some(value) = attribute(&current, attr) {
             return Some(value.to_ascii_lowercase());
         }
-        node = crate::dom::parent_ptr(&current);
+        node = current.parent();
     }
     None
 }

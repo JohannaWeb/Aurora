@@ -176,7 +176,7 @@ pub(super) fn form_reset(
     let Some(node_data) = this_node(scope, &args) else {
         return;
     };
-    let is_form = matches!(&*node_data.node.borrow(), Node::Element(el) if el.tag_name == "form");
+    let is_form = node_data.node.is_tag("form");
     if !is_form {
         return;
     }

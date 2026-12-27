@@ -59,7 +59,7 @@ impl<'a> Elements<'a> {
 }
 
 fn is_element(node: &NodePtr) -> bool {
-    matches!(&*node.borrow(), Node::Element(el) if el.tag_name != "#document-fragment")
+    node.is_element()
 }
 
 pub(super) fn children(node: &Node) -> &[NodePtr] {
@@ -289,8 +289,7 @@ impl Element for ElementRef<'_> {
     }
 
     fn is_root(&self) -> bool {
-        self.parent()
-            .is_some_and(|parent| matches!(&*parent.borrow(), Node::Document { .. }))
+        self.parent().is_some_and(|parent| parent.is_document())
     }
 
     fn add_element_unique_hashes(&self, filter: &mut BloomFilter) -> bool {
@@ -328,6 +327,6 @@ pub(super) fn shadow_host_around(node: &NodePtr) -> Option<NodePtr> {
         if let Some(host) = SyntheticShadowTreeBackend.host_for_shadow_root(&root) {
             return Some(host);
         }
-        root = crate::dom::parent_ptr(&root)?;
+        root = root.parent()?;
     }
 }

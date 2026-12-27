@@ -78,7 +78,7 @@ pub(crate) fn find_parent(root: &NodePtr, target: &NodePtr) -> Option<NodePtr> {
     // no parent (e.g. a freshly created, not-yet-attached node) and we must NOT
     // fall back to an O(N) document scan — that scan, run per `isConnected`
     // check on detached nodes during boot, was the quadratic hot spot.
-    let parent = crate::dom::parent_ptr(target)?;
+    let parent = target.parent()?;
     if is_direct_child(&parent, target) {
         return Some(parent);
     }
@@ -105,8 +105,7 @@ pub(crate) fn find_parent(root: &NodePtr, target: &NodePtr) -> Option<NodePtr> {
 /// retained via a dedicated field rather than the light `children` list, but a
 /// legitimate (non-stale) parent relationship.
 fn is_retained_subtree_root(parent: &NodePtr, target: &NodePtr) -> bool {
-    let target_is_fragment =
-        matches!(&*target.borrow(), Node::Element(el) if el.tag_name == "#document-fragment");
+    let target_is_fragment = target.is_fragment();
     match &*parent.borrow() {
         Node::Element(el) => {
             el.shadow_root.as_ref().is_some_and(|root| root == target)

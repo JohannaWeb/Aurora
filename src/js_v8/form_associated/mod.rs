@@ -18,7 +18,7 @@
 
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr, parent_ptr};
+use crate::dom::NodePtr;
 
 use super::registry::NodeRegistry;
 use super::tree::mutation::is_connected_to;
@@ -46,46 +46,11 @@ pub(crate) enum FormReaction {
     Reset,
 }
 
-fn tag_of(node: &NodePtr) -> Option<String> {
-    match &*node.borrow() {
-        Node::Element(el) => Some(el.tag_name.clone()),
-        _ => None,
-    }
-}
-
-fn attribute(node: &NodePtr, name: &str) -> Option<String> {
-    match &*node.borrow() {
-        Node::Element(el) => el.attributes.get(name).cloned(),
-        _ => None,
-    }
-}
-
-fn is_tag(node: &NodePtr, tag: &str) -> bool {
-    tag_of(node).as_deref() == Some(tag)
-}
-
-fn element_children(node: &NodePtr) -> Vec<NodePtr> {
-    match &*node.borrow() {
-        Node::Element(el) => el.children.clone(),
-        Node::Document { children, .. } => children.clone(),
-        _ => Vec::new(),
-    }
-}
-
 /// The first `<form>` in tree order whose `id` is `id`.
 fn find_form_by_id(document: &NodePtr, id: &str) -> Option<NodePtr> {
-    let mut stack = vec![document.clone()];
-    while let Some(node) = stack.pop() {
-        if is_tag(&node, "form") && attribute(&node, "id").as_deref() == Some(id) {
-            return Some(node);
-        }
-        // Reversed so the stack pops children in tree order, which is what
-        // makes "the first matching form" mean the first one in the document.
-        for child in element_children(&node).into_iter().rev() {
-            stack.push(child);
-        }
-    }
-    None
+    document
+        .subtree()
+        .find(|node| node.is_tag("form") && node.attribute("id").as_deref() == Some(id))
 }
 
 /// The element's form owner.
@@ -100,19 +65,19 @@ pub(crate) fn form_owner_of(document: &NodePtr, node: &NodePtr) -> Option<NodePt
     if !is_connected_to(document, node) {
         return None;
     }
-    if let Some(id) = attribute(node, "form") {
+    if let Some(id) = node.attribute("form") {
         if id.is_empty() {
             return None;
         }
         return find_form_by_id(document, &id);
     }
-    let mut current = parent_ptr(node);
+    let mut current = node.parent();
     for _ in 0..MAX_ANCESTOR_DEPTH {
         let ancestor = current?;
-        if is_tag(&ancestor, "form") {
+        if ancestor.is_tag("form") {
             return Some(ancestor);
         }
-        current = parent_ptr(&ancestor);
+        current = ancestor.parent();
     }
     None
 }
@@ -121,9 +86,10 @@ pub(crate) fn form_owner_of(document: &NodePtr, node: &NodePtr) -> Option<NodePt
 /// controls inside that legend escape the fieldset's disabled state, since it
 /// is what holds the fieldset's own label and controls.
 fn is_first_legend_child(fieldset: &NodePtr, child: &NodePtr) -> bool {
-    element_children(fieldset)
+    fieldset
+        .children()
         .iter()
-        .find(|candidate| is_tag(candidate, "legend"))
+        .find(|candidate| candidate.is_tag("legend"))
         .is_some_and(|first| first == child)
 }
 
@@ -131,22 +97,22 @@ fn is_first_legend_child(fieldset: &NodePtr, child: &NodePtr) -> bool {
 /// descends from a disabled `<fieldset>` other than through that fieldset's
 /// first `<legend>`.
 pub(crate) fn is_actually_disabled(node: &NodePtr) -> bool {
-    if attribute(node, "disabled").is_some() {
+    if node.attribute("disabled").is_some() {
         return true;
     }
     let mut child = node.clone();
-    let mut current = parent_ptr(node);
+    let mut current = node.parent();
     for _ in 0..MAX_ANCESTOR_DEPTH {
         let Some(ancestor) = current else {
             return false;
         };
-        if is_tag(&ancestor, "fieldset")
-            && attribute(&ancestor, "disabled").is_some()
+        if ancestor.is_tag("fieldset")
+            && ancestor.attribute("disabled").is_some()
             && !is_first_legend_child(&ancestor, &child)
         {
             return true;
         }
-        current = parent_ptr(&ancestor);
+        current = ancestor.parent();
         child = ancestor;
     }
     false
@@ -224,29 +190,6 @@ pub(crate) fn clear_form_association(registry: &Rc<NodeRegistry>, node: &NodePtr
     }
 }
 
-/// Every element in `root`'s subtree, shadow trees included, in tree order.
-fn subtree(root: &NodePtr) -> Vec<NodePtr> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.clone()];
-    while let Some(node) = stack.pop() {
-        let (children, shadow) = match &*node.borrow() {
-            Node::Element(el) => (el.children.clone(), el.shadow_root.clone()),
-            Node::Document { children, .. } => (children.clone(), None),
-            _ => (Vec::new(), None),
-        };
-        if matches!(&*node.borrow(), Node::Element(_)) {
-            out.push(node.clone());
-        }
-        if let Some(shadow) = shadow {
-            stack.push(shadow);
-        }
-        for child in children.into_iter().rev() {
-            stack.push(child);
-        }
-    }
-    out
-}
-
 /// Resync form association across `root`'s subtree after a `form` or `disabled`
 /// attribute changed on it.
 ///
@@ -265,8 +208,8 @@ pub(crate) fn sync_after_attribute_change(registry: &Rc<NodeRegistry>, node: &No
     let Some(document) = registry.document.borrow().clone() else {
         return;
     };
-    for element in subtree(node) {
-        if let Some(tag) = tag_of(&element) {
+    for element in node.subtree_with_shadow_trees() {
+        if let Some(tag) = element.tag_name() {
             sync_form_association(registry, &document, &element, &tag);
         }
     }
@@ -278,8 +221,8 @@ pub(crate) fn enqueue_reset_reactions(registry: &Rc<NodeRegistry>, form: &NodePt
     let Some(document) = registry.document.borrow().clone() else {
         return;
     };
-    for element in subtree(&document) {
-        let Some(tag) = tag_of(&element) else {
+    for element in document.subtree_with_shadow_trees() {
+        let Some(tag) = element.tag_name() else {
             continue;
         };
         let Some(definition) =

@@ -15,7 +15,7 @@ mod tasks;
 use super::node_create::{NODE_ID, private_key};
 use super::registry::NodeRegistry;
 use super::tree::mutation::{is_connected_to, is_in_template_contents};
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::media::element::{Effect, MediaElement, MediaError, NetworkState, PlayerCommand};
 use crate::media::mse::MediaTickUpdate;
 use std::cell::RefCell;
@@ -84,11 +84,7 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
 }
 
 fn is_media(node: &NodePtr) -> bool {
-    matches!(&*node.borrow(), Node::Element(el) if matches!(el.tag_name.as_str(), "video" | "audio"))
-}
-
-fn attribute(node: &NodePtr, name: &str) -> Option<String> {
-    node.borrow().as_element()?.attributes.get(name).cloned()
+    node.is_tag("video") || node.is_tag("audio")
 }
 
 /// Call `f` with the element's state. Changing `steps` is for [`run`].
@@ -101,7 +97,7 @@ pub(super) fn with_element<R>(
     let mut elements = registry.media.elements.borrow_mut();
     let element = elements.entry(id).or_insert_with(|| Element {
         node: node.clone(),
-        steps: Steps::new(attribute(node, "muted").is_some()),
+        steps: Steps::new(node.attribute("muted").is_some()),
         resource: None,
         media_source: None,
         src_object: None,
@@ -162,7 +158,7 @@ fn node_of(registry: &NodeRegistry, id: u32) -> Option<NodePtr> {
 }
 
 fn has_attribute(registry: &NodeRegistry, id: u32, name: &str) -> bool {
-    node_of(registry, id).is_some_and(|node| attribute(&node, name).is_some())
+    node_of(registry, id).is_some_and(|node| node.attribute(name).is_some())
 }
 
 fn control_player(registry: &NodeRegistry, id: u32, command: PlayerCommand) {
@@ -211,7 +207,7 @@ pub(super) fn created(registry: &NodeRegistry, node: &NodePtr) {
 
 fn appeared(registry: &NodeRegistry, node: &NodePtr) {
     // Checked now: a `src` set later is a change of its own.
-    if attribute(node, "src").is_some() || resource::next_source(node, 0).is_some() {
+    if node.attribute("src").is_some() || resource::next_source(node, 0).is_some() {
         changed(registry, Change::Appeared(node.clone()));
     }
 }
@@ -219,24 +215,15 @@ fn appeared(registry: &NodeRegistry, node: &NodePtr) {
 /// Call after inserting `roots`.
 pub(super) fn inserted(registry: &NodeRegistry, roots: &[NodePtr]) {
     for root in roots {
-        let is_source =
-            matches!(&*root.borrow(), Node::Element(el) if el.tag_name.as_str() == "source");
-        if is_source && let Some(parent) = crate::dom::parent_ptr(root).filter(is_media) {
+        if root.is_tag("source")
+            && let Some(parent) = root.parent().filter(is_media)
+        {
             changed(registry, Change::SourceAdded(parent));
         }
     }
-    let mut stack: Vec<NodePtr> = roots.to_vec();
-    while let Some(node) = stack.pop() {
+    for node in roots.iter().flat_map(NodePtr::subtree_with_shadow_trees) {
         if is_media(&node) {
             appeared(registry, &node);
-        }
-        match &*node.borrow() {
-            Node::Document { children, .. } => stack.extend(children.iter().cloned()),
-            Node::Element(el) => {
-                stack.extend(el.shadow_root.iter().cloned());
-                stack.extend(el.children.iter().cloned());
-            }
-            _ => {}
         }
     }
 }
@@ -281,7 +268,7 @@ pub(super) fn run_pending(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<NodeRe
                 if run_on(scope, registry, &node, Steps::source_added) {
                     let id = registry.register(node);
                     resource::try_next_source(scope, registry, id);
-                } else if attribute(&node, "src").is_none() {
+                } else if node.attribute("src").is_none() {
                     select_if_empty(scope, registry, &node);
                 }
             }

@@ -2,7 +2,7 @@
 //! to those and to elements.
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 
 use super::super::bindings::ToJs;
 use super::super::collections::{Collection, View};
@@ -66,10 +66,9 @@ pub(super) fn install_length(scope: &mut v8::PinScope<'_, '_>, global: v8::Local
 /// The target name (`window.name`) of a frame about to be created for
 /// `element`: navigating keeps it, a new frame takes the element's `name`.
 pub(super) fn initial_name(element: &NodePtr, previous: Option<&Frame>) -> Option<String> {
-    match (previous, &*element.borrow()) {
-        (Some(previous), _) => previous.registry.target_name.borrow().clone(),
-        (None, Node::Element(el)) => Some(el.attributes.get("name").cloned().unwrap_or_default()),
-        (None, _) => None,
+    match previous {
+        Some(previous) => previous.registry.target_name.borrow().clone(),
+        None => element.read_attributes(|it| it.get("name").cloned().unwrap_or_default()),
     }
 }
 
@@ -90,27 +89,15 @@ fn owner(scope: &v8::PinScope<'_, '_>, window: v8::Local<v8::Object>) -> Option<
 /// have browsing contexts but are outside the document tree.
 fn ordered_frames(registry: &NodeRegistry) -> Vec<(NodePtr, Rc<Frame>)> {
     let frames = registry.frames.borrow();
-    let mut result = Vec::new();
-    if frames.is_empty() {
-        return result;
-    }
-    let mut nodes: Vec<_> = registry.document.borrow().iter().cloned().collect();
-    while let Some(node) = nodes.pop() {
-        let borrowed = node.borrow();
-        match &*borrowed {
-            Node::Element(el) => {
-                if el.tag_name == "iframe"
-                    && let Some(frame) = registry.node_id(&node).and_then(|id| frames.get(&id))
-                {
-                    result.push((node.clone(), frame.clone()));
-                }
-                nodes.extend(el.children.iter().rev().cloned());
-            }
-            Node::Document { children, .. } => nodes.extend(children.iter().rev().cloned()),
-            _ => {}
-        }
-    }
-    result
+    let document = registry.document.borrow();
+    let Some(document) = document.as_ref().filter(|_| !frames.is_empty()) else {
+        return Vec::new();
+    };
+    let with_frame = |node: NodePtr| {
+        let frame = frames.get(&registry.node_id(&node)?)?.clone();
+        node.is_tag("iframe").then_some((node, frame))
+    };
+    document.subtree().filter_map(with_frame).collect()
 }
 
 fn length(
@@ -256,21 +243,10 @@ fn get_named(
 /// The document's elements with that `id`, and those of the kinds that may be
 /// found by their `name`.
 pub(in crate::js_v8) fn named_elements(document: &NodePtr, name: &str) -> Vec<NodePtr> {
-    let mut found = Vec::new();
-    let mut nodes = vec![document.clone()];
-    while let Some(node) = nodes.pop() {
-        match &*node.borrow() {
-            Node::Element(el) => {
-                let has = |attribute| el.attributes.get(attribute).is_some_and(|v| v == name);
-                let by_name = matches!(el.tag_name.as_str(), "embed" | "form" | "img" | "object");
-                if has("id") || by_name && has("name") {
-                    found.push(node.clone());
-                }
-                nodes.extend(el.children.iter().rev().cloned());
-            }
-            Node::Document { children, .. } => nodes.extend(children.iter().rev().cloned()),
-            _ => {}
-        }
-    }
-    found
+    let is_named = |node: &NodePtr| {
+        let has = |attribute| node.attribute(attribute).is_some_and(|value| value == name);
+        let kinds = ["embed", "form", "img", "object"];
+        has("id") || has("name") && kinds.iter().any(|kind| node.is_tag(kind))
+    };
+    document.subtree().filter(is_named).collect()
 }

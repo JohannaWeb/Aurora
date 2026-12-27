@@ -282,7 +282,7 @@ pub(super) fn is_shadow_root_node(node: &NodePtr) -> bool {
 }
 
 fn is_document_fragment(node: &NodePtr) -> bool {
-    matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "#document-fragment")
+    node.is_fragment()
 }
 
 pub(super) fn element_qual_name_from_str(

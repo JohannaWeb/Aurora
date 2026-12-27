@@ -1,7 +1,7 @@
 //! Resource selection and fetching:
 //! <https://html.spec.whatwg.org/multipage/media.html#concept-media-load-algorithm>.
 
-use super::{Steps, attribute, has_attribute, mse, node_of, run};
+use super::{Steps, has_attribute, mse, node_of, run};
 use crate::dom::NodePtr;
 use crate::js_v8::dom_impl::fire_event;
 use crate::js_v8::internals;
@@ -40,7 +40,7 @@ pub(super) fn select(
         let object = v8::Local::new(scope, object);
         let resource = from_object(scope, object);
         start(scope, registry, id, String::new(), resource);
-    } else if let Some(src) = attribute(&node, "src") {
+    } else if let Some(src) = node.attribute("src") {
         run(scope, registry, id, |steps| steps.resource_selected(false));
         match resolve(scope, registry, &src) {
             Some((url, resource)) => start(scope, registry, id, url, resource),
@@ -102,7 +102,7 @@ fn start(
         element.resource = Some(resource);
     }
     let preload_none = node_of(registry, id)
-        .and_then(|node| attribute(&node, "preload"))
+        .and_then(|node| node.attribute("preload"))
         .is_some_and(|preload| preload.eq_ignore_ascii_case("none"));
     let autoplay = has_attribute(registry, id, "autoplay");
     run(scope, registry, id, |steps| {
@@ -197,12 +197,10 @@ fn selection(registry: &NodeRegistry, id: u32) -> Option<u64> {
 
 /// The first `<source>` among the children from index `from` on.
 pub(super) fn next_source(media: &NodePtr, from: usize) -> Option<(NodePtr, usize)> {
-    let media = media.borrow();
-    let children = &media.as_element()?.children;
-    let mut rest = children.iter().enumerate().skip(from);
-    rest.find_map(|(index, child)| {
-        let is_source = child.borrow().as_element()?.tag_name == "source";
-        is_source.then(|| (child.clone(), index))
+    media.read_children(|children| {
+        let mut rest = children.iter().enumerate().skip(from);
+        let (index, source) = rest.find(|(_, child)| child.is_tag("source"))?;
+        Some((source.clone(), index))
     })
 }
 
@@ -216,8 +214,11 @@ fn try_source(
     if let Some(element) = registry.media.elements.borrow_mut().get_mut(&id) {
         element.source = Some(source);
     }
-    let is_playable = attribute(&node, "type").is_none_or(|mime| !can_play_type(&mime).is_empty());
-    let resolved = attribute(&node, "src")
+    let is_playable = node
+        .attribute("type")
+        .is_none_or(|mime| !can_play_type(&mime).is_empty());
+    let resolved = node
+        .attribute("src")
         .filter(|_| is_playable)
         .and_then(|src| resolve(scope, registry, &src));
     match resolved {
@@ -256,8 +257,7 @@ pub(super) fn try_next_source(
     let next = {
         let elements = registry.media.elements.borrow();
         elements.get(&id).and_then(|element| {
-            let media = element.node.borrow();
-            let children = &media.as_element()?.children;
+            let children = element.node.children();
             let from = element.source.as_ref().map_or(0, |(last, index)| {
                 // If it was removed, whatever took its place is next.
                 let position = children.iter().position(|child| child == last);

@@ -93,10 +93,7 @@ fn resolve(
 }
 
 fn value_of(node_data: &NodeData, attribute: &str) -> Option<String> {
-    match &*node_data.node.borrow() {
-        Node::Element(el) => el.attributes.get(attribute).cloned(),
-        _ => None,
-    }
+    node_data.node.attribute(attribute)
 }
 
 fn named_getter(

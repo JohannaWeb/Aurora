@@ -176,7 +176,7 @@ pub(in crate::js_v8) fn removing(registry: &NodeRegistry, removed: &NodePtr) {
             return;
         }
         // Through shadow roots, whose parent is their host
-        current = crate::dom::parent_ptr(&node);
+        current = node.parent();
     }
 }
 

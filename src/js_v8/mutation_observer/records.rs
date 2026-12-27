@@ -119,7 +119,7 @@ fn is_descendant_of(node: &NodePtr, root: &NodePtr) -> bool {
         if current == *root {
             return true;
         }
-        match crate::dom::parent_ptr(&current) {
+        match current.parent() {
             Some(parent) => current = parent,
             None => return false,
         }

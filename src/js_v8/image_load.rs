@@ -9,7 +9,7 @@
 
 use super::registry::NodeRegistry;
 use crate::blitz_document::ImageLoad;
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use std::rc::Rc;
 
 pub(super) struct ImageState {
@@ -31,18 +31,12 @@ pub(super) enum Progress {
 }
 
 fn image_src(node: &NodePtr) -> Option<String> {
-    match &*node.borrow() {
-        Node::Element(el) if el.tag_name.eq_ignore_ascii_case("img") => el
-            .attributes
-            .get("src")
-            .filter(|src| !src.is_empty())
-            .cloned(),
-        _ => None,
-    }
+    let src = node.attribute("src").filter(|src| !src.is_empty())?;
+    is_image(node).then_some(src)
 }
 
 fn is_image(node: &NodePtr) -> bool {
-    matches!(&*node.borrow(), Node::Element(el) if el.tag_name.eq_ignore_ascii_case("img"))
+    node.is_tag("img")
 }
 
 /// Call after `src` was set or removed: drops any load in flight and starts
@@ -114,7 +108,7 @@ pub(super) fn natural_size(registry: &Rc<NodeRegistry>, node: &NodePtr) -> (u32,
 
 /// <https://html.spec.whatwg.org/multipage/embedded-content-other.html#dimension-attributes>
 pub(super) fn dimensions(registry: &Rc<NodeRegistry>, node: &NodePtr) -> (u32, u32) {
-    if crate::dom::parent_ptr(node).is_some()
+    if node.parent().is_some()
         && registry.is_rendered(node)
         && let Some(sizes) = registry.box_sizes(node)
     {
@@ -123,12 +117,9 @@ pub(super) fn dimensions(registry: &Rc<NodeRegistry>, node: &NodePtr) -> (u32, u
     }
 
     let (width, height) = natural_size(registry, node);
-    let node = node.borrow();
-    let Node::Element(el) = &*node else {
-        return (width, height);
-    };
     let dimension = |name| {
-        let value = el.attributes.get(name)?.trim_ascii_start();
+        let value = node.attribute(name)?;
+        let value = value.trim_ascii_start();
         let digits = value.strip_prefix(['+', '-']).unwrap_or(value);
         let len = digits.bytes().take_while(u8::is_ascii_digit).count();
         let number = digits[..len].parse::<u32>().ok()?;

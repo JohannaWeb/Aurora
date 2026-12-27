@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::bindings::{Error, Fallible};
 use crate::js_v8::node_create::{
     call_global_hook, child_nodes_of, create_js_node, is_document_fragment, parent_of,
@@ -37,9 +37,9 @@ pub(super) fn insert<'n>(
     };
     let inherited_template_owner = if is_document_fragment(parent)
         && is_document_fragment(node)
-        && crate::dom::parent_ptr(parent).is_none()
+        && parent.parent().is_none()
     {
-        crate::dom::parent_ptr(node).filter(|owner| {
+        node.parent().filter(|owner| {
             mutation::is_template_content_link(owner, node)
                 && !crate::dom::edit::is_host_including_ancestor(parent, owner)
         })
@@ -64,10 +64,7 @@ pub(super) fn insert<'n>(
 }
 
 fn text_data(node: &NodePtr) -> Option<String> {
-    match &*node.borrow() {
-        Node::Text(text) => Some(text.content.clone()),
-        _ => None,
-    }
+    node.text()
 }
 
 pub(super) fn normalize_children(registry: &Rc<NodeRegistry>, parent: &NodePtr) {

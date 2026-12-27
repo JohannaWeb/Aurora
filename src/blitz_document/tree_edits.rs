@@ -108,7 +108,7 @@ impl BlitzDocument {
         let op = MirrorOp {
             op_name: "sync_remove_child",
             legacy_node: Some(legacy_node_key(child)),
-            parent: crate::dom::parent_ptr(child).map(|parent| legacy_node_key(&parent)),
+            parent: child.parent().map(|parent| legacy_node_key(&parent)),
             child: Some(legacy_node_key(child)),
             shadow_root: is_shadow_root_node(child),
         };

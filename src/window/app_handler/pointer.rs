@@ -264,7 +264,7 @@ fn common_dom_ancestor(
 ) -> Option<crate::dom::NodePtr> {
     use crate::dom::ShadowTreeBackend;
     let next_parent = |node: &crate::dom::NodePtr| {
-        crate::dom::parent_ptr(node)
+        node.parent()
             .or_else(|| crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(node))
     };
     let mut ancestors = Vec::new();

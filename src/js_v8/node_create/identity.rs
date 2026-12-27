@@ -173,7 +173,7 @@ pub(in crate::js_v8) fn node_from_js(
 }
 
 pub(in crate::js_v8) fn is_document_fragment(node: &NodePtr) -> bool {
-    matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "#document-fragment")
+    node.is_fragment()
 }
 
 pub(in crate::js_v8) fn track_fragment_children(
@@ -207,7 +207,7 @@ pub(in crate::js_v8) fn parent_of(node: &NodePtr) -> Option<NodePtr> {
     // and repairs it if a move left it stale. Searching other roots cannot
     // find more: a node without a pointer is a miss from every root, and
     // collecting the registry for that cost O(nodes) per `parentNode` read.
-    let parent = crate::dom::parent_ptr(node)?;
+    let parent = node.parent()?;
     query::find_parent(&parent, node)
 }
 
@@ -218,7 +218,7 @@ pub(in crate::js_v8) fn sibling_of(
     delta: i32,
     elements_only: bool,
 ) -> Option<NodePtr> {
-    let parent = crate::dom::parent_ptr(node)?;
+    let parent = node.parent()?;
     let kids = child_nodes_of(&parent);
     let pos = kids.iter().position(|candidate| candidate == node)?;
     let step = if delta > 0 { 1 } else { -1 };
@@ -248,11 +248,7 @@ pub(in crate::js_v8) fn inner_html_target(node: &NodePtr) -> NodePtr {
 }
 
 pub(in crate::js_v8) fn child_nodes_of(node: &NodePtr) -> Vec<NodePtr> {
-    match &*node.borrow() {
-        Node::Element(el) => el.children.clone(),
-        Node::Document { children, .. } => children.clone(),
-        _ => Vec::new(),
-    }
+    node.children()
 }
 
 /// `html` parsed as the contents of `context`.
@@ -273,8 +269,8 @@ pub(in crate::js_v8) fn parsed_html_nodes(context: &NodePtr, html: &str) -> Vec<
     let mut ancestor = Some(element.clone());
     let mut in_form = false;
     while let Some(node) = ancestor.filter(|_| !in_form) {
-        in_form = matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "form");
-        ancestor = crate::dom::parent_ptr(&node);
+        in_form = node.is_tag("form");
+        ancestor = node.parent();
     }
     crate::html::Parser::new(html)
         .parse_fragment(markup5ever::QualName::new(None, namespace, name), in_form)

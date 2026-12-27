@@ -46,10 +46,7 @@ impl NodeMembers for Dom {
         this: &NodePtr,
     ) -> Fallible<Option<NodePtr>> {
         let document = document(registry, this);
-        Ok(
-            (document != *this && !matches!(&*this.borrow(), Node::Document { .. }))
-                .then_some(document),
-        )
+        Ok((document != *this && !this.is_document()).then_some(document))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-parentnode>

@@ -23,12 +23,11 @@ pub(super) fn schedule_sync_failure(registry: &Rc<NodeRegistry>) {
 }
 
 fn moved_from_parent(registry: &Rc<NodeRegistry>, node: &NodePtr) -> Option<(u32, u32)> {
-    let is_fragment =
-        matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "#document-fragment");
+    let is_fragment = node.is_fragment();
     if is_fragment {
         return None;
     }
-    let old_parent = crate::dom::parent_ptr(node)?;
+    let old_parent = node.parent()?;
     Some((
         registry.register(old_parent),
         registry.register(node.clone()),
@@ -221,11 +220,7 @@ pub(crate) fn apply_dom_mutation(
         }
         DomMutation::ReplaceChildren { node, children } => {
             let target_id = registry.register(node.clone());
-            let old_children: Vec<NodePtr> = match &*node.borrow() {
-                Node::Element(el) => el.children.clone(),
-                Node::Document { children, .. } => children.clone(),
-                _ => Vec::new(),
-            };
+            let old_children: Vec<NodePtr> = node.children();
             let removed_ids = node_ids(registry, &old_children);
             let added_ids = node_ids(registry, &children);
             for old in &old_children {

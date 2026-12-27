@@ -99,9 +99,7 @@ pub(super) fn get_box_sizes(
 fn is_root_element(node: &NodePtr) -> bool {
     let is_html =
         matches!(&*node.borrow(), Node::Element(el) if el.tag_name.eq_ignore_ascii_case("html"));
-    is_html
-        && crate::dom::parent_ptr(node)
-            .is_some_and(|parent| matches!(&*parent.borrow(), Node::Document { .. }))
+    is_html && node.parent().is_some_and(|parent| parent.is_document())
 }
 
 /// The bridge the ResizeObserver polyfill calls on the engine's private

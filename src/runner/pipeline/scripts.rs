@@ -169,10 +169,7 @@ fn reserve_script_budget(used: &AtomicUsize, len: usize) -> bool {
 /// has one, otherwise (inline) the document's own URL.
 fn script_url(node: &crate::dom::NodePtr, base_url: Option<&str>) -> Option<String> {
     let base = base_url?;
-    let src = match &*node.borrow() {
-        crate::dom::Node::Element(el) => el.attributes.get("src").cloned(),
-        _ => None,
-    };
+    let src = node.attribute("src");
     match src {
         Some(src) => crate::fetch::resolve_relative_url(base, &src).ok(),
         None => Some(base.to_string()),

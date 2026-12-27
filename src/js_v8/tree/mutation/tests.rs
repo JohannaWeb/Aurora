@@ -198,7 +198,7 @@ fn dispatcher_applies_remove_child() {
 
     assert_eq!(result.kind, DomMutationKind::RemoveChild);
     assert!(element_children(&parent).is_empty());
-    assert!(crate::dom::parent_ptr(&child).is_none());
+    assert!(child.parent().is_none());
     assert!(registry.has_dirty_bits());
 }
 
@@ -223,7 +223,7 @@ fn dispatcher_applies_replace_child() {
     assert_eq!(result.kind, DomMutationKind::ReplaceChild);
     assert_eq!(children.len(), 1);
     assert!(children[0] == new_child);
-    assert!(crate::dom::parent_ptr(&old_child).is_none());
+    assert!(old_child.parent().is_none());
     assert!(registry.has_dirty_bits());
 }
 

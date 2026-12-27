@@ -42,7 +42,8 @@ fn fallback(registry: &Rc<NodeRegistry>, this: &NodePtr, name: &str) -> f64 {
     let viewport = registry.viewport_size().unwrap_or(DEFAULT_VIEWPORT);
     match name {
         "clientWidth" | "offsetWidth" | "scrollWidth" => {
-            let parent = crate::dom::parent_ptr(this)
+            let parent = this
+                .parent()
                 .filter(|parent| matches!(&*parent.borrow(), Node::Element(_)));
             let parent_width = parent.map_or(0, |parent| {
                 let client = metric(registry, &parent, "clientWidth");
@@ -100,7 +101,8 @@ pub(super) fn scroll_element(
 }
 
 fn is_root(registry: &Rc<NodeRegistry>, this: &NodePtr) -> bool {
-    crate::dom::parent_ptr(this).is_some_and(|parent| parent == document(registry, this))
+    this.parent()
+        .is_some_and(|parent| parent == document(registry, this))
 }
 
 impl HTMLElementMembers for Dom {

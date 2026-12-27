@@ -12,7 +12,7 @@ use super::dom_impl::descendant_elements;
 use super::node_create::v8_str;
 use super::receiver::in_own_window;
 use super::registry::NodeRegistry;
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use std::rc::Rc;
 use v8::MapFnTo;
 
@@ -39,15 +39,8 @@ pub(super) fn named_matches(document: &NodePtr, name: &str) -> Vec<NodePtr> {
     elements
         .into_iter()
         .filter(|node| {
-            let Node::Element(el) = &*node.borrow() else {
-                return false;
-            };
-            if el.attributes.get("id").is_some_and(|v| v == name) {
-                return true;
-            }
-            let tag = el.tag_name.to_ascii_lowercase();
-            NAME_ELEMENTS.contains(&tag.as_str())
-                && el.attributes.get("name").is_some_and(|v| v == name)
+            let has = |attribute| node.attribute(attribute).is_some_and(|value| value == name);
+            has("id") || has("name") && NAME_ELEMENTS.iter().any(|tag| node.is_tag(tag))
         })
         .collect()
 }

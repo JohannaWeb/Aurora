@@ -3,7 +3,7 @@
 
 use style::selector_parser::NonTSPseudoClass;
 
-use crate::dom::{ElementNode, Node, NodePtr, parent_ptr};
+use crate::dom::{ElementNode, Node, NodePtr};
 use crate::js_v8::dom_impl::{input_value, is_input_checked, is_text_control};
 use crate::js_v8::form_associated::is_actually_disabled;
 use crate::js_v8::registry::NodeRegistry;
@@ -42,7 +42,7 @@ pub(super) fn matches(
                 if inner == *node {
                     return true;
                 }
-                current = parent_ptr(&inner);
+                current = inner.parent();
             }
             false
         }
@@ -87,7 +87,7 @@ fn is_disabled(node: &NodePtr) -> Option<bool> {
         "button" | "input" | "select" | "textarea" | "fieldset" => Some(is_actually_disabled(node)),
         "optgroup" => Some(disabled),
         "option" => {
-            let group = parent_ptr(node).filter(|_| !disabled);
+            let group = node.parent().filter(|_| !disabled);
             let in_disabled_group = group.is_some_and(|parent| {
                 read(&parent, |el| {
                     el.tag_name == "optgroup" && el.attributes.contains_key("disabled")
@@ -119,7 +119,7 @@ fn is_editable(node: &NodePtr) -> bool {
         match editable.map(|value| value.to_ascii_lowercase()).as_deref() {
             Some("" | "true" | "plaintext-only") => return true,
             Some("false") => return false,
-            _ => current = parent_ptr(&element),
+            _ => current = element.parent(),
         }
     }
     false

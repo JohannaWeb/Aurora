@@ -1,3 +1,5 @@
+use crate::dom::NodePtr;
+
 /// Source of a classic `<script>` element discovered in document order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ScriptSource {
@@ -7,94 +9,43 @@ pub(crate) enum ScriptSource {
 
 pub(crate) struct ExtractedScript {
     pub(crate) source: ScriptSource,
-    pub(crate) node: crate::dom::NodePtr,
+    pub(crate) node: NodePtr,
 }
 
 /// Embedded browsing contexts and media elements need a runtime even in a
 /// document without any scripts of its own.
-pub(crate) fn has_active_content(root: &crate::dom::NodePtr) -> bool {
-    use crate::dom::Node;
-    let mut stack = vec![root.clone()];
-    while let Some(node) = stack.pop() {
-        match &*node.borrow() {
-            Node::Element(el) if matches!(el.tag_name.as_str(), "iframe" | "video" | "audio") => {
-                return true;
-            }
-            Node::Element(el) => stack.extend(el.children.iter().cloned()),
-            Node::Document { children, .. } => stack.extend(children.iter().cloned()),
-            _ => {}
-        }
-    }
-    false
+pub(crate) fn has_active_content(root: &NodePtr) -> bool {
+    let kinds = ["iframe", "video", "audio"];
+    root.subtree()
+        .any(|node| kinds.iter().any(|kind| node.is_tag(kind)))
 }
 
-/// Collect classic scripts in document tree order using an explicit stack so
-/// arbitrarily deep DOM trees never overflow the call stack.
-pub(crate) fn extract_scripts(root: &crate::dom::NodePtr) -> Vec<ExtractedScript> {
-    let mut scripts = Vec::new();
-    let mut stack = vec![root.clone()];
-
-    while let Some(node) = stack.pop() {
-        let node_borrow = node.borrow();
-        match &*node_borrow {
-            crate::dom::Node::Element(el) if el.tag_name == "script" => {
-                collect_script(&node, el, &mut scripts);
-            }
-            crate::dom::Node::Element(el) => {
-                for child in el.children.iter().rev() {
-                    stack.push(child.clone());
-                }
-            }
-            crate::dom::Node::Document { children, .. } => {
-                for child in children.iter().rev() {
-                    stack.push(child.clone());
-                }
-            }
-            crate::dom::Node::Text(_)
-            | crate::dom::Node::Comment(_)
-            | crate::dom::Node::Attr(_) => {}
-        }
-    }
-
-    scripts
+/// Collect classic scripts in document tree order.
+pub(crate) fn extract_scripts(root: &NodePtr) -> Vec<ExtractedScript> {
+    root.subtree()
+        .filter(|node| node.is_tag("script"))
+        .filter_map(extracted_script)
+        .collect()
 }
 
-fn collect_script(
-    node: &crate::dom::NodePtr,
-    el: &crate::dom::ElementNode,
-    scripts: &mut Vec<ExtractedScript>,
-) {
+fn extracted_script(node: NodePtr) -> Option<ExtractedScript> {
     // `<script type="application/json">`, `type="module"`, `type="importmap"`,
     // etc. are not classic scripts. Feeding their contents to the classic-script
     // evaluator either throws a syntax error (JSON object literals, `import`/
     // `export`) or, worse, runs untrusted data as code. Skip anything that
     // isn't a classic JavaScript script.
-    if !is_classic_script_type(el.attributes.get("type").map(String::as_str)) {
-        return;
+    if !is_classic_script_type(node.attribute("type").as_deref()) {
+        return None;
     }
-
-    if let Some(src) = el.attributes.get("src") {
-        scripts.push(ExtractedScript {
-            source: ScriptSource::External(src.clone()),
-            node: node.clone(),
-        });
-        return;
-    }
-
-    let mut content = String::new();
-    for child in &el.children {
-        let child_borrow = child.borrow();
-        if let crate::dom::Node::Text(t) = &*child_borrow {
-            content.push_str(&t.content);
+    let source = match node.attribute("src") {
+        Some(src) => ScriptSource::External(src),
+        None => {
+            let texts = |children: &[_]| children.iter().filter_map(NodePtr::text).collect();
+            ScriptSource::Inline(node.read_children(texts))
         }
-    }
-
-    if !content.is_empty() {
-        scripts.push(ExtractedScript {
-            source: ScriptSource::Inline(content),
-            node: node.clone(),
-        });
-    }
+    };
+    let is_empty = matches!(&source, ScriptSource::Inline(content) if content.is_empty());
+    (!is_empty).then_some(ExtractedScript { source, node })
 }
 
 /// Mirrors the HTML spec's "JavaScript MIME type essence match": a missing or

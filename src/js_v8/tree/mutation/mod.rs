@@ -111,7 +111,7 @@ pub(crate) fn hierarchy_error(parent: &NodePtr, node: &NodePtr) -> Option<&'stat
     ) {
         return Some("This node type does not support children.");
     }
-    if matches!(&*node.borrow(), Node::Document { .. }) {
+    if node.is_document() {
         return Some("Nodes of type '#document' may not be inserted inside nodes.");
     }
     if matches!(&*node.borrow(), Node::Attr(_)) {

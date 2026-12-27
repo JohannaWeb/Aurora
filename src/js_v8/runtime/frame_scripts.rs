@@ -28,9 +28,7 @@ pub(super) fn prepare(registry: &NodeRegistry, document: &NodePtr) {
 
 /// Whether the parser runs this external script after the whole document.
 fn is_deferred(script: &NodePtr) -> bool {
-    script.borrow().as_element().is_some_and(|el| {
-        el.attributes.contains_key("defer") && !el.attributes.contains_key("async")
-    })
+    script.attribute("defer").is_some() && script.attribute("async").is_none()
 }
 
 struct ScriptTask {
@@ -97,10 +95,8 @@ pub(super) fn run(isolate: &mut v8::OwnedIsolate, frame: &Frame) -> bool {
     script_load::run_inline(scope, registry);
     for (node, source) in script_load::take_ready(registry) {
         let url = node
-            .borrow()
-            .as_element()
-            .and_then(|el| el.attributes.get("src"))
-            .and_then(|src| registry.base_url().join(src).ok())
+            .attribute("src")
+            .and_then(|src| registry.base_url().join(&src).ok())
             .map(String::from);
         run_script(
             scope,

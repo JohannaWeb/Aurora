@@ -14,7 +14,7 @@ use super::dom_impl::collected;
 use super::node_create::v8_str;
 use super::registry::NodeRegistry;
 use super::templates::{self, TemplateKind};
-use crate::dom::{Node, NodePtr, version};
+use crate::dom::{NodePtr, version};
 
 pub(super) use interface::install;
 
@@ -226,20 +226,11 @@ fn nodes<'s>(
 /// The names a collection's elements can be found by: their `id`, and their
 /// `name` if they are HTML elements.
 fn names(node: &NodePtr) -> Vec<String> {
-    let Node::Element(el) = &*node.borrow() else {
-        return Vec::new();
-    };
-    let name = el
-        .attributes
-        .get("name")
-        .filter(|_| !collected::is_svg(node));
-    let mut names: Vec<_> = el.attributes.get("id").into_iter().chain(name).collect();
+    let name = node.attribute("name").filter(|_| !collected::is_svg(node));
+    let mut names: Vec<_> = node.attribute("id").into_iter().chain(name).collect();
     names.dedup();
+    names.retain(|name| !name.is_empty());
     names
-        .into_iter()
-        .filter(|n| !n.is_empty())
-        .cloned()
-        .collect()
 }
 
 /// Tests notice when a change of the document wasn't counted.

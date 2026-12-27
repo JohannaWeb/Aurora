@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 
 use super::super::capture::WindowCapture;
 use super::super::registry::NodeRegistry;
@@ -20,17 +20,7 @@ impl V8Runtime {
         ensure_platform();
         // Parsed documents already have parent back-pointers linked once in
         // `Parser::parse_document`; only repair hand-built trees lacking them.
-        let needs_parent_link = match &*document.borrow() {
-            Node::Document { children, .. } => {
-                children.iter().any(|c| crate::dom::parent_ptr(c).is_none())
-            }
-            Node::Element(el) => el
-                .children
-                .iter()
-                .any(|c| crate::dom::parent_ptr(c).is_none()),
-            Node::Text(_) | Node::Comment(_) | Node::Attr(_) => false,
-        };
-        if needs_parent_link {
+        if document.read_children(|children| children.iter().any(|it| it.parent().is_none())) {
             crate::dom::reparent_subtree(&document);
         }
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());

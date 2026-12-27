@@ -168,10 +168,7 @@ pub(super) fn element_children(node: &NodePtr) -> impl DoubleEndedIterator<Item 
 
 /// The value of the element's attribute `name`, one without a namespace.
 pub(super) fn attribute(this: &NodePtr, name: &str) -> Option<String> {
-    match &*this.borrow() {
-        Node::Element(el) => el.attributes.get(name).cloned(),
-        _ => None,
-    }
+    this.attribute(name)
 }
 
 pub(super) fn set_attribute(registry: &Rc<NodeRegistry>, this: &NodePtr, name: &str, value: &str) {

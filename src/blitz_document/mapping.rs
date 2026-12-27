@@ -55,7 +55,7 @@ impl MirrorOp {
         MirrorOp {
             op_name,
             legacy_node: Some(legacy_node_key(node)),
-            parent: crate::dom::parent_ptr(node).map(|p| legacy_node_key(&p)),
+            parent: node.parent().map(|p| legacy_node_key(&p)),
             child: None,
             shadow_root: is_shadow_root_node(node),
         }

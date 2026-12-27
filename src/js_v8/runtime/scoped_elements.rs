@@ -2,7 +2,7 @@
 //! construction stack and reaction queues, regardless of definition source.
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::bindings::DocumentTreeMembers;
 use crate::js_v8::custom_elements::{self, CeDefinition, CeReactionsGuard, CeRegistry};
 use crate::js_v8::dom_exception::throw_dom_exception;
@@ -146,27 +146,6 @@ pub(in crate::js_v8) fn get_registry(
     }
 }
 
-fn elements(root: &NodePtr, shadow: bool) -> Vec<NodePtr> {
-    let mut stack = vec![root.clone()];
-    let mut result = Vec::new();
-    while let Some(node) = stack.pop() {
-        match &*node.borrow() {
-            Node::Element(el) => {
-                if el.tag_name != "#document-fragment" {
-                    result.push(node.clone());
-                }
-                stack.extend(el.children.iter().rev().cloned());
-                if shadow {
-                    stack.extend(el.shadow_root.iter().cloned());
-                }
-            }
-            Node::Document { children, .. } => stack.extend(children.iter().rev().cloned()),
-            _ => {}
-        }
-    }
-    result
-}
-
 pub(super) fn initialize(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
@@ -181,8 +160,7 @@ pub(super) fn initialize(
     let Some(root) = node_create::node_from_js(scope, args.get(0), &owner) else {
         return super::type_error(scope, "initialize requires a Node");
     };
-    if Rc::ptr_eq(&owner.ce_registry, &registry) && matches!(&*root.borrow(), Node::Document { .. })
-    {
+    if Rc::ptr_eq(&owner.ce_registry, &registry) && root.is_document() {
         throw_dom_exception(
             scope,
             "NotSupportedError",
@@ -200,7 +178,7 @@ pub(super) fn initialize(
     {
         set_selection(&owner, &root, Some(selected.clone()));
     }
-    for node in elements(&root, false) {
+    for node in root.subtree().filter(NodePtr::is_element) {
         if matches!(selection(&owner, &node), Some(None)) {
             set_selection(&owner, &node, Some(selected.clone()));
         }
@@ -216,7 +194,7 @@ pub(super) fn upgrade_tree(
     root: &NodePtr,
 ) {
     let _guard = CeReactionsGuard::new(scope, owner);
-    for node in elements(root, true) {
+    for node in root.subtree_with_shadow_trees() {
         queue_upgrade(owner, registry, &node);
     }
 }
@@ -231,12 +209,8 @@ pub(super) fn upgrade_defined(
         return;
     };
     let _guard = CeReactionsGuard::new(scope, owner);
-    for node in elements(&document, true) {
-        if node
-            .borrow()
-            .as_element()
-            .is_some_and(|el| el.tag_name == name)
-        {
+    for node in document.subtree_with_shadow_trees() {
+        if node.is_tag(name) {
             queue_upgrade(owner, registry, &node);
         }
     }
@@ -261,7 +235,7 @@ pub(in crate::js_v8) fn inherit_for_fragment(
 ) {
     if let Some(assignment) = selection(owner, context) {
         for child in children {
-            for node in elements(child, false) {
+            for node in child.subtree().filter(NodePtr::is_element) {
                 set_selection(owner, &node, assignment.clone());
             }
         }

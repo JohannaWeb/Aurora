@@ -1,4 +1,3 @@
-use crate::dom::Node;
 use crate::js_v8::custom_elements::CeRegistry;
 
 use super::super::dom_exception::throw_dom_exception;
@@ -160,10 +159,7 @@ pub(super) fn ce_state_native<'s>(
         Some(node) => {
             let id = registry.register(node.clone());
             let tracked = registry.ce_registry.element_state(id);
-            let name = match &*node.borrow() {
-                Node::Element(el) => el.tag_name.clone(),
-                _ => String::new(),
-            };
+            let name = node.tag_name().unwrap_or_default();
             if matches!(tracked, super::super::custom_elements::CeState::Undefined)
                 && !super::super::custom_elements::is_valid_custom_element_name(&name)
             {
@@ -247,7 +243,7 @@ pub(super) fn ce_upgrade_candidates_native<'s>(
 
     let mut candidates = Vec::new();
     descendant_elements(&root, &mut candidates);
-    let include_root = matches!(&*root.borrow(), Node::Element(_));
+    let include_root = root.is_element() || root.is_fragment();
     let total = candidates.len() + usize::from(include_root);
     let array = v8::Array::new(scope, total as i32);
     let mut index = 0u32;

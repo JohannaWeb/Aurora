@@ -141,9 +141,8 @@ fn enqueue_lifecycle_reactions(
 /// an explicit removal. Fragments are not moved themselves (their children
 /// are), and a parentless node has nothing to leave.
 pub(super) fn enqueue_reactions_for_move(registry: &Rc<NodeRegistry>, node: &NodePtr) {
-    let is_fragment =
-        matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "#document-fragment");
-    if !is_fragment && crate::dom::parent_ptr(node).is_some() {
+    let is_fragment = node.is_fragment();
+    if !is_fragment && node.parent().is_some() {
         enqueue_disconnected_reactions(registry, node);
     }
 }

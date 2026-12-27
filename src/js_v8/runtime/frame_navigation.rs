@@ -1,19 +1,15 @@
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 
 use super::{NodeRegistry, frames::Source};
 
 pub(super) fn frame_url(registry: &NodeRegistry, node: &NodePtr) -> Option<url::Url> {
-    let borrowed = node.borrow();
-    let Node::Element(el) = &*borrowed else {
-        return None;
-    };
-    if el.attributes.contains_key("sandbox") || el.attributes.contains_key("srcdoc") {
+    if node.attribute("sandbox").is_some() || node.attribute("srcdoc").is_some() {
         return None;
     }
     let parent = registry.origin_url();
-    let target = parent.join(el.attributes.get("src")?.trim()).ok()?;
+    let target = parent.join(node.attribute("src")?.trim()).ok()?;
     (matches!(target.scheme(), "http" | "https") && target.origin() == parent.origin())
         .then_some(target)
 }
@@ -38,14 +34,10 @@ pub(super) fn poll_requests(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<Node
 }
 
 pub(super) fn frame_source(scope: &mut v8::PinScope<'_, '_>, node: &NodePtr) -> Option<Source> {
-    let src = {
-        let borrowed = node.borrow();
-        let el = borrowed.as_element()?;
-        if let Some(html) = el.attributes.get("srcdoc") {
-            return Some(Source::Srcdoc(html.clone()));
-        }
-        el.attributes.get("src").cloned().unwrap_or_default()
-    };
+    if let Some(html) = node.attribute("srcdoc") {
+        return Some(Source::Srcdoc(html));
+    }
+    let src = node.attribute("src").unwrap_or_default();
     let src = src.trim();
     if src.is_empty() || src.eq_ignore_ascii_case("about:blank") {
         return Some(Source::Blank);

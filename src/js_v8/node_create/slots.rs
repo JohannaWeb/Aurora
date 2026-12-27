@@ -91,7 +91,7 @@ fn find_slot(node: &NodePtr) -> Option<(NodePtr, NodePtr)> {
         }
         _ => return None,
     };
-    let host = crate::dom::parent_ptr(node)?;
+    let host = node.parent()?;
     let shadow = host.borrow().as_element()?.shadow_root.clone()?;
     let mut stack = vec![shadow.clone()];
     while let Some(node) = stack.pop() {

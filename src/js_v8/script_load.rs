@@ -13,7 +13,7 @@
 use super::registry::NodeRegistry;
 use super::tree::mutation::is_connected_to;
 use crate::blitz_document::TextLoad;
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -44,27 +44,11 @@ impl LoadingScript {
 }
 
 fn is_script(node: &NodePtr) -> bool {
-    matches!(&*node.borrow(), Node::Element(el) if el.tag_name.eq_ignore_ascii_case("script"))
+    node.is_tag("script")
 }
 
 fn child_text(node: &NodePtr) -> String {
-    let Node::Element(el) = &*node.borrow() else {
-        return String::new();
-    };
-    el.children
-        .iter()
-        .filter_map(|child| match &*child.borrow() {
-            Node::Text(text) => Some(text.content.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn attribute(node: &NodePtr, name: &str) -> Option<String> {
-    match &*node.borrow() {
-        Node::Element(el) => el.attributes.get(name).cloned(),
-        _ => None,
-    }
+    node.read_children(|children| children.iter().filter_map(NodePtr::text).collect())
 }
 
 /// `createElement("script")` made `node`.
@@ -83,7 +67,7 @@ pub(super) fn is_async(registry: &Rc<NodeRegistry>, node: &NodePtr) -> bool {
         .get(&id)
         .copied()
         .unwrap_or(false);
-    non_blocking || attribute(node, "async").is_some()
+    non_blocking || node.attribute("async").is_some()
 }
 
 /// Setting `async` from script clears "non-blocking".
@@ -99,18 +83,13 @@ pub(super) fn async_set(registry: &Rc<NodeRegistry>, node: &NodePtr) {
 pub(super) fn inserted(registry: &Rc<NodeRegistry>, roots: &[NodePtr]) {
     // A script's children changed: one connected empty may now have text.
     for root in roots {
-        if let Some(parent) = crate::dom::parent_ptr(root).filter(is_script) {
+        if let Some(parent) = root.parent().filter(is_script) {
             prepare(registry, &parent);
         }
     }
-    let mut stack: Vec<NodePtr> = roots.iter().rev().cloned().collect();
-    while let Some(node) = stack.pop() {
+    for node in roots.iter().flat_map(NodePtr::subtree_with_shadow_trees) {
         if is_script(&node) {
             prepare(registry, &node);
-        }
-        if let Node::Element(el) = &*node.borrow() {
-            stack.extend(el.shadow_root.iter().cloned());
-            stack.extend(el.children.iter().rev().cloned());
         }
     }
 }
@@ -134,10 +113,10 @@ fn prepare(registry: &Rc<NodeRegistry>, node: &NodePtr) {
     if !document.is_some_and(|document| is_connected_to(&document, node)) {
         return;
     }
-    if !crate::runner::scripts::is_classic_script_type(attribute(node, "type").as_deref()) {
+    if !crate::runner::scripts::is_classic_script_type(node.attribute("type").as_deref()) {
         return;
     }
-    let Some(src) = attribute(node, "src") else {
+    let Some(src) = node.attribute("src") else {
         // An inline script with no text stays unstarted until it gets some.
         if !child_text(node).is_empty() {
             let mut scripts = registry.scripts.borrow_mut();
@@ -150,7 +129,7 @@ fn prepare(registry: &Rc<NodeRegistry>, node: &NodePtr) {
     let load = (!src.is_empty())
         .then(|| registry.load_script(&src))
         .flatten();
-    let in_order = !non_blocking && attribute(node, "async").is_none();
+    let in_order = !non_blocking && node.attribute("async").is_none();
     registry.scripts.borrow_mut().loading.push(LoadingScript {
         node: node.clone(),
         load,

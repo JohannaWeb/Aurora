@@ -35,7 +35,7 @@ fn body_from_document(document: &NodePtr) -> NodePtr {
     html_el
         .children
         .iter()
-        .find(|child| matches!(&*child.borrow(), Node::Element(el) if el.tag_name == "body"))
+        .find(|child| child.is_tag("body"))
         .expect("document should have body")
         .clone()
 }

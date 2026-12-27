@@ -327,10 +327,7 @@ fn node_key(node: &NodePtr) -> usize {
 }
 
 fn append_or_merge_text(children: &mut Vec<NodePtr>, child: NodePtr) {
-    let text = match &*child.borrow() {
-        Node::Text(text) => Some(text.content.clone()),
-        _ => None,
-    };
+    let text = child.text();
 
     if let (Some(text), Some(last)) = (text, children.last())
         && let Node::Text(last_text) = &mut *last.borrow_mut()

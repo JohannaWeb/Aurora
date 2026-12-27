@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use super::NodeRegistry;
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::runner::scripts::is_classic_script_type;
 
 /// What the parser would meet next, in tree order.
@@ -26,26 +26,17 @@ pub(super) fn hold(registry: &NodeRegistry, document: &NodePtr) {
         return;
     }
     let mut steps = registry.parser_frames.borrow_mut();
-    let mut stack = vec![document.clone()];
-    while let Some(node) = stack.pop() {
-        match &*node.borrow() {
-            Node::Element(el) if el.tag_name == "script" => {
-                if is_classic_script_type(el.attributes.get("type").map(String::as_str)) {
-                    steps.push_back(Step::Script(key(&node)));
-                }
+    for node in document.subtree() {
+        if node.is_tag("script") {
+            if is_classic_script_type(node.attribute("type").as_deref()) {
+                steps.push_back(Step::Script(key(&node)));
             }
-            Node::Element(el) => {
-                if el.tag_name == "iframe"
-                    && !steps.is_empty()
-                    && let Some(id) = registry.node_id(&node)
-                    && waiting.remove(&id)
-                {
-                    steps.push_back(Step::Frame(id));
-                }
-                stack.extend(el.children.iter().rev().cloned());
-            }
-            Node::Document { children, .. } => stack.extend(children.iter().rev().cloned()),
-            _ => {}
+        } else if node.is_tag("iframe")
+            && !steps.is_empty()
+            && let Some(id) = registry.node_id(&node)
+            && waiting.remove(&id)
+        {
+            steps.push_back(Step::Frame(id));
         }
     }
     registry

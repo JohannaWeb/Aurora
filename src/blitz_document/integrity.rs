@@ -170,8 +170,9 @@ impl BlitzDocument {
                 }
             }
             Node::Element(_) if is_shadow_root_node(dom_node) => {
-                let host_id =
-                    crate::dom::parent_ptr(dom_node).and_then(|h| self.blitz_node_id_for_dom(&h));
+                let host_id = dom_node
+                    .parent()
+                    .and_then(|h| self.blitz_node_id_for_dom(&h));
                 let hosted = host_id
                     .and_then(|id| self.inner.get_node(id))
                     .and_then(blitz_dom::Node::shadow_root_id);

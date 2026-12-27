@@ -1,5 +1,5 @@
 //! Sandbox restrictions inherited by an iframe document.
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::js_v8) struct FramePolicy {
@@ -18,11 +18,7 @@ impl Default for FramePolicy {
 
 impl FramePolicy {
     pub(super) fn for_element(self, node: &NodePtr) -> Self {
-        let borrowed = node.borrow();
-        let Node::Element(el) = &*borrowed else {
-            return self;
-        };
-        let Some(sandbox) = el.attributes.get("sandbox") else {
+        let Some(sandbox) = node.attribute("sandbox") else {
             return self;
         };
         let permits = |name| {

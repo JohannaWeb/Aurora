@@ -2,7 +2,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::html::Parser;
 use crate::js_v8::node_create::{create_js_node, this_interface};
 use crate::js_v8::tree::mutation::is_connected_to;
@@ -97,25 +97,15 @@ pub(in crate::js_v8) fn connected(registry: &NodeRegistry, roots: &[NodePtr]) {
         return;
     };
     let mut pending = registry.pending_frames.borrow_mut();
-    let mut stack: Vec<_> = roots.iter().rev().cloned().collect();
-    while let Some(node) = stack.pop() {
-        let borrowed = node.borrow();
-        match &*borrowed {
-            Node::Element(el) => {
-                if el.tag_name == "iframe" && is_connected_to(&document, &node) {
-                    pending.push(registry.register(node.clone()));
-                }
-                stack.extend(el.children.iter().rev().cloned());
-                stack.extend(el.shadow_root.iter().cloned());
-            }
-            Node::Document { children, .. } => stack.extend(children.iter().rev().cloned()),
-            _ => {}
+    for node in roots.iter().flat_map(NodePtr::subtree_with_shadow_trees) {
+        if node.is_tag("iframe") && is_connected_to(&document, &node) {
+            pending.push(registry.register(node));
         }
     }
 }
 
 pub(in crate::js_v8) fn source_changed(registry: &NodeRegistry, node: &NodePtr, id: u32) {
-    if matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "iframe") {
+    if node.is_tag("iframe") {
         registry.frame_requests.borrow_mut().remove(&id);
         registry.pending_frames.borrow_mut().push(id);
     }

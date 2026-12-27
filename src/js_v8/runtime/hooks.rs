@@ -193,10 +193,7 @@ impl V8Runtime {
 
     /// An inserted script's `src`, resolved against the document URL.
     fn inserted_script_url(&self, node: &NodePtr) -> Option<String> {
-        let src = match &*node.borrow() {
-            crate::dom::Node::Element(el) => el.attributes.get("src").cloned()?,
-            _ => return None,
-        };
+        let src = node.attribute("src")?;
         let base = super::super::location::url(&self.registry);
         base.join(&src).ok().map(String::from)
     }

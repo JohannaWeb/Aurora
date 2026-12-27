@@ -11,7 +11,7 @@
 use super::registry::NodeRegistry;
 use super::tree::mutation::is_connected_to;
 use crate::blitz_document::StylesheetLoad;
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use std::rc::Rc;
 
 pub(super) struct LinkState {
@@ -21,40 +21,26 @@ pub(super) struct LinkState {
 }
 
 fn is_link(node: &NodePtr) -> bool {
-    matches!(&*node.borrow(), Node::Element(el) if el.tag_name.eq_ignore_ascii_case("link"))
+    node.is_tag("link")
 }
 
 fn stylesheet_href(node: &NodePtr) -> Option<String> {
-    let Node::Element(el) = &*node.borrow() else {
-        return None;
-    };
-    if !el.tag_name.eq_ignore_ascii_case("link") || el.attributes.contains_key("disabled") {
-        return None;
-    }
-    let rel = el.attributes.get("rel")?;
-    if !rel
-        .split_ascii_whitespace()
-        .any(|token| token.eq_ignore_ascii_case("stylesheet"))
-    {
-        return None;
-    }
-    el.attributes
-        .get("href")
-        .filter(|href| !href.is_empty())
-        .cloned()
+    let is_stylesheet = is_link(node)
+        && node.attribute("disabled").is_none()
+        && node
+            .attribute("rel")?
+            .split_ascii_whitespace()
+            .any(|token| token.eq_ignore_ascii_case("stylesheet"));
+    node.attribute("href")
+        .filter(|href| is_stylesheet && !href.is_empty())
 }
 
 /// Call after inserting `roots`: starts tracking connected stylesheet links in
 /// the inserted subtrees.
 pub(super) fn inserted(registry: &Rc<NodeRegistry>, roots: &[NodePtr]) {
-    let mut stack: Vec<NodePtr> = roots.iter().rev().cloned().collect();
-    while let Some(node) = stack.pop() {
+    for node in roots.iter().flat_map(NodePtr::subtree_with_shadow_trees) {
         if is_link(&node) {
             maybe_start(registry, &node, true);
-        }
-        if let Node::Element(el) = &*node.borrow() {
-            stack.extend(el.shadow_root.iter().cloned());
-            stack.extend(el.children.iter().rev().cloned());
         }
     }
 }

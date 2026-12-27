@@ -74,8 +74,7 @@ pub(crate) fn clone_node(node: &NodePtr, deep: bool) -> NodePtr {
 /// True when `child` is the `<template>` content fragment (or an extracted
 /// template-info content fragment) retained by `parent`.
 pub(crate) fn is_template_content_link(parent: &NodePtr, child: &NodePtr) -> bool {
-    let child_is_fragment =
-        matches!(&*child.borrow(), Node::Element(el) if el.tag_name == "#document-fragment");
+    let child_is_fragment = child.is_fragment();
     match &*parent.borrow() {
         Node::Element(el) => {
             el.template_contents.as_ref().is_some_and(|tc| tc == child)
@@ -89,7 +88,7 @@ pub(crate) fn is_template_content_link(parent: &NodePtr, child: &NodePtr) -> boo
 pub(crate) fn is_in_template_contents(node: &NodePtr) -> bool {
     let mut current = node.clone();
     for _ in 0..100_000 {
-        let Some(parent) = crate::dom::parent_ptr(&current) else {
+        let Some(parent) = current.parent() else {
             return false;
         };
         if is_template_content_link(&parent, &current) {
@@ -114,7 +113,7 @@ pub(crate) fn is_connected_to(document: &NodePtr, node: &NodePtr) -> bool {
         if current == *document {
             return true;
         }
-        match crate::dom::parent_ptr(&current) {
+        match current.parent() {
             Some(parent) => {
                 if is_template_content_link(&parent, &current) {
                     return false;
@@ -138,7 +137,7 @@ pub(crate) fn is_inclusive_ancestor(ancestor: &NodePtr, node: &NodePtr) -> bool 
         // their host, in another tree.
         current = match &*candidate.borrow() {
             Node::Element(el) if el.tag_name == "#document-fragment" => None,
-            _ => crate::dom::parent_ptr(&candidate),
+            _ => candidate.parent(),
         };
     }
     false

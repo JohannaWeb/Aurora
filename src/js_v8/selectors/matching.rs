@@ -128,7 +128,7 @@ fn with_scope<R>(
 
 fn quirks_mode(node: &NodePtr) -> QuirksMode {
     let mut root = node.clone();
-    while let Some(parent) = crate::dom::parent_ptr(&root) {
+    while let Some(parent) = root.parent() {
         root = parent;
     }
     match &*root.borrow() {

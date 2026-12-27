@@ -106,7 +106,7 @@ pub(super) fn insert_adjacent_html(
     let Some(mut context) = context else {
         return;
     };
-    if matches!(&*context.borrow(), Node::Element(el) if el.tag_name == "html") {
+    if context.is_tag("html") {
         context = Node::element("body", Vec::new());
     }
     let nodes = parsed_html_nodes(&context, &html);
