@@ -187,21 +187,16 @@ pub(crate) fn apply_dom_mutation(
             local_name,
         } => remove_namespaced_attribute(registry, node, namespace, local_name),
         DomMutation::SetTextContent { node, text } => {
-            let is_element = matches!(&*node.borrow(), Node::Element(_));
-            if is_element {
-                if let Node::Element(element) = &mut *node.borrow_mut() {
-                    element.children = vec![Node::text(text)];
-                }
-                crate::dom::reparent_subtree(node);
-                let render_synced = registry.sync_children_to_render_document(node);
-                if !render_synced {
-                    schedule_sync_failure(registry);
-                }
+            // <https://dom.spec.whatwg.org/#string-replace-all>
+            if matches!(&*node.borrow(), Node::Element(_)) {
+                let children = Some(text)
+                    .filter(|text| !text.is_empty())
+                    .map(Node::text)
+                    .into_iter()
+                    .collect();
                 return DomMutationResult {
                     kind: DomMutationKind::SetTextContent,
-                    render_synced,
-                    target_id: registry.register(node.clone()),
-                    changed: true,
+                    ..apply_dom_mutation(registry, DomMutation::ReplaceChildren { node, children })
                 };
             }
 

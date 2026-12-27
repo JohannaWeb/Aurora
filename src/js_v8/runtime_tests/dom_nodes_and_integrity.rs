@@ -249,3 +249,37 @@ fn v8_fragment_self_append_throws_hierarchy_request_error() {
         Ok("HierarchyRequestError|1|true".into())
     );
 }
+
+#[test]
+fn v8_text_content_replaces_all_children() {
+    let dom = Parser::new("<div id=box><p>old</p></div>").parse_document();
+    let mut runtime = runtime_with_render_doc(dom);
+    let result = runtime.eval_to_string(
+        r#"(() => {
+            const log = [];
+            customElements.define('x-old', class extends HTMLElement {
+                connectedCallback() { log.push('connected'); }
+                disconnectedCallback() { log.push('disconnected'); }
+            });
+            const box = document.getElementById('box');
+            const old = box.appendChild(document.createElement('x-old'));
+            const observer = new MutationObserver(() => {});
+            observer.observe(box, { childList: true });
+            box.textContent = 'new';
+            const [record] = observer.takeRecords();
+            log.push(old.isConnected, old.parentNode, box.innerHTML);
+            log.push(record.removedNodes.length, record.addedNodes.length);
+            old.setAttribute('class', 'gone');
+            box.textContent = '';
+            log.push(box.childNodes.length, box.firstChild, document.textContent);
+            box.textContent = '';
+            log.push(observer.takeRecords().length);
+            return log.join(' ');
+        })()"#,
+    );
+    assert_eq!(
+        result.as_deref(),
+        Ok("connected disconnected false  new 2 1 0   1")
+    );
+    assert_eq!(runtime.take_snapshot_rebuild_reason(), None);
+}
