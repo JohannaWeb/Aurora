@@ -1,37 +1,24 @@
 use crate::blitz_document::BlitzDocument;
-use crate::css::Stylesheet;
 use crate::html::Parser;
 use crate::identity::Identity;
-use crate::layout::{LayoutTree, ViewportSize};
-use crate::render::SnapshotRebuildReason;
-use crate::runner::images::{load_images, load_svgs};
-use crate::style::StyleTree;
+use crate::render::{SnapshotRebuildReason, ViewportSize};
 use std::cell::RefCell;
-use std::env;
 use std::rc::Rc;
 
 use super::pump::BootPump;
 use super::scripts::run_scripts;
 
-/// Result of constructing a complete document session (DOM, Blitz mirror,
-/// script execution, stylesheet, and optional legacy layout caches).
-pub(crate) struct BuiltDocument {
-    pub(crate) window_input: crate::window::WindowInput,
-    pub(crate) style_tree: Option<StyleTree>,
-}
-
 /// Shared document builder used by both initial startup (`run_browser`) and
-/// in-tab navigation (`WindowInput::commit_html`) so script execution, style
-/// extraction, parent linking, and layout setup follow one exact order.
+/// in-tab navigation (`WindowInput::commit_html`) so script execution, parent
+/// linking, and layout setup follow one exact order.
 pub(crate) fn build_document(
     html: &str,
     base_url: Option<String>,
     identity: Identity,
     viewport: ViewportSize,
     chrome_height: f32,
-    build_legacy_layout: bool,
     boot: BootPump,
-) -> BuiltDocument {
+) -> crate::window::WindowInput {
     // `Parser::parse_document` links parent back-pointers once per document.
     let dom = Parser::new(html).parse_document();
 
@@ -56,38 +43,7 @@ pub(crate) fn build_document(
         boot,
     );
 
-    let mut stylesheet = Stylesheet::from_dom(&dom, base_url.as_deref(), &identity);
-    stylesheet.merge(Stylesheet::user_agent_stylesheet());
-    let sync_legacy_layout = blitz_doc.is_none()
-        || build_legacy_layout
-        || matches!(
-            env::var("AURORA_LEGACY_LAYOUT_SYNC").as_deref(),
-            Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
-        );
-    let (style_tree, layout, images, svgs) = if sync_legacy_layout {
-        let style_tree = StyleTree::from_dom(&dom, &stylesheet);
-        let layout = LayoutTree::from_style_tree_with_viewport(&style_tree, content_viewport);
-        let images = load_images(layout.root(), base_url.as_deref(), &identity);
-        let svgs = load_svgs(layout.root(), base_url.as_deref(), &identity);
-        (Some(style_tree), layout, images, svgs)
-    } else {
-        (
-            None,
-            LayoutTree::placeholder(content_viewport),
-            crate::ImageCache::default(),
-            crate::SvgCache::default(),
-        )
-    };
-
-    let stylesheet_rc = Rc::new(RefCell::new(stylesheet));
-    let viewport_rc = Rc::new(RefCell::new(viewport));
-    let layout_rc = Rc::new(RefCell::new(layout));
     if let Some(runtime) = runtime.as_mut() {
-        runtime.set_shared_state(
-            layout_rc.clone(),
-            stylesheet_rc.clone(),
-            viewport_rc.clone(),
-        );
         runtime.set_render_document(blitz_doc.clone());
         runtime.clear_dirty_bits();
     }
@@ -95,13 +51,9 @@ pub(crate) fn build_document(
     let missing_blitz = blitz_doc.is_none();
     let mut window_input = crate::window::WindowInput {
         dom,
-        stylesheet: stylesheet_rc,
         base_url,
         identity,
-        viewport: viewport_rc,
-        layout: layout_rc,
-        images,
-        svgs,
+        viewport: Rc::new(RefCell::new(viewport)),
         runtime,
         blitz_doc,
         needs_reflow: false,
@@ -120,8 +72,5 @@ pub(crate) fn build_document(
         window_input.mark_blitz_snapshot_dirty(SnapshotRebuildReason::InitialLoad);
     }
 
-    BuiltDocument {
-        window_input,
-        style_tree,
-    }
+    window_input
 }

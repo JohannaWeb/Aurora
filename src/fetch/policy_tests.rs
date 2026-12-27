@@ -9,7 +9,7 @@ use crate::fetch::http::{
     CredentialsMode, PollHead, fetch_response_with_capabilities,
     start_streaming_request_with_capabilities,
 };
-use crate::fetch::{FetchError, Initiator, fetch_bytes, fetch_string};
+use crate::fetch::{FetchError, Initiator, fetch_shared_bytes, fetch_string};
 use crate::html::Parser;
 use crate::identity::{Capabilities, Identity};
 use crate::js_engine::{EventLoopScheduler, JsRuntime};
@@ -70,7 +70,7 @@ fn denied_http_fetches_never_touch_transport_or_warm_cache() {
             Err(FetchError::CapabilityDenied("network"))
         ));
         assert!(matches!(
-            fetch_bytes(&url, &Initiator::user(), &denied),
+            fetch_shared_bytes(&url, &Initiator::user(), &denied),
             Err(FetchError::CapabilityDenied("network"))
         ));
         assert!(matches!(

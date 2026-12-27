@@ -11,7 +11,7 @@ use crate::window::BROWSER_CHROME_HEIGHT;
 #[allow(non_snake_case, clippy::useless_format)]
 fn Chrome(props: ChromeProps) -> Element {
     // Focused/idle address-bar classes share no properties (like the tab
-    // strip) so neither render path depends on cascade order.
+    // strip) so nothing depends on cascade order.
     let (urlbar_class, url_class, url_text) = match &props.url_edit {
         Some(buffer) => ("urlbar urlbar-on", "url url-edit", edit_display(buffer)),
         None => ("urlbar urlbar-off", "url url-view", props.url.clone()),
@@ -44,9 +44,8 @@ fn Chrome(props: ChromeProps) -> Element {
     }
 }
 
-/// CSS for the chrome. Two slim 36px bands; absolute positioning keeps Blitz and
-/// Aurora's own (Taffy-backed) layout engine in agreement. One border weight,
-/// one accent (pink), quiet greys for secondary/debug text.
+/// CSS for the chrome. Two slim 36px bands. One border weight, one accent
+/// (pink), quiet greys for secondary/debug text.
 const CHROME_CSS: &str = r#"
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body { background: transparent; font-family: monospace; }
@@ -55,9 +54,6 @@ html, body { background: transparent; font-family: monospace; }
     background: rgb(253,244,248);
     border-bottom: 1px solid rgb(240,214,225);
 }
-/* display:block keeps every chrome node out of inline flow so the Taffy-backed
-   layout path (which supports absolute positioning) is selected over the legacy
-   inline engine. */
 .chrome span, .chrome div { position: absolute; display: block; }
 
 /* row 1 ─ baseline at y=11, band 0-36 */
@@ -96,7 +92,7 @@ html, body { background: transparent; font-family: monospace; }
 "#;
 
 /// Per-slot tab positions, generated as classes (rather than inline styles)
-/// so both render paths only need class-based absolute positioning.
+/// so the markup only needs class-based absolute positioning.
 fn tab_slot_css(tab_count: usize) -> String {
     let mut css = String::new();
     for i in 0..tab_count {

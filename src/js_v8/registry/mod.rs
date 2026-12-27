@@ -39,11 +39,8 @@ pub(super) struct NodeRegistry {
     dirty: RefCell<DirtyState>,
     // Outer `RefCell` (not `Rc<RefCell>`): the whole registry is already shared
     // as `Rc<NodeRegistry>`, so a per-field `Rc` adds nothing. The *inner*
-    // `Rc<RefCell<T>>` is the genuinely shared handle (set via `set_shared_state`
-    // from the pipeline, which keeps its own clone).
-    pub(super) layout_tree: RefCell<Option<Rc<RefCell<crate::layout::LayoutTree>>>>,
-    pub(super) stylesheet: RefCell<Option<Rc<RefCell<crate::css::Stylesheet>>>>,
-    pub(super) viewport: RefCell<Option<Rc<RefCell<crate::layout::ViewportSize>>>>,
+    // `Rc<RefCell<T>>` is the genuinely shared handle (set via
+    // `set_render_document` from the pipeline, which keeps its own clone).
     render_document: RefCell<Option<Rc<RefCell<crate::blitz_document::BlitzDocument>>>>,
     pub(super) document: RefCell<Option<NodePtr>>,
     /// `MutationObserver` instances by observer id (callback + observer object).
@@ -191,9 +188,6 @@ impl NodeRegistry {
             interface_prototypes: RefCell::new(BTreeMap::new()),
             next_id: RefCell::new(1),
             dirty: RefCell::new(DirtyState::default()),
-            layout_tree: RefCell::new(None),
-            stylesheet: RefCell::new(None),
-            viewport: RefCell::new(None),
             render_document: RefCell::new(None),
             document: RefCell::new(None),
             mo_observers: RefCell::new(BTreeMap::new()),

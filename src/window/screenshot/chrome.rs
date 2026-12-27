@@ -1,15 +1,14 @@
 //! Screenshot chrome rendering.
 //!
 //! The chrome is authored once as a Dioxus component (see
-//! `window::chrome::dioxus_chrome`). For screenshots we render that same HTML
-//! through Aurora's own style + layout engine and rasterize it into the top
-//! strip of the image — so the screenshot and the live window share a single
-//! source of truth rather than two hand-kept-in-sync painters.
+//! `window::chrome::dioxus_chrome`) and drawn by Blitz here as in the window.
 
-use super::ScreenshotImage;
-use super::layout::render_layout_with_text;
+use super::{ScreenshotImage, blit_rgba};
+use crate::blitz_document::BlitzDocument;
 use crate::identity::Identity;
 use crate::window::chrome::{CHROME_HEIGHT, ChromeProps, chrome_html};
+use anyrender::ImageRenderer;
+use anyrender_vello::VelloImageRenderer;
 
 pub(super) fn render_browser_chrome(
     img: &mut ScreenshotImage,
@@ -19,19 +18,16 @@ pub(super) fn render_browser_chrome(
     identity: &Identity,
 ) {
     let html = chrome_html(ChromeProps::from_render_state(url, dom, identity));
-
-    let chrome_dom = crate::html::Parser::new(&html).parse_document();
-    crate::dom::reparent_subtree(&chrome_dom);
-
-    let mut stylesheet = crate::css::Stylesheet::from_dom(&chrome_dom, None, identity);
-    stylesheet.merge(crate::css::Stylesheet::user_agent_stylesheet());
-
-    let style_tree = crate::style::StyleTree::from_dom(&chrome_dom, &stylesheet);
-    let viewport = crate::layout::ViewportSize {
-        width: width as f32,
-        height: CHROME_HEIGHT as f32,
+    let Some(mut doc) = BlitzDocument::try_from_html(&html, None, identity, width, CHROME_HEIGHT)
+    else {
+        return;
     };
-    let layout = crate::layout::LayoutTree::from_style_tree_with_viewport(&style_tree, viewport);
-
-    render_layout_with_text(&layout, img, 0, 0);
+    let mut pixels = Vec::new();
+    VelloImageRenderer::new(width, CHROME_HEIGHT).render_to_vec(
+        |painter| {
+            let _paint_result = doc.paint_with(painter, width, CHROME_HEIGHT);
+        },
+        &mut pixels,
+    );
+    blit_rgba(&pixels, width, CHROME_HEIGHT, img, 0, 0);
 }

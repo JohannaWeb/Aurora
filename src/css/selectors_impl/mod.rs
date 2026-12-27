@@ -4,8 +4,7 @@
 //! - `AuroraSelectorImpl` — the `SelectorImpl` glue type.
 //! - `CascadeElement` — wraps `ElementData` + ancestor/sibling context so the
 //!   `selectors` crate can traverse the tree for combinators and pseudo-classes.
-//! - `AurSelectorParser` — the `selectors::parser::Parser` used when calling
-//!   `SelectorList::parse` from inside `cssparser::QualifiedRuleParser::parse_prelude`.
+//! - `parse_selector_list` — a selector list from script, parsed.
 
 mod cascade;
 mod parser;
@@ -17,7 +16,6 @@ use cssparser::ToCss;
 use selectors::parser::{NonTSPseudoClass, PseudoElement, SelectorImpl, SelectorList};
 
 pub use cascade::element_matches;
-pub use parser::AurSelectorParser;
 #[cfg(any(feature = "v8", test))]
 pub use parser::parse_selector_list;
 

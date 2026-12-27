@@ -1,9 +1,11 @@
-mod commands;
 pub mod headless;
-mod image_backend;
 
-pub use commands::{BorderEdge, Bounds, DrawCommand, RenderBackend, Rgba};
-pub use image_backend::ImageBackend;
+/// The size of the window or of its content, in CSS pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ViewportSize {
+    pub width: f32,
+    pub height: f32,
+}
 
 /// Why the incremental Blitz mirror requested a full snapshot rebuild from the
 /// authoritative DOM. Shared across JS, DOM, render, and window layers.

@@ -150,7 +150,7 @@ impl AuroraApp {
             .blitz_doc
             .as_ref()
             .map(|doc| doc.borrow().document_height())
-            .unwrap_or_else(|| self.input().layout.borrow().root().rect().height);
+            .unwrap_or_default();
         let max_scroll = (doc_height - content_height).max(0.0);
         let tab = self.tab_mut();
         tab.scroll_y = (tab.scroll_y + amount as f64).clamp(0.0, max_scroll as f64);

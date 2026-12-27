@@ -2,9 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::css::Stylesheet;
 use crate::dom::NodePtr;
-use crate::layout::{LayoutTree, ViewportSize};
 use crate::render::SnapshotRebuildReason;
 
 use super::super::navigator::{media_devices, user_activation};
@@ -188,16 +186,6 @@ impl crate::js_engine::JsRuntime for V8Runtime {
             super::parser_frames::reached(&self.registry, script);
         }
         *self.registry.current_script.borrow_mut() = script.cloned();
-    }
-
-    fn set_shared_state(
-        &mut self,
-        layout_tree: Rc<RefCell<LayoutTree>>,
-        stylesheet: Rc<RefCell<Stylesheet>>,
-        viewport: Rc<RefCell<ViewportSize>>,
-    ) {
-        self.registry
-            .set_shared_state(layout_tree, stylesheet, viewport, self.document.clone());
     }
 
     fn set_render_document(

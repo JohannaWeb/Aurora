@@ -58,7 +58,7 @@ cargo run -- --fixture demo
 cargo run --release -- https://example.com/
 
 # Debug flags
-cargo run -- --fixture google-homepage --debug-dom --debug-style --debug-layout
+cargo run -- --fixture google-homepage --debug-dom --debug-layout
 ```
 
 The windowed renderer requires a display. In headless CI or Codespaces without X forwarding, use screenshot mode instead:

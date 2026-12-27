@@ -6,7 +6,6 @@ mod chrome;
 mod input;
 mod open;
 mod screenshot;
-mod scroll_metrics;
 mod session_history;
 
 pub use input::WindowInput;

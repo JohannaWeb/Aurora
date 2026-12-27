@@ -4,15 +4,11 @@ mod snapshot;
 #[cfg(test)]
 mod tests;
 
-use crate::ImageCache;
 use crate::blitz_document::BlitzDocument;
-use crate::css::Stylesheet;
 use crate::dom::NodePtr;
 use crate::identity::Identity;
 use crate::js_engine::JsRuntime;
-use crate::layout::{LayoutTree, ViewportSize};
-use crate::render::SnapshotRebuildReason;
-use crate::style::StyleTree;
+use crate::render::{SnapshotRebuildReason, ViewportSize};
 use std::cell::RefCell;
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -22,15 +18,9 @@ use std::time::Instant;
 
 pub struct WindowInput {
     pub dom: NodePtr,
-    pub stylesheet: Rc<RefCell<Stylesheet>>,
     pub base_url: Option<String>,
     pub identity: Identity,
     pub viewport: Rc<RefCell<ViewportSize>>,
-    // By design, Aurora keeps this legacy layout path alive for tests,
-    // screenshots, JS layout accessors, and current hit testing.
-    pub layout: Rc<RefCell<LayoutTree>>,
-    pub images: ImageCache,
-    pub svgs: crate::SvgCache,
     pub runtime: Option<Box<dyn JsRuntime>>,
     // The live window renderer uses Blitz DOM + Blitz Paint.
     pub blitz_doc: Option<Rc<RefCell<BlitzDocument>>>,
@@ -68,14 +58,10 @@ impl WindowInput {
              <body><h1>Aurora</h1><p>New tab.</p>{home_link}</body></html>"
         );
         let dom = crate::html::Parser::new(&html).parse_document();
-        let mut stylesheet = Stylesheet::from_dom(&dom, None, &identity);
-        stylesheet.merge(Stylesheet::user_agent_stylesheet());
         let content_viewport = ViewportSize {
             width: viewport.width,
             height: (viewport.height - crate::window::BROWSER_CHROME_HEIGHT).max(1.0),
         };
-        let style_tree = StyleTree::from_dom(&dom, &stylesheet);
-        let layout = LayoutTree::from_style_tree_with_viewport(&style_tree, content_viewport);
         let blitz_doc = BlitzDocument::try_from_dom(
             &dom,
             None,
@@ -87,13 +73,9 @@ impl WindowInput {
 
         WindowInput {
             dom,
-            stylesheet: Rc::new(RefCell::new(stylesheet)),
             base_url: None,
             identity,
             viewport: Rc::new(RefCell::new(viewport)),
-            layout: Rc::new(RefCell::new(layout)),
-            images: crate::ImageCache::default(),
-            svgs: crate::SvgCache::default(),
             runtime: None,
             blitz_doc,
             needs_reflow: false,

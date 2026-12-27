@@ -31,7 +31,6 @@ impl AuroraApp {
             .blitz_doc
             .as_ref()
             .and_then(|doc| doc.borrow().hit_test_dom_node(content_x, content_y))
-            .or_else(|| self.input().layout.borrow().hit_test(content_x, content_y))
     }
 
     pub(super) fn set_cursor_icon(&self, icon: winit::window::CursorIcon) {

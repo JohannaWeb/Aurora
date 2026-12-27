@@ -2,8 +2,7 @@ use super::cli::{CliOptions, env_f32};
 use super::fixtures::demo_html;
 use crate::blitz_document::BlitzDocument;
 use crate::identity::Identity;
-use crate::layout::{LayoutTree, ViewportSize};
-use crate::style::StyleTree;
+use crate::render::ViewportSize;
 use std::env;
 
 mod debug;
@@ -24,13 +23,12 @@ pub(crate) fn run_browser(cli: CliOptions, identity: Identity) -> Result<(), Str
     let viewport = viewport_size();
     let content_w = viewport.width as u32;
     let content_h = (viewport.height - crate::window::BROWSER_CHROME_HEIGHT).max(1.0) as u32;
-    let built = build_document(
+    let window_input = build_document(
         &html,
         cli.input_url.clone(),
         identity,
         viewport,
         crate::window::BROWSER_CHROME_HEIGHT,
-        cli.debug_style || cli.debug_layout,
         if will_open_window() {
             BootPump::Drain
         } else {
@@ -38,16 +36,10 @@ pub(crate) fn run_browser(cli: CliOptions, identity: Identity) -> Result<(), Str
         },
     );
 
-    print_debug_output(
-        &cli,
-        &built.window_input.dom,
-        built.style_tree.as_ref(),
-        &built.window_input.layout.borrow(),
-    );
-    let _ = crate::font::get_glyph_metrics('A');
+    print_debug_output(&cli, &window_input);
 
     if env::var("AURORA_DEBUG_RENDER").is_ok() {
-        match &built.window_input.blitz_doc {
+        match &window_input.blitz_doc {
             Some(blitz_doc) => {
                 let mut blitz_doc = blitz_doc.borrow_mut();
                 eprintln!(
@@ -69,7 +61,7 @@ pub(crate) fn run_browser(cli: CliOptions, identity: Identity) -> Result<(), Str
         }
     }
 
-    maybe_open_window(built.window_input)
+    maybe_open_window(window_input)
 }
 
 fn load_html(input_url: Option<&str>, identity: &Identity) -> Result<String, String> {
@@ -87,22 +79,14 @@ fn viewport_size() -> ViewportSize {
     }
 }
 
-fn print_debug_output(
-    cli: &CliOptions,
-    dom: &crate::dom::NodePtr,
-    style_tree: Option<&StyleTree>,
-    layout: &LayoutTree,
-) {
+fn print_debug_output(cli: &CliOptions, window_input: &crate::window::WindowInput) {
     if cli.debug_dom {
-        println!("{}", dom.borrow());
+        println!("{}", window_input.dom.borrow());
     }
-    if cli.debug_style
-        && let Some(style_tree) = style_tree
+    if cli.debug_layout
+        && let Some(blitz_doc) = &window_input.blitz_doc
     {
-        println!("{style_tree}");
-    }
-    if cli.debug_layout {
-        println!("{layout}");
+        println!("{}", blitz_doc.borrow().debug_layout_sizes());
     }
 }
 

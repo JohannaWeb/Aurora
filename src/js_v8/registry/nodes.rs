@@ -1,4 +1,3 @@
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::dom::NodePtr;
@@ -12,19 +11,6 @@ impl NodeRegistry {
         let id = *n;
         *n += 1;
         id
-    }
-
-    pub(in crate::js_v8) fn set_shared_state(
-        &self,
-        layout_tree: Rc<RefCell<crate::layout::LayoutTree>>,
-        stylesheet: Rc<RefCell<crate::css::Stylesheet>>,
-        viewport: Rc<RefCell<crate::layout::ViewportSize>>,
-        document: NodePtr,
-    ) {
-        *self.layout_tree.borrow_mut() = Some(layout_tree);
-        *self.stylesheet.borrow_mut() = Some(stylesheet);
-        *self.viewport.borrow_mut() = Some(viewport);
-        *self.document.borrow_mut() = Some(document);
     }
 
     /// Release every `v8::Global` handle owned by this registry before the

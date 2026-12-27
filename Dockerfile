@@ -64,6 +64,5 @@ WORKDIR /workspace/Aurora
 
 COPY --from=builder /workspace/Aurora/target/release/aurora /usr/local/bin/aurora
 COPY --from=builder /workspace/Aurora/fixtures ./fixtures
-COPY --from=builder /workspace/Aurora/fonts ./fonts
 
 ENTRYPOINT ["aurora"]

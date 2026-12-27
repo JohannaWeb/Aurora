@@ -1,16 +1,9 @@
 mod chrome;
-mod color;
-mod layout;
-mod primitives;
-mod scrollbar;
-mod text;
 
 use super::BROWSER_CHROME_HEIGHT;
 use super::input::WindowInput;
 use crate::blitz_document::PaintResult;
-use crate::layout::{LayoutTree, ViewportSize};
 use crate::render::SnapshotRebuildReason;
-use crate::style::StyleTree;
 use anyrender::ImageRenderer;
 use anyrender_vello::VelloImageRenderer;
 use image::{ImageBuffer, Rgba};
@@ -59,18 +52,7 @@ pub(super) fn render_to_file(mut input: WindowInput, path: &str) -> Result<(), S
         })
         .unwrap_or(false);
     if !rendered_with_blitz {
-        // When Blitz was enabled at startup, `input.layout` may still be a
-        // placeholder; compute a real legacy layout on demand before falling back.
-        let content_viewport = ViewportSize {
-            width: width as f32,
-            height: (height as f32 - BROWSER_CHROME_HEIGHT).max(1.0),
-        };
-        let stylesheet = input.stylesheet.borrow();
-        let style_tree = StyleTree::from_dom(&input.dom, &stylesheet);
-        let fallback_layout =
-            LayoutTree::from_style_tree_with_viewport(&style_tree, content_viewport);
-        layout::render_layout_with_text(&fallback_layout, &mut img, 0, chrome_offset);
-        scrollbar::render_scrollbars(fallback_layout.root(), &mut img, 0, chrome_offset);
+        eprintln!("The page could not be painted; saving the screenshot without it");
     }
     chrome::render_browser_chrome(
         &mut img,

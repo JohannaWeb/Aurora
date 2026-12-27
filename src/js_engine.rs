@@ -2,9 +2,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use crate::css::Stylesheet;
 use crate::dom::NodePtr;
-use crate::layout::{LayoutTree, ViewportSize};
 use crate::render::SnapshotRebuildReason;
 
 /// Which JS engine backend to construct.
@@ -202,13 +200,6 @@ pub(crate) trait JsRuntime: EventLoopScheduler + InputDispatcher + NavigationHos
     /// its own URL if external, the document's if inline.
     fn execute_script_at(&mut self, script: &str, url: &str) -> Result<(), String>;
     fn set_current_script(&mut self, script: Option<&NodePtr>);
-
-    fn set_shared_state(
-        &mut self,
-        layout_tree: Rc<RefCell<LayoutTree>>,
-        stylesheet: Rc<RefCell<Stylesheet>>,
-        viewport: Rc<RefCell<ViewportSize>>,
-    );
 
     fn set_render_document(
         &mut self,

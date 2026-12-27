@@ -1,6 +1,5 @@
 use super::WindowInput;
-use crate::layout::{LayoutTree, ViewportSize};
-use crate::style::StyleTree;
+use crate::render::ViewportSize;
 
 impl WindowInput {
     pub(crate) fn reflow(&mut self, width: u32, height: u32) {
@@ -37,29 +36,6 @@ impl WindowInput {
         }
         self.sync_blitz_snapshot(content_w, content_h);
 
-        let sync_legacy_layout = matches!(
-            std::env::var("AURORA_LEGACY_LAYOUT_SYNC").as_deref(),
-            Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes") | Ok("YES")
-        );
-        if sync_legacy_layout {
-            let style_tree = StyleTree::from_dom(&self.dom, &self.stylesheet.borrow());
-            *self.layout.borrow_mut() =
-                LayoutTree::from_style_tree_with_viewport(&style_tree, content_viewport);
-
-            let layout_borrow = self.layout.borrow();
-            crate::load_missing_images(
-                layout_borrow.root(),
-                self.base_url.as_deref(),
-                &self.identity,
-                &mut self.images,
-            );
-            crate::load_missing_svgs(
-                layout_borrow.root(),
-                self.base_url.as_deref(),
-                &self.identity,
-                &mut self.svgs,
-            );
-        }
         self.needs_reflow = false;
     }
 }

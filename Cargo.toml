@@ -46,7 +46,6 @@ path = "src/main.rs"
 [features]
 default = ["v8", "media-ffmpeg"]
 media-ffmpeg = ["dep:ffmpeg-next", "dep:cpal"]
-taffy-document = []
 v8 = ["dep:v8"]
 
 [dependencies]
@@ -58,8 +57,6 @@ pollster = "0.4.0"
 log = "0.4"
 fern = "0.7"
 chrono = "0.4"
-ab_glyph = "0.2"
-rustybuzz = "0.20.1"
 peniko = "0.6"
 #lowered dep because of blitz-dom transitive
 image = "0.25.6"
@@ -73,10 +70,6 @@ cssparser = "0.37.0"
 stylo_cssparser = { version = "0.38.0", package = "cssparser" }
 selectors = "0.38.0"
 precomputed-hash = "0.1"
-taffy = "0.10.1"
-# parley pinned: 0.9 currently conflicts with the active vello/peniko/text stack.
-# Revisit once Linebender crate versions align.
-parley = "0.7"
 reqwest = { version = "0.12", features = ["rustls-tls", "http2", "gzip", "deflate", "brotli", "cookies"], default-features = false }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
 cookie_store = "0.22"

@@ -161,7 +161,7 @@ pub fn fetch_bytes_capped_with_capabilities(
 
 /// Fetch a URL and return the body as bytes, enforcing `capabilities` before
 /// replay, cache lookup, or transport I/O and on every redirect hop.
-pub fn fetch_bytes_with_capabilities(
+fn fetch_bytes_with_capabilities(
     url: &str,
     initiator: &Initiator,
     capabilities: &Capabilities,

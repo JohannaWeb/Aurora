@@ -2,7 +2,7 @@
 //!
 //! Live HTTP requests share a connection pool per credentials flag and
 //! one `"aurora-net"` runtime thread instead of
-//! spawning an OS thread per request. Blocking callers (`fetch_bytes`, sync XHR,
+//! spawning an OS thread per request. Blocking callers (`fetch_shared_bytes`, sync XHR,
 //! HTML loads) drive the same runtime via `block_on`; async JS `fetch` / XHR
 //! use [`start_streaming_request`] to receive headers and body chunks as they
 //! arrive off the wire and cancel the underlying Tokio task on `abort()`.
@@ -25,9 +25,9 @@ mod tests;
 #[cfg(test)]
 pub use buffered::fetch_response_with_method;
 pub use buffered::{
-    fetch_bytes_capped_with_capabilities, fetch_bytes_with_capabilities,
-    fetch_document_with_capabilities, fetch_response_with_capabilities,
-    fetch_shared_bytes_with_capabilities, fetch_string_with_capabilities,
+    fetch_bytes_capped_with_capabilities, fetch_document_with_capabilities,
+    fetch_response_with_capabilities, fetch_shared_bytes_with_capabilities,
+    fetch_string_with_capabilities,
 };
 #[cfg(any(feature = "v8", test))]
 #[cfg(feature = "v8")]

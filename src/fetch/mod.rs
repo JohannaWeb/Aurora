@@ -33,7 +33,7 @@ mod runtime_origin_tests;
 #[cfg(test)]
 mod tests;
 
-pub use api::{fetch_bytes, fetch_html, fetch_shared_bytes, fetch_string, fetch_string_capped};
+pub use api::{fetch_html, fetch_shared_bytes, fetch_string, fetch_string_capped};
 pub(crate) use capability::{AuthorizedTarget, authorize_http_url, authorize_url};
 pub(crate) use data_url::decode as decode_data_url;
 pub use errors::FetchError;

@@ -35,16 +35,14 @@ impl WindowInput {
         let identity = self.identity.clone();
         // Drop the previous V8 isolate before building the new one.
         self.runtime = None;
-        let built = crate::runner::pipeline::build_document(
+        *self = crate::runner::pipeline::build_document(
             html,
             Some(url.to_string()),
             identity,
             viewport,
             chrome_height,
-            false,
             crate::runner::pipeline::BootPump::Drain,
         );
-        *self = built.window_input;
         self.reflow_with_chrome(viewport.width as u32, viewport.height as u32, chrome_height);
         self.needs_reflow = true;
     }

@@ -42,8 +42,7 @@ event loop, frames, media playback, the capability model, and the window.
   nightly that rustup installs.
 - JavaScript: V8, with a separate context for each window and same-origin frame.
 - Rendering: Blitz and Stylo do style and layout, Vello and WGPU paint. Headless
-  renders use the same path offscreen and fall back to Aurora's older layout
-  engine if painting fails.
+  renders use the same path offscreen.
 - Fetching: `http://`, `https://`, `file://` and `data:`. The runner refuses
   `file://` unless it is started with `--allow-workspace-read`.
 - Public API: a small facade at the crate root: `Browser`, `BrowserBuilder`,
@@ -54,8 +53,8 @@ event loop, frames, media playback, the capability model, and the window.
   dropped. The picture can still freeze for a few seconds during long playback.
 
 The main technical debt is that some Web APIs are still written in JavaScript
-instead of Rust, and that the older DOM layout path still exists next to Blitz
-for tests, debug dumps and fallbacks. Both are being removed step by step.
+instead of Rust, and that every page exists twice: in Aurora's own DOM, which
+scripts use, and in Blitz's. Both are being removed step by step.
 
 ## Embedding API
 
@@ -88,7 +87,6 @@ otherwise.
 | Painting | `blitz-paint` with Vello and WGPU |
 | Networking | reqwest/rustls with an HTTP cache, cookies, CORS and `Sec-Fetch-*` headers |
 | Media | Media Source Extensions and direct playback of URLs and Blobs, decoded with FFmpeg, with audio output (`media-ffmpeg`, on by default) |
-| Older layout | Aurora's own style and layout trees, used by tests, debug dumps and fallbacks |
 
 Aurora builds against patched copies of `blitz-dom`, `blitz-paint`, `stylo` and
 `fontique`. The patches are in `scripts/patches/`.
@@ -160,7 +158,7 @@ cargo run -- --fixture demo
 cargo run -- --allow-workspace-read file:///absolute/path/to/page.html
 
 # Debug dumps
-cargo run -- --fixture google-homepage --debug-dom --debug-style --debug-layout
+cargo run -- --fixture google-homepage --debug-dom --debug-layout
 ```
 
 If no display server is available, the runner skips window creation unless a
@@ -273,7 +271,7 @@ docker run --rm \
   aurora --fixture google-homepage
 ```
 
-The image copies the release binary plus `fixtures/` and `fonts/`.
+The image copies the release binary plus `fixtures/`.
 
 ## Longer-Term Direction
 

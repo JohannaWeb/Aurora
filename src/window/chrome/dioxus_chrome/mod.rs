@@ -2,13 +2,8 @@
 //!
 //! This is the single source of truth for the chrome's structure and styling.
 //! `chrome_html()` runs the component through `dioxus-ssr` to produce an HTML
-//! document; both render paths consume that same HTML:
-//!   - the live window parses it with Blitz and paints to a Vello scene,
-//!   - the screenshot path parses it with Aurora's own layout engine and
-//!     rasterizes it to an image.
-//!
-//! The layout is expressed with absolute positioning (no flexbox) so the two
-//! independent layout engines agree on element placement.
+//! document, which Blitz lays out and paints: into the window's scene, or into
+//! an image for a screenshot.
 
 mod hit_test;
 mod render;

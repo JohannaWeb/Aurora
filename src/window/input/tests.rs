@@ -4,12 +4,9 @@ use super::snapshot::{
     SnapshotRebuildThreshold, SnapshotRebuildThresholdMode, parse_snapshot_rebuild_threshold,
 };
 use crate::blitz_document::BlitzDocument;
-use crate::css::Stylesheet;
 use crate::dom::{Node, NodePtr};
 use crate::identity::{Capabilities, Identity, IdentityKind};
-use crate::layout::{LayoutTree, ViewportSize};
-use crate::render::SnapshotRebuildReason;
-use crate::style::StyleTree;
+use crate::render::{SnapshotRebuildReason, ViewportSize};
 use std::cell::RefCell;
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -32,26 +29,18 @@ fn test_input() -> WindowInput {
         .parse_document();
     crate::dom::reparent_subtree(&dom);
     let identity = test_identity();
-    let mut stylesheet = Stylesheet::from_dom(&dom, None, &identity);
-    stylesheet.merge(Stylesheet::user_agent_stylesheet());
-    let style_tree = StyleTree::from_dom(&dom, &stylesheet);
     let viewport = ViewportSize {
         width: 800.0,
         height: 600.0,
     };
-    let layout = LayoutTree::from_style_tree_with_viewport(&style_tree, viewport);
     let blitz_doc = BlitzDocument::try_from_dom(&dom, None, &identity, 800, 600)
         .map(|doc| Rc::new(RefCell::new(doc)));
 
     WindowInput {
         dom,
-        stylesheet: Rc::new(RefCell::new(stylesheet)),
         base_url: None,
         identity,
         viewport: Rc::new(RefCell::new(viewport)),
-        layout: Rc::new(RefCell::new(layout)),
-        images: crate::ImageCache::default(),
-        svgs: crate::SvgCache::default(),
         runtime: None,
         blitz_doc,
         needs_reflow: false,

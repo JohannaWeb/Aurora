@@ -1,11 +1,8 @@
 use super::render::LastGoodSceneState;
 use super::{AuroraApp, PendingNavigation};
 use crate::blitz_document::PaintResult;
-use crate::css::Stylesheet;
 use crate::identity::{Capabilities, Identity, IdentityKind};
-use crate::layout::{LayoutTree, ViewportSize};
-use crate::render::SnapshotRebuildReason;
-use crate::style::StyleTree;
+use crate::render::{SnapshotRebuildReason, ViewportSize};
 use crate::window::input::WindowInput;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -40,24 +37,16 @@ fn test_input() -> WindowInput {
         .parse_document();
     crate::dom::reparent_subtree(&dom);
     let identity = test_identity();
-    let mut stylesheet = Stylesheet::from_dom(&dom, None, &identity);
-    stylesheet.merge(Stylesheet::user_agent_stylesheet());
-    let style_tree = StyleTree::from_dom(&dom, &stylesheet);
     let viewport = ViewportSize {
         width: 800.0,
         height: 600.0,
     };
-    let layout = LayoutTree::from_style_tree_with_viewport(&style_tree, viewport);
 
     WindowInput {
         dom,
-        stylesheet: Rc::new(RefCell::new(stylesheet)),
         base_url: None,
         identity,
         viewport: Rc::new(RefCell::new(viewport)),
-        layout: Rc::new(RefCell::new(layout)),
-        images: crate::ImageCache::default(),
-        svgs: crate::SvgCache::default(),
         runtime: None,
         blitz_doc: None,
         needs_reflow: false,

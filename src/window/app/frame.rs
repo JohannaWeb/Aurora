@@ -59,11 +59,7 @@ impl AuroraApp {
         needs_reflow || needs_redraw || nav_committed || self.fullscreen != prev_fs
     }
 
-    /// Forces a synchronous reflow of both supported workflows.
-    ///
-    /// This is intentionally dual-path: the live renderer paints through Blitz DOM
-    /// and Blitz Paint, while the legacy LayoutTree remains the source for tests,
-    /// screenshots, JS layout accessors, and current hit testing.
+    /// Lays the page out again now, at the window's current size.
     pub(in crate::window) fn perform_sync_reflow(&mut self) {
         let viewport = *self.input().viewport.borrow();
         self.reflow(viewport.width as u32, viewport.height as u32);

@@ -19,7 +19,6 @@ impl std::error::Error for CliError {}
 pub(crate) struct CliOptions {
     pub(crate) input_url: Option<String>,
     pub(crate) debug_dom: bool,
-    pub(crate) debug_style: bool,
     pub(crate) debug_layout: bool,
     pub(crate) allow_workspace_read: bool,
 }
@@ -33,7 +32,6 @@ impl CliOptions {
         let mut args = args.into_iter();
         let mut input_url = None;
         let mut debug_dom = env_flag("AURORA_DEBUG_DOM");
-        let mut debug_style = env_flag("AURORA_DEBUG_STYLE");
         let mut debug_layout = env_flag("AURORA_DEBUG_LAYOUT");
         let mut allow_workspace_read = env_flag("AURORA_ALLOW_WORKSPACE_READ");
 
@@ -51,7 +49,6 @@ impl CliOptions {
                 }
                 "--allow-workspace-read" => allow_workspace_read = true,
                 "--debug-dom" => debug_dom = true,
-                "--debug-style" => debug_style = true,
                 "--debug-layout" => debug_layout = true,
                 other if other.starts_with("--") => {
                     return Err(CliError {
@@ -68,7 +65,6 @@ impl CliOptions {
         Ok(Self {
             input_url,
             debug_dom,
-            debug_style,
             debug_layout,
             allow_workspace_read,
         })

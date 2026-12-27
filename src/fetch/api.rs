@@ -85,22 +85,6 @@ pub fn fetch_string_capped(
     }
 }
 
-pub fn fetch_bytes(
-    url: &str,
-    initiator: &Initiator,
-    identity: &Identity,
-) -> Result<Vec<u8>, FetchError> {
-    match authorize_url(url, &identity.capabilities)? {
-        AuthorizedTarget::Data => super::data_url::decode(url),
-        AuthorizedTarget::File(path) => std::fs::read(path).map_err(FetchError::Io),
-        AuthorizedTarget::Http(parsed) => super::http::fetch_bytes_with_capabilities(
-            parsed.as_str(),
-            initiator,
-            &identity.capabilities,
-        ),
-    }
-}
-
 /// Fetch a resource as immutable shared bytes so HTTP cache hits do not copy
 /// the cached response body.
 pub fn fetch_shared_bytes(
