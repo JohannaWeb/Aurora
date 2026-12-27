@@ -11,10 +11,7 @@ fn pointer_moves_fire_boundary_events_then_moves_trusted_with_related_targets() 
     .parse_document();
     let find = |id: &str| super::super::selectors::query::find_by_id(&dom, id).unwrap();
     let (a, b, c) = (find("a"), find("b"), find("c"));
-    let text_in_a = match &*a.borrow() {
-        crate::dom::Node::Element(el) => el.children[0].clone(),
-        _ => unreachable!(),
-    };
+    let text_in_a = a.children()[0].clone();
     let mut runtime = V8Runtime::new(dom.clone());
     runtime
         .eval_to_string(

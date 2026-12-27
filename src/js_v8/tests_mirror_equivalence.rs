@@ -135,20 +135,7 @@ fn blitz_render_sink_applies_dom_edits_and_rejects_stale_render_handles() {
     let mut doc_v1 =
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).expect("doc v1");
 
-    let box_el = {
-        let html = match &*dom.borrow() {
-            Node::Document { children, .. } => children[0].clone(),
-            _ => unreachable!(),
-        };
-        let body = match &*html.borrow() {
-            Node::Element(el) => el.children.last().unwrap().clone(),
-            _ => unreachable!(),
-        };
-        match &*body.borrow() {
-            Node::Element(el) => el.children[0].clone(),
-            _ => unreachable!(),
-        }
-    };
+    let box_el = dom.subtree().find(|node| node.is_tag("div")).unwrap();
 
     let handle_v1 = doc_v1.render_node_id(&box_el).expect("render handle v1");
     assert!(doc_v1.resolve_render_node_id(handle_v1).is_ok());

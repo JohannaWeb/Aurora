@@ -51,7 +51,7 @@ fn geometry_reads_force_layout_after_dom_and_style_changes() {
 /// first instead of measuring the stale tree.
 #[test]
 fn geometry_reads_rebuild_a_stale_render_snapshot_first() {
-    use crate::dom::Node;
+    use crate::dom::{Node, edit};
     use crate::render::SnapshotRebuildReason;
 
     let html = r#"<!DOCTYPE html><html><body style="margin:0"><div id="top" style="height:30px"></div></body></html>"#;
@@ -64,14 +64,11 @@ fn geometry_reads_rebuild_a_stale_render_snapshot_first() {
     runtime.perform_style_and_layout();
 
     // Simulate an insertion whose mirror into Blitz failed.
-    let body = find_tag(&dom, "body").expect("body");
+    let body = dom.subtree().find(|node| node.is_tag("body")).unwrap();
     let late = Node::element("div", vec![]);
-    if let Node::Element(el) = &mut *late.borrow_mut() {
-        el.attributes.insert("id".into(), "late".into());
-        el.attributes
-            .insert("style".into(), "height:40px;width:50px".into());
-    }
-    crate::dom::edit::append_child(&body, &late).unwrap();
+    edit::set_attribute(&late, "id".into(), "late".into()).unwrap();
+    edit::set_attribute(&late, "style".into(), "height:40px;width:50px".into()).unwrap();
+    edit::append_child(&body, &late).unwrap();
     runtime
         .registry
         .schedule_snapshot_rebuild_reason(SnapshotRebuildReason::SyncOperationFailed);
@@ -84,15 +81,4 @@ fn geometry_reads_rebuild_a_stale_render_snapshot_first() {
         Ok("30,50,40".into())
     );
     assert_eq!(runtime.registry.take_snapshot_rebuild_reason(), None);
-}
-
-fn find_tag(node: &crate::dom::NodePtr, tag: &str) -> Option<crate::dom::NodePtr> {
-    use crate::dom::Node;
-    let children = match &*node.borrow() {
-        Node::Element(el) if el.tag_name == tag => return Some(node.clone()),
-        Node::Element(el) => el.children.clone(),
-        Node::Document { children, .. } => children.clone(),
-        _ => return None,
-    };
-    children.iter().find_map(|child| find_tag(child, tag))
 }

@@ -1,6 +1,6 @@
 use markup5ever::{local_name, namespace_prefix, ns};
 
-use crate::dom::{Node, NodePtr, set_parent};
+use crate::dom::{Node, NodePtr, ShadowTreeBackend, SyntheticShadowTreeBackend};
 
 use super::BlitzDocument;
 use super::attrs::attr_qual_name_from_str;
@@ -30,11 +30,7 @@ pub(super) fn laid_out(document: &NodePtr) -> BlitzDocument {
 
 fn with_shadow_root(host: &NodePtr, shadow_children: Vec<NodePtr>) {
     let shadow_root = Node::document_fragment(shadow_children);
-    if let Node::Element(host_el) = &mut *host.borrow_mut() {
-        host_el.shadow_root = Some(shadow_root.clone());
-    }
-    set_parent(&shadow_root, host);
-    crate::dom::reparent_subtree(&shadow_root);
+    SyntheticShadowTreeBackend.adopt_shadow_root(host, &shadow_root);
 }
 
 #[test]

@@ -10,15 +10,8 @@ fn element(tag: &str, attrs: &[(&str, &str)]) -> NodePtr {
     Node::element_with_attributes(tag, attributes, Vec::new())
 }
 
-/// Append `child` to `parent`, keeping the parent back-pointer the
-/// ancestor walks rely on.
 fn append(parent: &NodePtr, child: &NodePtr) {
-    match &mut *parent.borrow_mut() {
-        Node::Element(el) => el.children.push(child.clone()),
-        Node::Document { children, .. } => children.push(child.clone()),
-        _ => panic!("only elements and documents take children"),
-    }
-    crate::dom::set_parent(child, parent);
+    crate::dom::edit::append_child(parent, child).unwrap();
 }
 
 /// A document-rooted tree, with `body` returned so tests can hang content

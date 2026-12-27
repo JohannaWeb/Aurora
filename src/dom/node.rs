@@ -1,16 +1,26 @@
-use std::cell::RefCell;
-use std::ops::Deref;
+use std::cell::{Ref, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 
 use super::{AttrNode, Attribute, Attributes};
 
 /// A node of a page. Clones are the same node, and `==` tells whether two are.
+///
+/// Its fields are for [`dom`](super) only, so that what is behind it can change.
+/// Everything else asks its methods, and changes nodes with [`super::edit`].
 #[derive(Debug, Clone)]
 pub struct NodePtr(Rc<RefCell<Node>>);
 
 impl NodePtr {
     pub(crate) fn new(node: Node) -> Self {
         Self(Rc::new(RefCell::new(node)))
+    }
+
+    pub(super) fn borrow(&self) -> Ref<'_, Node> {
+        self.0.borrow()
+    }
+
+    pub(super) fn borrow_mut(&self) -> RefMut<'_, Node> {
+        self.0.borrow_mut()
     }
 
     /// Tells nodes apart for as long as they are alive.
@@ -63,15 +73,6 @@ impl PartialEq for NodePtr {
 }
 
 impl Eq for NodePtr {}
-
-/// Until nothing outside `dom` reads the fields of a node any more.
-impl Deref for NodePtr {
-    type Target = RefCell<Node>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
 
 /// A link to a node that does not keep it alive, such as the one to its parent.
 #[derive(Debug, Clone, Default)]

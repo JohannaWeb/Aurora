@@ -4,7 +4,7 @@ use super::snapshot::{
     SnapshotRebuildThreshold, SnapshotRebuildThresholdMode, parse_snapshot_rebuild_threshold,
 };
 use crate::blitz_document::BlitzDocument;
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::identity::{Capabilities, Identity, IdentityKind};
 use crate::render::{SnapshotRebuildReason, ViewportSize};
 use std::cell::RefCell;
@@ -58,19 +58,8 @@ fn test_input() -> WindowInput {
 }
 
 fn find_element_by_id(node: &NodePtr, id: &str) -> Option<NodePtr> {
-    match &*node.borrow() {
-        Node::Element(el) if el.attributes.get("id").is_some_and(|value| value == id) => {
-            Some(node.clone())
-        }
-        Node::Element(el) => el
-            .children
-            .iter()
-            .find_map(|child| find_element_by_id(child, id)),
-        Node::Document { children, .. } => children
-            .iter()
-            .find_map(|child| find_element_by_id(child, id)),
-        Node::Text(_) | Node::Comment(_) | Node::Attr(_) => None,
-    }
+    let has_id = |node: &NodePtr| node.attribute("id").as_deref() == Some(id);
+    node.subtree().find(has_id)
 }
 
 #[test]
@@ -108,10 +97,7 @@ fn snapshot_rebuild_accounting_records_last_mirror_operation_id() {
         .unwrap_or_else(PoisonError::into_inner);
     let mut input = test_input();
     let item = find_element_by_id(&input.dom, "item").expect("fixture should have item");
-    if let Node::Element(el) = &mut *item.borrow_mut() {
-        el.attributes
-            .insert("data-state".to_string(), "ready".to_string());
-    }
+    crate::dom::edit::set_attribute(&item, "data-state".into(), "ready".into()).unwrap();
     let blitz_doc = input
         .blitz_doc
         .as_ref()

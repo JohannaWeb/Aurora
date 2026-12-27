@@ -48,20 +48,7 @@ fn inline_page_scripts_are_named_by_the_document_url() {
 }
 
 fn find_body_attribute(node: &crate::dom::NodePtr, name: &str) -> Option<String> {
-    let node = node.borrow();
-    let crate::dom::Node::Element(el) = &*node else {
-        return match &*node {
-            crate::dom::Node::Document { children, .. } => children
-                .iter()
-                .find_map(|child| find_body_attribute(child, name)),
-            _ => None,
-        };
-    };
-    el.attributes.get(name).cloned().or_else(|| {
-        el.children
-            .iter()
-            .find_map(|child| find_body_attribute(child, name))
-    })
+    node.subtree().find_map(|node| node.attribute(name))
 }
 
 fn headless_identity() -> Identity {

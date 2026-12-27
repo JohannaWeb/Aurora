@@ -12,13 +12,7 @@ fn page(html: &str) -> NodePtr {
 }
 
 fn id(node: &NodePtr) -> String {
-    let node = node.borrow();
-    node.as_element()
-        .unwrap()
-        .attributes
-        .get("id")
-        .unwrap()
-        .clone()
+    node.attribute("id").unwrap()
 }
 
 /// The ids of what `selector` finds in `scope`.

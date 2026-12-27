@@ -18,27 +18,8 @@ fn test_identity() -> Identity {
     )
 }
 
-fn element_children(node: &NodePtr) -> Vec<NodePtr> {
-    let Node::Element(el) = &*node.borrow() else {
-        panic!("expected element");
-    };
-    el.children.clone()
-}
-
 fn find_element_by_id(node: &NodePtr, id: &str) -> Option<NodePtr> {
-    match &*node.borrow() {
-        Node::Element(el) if el.attributes.get("id").is_some_and(|value| value == id) => {
-            Some(node.clone())
-        }
-        Node::Element(el) => el
-            .children
-            .iter()
-            .find_map(|child| find_element_by_id(child, id)),
-        Node::Document { children, .. } => children
-            .iter()
-            .find_map(|child| find_element_by_id(child, id)),
-        Node::Text(_) | Node::Comment(_) | Node::Attr(_) => None,
-    }
+    crate::js_v8::selectors::query::find_by_id(node, id)
 }
 
 #[test]
@@ -57,8 +38,8 @@ fn dispatcher_applies_append_child_and_marks_dirty() {
 
     assert_eq!(result.kind, DomMutationKind::AppendChild);
     assert!(result.render_synced);
-    assert_eq!(element_children(&parent).len(), 1);
-    assert!(element_children(&parent)[0] == child);
+    assert_eq!(parent.children().len(), 1);
+    assert!(parent.children()[0] == child);
     assert!(registry.has_dirty_bits());
 }
 
@@ -120,8 +101,8 @@ fn dispatcher_append_child_moves_render_mirror_between_parents() {
     );
 
     assert!(result.render_synced);
-    assert!(element_children(&from).is_empty());
-    assert!(element_children(&to)[0] == moved);
+    assert!(from.children().is_empty());
+    assert!(to.children()[0] == moved);
     assert_eq!(registry.take_snapshot_rebuild_reason(), None);
     render_doc
         .borrow()
@@ -146,7 +127,7 @@ fn dispatcher_applies_insert_before() {
         },
     );
 
-    let children = element_children(&parent);
+    let children = parent.children();
     assert_eq!(result.kind, DomMutationKind::InsertBefore);
     assert!(children[0] == first);
     assert!(children[1] == second);
@@ -172,13 +153,13 @@ fn dispatcher_insert_before_document_fragment_preserves_order() {
         },
     );
 
-    let children = element_children(&parent);
+    let children = parent.children();
     assert_eq!(result.kind, DomMutationKind::InsertBefore);
     assert_eq!(children.len(), 3);
     assert!(children[0] == first);
     assert!(children[1] == second);
     assert!(children[2] == anchor);
-    assert!(element_children(&fragment).is_empty());
+    assert!(fragment.children().is_empty());
 }
 
 #[test]
@@ -197,7 +178,7 @@ fn dispatcher_applies_remove_child() {
     );
 
     assert_eq!(result.kind, DomMutationKind::RemoveChild);
-    assert!(element_children(&parent).is_empty());
+    assert!(parent.children().is_empty());
     assert!(child.parent().is_none());
     assert!(registry.has_dirty_bits());
 }
@@ -219,7 +200,7 @@ fn dispatcher_applies_replace_child() {
         },
     );
 
-    let children = element_children(&parent);
+    let children = parent.children();
     assert_eq!(result.kind, DomMutationKind::ReplaceChild);
     assert_eq!(children.len(), 1);
     assert!(children[0] == new_child);
@@ -241,15 +222,9 @@ fn dispatcher_applies_set_attribute_and_marks_dirty() {
         },
     );
 
-    let Node::Element(el) = &*node.borrow() else {
-        panic!("expected element");
-    };
     assert_eq!(result.kind, DomMutationKind::SetAttribute);
     assert!(result.changed);
-    assert_eq!(
-        el.attributes.get("data-state").map(String::as_str),
-        Some("ready")
-    );
+    assert_eq!(node.attribute("data-state").as_deref(), Some("ready"));
     assert!(registry.has_dirty_bits());
 }
 
@@ -270,12 +245,9 @@ fn dispatcher_applies_remove_attribute_and_marks_dirty() {
         },
     );
 
-    let Node::Element(el) = &*node.borrow() else {
-        panic!("expected element");
-    };
     assert_eq!(result.kind, DomMutationKind::RemoveAttribute);
     assert!(result.changed);
-    assert!(!el.attributes.contains_key("data-state"));
+    assert!(!node.has_attribute("data-state"));
     assert!(registry.has_dirty_bits());
 }
 

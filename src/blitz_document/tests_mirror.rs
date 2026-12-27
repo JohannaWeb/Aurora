@@ -1,6 +1,4 @@
-#[cfg(debug_assertions)]
-use crate::dom::set_parent;
-use crate::dom::{Node, NodePtr};
+use crate::dom::{Node, NodePtr, ShadowTreeBackend, SyntheticShadowTreeBackend, edit};
 use crate::identity::{Capabilities, Identity, IdentityKind};
 
 use std::collections::BTreeMap;
@@ -25,19 +23,10 @@ pub(super) fn attr(name: &str, value: &str) -> BTreeMap<String, String> {
 
 #[cfg(debug_assertions)] // only used by debug-only mirror tests
 fn body_from_document(document: &NodePtr) -> NodePtr {
-    let Node::Document { children, .. } = &*document.borrow() else {
-        panic!("expected document node");
-    };
-    let html = children.first().expect("document should have html").clone();
-    let Node::Element(html_el) = &*html.borrow() else {
-        panic!("expected html element");
-    };
-    html_el
-        .children
-        .iter()
-        .find(|child| child.is_tag("body"))
+    document
+        .subtree()
+        .find(|node| node.is_tag("body"))
         .expect("document should have body")
-        .clone()
 }
 
 pub(super) fn document_with_body_children(children: Vec<NodePtr>) -> NodePtr {
@@ -78,31 +67,19 @@ fn debug_mirror_integrity_accepts_synced_dom_mutations() {
         .expect("Blitz document should build");
 
     let appended = Node::element("span", vec![Node::text("new")]);
-    if let Node::Element(body_el) = &mut *body.borrow_mut() {
-        body_el.children.push(appended.clone());
-    }
-    set_parent(&appended, &body);
+    edit::append_child(&body, &appended).unwrap();
     assert!(blitz_doc.sync_append_child(&body, &appended));
     blitz_doc.validate_mirror_integrity().unwrap();
 
-    if let Node::Element(item_el) = &mut *item.borrow_mut() {
-        item_el
-            .attributes
-            .insert("data-state".to_string(), "ready".to_string());
-    }
+    edit::set_attribute(&item, "data-state".into(), "ready".into()).unwrap();
     assert!(blitz_doc.sync_set_attribute(&item, "data-state", "ready"));
     blitz_doc.validate_mirror_integrity().unwrap();
 
-    if let Node::Text(text_node) = &mut *text.borrow_mut() {
-        text_node.content = "updated".to_string();
-    }
+    edit::set_text(&text, "updated".into()).unwrap();
     assert!(blitz_doc.sync_text_node(&text, "updated"));
     blitz_doc.validate_mirror_integrity().unwrap();
 
-    if let Node::Element(body_el) = &mut *body.borrow_mut() {
-        body_el.children.retain(|child| *child != appended);
-    }
-    crate::dom::clear_parent(&appended);
+    edit::remove_child(&body, &appended).unwrap();
     assert!(blitz_doc.sync_remove_child(&appended));
     blitz_doc.validate_mirror_integrity().unwrap();
 }
@@ -136,15 +113,9 @@ fn sync_all_attributes_diffs_add_update_and_remove() {
 
     // Polymer-style re-stamp: keep `rel`, change `href`, drop `data-stale`,
     // add `data-fresh`.
-    if let Node::Element(link_el) = &mut *link.borrow_mut() {
-        link_el.attributes.remove("data-stale");
-        link_el
-            .attributes
-            .insert("href".to_string(), "/b.css".to_string());
-        link_el
-            .attributes
-            .insert("data-fresh".to_string(), "1".to_string());
-    }
+    edit::remove_attribute(&link, "data-stale").unwrap();
+    edit::set_attribute(&link, "href".into(), "/b.css".into()).unwrap();
+    edit::set_attribute(&link, "data-fresh".into(), "1".into()).unwrap();
     assert!(blitz_doc.sync_all_attributes(&link));
     blitz_doc.validate_mirror_integrity().unwrap();
 
@@ -172,11 +143,7 @@ fn debug_mirror_integrity_accepts_synced_shadow_root() {
 
     let shadow_root =
         Node::document_fragment(vec![Node::element("span", vec![Node::text("shadow")])]);
-    if let Node::Element(host_el) = &mut *host.borrow_mut() {
-        host_el.shadow_root = Some(shadow_root.clone());
-    }
-    set_parent(&shadow_root, &host);
-    crate::dom::reparent_subtree(&shadow_root);
+    SyntheticShadowTreeBackend.adopt_shadow_root(&host, &shadow_root);
 
     assert!(blitz_doc.sync_attach_shadow_root(&host, &shadow_root, "open"));
     blitz_doc.validate_mirror_integrity().unwrap();
@@ -195,11 +162,7 @@ fn attaching_a_shadow_root_keeps_the_host_children_mirrored() {
     assert!(blitz_doc.blitz_node_id_for_dom(&light).is_some());
     let shadow_root =
         Node::document_fragment(vec![Node::element("strong", vec![Node::text("shadow")])]);
-    if let Node::Element(host_el) = &mut *host.borrow_mut() {
-        host_el.shadow_root = Some(shadow_root.clone());
-    }
-    set_parent(&shadow_root, &host);
-    crate::dom::reparent_subtree(&shadow_root);
+    SyntheticShadowTreeBackend.adopt_shadow_root(&host, &shadow_root);
 
     assert!(blitz_doc.sync_attach_shadow_root(&host, &shadow_root, "open"));
     blitz_doc.validate_mirror_integrity().unwrap();
@@ -214,11 +177,7 @@ fn initial_snapshot_includes_an_existing_shadow_root() {
     let host = Node::element("x-host", Vec::new());
     let shadow_root =
         Node::document_fragment(vec![Node::element("span", vec![Node::text("shadow")])]);
-    if let Node::Element(host_el) = &mut *host.borrow_mut() {
-        host_el.shadow_root = Some(shadow_root.clone());
-    }
-    set_parent(&shadow_root, &host);
-    crate::dom::reparent_subtree(&shadow_root);
+    SyntheticShadowTreeBackend.adopt_shadow_root(&host, &shadow_root);
     let document = document_with_body_children(vec![host]);
 
     let blitz_doc = BlitzDocument::try_from_dom(&document, None, &test_identity(), 800, 600)
@@ -253,11 +212,7 @@ fn mirror_mutation_trace_records_monotonic_operation_ids() {
     let mut blitz_doc = BlitzDocument::try_from_dom(&document, None, &test_identity(), 800, 600)
         .expect("Blitz document should build");
 
-    if let Node::Element(item_el) = &mut *item.borrow_mut() {
-        item_el
-            .attributes
-            .insert("data-state".to_string(), "ready".to_string());
-    }
+    edit::set_attribute(&item, "data-state".into(), "ready".into()).unwrap();
     assert!(blitz_doc.sync_set_attribute(&item, "data-state", "ready"));
     let first = blitz_doc
         .last_mirror_mutation_trace()
@@ -270,9 +225,7 @@ fn mirror_mutation_trace_records_monotonic_operation_ids() {
     assert_eq!(first.legacy_node, Some(legacy_node_key(&item)));
     assert!(first.blitz_node.is_some());
 
-    if let Node::Element(item_el) = &mut *item.borrow_mut() {
-        item_el.attributes.remove("data-state");
-    }
+    edit::remove_attribute(&item, "data-state").unwrap();
     assert!(blitz_doc.sync_remove_attribute(&item, "data-state"));
     let second = blitz_doc
         .last_mirror_mutation_trace()
@@ -309,9 +262,7 @@ fn replacing_children_forgets_the_whole_old_subtree() {
     let in_shadow = Node::element("b", Vec::new());
     let host = Node::element("x-host", vec![Node::text("old")]);
     let shadow_root = Node::document_fragment(vec![in_shadow.clone()]);
-    if let Node::Element(host_el) = &mut *host.borrow_mut() {
-        host_el.shadow_root = Some(shadow_root.clone());
-    }
+    SyntheticShadowTreeBackend.adopt_shadow_root(&host, &shadow_root);
     let parent = Node::element("p", vec![host.clone()]);
     let document = document_with_body_children(vec![parent.clone()]);
     let mut blitz_doc = BlitzDocument::try_from_dom(&document, None, &test_identity(), 800, 600)
@@ -319,10 +270,7 @@ fn replacing_children_forgets_the_whole_old_subtree() {
     assert!(blitz_doc.blitz_node_id_for_dom(&in_shadow).is_some());
 
     let new_child = Node::element("span", Vec::new());
-    if let Node::Element(el) = &mut *parent.borrow_mut() {
-        el.children = vec![new_child.clone()];
-    }
-    crate::dom::reparent_subtree(&parent);
+    edit::replace_children(&parent, vec![new_child.clone()]).unwrap();
     let count = blitz_doc.blitz_to_legacy.len();
     assert!(blitz_doc.sync_replace_children(&parent));
 

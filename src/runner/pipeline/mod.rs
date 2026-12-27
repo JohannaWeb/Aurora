@@ -81,7 +81,7 @@ fn viewport_size() -> ViewportSize {
 
 fn print_debug_output(cli: &CliOptions, window_input: &crate::window::WindowInput) {
     if cli.debug_dom {
-        println!("{}", window_input.dom.borrow());
+        println!("{}", window_input.dom);
     }
     if cli.debug_layout
         && let Some(blitz_doc) = &window_input.blitz_doc

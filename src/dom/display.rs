@@ -1,6 +1,6 @@
 use std::fmt::{self, Display, Formatter};
 
-use super::Node;
+use super::{Node, NodePtr};
 
 impl Node {
     fn fmt_with_indent(&self, f: &mut Formatter<'_>, depth: usize) -> fmt::Result {
@@ -35,8 +35,8 @@ impl Node {
     }
 }
 
-impl Display for Node {
+impl Display for NodePtr {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.fmt_with_indent(f, 0)
+        self.borrow().fmt_with_indent(f, 0)
     }
 }
