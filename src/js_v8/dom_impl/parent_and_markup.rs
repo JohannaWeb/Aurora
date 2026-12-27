@@ -104,21 +104,25 @@ impl ParentNodeMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-parentnode-queryselector>
     fn query_selector(
         _: Scope,
-        _: &Rc<NodeRegistry>,
+        registry: &Rc<NodeRegistry>,
         this: &NodePtr,
         selectors: String,
     ) -> Fallible<Option<NodePtr>> {
-        Ok(selectors::first_match(this, &parse_selectors(&selectors)?))
+        Ok(selectors::first_match(
+            registry,
+            this,
+            &parse_selectors(&selectors)?,
+        ))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-parentnode-queryselectorall>
     fn query_selector_all(
         _: Scope,
-        _: &Rc<NodeRegistry>,
+        registry: &Rc<NodeRegistry>,
         this: &NodePtr,
         selectors: String,
     ) -> Fallible<Collection> {
-        let nodes = selectors::all_matches(this, &parse_selectors(&selectors)?);
+        let nodes = selectors::all_matches(registry, this, &parse_selectors(&selectors)?);
         Ok(Collection::fixed(this, nodes))
     }
 

@@ -3,6 +3,7 @@ use super::parser::parse;
 use super::query::find_by_id;
 use crate::dom::NodePtr;
 use crate::html::Parser;
+use crate::js_v8::registry::NodeRegistry;
 
 fn page(html: &str) -> NodePtr {
     let document = Parser::new(html).parse_document();
@@ -23,15 +24,16 @@ fn id(node: &NodePtr) -> String {
 /// The ids of what `selector` finds in `scope`.
 fn ids_in(scope: &NodePtr, selector: &str) -> String {
     let selectors = parse(selector).expect("a valid selector");
-    let found = all_matches(scope, &selectors);
-    let first = first_match(scope, &selectors);
+    let registry = NodeRegistry::new();
+    let found = all_matches(&registry, scope, &selectors);
+    let first = first_match(&registry, scope, &selectors);
     assert_eq!(
         first.as_ref().map(std::rc::Rc::as_ptr),
         found.first().map(std::rc::Rc::as_ptr)
     );
     let ids = found.iter().map(|node| {
         // For `matches`, `:scope` is the node itself.
-        assert!(selector.contains(":scope") || matches(node, &selectors));
+        assert!(selector.contains(":scope") || matches(&registry, node, &selectors));
         id(node)
     });
     ids.collect::<Vec<_>>().join(" ")
@@ -107,8 +109,11 @@ fn scope_is_the_element_asked() {
     assert_eq!(ids_in(&div, ":scope > i"), "d");
     assert_eq!(ids_in(&page, ":root > body > div"), "a");
 
+    let registry = NodeRegistry::new();
     let inner = find_by_id(&page, "c").unwrap();
-    let closest = |selector: &str| closest(&inner, &parse(selector).unwrap()).map(|node| id(&node));
+    let closest = |selector: &str| {
+        closest(&registry, &inner, &parse(selector).unwrap()).map(|node| id(&node))
+    };
     assert_eq!(closest("div, p").as_deref(), Some("b"));
     assert!(closest("p:scope").is_none());
     assert!(closest("span").is_none());
@@ -137,4 +142,22 @@ fn invalid_selectors_do_not_parse() {
     for selector in ["*|*", "|a", ":hover", "::before", "p::after", ":is()"] {
         assert!(parse(selector).is_some(), "{selector:?} did not parse");
     }
+}
+
+#[test]
+fn form_controls_have_states() {
+    let page = page(
+        "<fieldset id=a disabled><legend><input id=b></legend><input id=c required></fieldset>\
+         <input id=d type=checkbox checked><input id=e type=radio><option id=f selected></option>\
+         <optgroup id=g disabled><option id=h></option></optgroup><textarea id=i readonly></textarea>\
+         <input id=j placeholder=x><input id=k placeholder=x value=y><p id=l contenteditable></p>",
+    );
+    assert_eq!(ids_in(&page, ":disabled"), "a c g h");
+    assert_eq!(ids_in(&page, ":enabled"), "b d e f i j k");
+    assert_eq!(ids_in(&page, ":checked"), "d f");
+    assert_eq!(ids_in(&page, ":required"), "c");
+    assert_eq!(ids_in(&page, ":optional"), "b d e i j k");
+    assert_eq!(ids_in(&page, ":read-write"), "b j k l");
+    assert_eq!(ids_in(&page, "input:read-only"), "c d e");
+    assert_eq!(ids_in(&page, ":placeholder-shown"), "j");
 }

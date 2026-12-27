@@ -16,11 +16,15 @@ use style::{LocalName, Namespace};
 
 use crate::dom::{ElementNode, Node, NodePtr, ShadowTreeBackend, SyntheticShadowTreeBackend};
 use crate::js_v8::dom_impl::collected::is_svg;
+use crate::js_v8::registry::NodeRegistry;
+use crate::js_v8::selectors::states;
 
 /// The elements a query came across. Selectors want elements they can copy,
 /// which an [`ElementRef`] is: a place in here.
-#[derive(Default)]
-pub(super) struct Elements(RefCell<Vec<Entry>>);
+pub(super) struct Elements<'a> {
+    registry: &'a NodeRegistry,
+    entries: RefCell<Vec<Entry>>,
+}
 
 struct Entry {
     node: NodePtr,
@@ -28,13 +32,20 @@ struct Entry {
     index: Option<usize>,
 }
 
-impl Elements {
+impl<'a> Elements<'a> {
+    pub(super) fn new(registry: &'a NodeRegistry) -> Self {
+        Self {
+            registry,
+            entries: RefCell::default(),
+        }
+    }
+
     /// `None` when `node` is not an element.
     pub(super) fn add(&self, node: NodePtr, index: Option<usize>) -> Option<ElementRef<'_>> {
         if !is_element(&node) {
             return None;
         }
-        let mut entries = self.0.borrow_mut();
+        let mut entries = self.entries.borrow_mut();
         entries.push(Entry { node, index });
         Some(ElementRef {
             elements: self,
@@ -44,7 +55,7 @@ impl Elements {
 
     /// Forgets all elements, which ends the use of every [`ElementRef`].
     pub(super) fn clear(&self) {
-        self.0.borrow_mut().clear();
+        self.entries.borrow_mut().clear();
     }
 }
 
@@ -62,7 +73,7 @@ pub(super) fn children(node: &Node) -> &[NodePtr] {
 
 #[derive(Clone, Copy)]
 pub(super) struct ElementRef<'a> {
-    elements: &'a Elements,
+    elements: &'a Elements<'a>,
     at: usize,
 }
 
@@ -74,14 +85,14 @@ impl fmt::Debug for ElementRef<'_> {
 
 impl ElementRef<'_> {
     fn read<R>(&self, read: impl FnOnce(&ElementNode) -> R) -> R {
-        match &*self.elements.0.borrow()[self.at].node.borrow() {
+        match &*self.elements.entries.borrow()[self.at].node.borrow() {
             Node::Element(el) => read(el),
             _ => unreachable!("only elements are added"),
         }
     }
 
     pub(super) fn node(&self) -> NodePtr {
-        self.elements.0.borrow()[self.at].node.clone()
+        self.elements.entries.borrow()[self.at].node.clone()
     }
 
     fn parent(&self) -> Option<NodePtr> {
@@ -94,7 +105,7 @@ impl ElementRef<'_> {
         let parent = parent.borrow();
         let siblings = children(&parent);
         let mut index = {
-            let entry = &self.elements.0.borrow()[self.at];
+            let entry = &self.elements.entries.borrow()[self.at];
             let here = |sibling: &NodePtr| Rc::ptr_eq(sibling, &entry.node);
             match entry.index {
                 Some(index) => index,
@@ -132,7 +143,7 @@ impl Element for ElementRef<'_> {
     type Impl = SelectorImpl;
 
     fn opaque(&self) -> OpaqueElement {
-        OpaqueElement::new(&*self.elements.0.borrow()[self.at].node)
+        OpaqueElement::new(&*self.elements.entries.borrow()[self.at].node)
     }
 
     fn parent_element(&self) -> Option<Self> {
@@ -216,8 +227,7 @@ impl Element for ElementRef<'_> {
                 self.read(|el| el.custom_element_defined || !el.tag_name.contains('-'))
             }
             NonTSPseudoClass::Lang(range) => self.language_matches(range),
-            // The other ones need the state of the page.
-            _ => false,
+            _ => states::matches(self.elements.registry, &self.node(), pseudo_class),
         }
     }
 

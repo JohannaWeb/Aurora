@@ -2,6 +2,7 @@ mod element;
 mod matching;
 mod parser;
 pub(crate) mod query;
+mod states;
 #[cfg(test)]
 mod tests;
 

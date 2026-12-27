@@ -147,6 +147,13 @@ impl BlitzDocument {
         changed
     }
 
+    /// Whether the pointer is over `node`, and whether it is pressed there.
+    pub(crate) fn pointer(&self, node: &NodePtr) -> (bool, bool) {
+        self.blitz_node_id_for_dom(node)
+            .and_then(|id| self.inner.get_node(id))
+            .map_or((false, false), |node| (node.is_hovered(), node.is_active()))
+    }
+
     /// Returns the cursor icon for the currently hovered layout node, if known.
     pub fn cursor_icon(&self) -> Option<winit::window::CursorIcon> {
         self.inner.get_cursor()

@@ -34,7 +34,7 @@ pub(in crate::js_v8) fn is_text_control(node: &NodePtr) -> bool {
     }
 }
 
-pub(super) fn input_value(registry: &NodeRegistry, node: &NodePtr) -> String {
+pub(in crate::js_v8) fn input_value(registry: &NodeRegistry, node: &NodePtr) -> String {
     let id = registry.register(node.clone());
     if let Some(value) = registry.input_values.borrow().get(&id) {
         return value.clone();
@@ -80,7 +80,7 @@ pub(in crate::js_v8) fn edit_text_input(
 
 /// Current checked state of a checkbox/radio `<input>`, falling back to the
 /// `checked` attribute while clean.
-pub(super) fn is_input_checked(registry: &NodeRegistry, node: &NodePtr) -> bool {
+pub(in crate::js_v8) fn is_input_checked(registry: &NodeRegistry, node: &NodePtr) -> bool {
     let id = registry.register(node.clone());
     if let Some(&checked) = registry.input_checked.borrow().get(&id) {
         return checked;

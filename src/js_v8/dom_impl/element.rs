@@ -220,21 +220,29 @@ impl ElementMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-element-closest>
     fn closest(
         _: Scope,
-        _: &Rc<NodeRegistry>,
+        registry: &Rc<NodeRegistry>,
         this: &NodePtr,
         selectors: String,
     ) -> Fallible<Option<NodePtr>> {
-        Ok(selectors::closest(this, &parse_selectors(&selectors)?))
+        Ok(selectors::closest(
+            registry,
+            this,
+            &parse_selectors(&selectors)?,
+        ))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-element-matches>
     fn matches(
         _: Scope,
-        _: &Rc<NodeRegistry>,
+        registry: &Rc<NodeRegistry>,
         this: &NodePtr,
         selectors: String,
     ) -> Fallible<bool> {
-        Ok(selectors::matches(this, &parse_selectors(&selectors)?))
+        Ok(selectors::matches(
+            registry,
+            this,
+            &parse_selectors(&selectors)?,
+        ))
     }
 
     fn webkit_matches_selector(

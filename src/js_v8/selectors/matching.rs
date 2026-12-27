@@ -14,12 +14,13 @@ use style::selector_parser::SelectorImpl;
 use super::element::{ElementRef, Elements, children, shadow_host_around};
 use super::parser::Selectors;
 use crate::dom::{DocumentMode, Node, NodePtr};
+use crate::js_v8::registry::NodeRegistry;
 
 type MatchingContext<'a> = ::selectors::context::MatchingContext<'a, SelectorImpl>;
 
 /// <https://dom.spec.whatwg.org/#dom-element-matches>
-pub(crate) fn matches(node: &NodePtr, selectors: &Selectors) -> bool {
-    with_scope(node, |elements, context| {
+pub(crate) fn matches(registry: &NodeRegistry, node: &NodePtr, selectors: &Selectors) -> bool {
+    with_scope(registry, node, |elements, context| {
         elements
             .add(node.clone(), None)
             .is_some_and(|element| matches_selector_list(selectors, element, context))
@@ -27,8 +28,12 @@ pub(crate) fn matches(node: &NodePtr, selectors: &Selectors) -> bool {
 }
 
 /// <https://dom.spec.whatwg.org/#dom-element-closest>
-pub(crate) fn closest(node: &NodePtr, selectors: &Selectors) -> Option<NodePtr> {
-    with_scope(node, |elements, context| {
+pub(crate) fn closest(
+    registry: &NodeRegistry,
+    node: &NodePtr,
+    selectors: &Selectors,
+) -> Option<NodePtr> {
+    with_scope(registry, node, |elements, context| {
         let mut current = elements.add(node.clone(), None);
         while let Some(element) = current {
             if matches_selector_list(selectors, element, context) {
@@ -41,9 +46,13 @@ pub(crate) fn closest(node: &NodePtr, selectors: &Selectors) -> Option<NodePtr> 
 }
 
 /// The first descendant of `scope` that matches.
-pub(crate) fn first_match(scope: &NodePtr, selectors: &Selectors) -> Option<NodePtr> {
+pub(crate) fn first_match(
+    registry: &NodeRegistry,
+    scope: &NodePtr,
+    selectors: &Selectors,
+) -> Option<NodePtr> {
     let mut found = None;
-    visit_matches(scope, selectors, |element| {
+    visit_matches(registry, scope, selectors, |element| {
         found = Some(element.node());
         true
     });
@@ -51,9 +60,13 @@ pub(crate) fn first_match(scope: &NodePtr, selectors: &Selectors) -> Option<Node
 }
 
 /// The descendants of `scope` that match, in tree order.
-pub(crate) fn all_matches(scope: &NodePtr, selectors: &Selectors) -> Vec<NodePtr> {
+pub(crate) fn all_matches(
+    registry: &NodeRegistry,
+    scope: &NodePtr,
+    selectors: &Selectors,
+) -> Vec<NodePtr> {
     let mut found = Vec::new();
-    visit_matches(scope, selectors, |element| {
+    visit_matches(registry, scope, selectors, |element| {
         found.push(element.node());
         false
     });
@@ -63,11 +76,12 @@ pub(crate) fn all_matches(scope: &NodePtr, selectors: &Selectors) -> Vec<NodePtr
 /// Calls `visit` with the descendants of `scope` that match, in tree order,
 /// until it returns true.
 fn visit_matches(
+    registry: &NodeRegistry,
     scope: &NodePtr,
     selectors: &Selectors,
     mut visit: impl FnMut(ElementRef) -> bool,
 ) {
-    with_scope(scope, |elements, context| {
+    with_scope(registry, scope, |elements, context| {
         // The parents of the current node, each with the index of its next child
         let mut path = vec![(scope.clone(), 0)];
         while let Some((parent, next)) = path.last_mut() {
@@ -91,8 +105,12 @@ fn visit_matches(
 
 /// Runs `find` with `scope` as the `:scope` element, or if it is a shadow root
 /// with its host as the `:host`.
-fn with_scope<R>(scope: &NodePtr, find: impl FnOnce(&Elements, &mut MatchingContext) -> R) -> R {
-    let elements = Elements::default();
+fn with_scope<R>(
+    registry: &NodeRegistry,
+    scope: &NodePtr,
+    find: impl FnOnce(&Elements, &mut MatchingContext) -> R,
+) -> R {
+    let elements = Elements::new(registry);
     let mut caches = SelectorCaches::default();
     let mut context = MatchingContext::new(
         MatchingMode::Normal,

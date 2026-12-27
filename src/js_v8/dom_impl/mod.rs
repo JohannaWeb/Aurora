@@ -141,7 +141,7 @@ pub(super) use activation::{
     activate, implicit_submission, request_navigation, scroll_to_document_fragment,
 };
 pub(in crate::js_v8) use attributes::set as set_element_attribute;
-pub(super) use controls::{edit_text_input, is_text_control};
+pub(super) use controls::{edit_text_input, input_value, is_input_checked, is_text_control};
 pub(super) use document::descendant_elements;
 pub(super) use focus::{dispatch_trusted_event, fire_event, fire_system_focus, focus_from_click};
 
