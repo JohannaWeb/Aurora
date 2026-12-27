@@ -1,175 +1,139 @@
-#![cfg_attr(not(test), allow(dead_code))]
-//! Exclusive logical DOM editing primitives.
+//! The one place that changes a tree of nodes.
 //!
-//! All structural validation runs before mutating child vectors or parent
-//! back-pointers, every `RefMut` borrow is dropped before returning, and edits
-//! return a [`ChangeSet`] that separate consumers (observers, render mirrors,
-//! diagnostics) process without re-entering the mutation logic.
+//! An edit is checked before anything changes, and returns a [`ChangeSet`]
+//! that says what did, for observers and the rendering.
 
 use std::rc::Rc;
 
 use super::change::{ChangeSet, DomChange, DomError};
-use super::{Node, NodePtr, clear_parent, parent_ptr, set_parent};
+use super::{Attribute, Node, NodePtr, clear_parent, parent_ptr, set_parent};
 
-fn is_container(node: &NodePtr) -> bool {
-    matches!(&*node.borrow(), Node::Element(_) | Node::Document { .. })
+const MAX_DEPTH: usize = 100_000;
+
+/// `None` for nodes that cannot have children.
+fn read_children<R>(node: &NodePtr, read: impl FnOnce(&[NodePtr]) -> R) -> Option<R> {
+    match &*node.borrow() {
+        Node::Element(el) => Some(read(&el.children)),
+        Node::Document { children, .. } => Some(read(children)),
+        _ => None,
+    }
+}
+
+/// `None` for nodes that cannot have children.
+fn write_children<R>(node: &NodePtr, write: impl FnOnce(&mut Vec<NodePtr>) -> R) -> Option<R> {
+    match &mut *node.borrow_mut() {
+        Node::Element(el) => Some(write(&mut el.children)),
+        Node::Document { children, .. } => Some(write(children)),
+        _ => None,
+    }
 }
 
 fn is_fragment(node: &NodePtr) -> bool {
     matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "#document-fragment")
 }
 
-/// True when `ancestor` is `node` or an inclusive parent-chain ancestor of `node`.
-fn is_inclusive_ancestor(ancestor: &NodePtr, node: &NodePtr) -> bool {
-    let mut cur = Some(node.clone());
-    for _ in 0..100_000 {
-        let Some(candidate) = cur else {
+/// Whether `ancestor` is `node`, or an ancestor of it when a shadow root and
+/// the contents of a template count as children of their host:
+/// <https://dom.spec.whatwg.org/#concept-tree-host-including-inclusive-ancestor>.
+pub(crate) fn is_host_including_ancestor(ancestor: &NodePtr, node: &NodePtr) -> bool {
+    let mut current = Some(node.clone());
+    // Bounded in case parent pointers ever form a loop
+    for _ in 0..MAX_DEPTH {
+        let Some(candidate) = current else {
             return false;
         };
         if Rc::ptr_eq(&candidate, ancestor) {
             return true;
         }
-        cur = parent_ptr(&candidate);
+        current = parent_ptr(&candidate);
     }
     false
 }
 
 fn child_index(parent: &NodePtr, child: &NodePtr) -> Option<usize> {
-    match &*parent.borrow() {
-        Node::Element(el) => el.children.iter().position(|c| Rc::ptr_eq(c, child)),
-        Node::Document { children, .. } => children.iter().position(|c| Rc::ptr_eq(c, child)),
-        _ => None,
-    }
+    read_children(parent, |children| {
+        children.iter().position(|it| Rc::ptr_eq(it, child))
+    })?
+}
+
+pub(crate) fn first_child(parent: &NodePtr) -> Option<NodePtr> {
+    read_children(parent, |children| children.first().cloned())?
 }
 
 fn next_sibling_of(parent: &NodePtr, child: &NodePtr) -> Option<NodePtr> {
-    match &*parent.borrow() {
-        Node::Element(el) => {
-            let pos = el.children.iter().position(|c| Rc::ptr_eq(c, child))?;
-            el.children.get(pos + 1).cloned()
-        }
-        Node::Document { children, .. } => {
-            let pos = children.iter().position(|c| Rc::ptr_eq(c, child))?;
-            children.get(pos + 1).cloned()
-        }
-        _ => None,
-    }
+    let next = child_index(parent, child)? + 1;
+    read_children(parent, |children| children.get(next).cloned())?
 }
 
-fn detach_single(child: &NodePtr) -> Option<NodePtr> {
-    let old_parent = parent_ptr(child)?;
-    {
-        let mut p = old_parent.borrow_mut();
-        match &mut *p {
-            Node::Element(el) => el.children.retain(|c| !Rc::ptr_eq(c, child)),
-            Node::Document { children, .. } => children.retain(|c| !Rc::ptr_eq(c, child)),
-            _ => {}
-        }
-    }
-    clear_parent(child);
-    Some(old_parent)
+/// Takes `node` out of its tree; returns the parent it had.
+fn detach(node: &NodePtr) -> Option<NodePtr> {
+    let parent = parent_ptr(node)?;
+    write_children(&parent, |children| {
+        children.retain(|child| !Rc::ptr_eq(child, node));
+    });
+    clear_parent(node);
+    Some(parent)
 }
 
-fn expand_if_fragment(node: &NodePtr) -> Vec<NodePtr> {
+/// `node` out of its tree with the parent it had, or if it is a fragment, the
+/// children it had.
+fn take_nodes(node: &NodePtr) -> Vec<(NodePtr, Option<NodePtr>)> {
     if !is_fragment(node) {
-        return vec![node.clone()];
+        return vec![(node.clone(), detach(node))];
     }
-    let taken = {
-        let mut b = node.borrow_mut();
-        match &mut *b {
-            Node::Element(el) => std::mem::take(&mut el.children),
-            _ => Vec::new(),
-        }
+    let nodes = write_children(node, std::mem::take).unwrap_or_default();
+    let take = |child: NodePtr| {
+        clear_parent(&child);
+        (child, None)
     };
-    for child in &taken {
-        clear_parent(child);
-    }
-    taken
+    nodes.into_iter().map(take).collect()
 }
 
-/// Pre-insert `child` (or its fragment children) into `parent` before
-/// `reference` (or at the end when `reference` is `None`).
+/// Inserts `node`, or the children of a fragment, before `reference`, or at
+/// the end without one: <https://dom.spec.whatwg.org/#concept-node-pre-insert>.
 pub(crate) fn insert_before(
     parent: &NodePtr,
-    child: &NodePtr,
+    node: &NodePtr,
     reference: Option<&NodePtr>,
 ) -> Result<ChangeSet, DomError> {
-    if !is_container(parent) {
+    if read_children(parent, |_| ()).is_none() || is_host_including_ancestor(node, parent) {
         return Err(DomError::HierarchyRequest);
     }
-    if is_inclusive_ancestor(child, parent) {
-        return Err(DomError::HierarchyRequest);
-    }
-    if let Some(ref_node) = reference
-        && child_index(parent, ref_node).is_none()
-    {
+    if reference.is_some_and(|reference| child_index(parent, reference).is_none()) {
         return Err(DomError::NotFound);
     }
-
-    // DOM pre-insert step 4: if reference === child, replace reference with
-    // child's next sibling BEFORE detaching child from parent.
-    let effective_ref: Option<NodePtr> = match reference {
-        Some(ref_node) if Rc::ptr_eq(ref_node, child) => next_sibling_of(parent, child),
-        Some(ref_node) => Some(ref_node.clone()),
-        None => None,
+    let reference = match reference {
+        Some(reference) if Rc::ptr_eq(reference, node) => next_sibling_of(parent, node),
+        reference => reference.cloned(),
     };
 
-    let nodes = expand_if_fragment(child);
+    let nodes = take_nodes(node);
+    let index = reference.as_ref().and_then(|it| child_index(parent, it));
+    write_children(parent, |children| {
+        let index = index.unwrap_or(children.len());
+        children.splice(index..index, nodes.iter().map(|(node, _)| node.clone()));
+    });
     let mut changes = ChangeSet::new();
-    for node in nodes {
-        if is_inclusive_ancestor(&node, parent) {
-            return Err(DomError::HierarchyRequest);
-        }
-        let previous_parent = detach_single(&node);
-        {
-            let mut p = parent.borrow_mut();
-            let kids = match &mut *p {
-                Node::Element(el) => &mut el.children,
-                Node::Document { children, .. } => children,
-                _ => return Err(DomError::HierarchyRequest),
-            };
-            match effective_ref
-                .as_ref()
-                .and_then(|r| kids.iter().position(|c| Rc::ptr_eq(c, r)))
-            {
-                Some(pos) => kids.insert(pos, node.clone()),
-                None => kids.push(node.clone()),
-            }
-        }
-        set_parent(&node, parent);
+    for (child, previous_parent) in nodes {
+        set_parent(&child, parent);
         changes.push(DomChange::ChildInserted {
             parent: parent.clone(),
-            child: node,
-            reference_child: effective_ref.clone(),
+            child,
+            reference_child: reference.clone(),
             previous_parent,
         });
     }
     Ok(changes)
 }
 
+#[cfg(test)]
 pub(crate) fn append_child(parent: &NodePtr, child: &NodePtr) -> Result<ChangeSet, DomError> {
     insert_before(parent, child, None)
 }
 
 pub(crate) fn remove_child(parent: &NodePtr, child: &NodePtr) -> Result<ChangeSet, DomError> {
-    if !is_container(parent) {
-        return Err(DomError::NotFound);
-    }
-    let Some(pos) = child_index(parent, child) else {
-        return Err(DomError::NotFound);
-    };
-    {
-        let mut p = parent.borrow_mut();
-        match &mut *p {
-            Node::Element(el) => {
-                el.children.remove(pos);
-            }
-            Node::Document { children, .. } => {
-                children.remove(pos);
-            }
-            _ => return Err(DomError::NotFound),
-        }
-    }
+    let index = child_index(parent, child).ok_or(DomError::NotFound)?;
+    write_children(parent, |children| children.remove(index));
     clear_parent(child);
     let mut changes = ChangeSet::new();
     changes.push(DomChange::ChildRemoved {
@@ -179,83 +143,53 @@ pub(crate) fn remove_child(parent: &NodePtr, child: &NodePtr) -> Result<ChangeSe
     Ok(changes)
 }
 
-/// DOM Standard `replace` (parent, new_child, old_child): resolves
-/// `referenceChild` BEFORE detaching so self-replacement and sibling moves
-/// preserve exact child order.
+/// <https://dom.spec.whatwg.org/#concept-node-replace>
 pub(crate) fn replace_child(
     parent: &NodePtr,
     new_child: &NodePtr,
     old_child: &NodePtr,
 ) -> Result<ChangeSet, DomError> {
-    if !is_container(parent) {
+    if is_host_including_ancestor(new_child, parent) {
         return Err(DomError::HierarchyRequest);
     }
-    if is_inclusive_ancestor(new_child, parent) {
-        return Err(DomError::HierarchyRequest);
-    }
-    if child_index(parent, old_child).is_none() {
-        return Err(DomError::NotFound);
-    }
-
-    let mut reference_child = next_sibling_of(parent, old_child);
-    if reference_child
+    child_index(parent, old_child).ok_or(DomError::NotFound)?;
+    // What the new child goes before, found before either of them moves
+    let mut reference = next_sibling_of(parent, old_child);
+    if reference
         .as_ref()
-        .is_some_and(|rc| Rc::ptr_eq(rc, new_child))
+        .is_some_and(|it| Rc::ptr_eq(it, new_child))
     {
-        reference_child = next_sibling_of(parent, new_child);
+        reference = next_sibling_of(parent, new_child);
     }
 
     let mut changes = remove_child(parent, old_child)?;
-    let insert_changes = insert_before(parent, new_child, reference_child.as_ref())?;
-    for c in insert_changes.changes() {
-        changes.push(c.clone());
+    let inserted = insert_before(parent, new_child, reference.as_ref())?;
+    for change in inserted.changes() {
+        changes.push(change.clone());
     }
     Ok(changes)
 }
 
-/// DOM Standard `replace all` (`ParentNode.replaceChildren`).
+/// <https://dom.spec.whatwg.org/#concept-node-replace-all>
 pub(crate) fn replace_children(
     parent: &NodePtr,
     new_children: Vec<NodePtr>,
 ) -> Result<ChangeSet, DomError> {
-    if !is_container(parent) {
+    let is_ancestor = |child: &NodePtr| is_host_including_ancestor(child, parent);
+    if new_children.iter().any(is_ancestor) {
         return Err(DomError::HierarchyRequest);
     }
-    for candidate in &new_children {
-        if is_inclusive_ancestor(candidate, parent) {
-            return Err(DomError::HierarchyRequest);
-        }
-    }
-
-    let removed = {
-        let mut p = parent.borrow_mut();
-        match &mut *p {
-            Node::Element(el) => std::mem::take(&mut el.children),
-            Node::Document { children, .. } => std::mem::take(children),
-            _ => return Err(DomError::HierarchyRequest),
-        }
-    };
-    for old in &removed {
-        clear_parent(old);
-    }
+    let removed = write_children(parent, std::mem::take).ok_or(DomError::HierarchyRequest)?;
+    removed.iter().for_each(clear_parent);
 
     let mut inserted = Vec::new();
-    for item in new_children {
-        for node in expand_if_fragment(&item) {
-            let _ = detach_single(&node);
-            set_parent(&node, parent);
-            inserted.push(node);
-        }
+    for child in &new_children {
+        inserted.extend(take_nodes(child).into_iter().map(|(node, _)| node));
     }
-    {
-        let mut p = parent.borrow_mut();
-        match &mut *p {
-            Node::Element(el) => el.children.extend(inserted.iter().cloned()),
-            Node::Document { children, .. } => children.extend(inserted.iter().cloned()),
-            _ => return Err(DomError::HierarchyRequest),
-        }
+    write_children(parent, |children| children.extend(inserted.iter().cloned()));
+    for child in &inserted {
+        set_parent(child, parent);
     }
-
     let mut changes = ChangeSet::new();
     changes.push(DomChange::ChildrenReplaced {
         parent: parent.clone(),
@@ -263,6 +197,46 @@ pub(crate) fn replace_children(
         inserted,
     });
     Ok(changes)
+}
+
+/// The contents of a `<template>`, which script-created ones get on first use.
+/// `None` for other nodes.
+pub(crate) fn template_contents(node: &NodePtr) -> Option<NodePtr> {
+    let contents = match &mut *node.borrow_mut() {
+        Node::Element(el) if el.tag_name.eq_ignore_ascii_case("template") => el
+            .template_contents
+            .get_or_insert_with(|| Node::document_fragment(Vec::new()))
+            .clone(),
+        _ => return None,
+    };
+    set_parent(&contents, node);
+    Some(contents)
+}
+
+pub(crate) fn set_template_contents(node: &NodePtr, contents: NodePtr) {
+    if let Node::Element(el) = &mut *node.borrow_mut() {
+        el.template_contents = Some(contents.clone());
+    }
+    set_parent(&contents, node);
+}
+
+/// Sets an attribute that has a namespace; returns the value it had.
+pub(crate) fn set_attribute_ns(node: &NodePtr, attribute: Attribute) -> Option<String> {
+    match &mut *node.borrow_mut() {
+        Node::Element(el) => el.attributes.set_ns(attribute),
+        _ => None,
+    }
+}
+
+pub(crate) fn remove_attribute_ns(
+    node: &NodePtr,
+    namespace: &str,
+    local_name: &str,
+) -> Option<Attribute> {
+    match &mut *node.borrow_mut() {
+        Node::Element(el) => el.attributes.remove_ns(Some(namespace), local_name),
+        _ => None,
+    }
 }
 
 pub(crate) fn set_attribute(

@@ -96,10 +96,7 @@ pub(super) fn set_namespaced_attribute(
     node: &NodePtr,
     attribute: Attribute,
 ) -> DomMutationResult {
-    let old_value = match &mut *node.borrow_mut() {
-        Node::Element(el) => el.attributes.set_ns(attribute.clone()),
-        _ => None,
-    };
+    let old_value = edit::set_attribute_ns(node, attribute.clone());
     let kind = DomMutationKind::SetAttribute;
     let value = Some(attribute.value());
     namespaced_attribute_changed(
@@ -118,12 +115,8 @@ pub(super) fn remove_namespaced_attribute(
     namespace: &str,
     local_name: &str,
 ) -> DomMutationResult {
-    let removed = match &mut *node.borrow_mut() {
-        Node::Element(el) => el.attributes.remove_ns(Some(namespace), local_name),
-        _ => None,
-    };
     let kind = DomMutationKind::RemoveAttribute;
-    match removed {
+    match edit::remove_attribute_ns(node, namespace, local_name) {
         Some(removed) => {
             let old_value = Some(removed.value());
             namespaced_attribute_changed(registry, node, kind, &removed, old_value, None)

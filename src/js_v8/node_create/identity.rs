@@ -246,18 +246,7 @@ pub(in crate::js_v8) fn sibling_of(
 /// Per spec, `template.innerHTML` reads and writes the template's content
 /// fragment, not its light children. Everything else targets the node itself.
 pub(in crate::js_v8) fn inner_html_target(node: &NodePtr) -> NodePtr {
-    let template_content = match &mut *node.borrow_mut() {
-        Node::Element(el) if el.tag_name.eq_ignore_ascii_case("template") => Some(
-            el.template_contents
-                .get_or_insert_with(|| Node::document_fragment(Vec::new()))
-                .clone(),
-        ),
-        _ => None,
-    };
-    if let Some(content) = &template_content {
-        crate::dom::set_parent(content, node);
-    }
-    template_content.unwrap_or_else(|| node.clone())
+    crate::dom::edit::template_contents(node).unwrap_or_else(|| node.clone())
 }
 
 pub(in crate::js_v8) fn child_nodes_of(node: &NodePtr) -> Vec<NodePtr> {

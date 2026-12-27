@@ -122,7 +122,7 @@ impl NodeMembers for Dom {
         this: &NodePtr,
         other: Option<NodePtr>,
     ) -> Fallible<bool> {
-        Ok(other.is_some_and(|other| mutation::contains_ptr(this, &other)))
+        Ok(other.is_some_and(|other| mutation::is_inclusive_ancestor(this, &other)))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-normalize>: in every

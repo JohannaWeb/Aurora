@@ -283,3 +283,33 @@ fn v8_text_content_replaces_all_children() {
     );
     assert_eq!(runtime.take_snapshot_rebuild_reason(), None);
 }
+
+#[test]
+fn trees_end_at_shadow_roots_and_template_contents() {
+    let dom = Parser::new("<!doctype html><body><p id=host></p></body>").parse_document();
+    let mut runtime = V8Runtime::new(dom);
+    let script = "(() => {
+        const seen = [];
+        const fails = (edit) => { try { edit(); return 'done'; } catch (error) { return error.name; } };
+        const host = document.getElementById('host');
+        const inner = host.attachShadow({ mode: 'open' }).appendChild(document.createElement('i'));
+        seen.push(document.contains(host), host.contains(inner), host.shadowRoot.contains(inner));
+        seen.push(fails(() => inner.append(host)));
+
+        const fragment = document.createDocumentFragment();
+        const template = fragment.appendChild(document.createElement('template'));
+        template.innerHTML = '<b></b><u></u>';
+        const bold = template.content.firstChild;
+        seen.push(template.contains(bold), fails(() => template.content.append(template)));
+        fragment.insertBefore(template.content, template);
+        seen.push(Array.from(fragment.childNodes, (node) => node.localName).join('+'));
+        seen.push(fragment.contains(bold), template.content.childNodes.length);
+        seen.push(fails(() => bold.append(fragment)));
+        return seen.join(' ');
+    })()";
+    assert_eq!(
+        runtime.eval_to_string(script).unwrap(),
+        "true false true HierarchyRequestError false HierarchyRequestError b+u+template true 0 \
+         HierarchyRequestError"
+    );
+}

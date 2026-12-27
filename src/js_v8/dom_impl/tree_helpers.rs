@@ -39,7 +39,10 @@ pub(super) fn insert<'n>(
         && is_document_fragment(node)
         && crate::dom::parent_ptr(parent).is_none()
     {
-        crate::dom::parent_ptr(node).filter(|owner| mutation::is_template_content_link(owner, node))
+        crate::dom::parent_ptr(node).filter(|owner| {
+            mutation::is_template_content_link(owner, node)
+                && !crate::dom::edit::is_host_including_ancestor(parent, owner)
+        })
     } else {
         None
     };

@@ -14,11 +14,9 @@ mod tests;
 mod tree_ops;
 
 pub(crate) use apply::apply_dom_mutation;
-#[allow(unused_imports)]
 pub(crate) use tree_ops::{
-    append_child_ptr, clone_node, collect_text, contains_ptr, insert_before_ptr, is_connected_to,
-    is_in_template_contents, is_template_content_link, prepend_child_ptr, remove_child_ptr,
-    replace_child_ptr, set_text_content,
+    clone_node, collect_text, is_connected_to, is_in_template_contents, is_inclusive_ancestor,
+    is_template_content_link,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,9 +117,7 @@ pub(crate) fn hierarchy_error(parent: &NodePtr, node: &NodePtr) -> Option<&'stat
     if matches!(&*node.borrow(), Node::Attr(_)) {
         return Some("Nodes of type 'Attr' may not be inserted inside nodes.");
     }
-    // Shadow trees hang off their host's children, so this also covers the
-    // spec's host-including ancestors.
-    if contains_ptr(node, parent) {
+    if crate::dom::edit::is_host_including_ancestor(node, parent) {
         return Some("The new child element contains the parent.");
     }
     None

@@ -80,7 +80,6 @@ pub(super) fn create_js_node<'s>(
     let mut is_custom_element = false;
     let mut is_canvas = false;
     let mut is_media = false;
-    let mut template_content: Option<NodePtr> = None;
     if let Node::Element(el) = &*node.borrow() {
         is_canvas = el.tag_name.eq_ignore_ascii_case("canvas");
         is_media =
@@ -88,24 +87,9 @@ pub(super) fn create_js_node<'s>(
         if el.tag_name != "#document-fragment" {
             is_custom_element = el.tag_name.contains('-');
         }
-        if el.tag_name.eq_ignore_ascii_case("template") {
-            template_content = Some(
-                el.template_contents
-                    .clone()
-                    .unwrap_or_else(|| Node::document_fragment(Vec::new())),
-            );
-        }
     }
 
-    if let Some(content) = template_content {
-        // Persist so later innerHTML writes land in the same fragment this
-        // JS `content` object wraps (script-created templates start empty).
-        if let Node::Element(el) = &mut *node.borrow_mut()
-            && el.template_contents.is_none()
-        {
-            el.template_contents = Some(content.clone());
-        }
-        crate::dom::set_parent(&content, &node);
+    if let Some(content) = crate::dom::edit::template_contents(&node) {
         let content_obj = create_js_node(scope, content, registry, _document);
         // Script-created/template-parsed content fragments bypass
         // document.createDocumentFragment and cloneNode, so explicitly pass

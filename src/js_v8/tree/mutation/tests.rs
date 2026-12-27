@@ -334,7 +334,7 @@ fn dispatcher_schedules_rebuild_when_render_sync_fails_and_still_notifies_observ
     let node = Node::element("div", Vec::new());
     // Attach directly without syncing the mirror to simulate a missing mapping on a connected node.
     let parent = find_element_by_id(&render_dom, "parent").unwrap();
-    append_child_ptr(&parent, &node);
+    crate::dom::edit::append_child(&parent, &node).unwrap();
 
     runtime
         .eval_to_string(

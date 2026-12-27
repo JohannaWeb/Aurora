@@ -8,9 +8,6 @@ use super::mirror::{
 use super::reactions::{
     enqueue_connected_reactions, enqueue_disconnected_reactions, enqueue_reactions_for_move,
 };
-use super::tree_ops::{
-    append_child_ptr, insert_before_ptr, prepend_child_ptr, remove_child_ptr, replace_child_ptr,
-};
 use super::{DomMutation, DomMutationKind, DomMutationResult, rejected_insertion};
 use crate::dom::{Node, NodePtr, change::DomChange, edit};
 use crate::js_v8::link_load;
@@ -43,7 +40,7 @@ fn apply_child_insertion(
     kind: DomMutationKind,
     parent: &NodePtr,
     node: &NodePtr,
-    insert_fn: impl FnOnce(),
+    reference: Option<&NodePtr>,
 ) -> DomMutationResult {
     let target_id = registry.register(parent.clone());
     let inserted_nodes = insertion_nodes(node);
@@ -51,7 +48,9 @@ fn apply_child_insertion(
     let moved_from = moved_from_parent(registry, node);
 
     enqueue_reactions_for_move(registry, node);
-    insert_fn();
+    if let Err(error) = edit::insert_before(parent, node, reference) {
+        log::warn!(target: "aurora::dom", "{kind:?} failed: {error:?}");
+    }
     enqueue_connected_reactions(registry, &inserted_nodes);
     script_load::inserted(registry, &inserted_nodes);
     link_load::inserted(registry, &inserted_nodes);
@@ -84,36 +83,29 @@ pub(crate) fn apply_dom_mutation(
     }
 
     match mutation {
-        DomMutation::AppendChild { parent, child } => apply_child_insertion(
-            registry,
-            DomMutationKind::AppendChild,
-            parent,
-            child,
-            || append_child_ptr(parent, child),
-        ),
-        DomMutation::PrependChild { parent, child } => apply_child_insertion(
-            registry,
-            DomMutationKind::PrependChild,
-            parent,
-            child,
-            || prepend_child_ptr(parent, child),
-        ),
+        DomMutation::AppendChild { parent, child } => {
+            apply_child_insertion(registry, DomMutationKind::AppendChild, parent, child, None)
+        }
+        DomMutation::PrependChild { parent, child } => {
+            let first = edit::first_child(parent);
+            let kind = DomMutationKind::PrependChild;
+            apply_child_insertion(registry, kind, parent, child, first.as_ref())
+        }
         DomMutation::InsertBefore {
             parent,
             new_child,
             ref_child,
-        } => apply_child_insertion(
-            registry,
-            DomMutationKind::InsertBefore,
-            parent,
-            new_child,
-            || insert_before_ptr(parent, new_child, ref_child),
-        ),
+        } => {
+            let kind = DomMutationKind::InsertBefore;
+            apply_child_insertion(registry, kind, parent, new_child, ref_child)
+        }
         DomMutation::RemoveChild { parent, child } => {
             let target_id = registry.register(parent.clone());
             let child_id = registry.register(child.clone());
             enqueue_disconnected_reactions(registry, child);
-            remove_child_ptr(parent, child);
+            if let Err(error) = edit::remove_child(parent, child) {
+                log::warn!(target: "aurora::dom", "RemoveChild failed: {error:?}");
+            }
             mutation_observer::queue_childlist(registry, target_id, vec![], vec![child_id]);
 
             let render_synced = sync_removed_node_from_render_document(registry, child);
@@ -148,7 +140,9 @@ pub(crate) fn apply_dom_mutation(
             if !self_replace {
                 enqueue_reactions_for_move(registry, new_child);
             }
-            replace_child_ptr(parent, new_child, old_child);
+            if let Err(error) = edit::replace_child(parent, new_child, old_child) {
+                log::warn!(target: "aurora::dom", "ReplaceChild failed: {error:?}");
+            }
             enqueue_connected_reactions(registry, &inserted_nodes);
             script_load::inserted(registry, &inserted_nodes);
             link_load::inserted(registry, &inserted_nodes);
@@ -243,25 +237,9 @@ pub(crate) fn apply_dom_mutation(
                 node,
                 &new_children,
             );
-            let changed = match &mut *node.borrow_mut() {
-                Node::Element(el) => {
-                    el.children = children;
-                    true
-                }
-                Node::Document {
-                    children: existing, ..
-                } => {
-                    *existing = children;
-                    true
-                }
-                _ => false,
-            };
+            let changed = edit::replace_children(node, children).is_ok();
             let mut render_synced = true;
             if changed {
-                for old in &old_children {
-                    crate::dom::clear_parent(old);
-                }
-                crate::dom::reparent_subtree(node);
                 enqueue_connected_reactions(registry, &new_children);
                 script_load::inserted(registry, &new_children);
                 link_load::inserted(registry, &new_children);
