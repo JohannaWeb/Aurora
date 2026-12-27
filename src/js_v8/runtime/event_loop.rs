@@ -1,6 +1,7 @@
 use std::time::Instant;
 
 use super::{V8Runtime, frame_scripts, frames, messages};
+use crate::js_v8::animation_events;
 
 impl crate::js_engine::EventLoopScheduler for V8Runtime {
     fn tick(&mut self, now: Instant) -> bool {
@@ -71,9 +72,19 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
     }
 
     fn advance_animations(&mut self, now: Instant) -> bool {
-        self.registry
-            .render_document()
-            .is_some_and(|document| document.borrow_mut().begin_frame(now))
+        let Some(document) = self.registry.render_document() else {
+            return false;
+        };
+        let animating = document.borrow_mut().begin_frame(now);
+        let events = document.borrow_mut().take_animation_events();
+        if !events.is_empty() {
+            let _entered = self.entered();
+            v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
+            for event in &events {
+                animation_events::fire(scope, &self.registry, event);
+            }
+        }
+        animating
     }
 
     fn is_animating(&self) -> bool {

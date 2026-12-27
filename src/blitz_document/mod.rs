@@ -23,6 +23,7 @@ mod tests_paint_net;
 #[cfg(test)]
 mod tests_requests;
 
+pub(crate) use animation::AnimationEvent;
 pub use loaders::{ImageLoad, StylesheetLoad, TextLoad};
 #[cfg(test)]
 pub use mapping::MirrorMutationResult;

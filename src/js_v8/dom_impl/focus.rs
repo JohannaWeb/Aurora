@@ -51,7 +51,7 @@ pub(super) fn is_focusable(node: &NodePtr) -> bool {
 }
 
 /// Constructs a trusted DOM event via `ctor_name` and dispatches it on `target`.
-fn dispatch_trusted_event(
+pub(in crate::js_v8) fn dispatch_trusted_event(
     scope: Scope,
     registry: &Rc<NodeRegistry>,
     target: &NodePtr,

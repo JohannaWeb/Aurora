@@ -143,7 +143,7 @@ pub(super) use activation::{
 pub(in crate::js_v8) use attributes::set as set_element_attribute;
 pub(super) use controls::{edit_text_input, is_text_control};
 pub(super) use document::descendant_elements;
-pub(super) use focus::{fire_event, fire_system_focus, focus_from_click};
+pub(super) use focus::{dispatch_trusted_event, fire_event, fire_system_focus, focus_from_click};
 
 pub(super) struct Dom;
 

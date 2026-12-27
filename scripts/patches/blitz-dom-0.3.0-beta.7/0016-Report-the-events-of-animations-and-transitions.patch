@@ -1,0 +1,331 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sun, 27 Dec 2026 12:39:07 +0000
+Subject: [PATCH] Report the events of animations and transitions
+
+What starts, ends, repeats and is cancelled is recorded, for the embedder to
+dispatch.
+
+diff --git a/src/document.rs b/src/document.rs
+index 3b9ffba..21d1ea0 100644
+--- a/src/document.rs
++++ b/src/document.rs
+@@ -379,6 +379,8 @@ pub struct BaseDocument {
+     // TODO: collapse animating state into a bitflags
+     /// Whether there are active CSS animations/transitions (so we should re-render every frame)
+     pub(crate) has_active_animations: bool,
++    /// Events of CSS animations/transitions the embedder has not taken yet
++    pub(crate) animation_events: Vec<crate::AnimationEvent>,
+     /// Whether there is a `<canvas>` element in the DOM (so we should re-render every frame)
+     pub(crate) has_canvas: bool,
+     /// Whether there are subdocuments that are animating (so we should re-render every frame)
+@@ -592,6 +594,7 @@ impl BaseDocument {
+             active_node_id: None,
+             mousedown_node_id: None,
+             has_active_animations: false,
++            animation_events: Vec::new(),
+             subdoc_is_animating: false,
+             has_canvas: false,
+             sub_document_nodes: HashSet::new(),
+diff --git a/src/lib.rs b/src/lib.rs
+index a81ce3d..bf184c5 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -110,7 +110,7 @@ pub use node::{
+ };
+ pub use parley::FontContext;
+ pub use scrolling::{ScrollBehavior, ScrollLogicalPosition};
+-pub use stylo::UserAgentStylesheet;
++pub use stylo::{AnimationEvent, AnimationEventKind, UserAgentStylesheet};
+ pub use tree::NodeTree;
+
+ /// Convert a Blitz [`NodeId`] into a [`taffy::NodeId`] (which wraps a `u64`).
+diff --git a/src/stylo/animation_events.rs b/src/stylo/animation_events.rs
+index 57b1a42..7d7606e 100644
+--- a/src/stylo/animation_events.rs
++++ b/src/stylo/animation_events.rs
+@@ -1,20 +1,190 @@
+-//! Moving CSS animations and transitions on in time.
++//! Moving CSS animations and transitions on in time, and the events that causes.
+
+ use std::sync::atomic::Ordering;
+
+ use blitz_traits::node_id::NodeId;
+-use style::animation::{AnimationSetKey, AnimationState};
++use style::animation::{
++    Animation, AnimationSetKey, AnimationState, ElementAnimationSet, KeyframesIterationState,
++    Transition,
++};
+ use style::invalidation::element::restyle_hints::RestyleHint;
++use style::selector_parser::PseudoElement;
+
+ use crate::BaseDocument;
+
++/// What happened to an animation or a transition.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum AnimationEventKind {
++    TransitionRun,
++    TransitionStart,
++    TransitionEnd,
++    TransitionCancel,
++    AnimationStart,
++    AnimationIteration,
++    AnimationEnd,
++    AnimationCancel,
++}
++
++impl AnimationEventKind {
++    /// The `type` of the DOM event.
++    pub fn event_type(self) -> &'static str {
++        match self {
++            Self::TransitionRun => "transitionrun",
++            Self::TransitionStart => "transitionstart",
++            Self::TransitionEnd => "transitionend",
++            Self::TransitionCancel => "transitioncancel",
++            Self::AnimationStart => "animationstart",
++            Self::AnimationIteration => "animationiteration",
++            Self::AnimationEnd => "animationend",
++            Self::AnimationCancel => "animationcancel",
++        }
++    }
++
++    pub fn is_transition(self) -> bool {
++        matches!(
++            self,
++            Self::TransitionRun
++                | Self::TransitionStart
++                | Self::TransitionEnd
++                | Self::TransitionCancel
++        )
++    }
++}
++
++/// An event of a CSS animation or transition, for the embedder to dispatch.
++#[derive(Debug, Clone, PartialEq)]
++pub struct AnimationEvent {
++    pub kind: AnimationEventKind,
++    pub node_id: NodeId,
++    /// The pseudo-element of the node which is animated, if not the node itself
++    pub pseudo: Option<PseudoElement>,
++    /// The animation's name or the transition's property
++    pub name: String,
++    /// How long the animation or transition has been running, in seconds
++    pub elapsed_time: f64,
++    /// When this happened on the document's timeline, in seconds
++    time: f64,
++}
++
++struct Reporter<'a> {
++    events: &'a mut Vec<AnimationEvent>,
++    node_id: NodeId,
++    pseudo: Option<PseudoElement>,
++    now: f64,
++}
++
++impl Reporter<'_> {
++    fn push(&mut self, kind: AnimationEventKind, name: String, elapsed_time: f64, time: f64) {
++        self.events.push(AnimationEvent {
++            kind,
++            node_id: self.node_id,
++            pseudo: self.pseudo.clone(),
++            name,
++            // Not -0.0
++            elapsed_time: elapsed_time.abs(),
++            time,
++        });
++    }
++
++    /// <https://drafts.csswg.org/css-transitions/#transition-events>
++    fn transition(&mut self, kind: AnimationEventKind, transition: &Transition) {
++        let duration = transition.property_animation.duration;
++        let (elapsed, time) = match kind {
++            AnimationEventKind::TransitionEnd => (duration, transition.start_time + duration),
++            AnimationEventKind::TransitionCancel => {
++                ((self.now - transition.start_time).max(0.0), self.now)
++            }
++            AnimationEventKind::TransitionStart => (
++                (-transition.delay).max(0.0).min(duration),
++                transition.start_time,
++            ),
++            _ => ((-transition.delay).max(0.0).min(duration), self.now),
++        };
++        let name = transition.property_animation.property_id().name();
++        self.push(kind, name.into_owned(), elapsed, time);
++    }
++
++    /// <https://drafts.csswg.org/css-animations/#events>
++    fn animation(&mut self, kind: AnimationEventKind, animation: &Animation) {
++        let iteration = match animation.iteration_state {
++            KeyframesIterationState::Finite(current, _)
++            | KeyframesIterationState::Infinite(current) => current,
++        };
++        let active_duration = match animation.iteration_state {
++            KeyframesIterationState::Finite(_, max) => max * animation.duration,
++            KeyframesIterationState::Infinite(_) => f64::MAX,
++        };
++        let earlier = iteration * animation.duration;
++        let (elapsed, time) = match kind {
++            AnimationEventKind::AnimationIteration => (earlier, animation.started_at),
++            AnimationEventKind::AnimationEnd => {
++                let this = animation.current_iteration_duration();
++                (earlier + this, animation.started_at + this)
++            }
++            AnimationEventKind::AnimationCancel => (
++                earlier + (self.now - animation.started_at).max(0.0),
++                self.now,
++            ),
++            _ => (
++                (-animation.delay).max(0.0).min(active_duration),
++                animation.started_at,
++            ),
++        };
++        self.push(kind, animation.name.to_string(), elapsed, time);
++    }
++
++    /// Move the set's animations and transitions on to the time of this frame.
++    fn tick(&mut self, set: &mut ElementAnimationSet) {
++        for animation in set.animations.iter_mut() {
++            if animation.state == AnimationState::Pending && animation.started_at <= self.now {
++                animation.state = AnimationState::Running;
++                self.animation(AnimationEventKind::AnimationStart, animation);
++            }
++            if animation.iterate_if_necessary(self.now) {
++                self.animation(AnimationEventKind::AnimationIteration, animation);
++            }
++            if animation.state == AnimationState::Running && animation.has_ended(self.now) {
++                animation.state = AnimationState::Finished;
++                self.animation(AnimationEventKind::AnimationEnd, animation);
++            }
++        }
++
++        for transition in set.transitions.iter_mut() {
++            if transition.state == AnimationState::Pending && transition.start_time <= self.now {
++                transition.state = AnimationState::Running;
++                self.transition(AnimationEventKind::TransitionStart, transition);
++            }
++            if transition.state == AnimationState::Running && transition.has_ended(self.now) {
++                transition.state = AnimationState::Finished;
++                self.transition(AnimationEventKind::TransitionEnd, transition);
++            }
++        }
++    }
++
++    /// Report what new styles started and cancelled.
++    fn style_changes(&mut self, set: &mut ElementAnimationSet) {
++        for animation in &set.animations {
++            if animation.state == AnimationState::Canceled {
++                self.animation(AnimationEventKind::AnimationCancel, animation);
++            }
++        }
++        for transition in &set.transitions {
++            if transition.state == AnimationState::Canceled {
++                self.transition(AnimationEventKind::TransitionCancel, transition);
++            } else if transition.is_new {
++                self.transition(AnimationEventKind::TransitionRun, transition);
++            }
++        }
++    }
++}
++
+ fn node_id(key: &AnimationSetKey) -> NodeId {
+     NodeId::from_u64(key.node.id() as u64)
+ }
+
+ impl BaseDocument {
+     /// Move animations and transitions on to the time of the current frame without
+-    /// computing styles.
++    /// computing styles, so that their events can be dispatched before the frame's scripts.
+     pub fn tick_animations(&mut self) {
+         self.tick_animations_at(self.animation_time());
+     }
+@@ -46,32 +216,27 @@ impl BaseDocument {
+                 self.nodes[node_id].set_restyle_hint(RestyleHint::RESTYLE_SELF);
+             }
+
+-            for animation in set.animations.iter_mut() {
+-                if animation.state == AnimationState::Pending && animation.started_at <= now {
+-                    animation.state = AnimationState::Running;
+-                }
+-                animation.iterate_if_necessary(now);
+-
+-                if animation.state == AnimationState::Running && animation.has_ended(now) {
+-                    animation.state = AnimationState::Finished;
+-                }
+-            }
+-
+-            for transition in set.transitions.iter_mut() {
+-                if transition.state == AnimationState::Pending && transition.start_time <= now {
+-                    transition.state = AnimationState::Running;
+-                }
+-                if transition.state == AnimationState::Running && transition.has_ended(now) {
+-                    transition.state = AnimationState::Finished;
+-                }
++            Reporter {
++                events: &mut self.animation_events,
++                node_id,
++                pseudo: key.pseudo_element.clone(),
++                now,
+             }
++            .tick(set);
+         }
+     }
+
+     /// Settle the animations and transitions a style traversal started or cancelled.
+-    pub(super) fn finish_animation_changes(&mut self) {
++    pub(super) fn finish_animation_changes(&mut self, now: f64) {
+         let mut sets = self.animations.sets.write();
+-        for set in sets.values_mut() {
++        for (key, set) in sets.iter_mut() {
++            Reporter {
++                events: &mut self.animation_events,
++                node_id: node_id(key),
++                pseudo: key.pseudo_element.clone(),
++                now,
++            }
++            .style_changes(set);
+             set.clear_canceled_animations();
+             for animation in set.animations.iter_mut() {
+                 animation.is_new = false;
+@@ -101,4 +266,17 @@ impl BaseDocument {
+         }
+         self.has_active_animations = sets.values().any(|state| state.needs_animation_ticks());
+     }
++
++    /// Whether there are animation events to take.
++    pub fn has_animation_events(&self) -> bool {
++        !self.animation_events.is_empty()
++    }
++
++    /// The events of animations and transitions since this was last called, in the order to
++    /// dispatch them.
++    pub fn take_animation_events(&mut self) -> Vec<AnimationEvent> {
++        let mut events = std::mem::take(&mut self.animation_events);
++        events.sort_by(|a, b| a.time.total_cmp(&b.time));
++        events
++    }
+ }
+diff --git a/src/stylo/mod.rs b/src/stylo/mod.rs
+index 62e53f6..c81bff5 100644
+--- a/src/stylo/mod.rs
++++ b/src/stylo/mod.rs
+@@ -11,6 +11,7 @@ mod svg_attrs;
+ mod traversal;
+ mod user_agent;
+
++pub use animation_events::{AnimationEvent, AnimationEventKind};
+ pub(crate) use device::{DeviceChanges, make_device, make_media_data};
+ pub(crate) use dom::BlitzNode;
+ pub(crate) use prefs::init_stylo_prefs;
+diff --git a/src/stylo/traversal.rs b/src/stylo/traversal.rs
+index 5a96557..05a2959 100644
+--- a/src/stylo/traversal.rs
++++ b/src/stylo/traversal.rs
+@@ -40,7 +40,7 @@ impl crate::document::BaseDocument {
+         self.tick_animations_at(now);
+         self.set_slot_handles(true);
+         self.restyle(now);
+-        self.finish_animation_changes();
++        self.finish_animation_changes(now);
+         self.set_slot_handles(false);
+     }
+

@@ -68,3 +68,71 @@ fn css_animations_and_transitions_follow_the_frames() {
     assert_eq!(width(&mut runtime, "moving"), 200.0);
     assert!(!runtime.is_animating());
 }
+
+const LOG: &str = "globalThis.seen = [];
+    for (const kind of ['run', 'start', 'end', 'cancel'])
+        document.addEventListener('transition' + kind, log);
+    for (const kind of ['start', 'iteration', 'end', 'cancel'])
+        document.addEventListener('animation' + kind, log);
+    function log(event) {
+        const { constructor, type, target, propertyName, animationName, elapsedTime } = event;
+        const name = propertyName || animationName;
+        const about = [type, target.id + event.pseudoElement, name, +elapsedTime.toFixed(3)];
+        if (constructor.name.toLowerCase() !== type.replace(/(ion).*/, '$1event')) about.push(constructor.name);
+        if (!event.isTrusted || !event.bubbles || event.cancelable) about.push('wrong flags');
+        seen.push(about.join(' '));
+    }";
+
+const TAKE: &str = "seen.splice(0).join(', ')";
+
+#[test]
+fn css_animations_and_transitions_fire_events() {
+    let page = "<style>
+        @keyframes blink { to { opacity: 0 } }
+        #a { transition: width 100ms linear, --size 1s; width: 10px; }
+        #a.wide { width: 20px; }
+        #a::before { content: 'x'; }
+        #a.blinking::before { animation: blink 40ms 2; }
+    </style><div id=a></div>";
+    let start = crate::clock::now();
+    let mut runtime = runtime_with_render_doc(Parser::new(page).parse_document());
+    let mut scheduler = FrameScheduler::new(start);
+    let mut frame = |runtime: &mut V8Runtime, ms: u64, script: &str| {
+        super::css_animations::frame(&mut scheduler, runtime, start + Duration::from_millis(ms));
+        let seen = runtime.eval_to_string(TAKE).unwrap();
+        runtime.eval_to_string(script).unwrap();
+        seen
+    };
+    runtime.eval_to_string(LOG).unwrap();
+    let (wide, narrow) = ("a.className = 'wide'", "a.className = ''");
+
+    assert_eq!(frame(&mut runtime, 1000, wide), "");
+    assert_eq!(frame(&mut runtime, 1020, ""), "");
+    assert_eq!(
+        frame(&mut runtime, 1040, ""),
+        "transitionrun a width 0, transitionstart a width 0"
+    );
+    assert_eq!(frame(&mut runtime, 1060, narrow), "");
+    assert_eq!(frame(&mut runtime, 1080, ""), "");
+    assert_eq!(
+        frame(&mut runtime, 1100, ""),
+        "transitioncancel a width 0.06, transitionrun a width 0, transitionstart a width 0"
+    );
+    assert_eq!(
+        frame(&mut runtime, 1300, "a.className = 'blinking'"),
+        "transitionend a width 0.06"
+    );
+    frame(&mut runtime, 1320, "");
+    assert_eq!(
+        frame(&mut runtime, 1340, ""),
+        "animationstart a::before blink 0"
+    );
+    assert_eq!(
+        frame(&mut runtime, 1370, ""),
+        "animationiteration a::before blink 0.04"
+    );
+    assert_eq!(
+        frame(&mut runtime, 1410, ""),
+        "animationend a::before blink 0.08"
+    );
+}

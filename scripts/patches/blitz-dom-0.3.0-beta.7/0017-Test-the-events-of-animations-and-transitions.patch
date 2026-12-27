@@ -1,0 +1,147 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sun, 27 Dec 2026 12:39:07 +0000
+Subject: [PATCH] Test the events of animations and transitions
+
+Run from the crate's directory with cargo test --lib, with the patched stylo and
+stylo_atoms given through --config patch.crates-io.
+
+diff --git a/src/animation_event_tests.rs b/src/animation_event_tests.rs
+new file mode 100644
+index 0000000..2036252
+--- /dev/null
++++ b/src/animation_event_tests.rs
+@@ -0,0 +1,120 @@
++use crate::AnimationEventKind::{self, *};
++use crate::{BaseDocument, DocumentConfig, NodeId, QualName};
++use blitz_traits::shell::{ColorScheme, Viewport};
++use blitz_traits::time::Timestamp;
++use markup5ever::{LocalName, ns};
++use std::time::Duration;
++
++struct Page {
++    doc: BaseDocument,
++    target: NodeId,
++}
++
++impl Page {
++    fn new(css: &str) -> Self {
++        let mut doc = BaseDocument::new(DocumentConfig {
++            viewport: Some(Viewport::new(800, 600, 1.0, ColorScheme::Light)),
++            ..Default::default()
++        });
++        let root = doc.root_node().id;
++        let name = |local: &str| QualName::new(None, ns!(html), LocalName::from(local));
++        let mut m = doc.mutate();
++        let [html, sheet, target] =
++            ["html", "style", "div"].map(|tag| m.create_element(name(tag), Vec::new()));
++        let text = m.create_text_node(css);
++        m.append_children(sheet, &[text]);
++        m.append_children(html, &[sheet, target]);
++        m.append_children(root, &[html]);
++        drop(m);
++        doc.resolve_at_time_origin();
++        Self { doc, target }
++    }
++
++    fn style(&mut self, css: &str) {
++        let name = QualName::new(None, ns!(), LocalName::from("style"));
++        self.doc.mutate().set_attribute(self.target, name, css);
++    }
++
++    /// The events at `ms`, before and after computing styles
++    fn frame(&mut self, ms: u64) -> Vec<(AnimationEventKind, String, u64)> {
++        self.doc
++            .set_frame_time(Timestamp::from_duration(Duration::from_millis(ms)));
++        self.doc.tick_animations();
++        self.doc.resolve_at_frame_time();
++        let events = self.doc.take_animation_events();
++        assert!(!self.doc.has_animation_events());
++        events
++            .into_iter()
++            .map(|event| {
++                assert_eq!(event.node_id, self.target);
++                let elapsed = (event.elapsed_time * 1000.0).round() as u64;
++                (event.kind, event.name, elapsed)
++            })
++            .collect()
++    }
++}
++
++fn event(kind: AnimationEventKind, name: &str, ms: u64) -> (AnimationEventKind, String, u64) {
++    (kind, name.to_string(), ms)
++}
++
++#[test]
++fn a_transition_reports_its_course() {
++    let mut page = Page::new("div { transition: opacity 100ms 20ms }");
++    page.style("opacity: 0.5");
++    assert_eq!(page.frame(10), [event(TransitionRun, "opacity", 0)]);
++    assert_eq!(page.frame(20), []);
++    assert_eq!(page.frame(40), [event(TransitionStart, "opacity", 0)]);
++    assert_eq!(page.frame(200), [event(TransitionEnd, "opacity", 100)]);
++    assert_eq!(page.frame(300), []);
++}
++
++#[test]
++fn a_replaced_transition_is_cancelled() {
++    let mut page = Page::new("div { transition: opacity 100ms }");
++    page.style("opacity: 0.5");
++    page.frame(10);
++    page.frame(30);
++    page.style("opacity: 0");
++    assert_eq!(
++        page.frame(60),
++        [
++            event(TransitionCancel, "opacity", 50),
++            event(TransitionRun, "opacity", 0),
++        ]
++    );
++}
++
++#[test]
++fn an_animation_reports_its_course() {
++    let css = "@keyframes fade { to { opacity: 0 } }";
++    let mut page = Page::new(css);
++    page.style("animation: fade 100ms 2");
++    assert_eq!(page.frame(10), []);
++    assert_eq!(page.frame(20), [event(AnimationStart, "fade", 0)]);
++    assert_eq!(page.frame(120), [event(AnimationIteration, "fade", 100)]);
++    assert_eq!(page.frame(220), [event(AnimationEnd, "fade", 200)]);
++
++    page.style("animation: none");
++    page.frame(230);
++    page.style("animation: fade 100ms infinite");
++    page.frame(240);
++    page.frame(250);
++    page.style("animation: none");
++    assert_eq!(page.frame(290), [event(AnimationCancel, "fade", 50)]);
++}
++
++#[test]
++fn events_come_in_the_order_they_happened() {
++    let mut page = Page::new("div { transition: opacity 80ms, width 40ms; width: 0 }");
++    page.style("opacity: 0; width: 9px");
++    page.frame(10);
++    page.frame(20);
++    assert_eq!(
++        page.frame(200),
++        [
++            event(TransitionEnd, "width", 40),
++            event(TransitionEnd, "opacity", 80),
++        ]
++    );
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index bf184c5..6ed6e1e 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -61,6 +61,8 @@ mod selection;
+ mod shadow_styles;
+ #[cfg(test)]
+ mod shadow_tree_tests;
++#[cfg(test)]
++mod animation_event_tests;
+ mod slots;
+ /// Implementations that interact with servo's style engine
+ mod stylo;
