@@ -160,13 +160,12 @@ impl NodeMembers for Dom {
         this: &NodePtr,
         options: GetRootNodeOptions,
     ) -> Fallible<NodePtr> {
-        use crate::dom::ShadowTreeBackend;
         let mut root = this.clone();
         loop {
             while let Some(parent) = parent_of(&root) {
                 root = parent;
             }
-            match crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(&root) {
+            match root.shadow_host() {
                 Some(host) if options.composed => root = host,
                 _ => return Ok(root),
             }

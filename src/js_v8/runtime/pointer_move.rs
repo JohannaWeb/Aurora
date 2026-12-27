@@ -4,16 +4,10 @@
 //! `pointerenter` on the new one, then their mouse counterparts. Every
 //! movement over an element then fires `pointermove` and `mousemove`.
 
-use crate::dom::{NodePtr, ShadowTreeBackend, SyntheticShadowTreeBackend};
+use crate::dom::NodePtr;
 
 use super::super::node_create::create_js_node;
 use super::{V8Runtime, exception_message, v8_str};
-
-/// The parent in the flat tree: a shadow root steps out to its host.
-fn flat_parent(node: &NodePtr) -> Option<NodePtr> {
-    node.parent()
-        .or_else(|| SyntheticShadowTreeBackend.host_for_shadow_root(node))
-}
 
 /// The element a hit lands on: a text node's nearest element ancestor.
 fn element_target(node: &NodePtr) -> Option<NodePtr> {
@@ -22,7 +16,7 @@ fn element_target(node: &NodePtr) -> Option<NodePtr> {
         if node.is_element() {
             return Some(node);
         }
-        cur = flat_parent(&node);
+        cur = node.parent();
     }
     None
 }
@@ -35,7 +29,7 @@ fn element_chain(node: Option<&NodePtr>) -> Vec<NodePtr> {
         if node.is_element() {
             chain.push(node.clone());
         }
-        cur = flat_parent(&node);
+        cur = node.parent();
     }
     chain
 }

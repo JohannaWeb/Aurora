@@ -197,8 +197,7 @@ pub(in crate::js_v8) fn implicit_submission(
 }
 
 fn activation_parent(node: &NodePtr) -> Option<NodePtr> {
-    use crate::dom::ShadowTreeBackend;
-    parent_of(node).or_else(|| crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(node))
+    parent_of(node).or_else(|| node.shadow_host())
 }
 
 fn find_labeled_control(doc: &NodePtr, label: &NodePtr) -> Option<NodePtr> {

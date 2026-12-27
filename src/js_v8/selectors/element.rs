@@ -13,7 +13,7 @@ use style::selector_parser::{NonTSPseudoClass, PseudoElement, SelectorImpl};
 use style::values::{AtomIdent, AtomString};
 use style::{LocalName, Namespace};
 
-use crate::dom::{Attribute, NodeKind, NodePtr, ShadowTreeBackend, SyntheticShadowTreeBackend};
+use crate::dom::{Attribute, NodeKind, NodePtr};
 use crate::js_v8::dom_impl::collected::is_svg;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::selectors::states;
@@ -137,8 +137,7 @@ impl Element for ElementRef<'_> {
     }
 
     fn parent_node_is_shadow_root(&self) -> bool {
-        self.parent()
-            .is_some_and(|parent| SyntheticShadowTreeBackend.is_shadow_root(&parent))
+        self.parent().is_some_and(|parent| parent.is_shadow_root())
     }
 
     fn containing_shadow_host(&self) -> Option<Self> {
@@ -305,11 +304,5 @@ fn namespace(node: &NodePtr) -> markup5ever::Namespace {
 
 /// The host of the shadow tree `node` is in.
 pub(super) fn shadow_host_around(node: &NodePtr) -> Option<NodePtr> {
-    let mut root = node.clone();
-    loop {
-        if let Some(host) = SyntheticShadowTreeBackend.host_for_shadow_root(&root) {
-            return Some(host);
-        }
-        root = root.parent()?;
-    }
+    node.containing_shadow_root()?.shadow_host()
 }

@@ -1,6 +1,6 @@
 use markup5ever::{local_name, namespace_prefix, ns};
 
-use crate::dom::{Node, NodePtr, ShadowTreeBackend, SyntheticShadowTreeBackend};
+use crate::dom::{Node, NodePtr, edit};
 
 use super::BlitzDocument;
 use super::attrs::attr_qual_name_from_str;
@@ -10,15 +10,13 @@ use super::build::{element_qual_name_from_str, namespace_for_children};
 use super::tests_mirror::{attr, test_identity};
 
 pub(super) fn styled_document(css: &str, body_children: Vec<NodePtr>) -> NodePtr {
-    let document = Node::document(vec![Node::element(
+    Node::document(vec![Node::element(
         "html",
         vec![
             Node::element("head", vec![Node::element("style", vec![Node::text(css)])]),
             Node::element("body", body_children),
         ],
-    )]);
-    crate::dom::reparent_subtree(&document);
-    document
+    )])
 }
 
 pub(super) fn laid_out(document: &NodePtr) -> BlitzDocument {
@@ -30,7 +28,7 @@ pub(super) fn laid_out(document: &NodePtr) -> BlitzDocument {
 
 fn with_shadow_root(host: &NodePtr, shadow_children: Vec<NodePtr>) {
     let shadow_root = Node::document_fragment(shadow_children);
-    SyntheticShadowTreeBackend.adopt_shadow_root(host, &shadow_root);
+    edit::attach_shadow(host, &shadow_root);
 }
 
 #[test]

@@ -7,7 +7,6 @@ use std::rc::Rc;
 use super::node_create::node_from_js;
 use super::registry::NodeRegistry;
 use super::window_members::replaceable_getter;
-use crate::dom::{ShadowTreeBackend, SyntheticShadowTreeBackend};
 
 type Event = Option<v8::Global<v8::Value>>;
 
@@ -53,11 +52,7 @@ pub(super) fn during(
     let registry = scope.get_current_context().get_slot::<NodeRegistry>();
     let in_shadow_tree = registry
         .and_then(|registry| node_from_js(scope, target, &registry))
-        .is_some_and(|node| {
-            SyntheticShadowTreeBackend
-                .nearest_shadow_root(&node)
-                .is_some()
-        });
+        .is_some_and(|node| node.containing_shadow_root().is_some());
     let previous = slot.0.borrow().clone();
     if !in_shadow_tree {
         *slot.0.borrow_mut() = Some(v8::Global::new(scope, event));

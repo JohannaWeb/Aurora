@@ -4,7 +4,7 @@ use blitz_html::HtmlDocument;
 use blitz_traits::shell::{ColorScheme, Viewport};
 use markup5ever::{LocalName, QualName, ns};
 
-use crate::dom::{NodeKind, NodePtr, ShadowTreeBackend};
+use crate::dom::{NodeKind, NodePtr};
 use crate::identity::Identity;
 
 use std::collections::{BTreeMap, HashMap};
@@ -248,10 +248,6 @@ pub(super) fn blitz_ids_for_dom_child(
     } else {
         vec![create_dom_node(mutator, child, parent_ns, maps)]
     }
-}
-
-pub(super) fn is_shadow_root_node(node: &NodePtr) -> bool {
-    crate::dom::SyntheticShadowTreeBackend.is_shadow_root(node)
 }
 
 pub(super) fn element_qual_name_from_str(

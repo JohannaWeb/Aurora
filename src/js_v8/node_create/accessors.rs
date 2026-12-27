@@ -1,4 +1,3 @@
-use crate::dom::ShadowTreeBackend;
 use crate::js_v8::custom_elements::CeReactionsGuard;
 use crate::js_v8::style_class::classlist;
 use crate::js_v8::tree::mutation;
@@ -55,8 +54,7 @@ pub(super) fn get_shadow_host(
         return;
     };
 
-    if let Some(host) = crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(&node_data.node)
-    {
+    if let Some(host) = node_data.node.shadow_host() {
         let js_node = create_js_node(scope, host, &node_data.registry, &node_data.document);
         retval.set(js_node.into());
     } else {

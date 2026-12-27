@@ -1,4 +1,4 @@
-use crate::dom::{Node, NodePtr, ShadowTreeBackend, SyntheticShadowTreeBackend, edit};
+use crate::dom::{Node, NodePtr, edit};
 use crate::identity::{Capabilities, Identity, IdentityKind};
 
 use std::collections::BTreeMap;
@@ -30,15 +30,13 @@ fn body_from_document(document: &NodePtr) -> NodePtr {
 }
 
 pub(super) fn document_with_body_children(children: Vec<NodePtr>) -> NodePtr {
-    let document = Node::document(vec![Node::element(
+    Node::document(vec![Node::element(
         "html",
         vec![
             Node::element("head", Vec::new()),
             Node::element("body", children),
         ],
-    )]);
-    crate::dom::reparent_subtree(&document);
-    document
+    )])
 }
 
 #[cfg(debug_assertions)]
@@ -143,7 +141,7 @@ fn debug_mirror_integrity_accepts_synced_shadow_root() {
 
     let shadow_root =
         Node::document_fragment(vec![Node::element("span", vec![Node::text("shadow")])]);
-    SyntheticShadowTreeBackend.adopt_shadow_root(&host, &shadow_root);
+    edit::attach_shadow(&host, &shadow_root);
 
     assert!(blitz_doc.sync_attach_shadow_root(&host, &shadow_root, "open"));
     blitz_doc.validate_mirror_integrity().unwrap();
@@ -162,7 +160,7 @@ fn attaching_a_shadow_root_keeps_the_host_children_mirrored() {
     assert!(blitz_doc.blitz_node_id_for_dom(&light).is_some());
     let shadow_root =
         Node::document_fragment(vec![Node::element("strong", vec![Node::text("shadow")])]);
-    SyntheticShadowTreeBackend.adopt_shadow_root(&host, &shadow_root);
+    edit::attach_shadow(&host, &shadow_root);
 
     assert!(blitz_doc.sync_attach_shadow_root(&host, &shadow_root, "open"));
     blitz_doc.validate_mirror_integrity().unwrap();
@@ -177,7 +175,7 @@ fn initial_snapshot_includes_an_existing_shadow_root() {
     let host = Node::element("x-host", Vec::new());
     let shadow_root =
         Node::document_fragment(vec![Node::element("span", vec![Node::text("shadow")])]);
-    SyntheticShadowTreeBackend.adopt_shadow_root(&host, &shadow_root);
+    edit::attach_shadow(&host, &shadow_root);
     let document = document_with_body_children(vec![host]);
 
     let blitz_doc = BlitzDocument::try_from_dom(&document, None, &test_identity(), 800, 600)
@@ -262,7 +260,7 @@ fn replacing_children_forgets_the_whole_old_subtree() {
     let in_shadow = Node::element("b", Vec::new());
     let host = Node::element("x-host", vec![Node::text("old")]);
     let shadow_root = Node::document_fragment(vec![in_shadow.clone()]);
-    SyntheticShadowTreeBackend.adopt_shadow_root(&host, &shadow_root);
+    edit::attach_shadow(&host, &shadow_root);
     let parent = Node::element("p", vec![host.clone()]);
     let document = document_with_body_children(vec![parent.clone()]);
     let mut blitz_doc = BlitzDocument::try_from_dom(&document, None, &test_identity(), 800, 600)

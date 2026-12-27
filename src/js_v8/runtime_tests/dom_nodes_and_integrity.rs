@@ -70,8 +70,8 @@ fn v8_detached_attribute_mutation_delivers_observer_records_without_rebuild() {
 #[test]
 fn v8_set_text_content_on_text_node_syncs_without_reborrow_panic() {
     // Regression: the SetTextContent dispatcher held `node.borrow_mut()` across
-    // the render-sync call. `sync_text_node` re-borrows the node via `parent_ptr`
-    // / `is_shadow_root_node`, which aborted the process with "RefCell already
+    // the render-sync call. `sync_text_node` re-borrows the node via `parent`
+    // / `is_shadow_root`, which aborted the process with "RefCell already
     // mutably borrowed". YouTube hit this immediately because Polymer rewrites
     // `textContent` on text nodes during hydration. Requires a render document so
     // the sync path actually runs.

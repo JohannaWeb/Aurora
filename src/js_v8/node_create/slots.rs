@@ -1,4 +1,4 @@
-use crate::dom::{NodeKind, NodePtr, ShadowTreeBackend};
+use crate::dom::NodePtr;
 
 use super::identity::{this_node, v8_str};
 use super::{NodeData, create_js_node};
@@ -20,21 +20,11 @@ fn assigned_flatten_flag(
         .unwrap_or(false)
 }
 
-/// The nodes assigned to a `<slot>`. With `flatten`, returns the flattened
-/// assignment (assigned nodes, or the slot's fallback content — with nested
-/// slots expanded — when nothing is assigned), which is exactly the slot's
-/// composed children.
-fn slot_assigned_nodes(node: &NodePtr, flatten: bool) -> Vec<NodePtr> {
-    let backend = crate::dom::shadow::SyntheticShadowTreeBackend;
-    if let Some(shadow_root) = backend.nearest_shadow_root(node)
-        && let Some(host) = backend.host_for_shadow_root(&shadow_root)
-    {
-        backend.distribute_slots(&host);
-    }
+fn slot_assigned_nodes(slot: &NodePtr, flatten: bool) -> Vec<NodePtr> {
     if flatten {
-        backend.composed_children(node)
+        slot.flattened_assigned_nodes()
     } else {
-        backend.assigned_nodes(node)
+        slot.assigned_nodes()
     }
 }
 
@@ -82,19 +72,6 @@ pub(super) fn assigned_elements(
     retval.set(nodes_to_js_array(scope, elements, &node_data).into());
 }
 
-/// Match a slottable to the first slot of that name in its parent's shadow tree.
-fn find_slot(node: &NodePtr) -> Option<(NodePtr, NodePtr)> {
-    if !matches!(node.kind(), NodeKind::Text | NodeKind::Element) {
-        return None;
-    }
-    let name = node.attribute("slot").unwrap_or_default();
-    let shadow = node.parent()?.shadow_root()?;
-    let slot = shadow
-        .subtree()
-        .find(|node| node.is_tag("slot") && node.attribute("name").unwrap_or_default() == name)?;
-    Some((shadow, slot))
-}
-
 pub(super) fn get_assigned_slot(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
@@ -104,7 +81,9 @@ pub(super) fn get_assigned_slot(
         return;
     };
     retval.set_null();
-    if let Some((root, slot)) = find_slot(&data.node) {
+    if let Some(slot) = data.node.assigned_slot()
+        && let Some(root) = slot.containing_shadow_root()
+    {
         let wrapper = create_js_node(scope, root, &data.registry, &data.document);
         if !super::shadow::root_is_closed(scope, wrapper) {
             retval.set(create_js_node(scope, slot, &data.registry, &data.document).into());
@@ -119,7 +98,7 @@ pub(super) fn assigned_slot_for_event(
     mut retval: v8::ReturnValue,
 ) {
     if let Some(data) = crate::js_v8::templates::node_handle(scope, args.this())
-        && let Some((_, slot)) = find_slot(&data.node)
+        && let Some(slot) = data.node.assigned_slot()
     {
         retval.set(create_js_node(scope, slot, &data.registry, &data.document).into());
     }

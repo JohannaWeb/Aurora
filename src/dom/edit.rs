@@ -215,6 +215,14 @@ pub(crate) fn set_template_contents(node: &NodePtr, contents: NodePtr) {
     set_parent(&contents, node);
 }
 
+/// Makes the fragment `shadow_root` the shadow root of `host`, which has none.
+pub(crate) fn attach_shadow(host: &NodePtr, shadow_root: &NodePtr) {
+    if let Node::Element(el) = &mut *host.borrow_mut() {
+        el.shadow_root = Some(shadow_root.clone());
+    }
+    set_parent(shadow_root, host);
+}
+
 pub(crate) fn set_document_mode(node: &NodePtr, new_mode: DocumentMode) {
     if let Node::Document { mode, .. } = &mut *node.borrow_mut() {
         *mode = new_mode;

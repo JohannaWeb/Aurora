@@ -1,4 +1,3 @@
-use crate::dom::ShadowTreeBackend;
 use crate::js_v8::tree::mutation;
 
 use super::create_js_node;
@@ -96,7 +95,6 @@ pub(super) fn attach_shadow(
     {
         return;
     }
-    crate::dom::SyntheticShadowTreeBackend.adopt_shadow_root(&node_data.node, &shadow_root);
     let _mutation_result = mutation::apply_dom_mutation(
         &node_data.registry,
         mutation::DomMutation::AttachShadow {

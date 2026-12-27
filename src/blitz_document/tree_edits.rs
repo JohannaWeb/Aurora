@@ -4,9 +4,7 @@ use markup5ever::ns;
 use crate::dom::NodePtr;
 
 use super::BlitzDocument;
-use super::build::{
-    BlitzNodeMaps, attach_shadow_root, blitz_ids_for_dom_child, is_shadow_root_node,
-};
+use super::build::{BlitzNodeMaps, attach_shadow_root, blitz_ids_for_dom_child};
 use super::mapping::{MirrorMutationFailure, MirrorOp, legacy_node_key, remove_subtree_mapping};
 use super::paint::catch_stylo_panic;
 
@@ -18,7 +16,7 @@ impl BlitzDocument {
             legacy_node: Some(legacy_node_key(child)),
             parent: Some(legacy_node_key(parent)),
             child: Some(legacy_node_key(child)),
-            shadow_root: is_shadow_root_node(child),
+            shadow_root: child.is_shadow_root(),
         };
         let Some(parent_id) = self.blitz_node_id_for_dom(parent) else {
             self.record_mirror_failure(
@@ -64,7 +62,7 @@ impl BlitzDocument {
             legacy_node: Some(legacy_node_key(new_child)),
             parent: Some(legacy_node_key(parent)),
             child: Some(legacy_node_key(new_child)),
-            shadow_root: is_shadow_root_node(new_child),
+            shadow_root: new_child.is_shadow_root(),
         };
         let Some(parent_id) = self.blitz_node_id_for_dom(parent) else {
             self.record_mirror_failure(
@@ -110,7 +108,7 @@ impl BlitzDocument {
             legacy_node: Some(legacy_node_key(child)),
             parent: child.parent().map(|parent| legacy_node_key(&parent)),
             child: Some(legacy_node_key(child)),
-            shadow_root: is_shadow_root_node(child),
+            shadow_root: child.is_shadow_root(),
         };
         let Some(child_id) = self.blitz_node_id_for_dom(child) else {
             self.record_mirror_failure(&op, MirrorMutationFailure::MissingMapping);
@@ -145,7 +143,7 @@ impl BlitzDocument {
             legacy_node: Some(legacy_node_key(new_child)),
             parent: Some(legacy_node_key(parent)),
             child: Some(legacy_node_key(new_child)),
-            shadow_root: is_shadow_root_node(new_child) || is_shadow_root_node(old_child),
+            shadow_root: new_child.is_shadow_root() || old_child.is_shadow_root(),
         };
         let Some(old_id) = self.blitz_node_id_for_dom(old_child) else {
             self.record_mirror_failure(

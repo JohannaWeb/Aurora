@@ -202,14 +202,12 @@ pub(in crate::js_v8) fn focus_from_click(
     registry: &Rc<NodeRegistry>,
     target: &NodePtr,
 ) {
-    use crate::dom::ShadowTreeBackend;
     let mut current = Some(target.clone());
     while let Some(node) = current {
         if is_focusable(&node) {
             return set_focus(scope, registry, Some(node));
         }
-        current = parent_of(&node)
-            .or_else(|| crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(&node));
+        current = parent_of(&node).or_else(|| node.shadow_host());
     }
     set_focus(scope, registry, None);
 }

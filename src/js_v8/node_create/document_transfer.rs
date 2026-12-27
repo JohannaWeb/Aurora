@@ -1,5 +1,4 @@
 //! Document.importNode and the same-document part of Document.adoptNode.
-use crate::dom::{ShadowTreeBackend, SyntheticShadowTreeBackend};
 use crate::js_v8::{dom_exception::throw_dom_exception, templates, tree::mutation};
 
 use super::{NodeData, call_global_hook, create_js_node, is_document_fragment, this_interface};
@@ -28,7 +27,7 @@ pub(super) fn import_node(
     let Some(source) = source(scope, args.get(0)) else {
         return super::super::runtime::type_error(scope, "importNode requires a Node");
     };
-    if source.node.is_document() || SyntheticShadowTreeBackend.is_shadow_root(&source.node) {
+    if source.node.is_document() || source.node.is_shadow_root() {
         throw_dom_exception(scope, "NotSupportedError", "This node cannot be imported");
         return;
     }
@@ -52,7 +51,7 @@ pub(super) fn adopt_node(
     let Some(source) = source(scope, args.get(0)) else {
         return super::super::runtime::type_error(scope, "adoptNode requires a Node");
     };
-    if SyntheticShadowTreeBackend.is_shadow_root(&source.node) {
+    if source.node.is_shadow_root() {
         throw_dom_exception(
             scope,
             "HierarchyRequestError",

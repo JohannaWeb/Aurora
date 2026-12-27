@@ -256,29 +256,23 @@ impl AuroraApp {
     }
 }
 
-/// Nearest common inclusive DOM ancestor of `a` and `b` (crossing shadow hosts
-/// via `SyntheticShadowTreeBackend` so slotted/shadow children resolve cleanly).
+/// Nearest common inclusive ancestor of `a` and `b`, out of shadow trees too.
 fn common_dom_ancestor(
     a: &crate::dom::NodePtr,
     b: &crate::dom::NodePtr,
 ) -> Option<crate::dom::NodePtr> {
-    use crate::dom::ShadowTreeBackend;
-    let next_parent = |node: &crate::dom::NodePtr| {
-        node.parent()
-            .or_else(|| crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(node))
-    };
     let mut ancestors = Vec::new();
     let mut cur = Some(a.clone());
     while let Some(node) = cur {
         ancestors.push(node.clone());
-        cur = next_parent(&node);
+        cur = node.parent();
     }
     let mut cur_b = Some(b.clone());
     while let Some(node) = cur_b {
         if ancestors.contains(&node) {
             return Some(node);
         }
-        cur_b = next_parent(&node);
+        cur_b = node.parent();
     }
     None
 }

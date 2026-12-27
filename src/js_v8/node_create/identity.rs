@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{NodeKind, NodePtr, ShadowTreeBackend};
+use crate::dom::{NodeKind, NodePtr};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::selectors::query;
 use crate::js_v8::templates;
@@ -66,9 +66,7 @@ pub(in crate::js_v8) fn interface_for(node: &NodePtr) -> &'static str {
                 name => crate::js_v8::bindings::html_interface(name),
             })
             .unwrap_or_default(),
-        NodeKind::Fragment if crate::dom::SyntheticShadowTreeBackend.is_shadow_root(node) => {
-            "ShadowRoot"
-        }
+        NodeKind::Fragment if node.is_shadow_root() => "ShadowRoot",
         NodeKind::Fragment => "DocumentFragment",
         NodeKind::Text => "Text",
         NodeKind::Comment => "Comment",
@@ -174,7 +172,7 @@ pub(in crate::js_v8) fn parent_of(node: &NodePtr) -> Option<NodePtr> {
     // intentionally absent from the host's light child list, so that helper
     // would treat the valid pointer as stale and clear it. Connectivity and the
     // `host` accessor use the retained back-pointer directly.
-    if is_document_fragment(node) || crate::dom::SyntheticShadowTreeBackend.is_shadow_root(node) {
+    if is_document_fragment(node) {
         return None;
     }
     // The back-pointer is authoritative (see `query::find_parent`): no pointer
@@ -229,7 +227,7 @@ pub(in crate::js_v8) fn child_nodes_of(node: &NodePtr) -> Vec<NodePtr> {
 /// `html` parsed as the contents of `context`.
 /// <https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#fragment-parsing-algorithm-steps>
 pub(in crate::js_v8) fn parsed_html_nodes(context: &NodePtr, html: &str) -> Vec<NodePtr> {
-    let host = crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(context);
+    let host = context.shadow_host();
     let element = host.as_ref().unwrap_or(context);
     let name = match element.read_tag_name(|name| markup5ever::LocalName::from(name)) {
         Some(_) if element.is_fragment() => markup5ever::local_name!("template"),

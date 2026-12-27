@@ -257,6 +257,7 @@ pub(crate) fn apply_dom_mutation(
             shadow_root,
             mode,
         } => {
+            edit::attach_shadow(host, shadow_root);
             let target_id = registry.register(host.clone());
             let render_synced =
                 registry.sync_shadow_root_to_render_document(host, shadow_root, mode);

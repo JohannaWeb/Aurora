@@ -8,7 +8,6 @@ use super::BlitzDocument;
 #[cfg(any(test, debug_assertions))]
 use super::attrs::blitz_attrs_to_map;
 #[cfg(any(test, debug_assertions))]
-use super::build::is_shadow_root_node;
 #[cfg(any(test, debug_assertions))]
 use super::mapping::legacy_node_key;
 
@@ -143,7 +142,7 @@ impl BlitzDocument {
                 !matches!(blitz_node.data, NodeData::Comment { .. }),
                 "legacy comment node maps to non-comment Blitz node",
             ),
-            NodeKind::Fragment if is_shadow_root_node(dom_node) => {
+            NodeKind::Fragment if dom_node.is_shadow_root() => {
                 let host = dom_node.parent();
                 let host_id = host.and_then(|host| self.blitz_node_id_for_dom(&host));
                 let hosted = host_id

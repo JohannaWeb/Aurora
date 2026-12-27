@@ -3,7 +3,7 @@ use blitz_dom::{BaseDocument, NodeId};
 use crate::dom::NodePtr;
 
 use super::BlitzDocument;
-use super::build::{BlitzNodeMaps, is_shadow_root_node};
+use super::build::BlitzNodeMaps;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MirrorMutationResult {
@@ -57,7 +57,7 @@ impl MirrorOp {
             legacy_node: Some(legacy_node_key(node)),
             parent: node.parent().map(|p| legacy_node_key(&p)),
             child: None,
-            shadow_root: is_shadow_root_node(node),
+            shadow_root: node.is_shadow_root(),
         }
     }
 
@@ -69,7 +69,7 @@ impl MirrorOp {
             legacy_node: Some(legacy_node_key(parent)),
             parent: Some(legacy_node_key(parent)),
             child: None,
-            shadow_root: is_shadow_root_node(parent),
+            shadow_root: parent.is_shadow_root(),
         }
     }
 }

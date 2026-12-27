@@ -235,29 +235,12 @@ pub struct ElementNode {
     /// only for a custom element still in the `undefined` or `failed` state.
     /// Written through by the custom-element registry on every state change.
     pub custom_element_defined: bool,
-    /// For `<slot>` elements, the list of light-DOM nodes assigned to this slot
-    /// by the distribution algorithm.
-    pub assigned_nodes: Vec<NodePtr>,
     /// Back-pointer to the parent node, maintained by the mutation primitives so
     /// connectivity/ancestor queries are O(depth) instead of full-tree scans.
     pub parent: WeakNode,
 }
 
 impl Node {
-    pub fn as_element(&self) -> Option<&ElementNode> {
-        match self {
-            Node::Element(el) => Some(el),
-            _ => None,
-        }
-    }
-
-    pub fn as_element_mut(&mut self) -> Option<&mut ElementNode> {
-        match self {
-            Node::Element(el) => Some(el),
-            _ => None,
-        }
-    }
-
     /// Create a document node wrapping top-level child nodes.
     #[allow(dead_code)]
     pub fn document(children: Vec<NodePtr>) -> NodePtr {
@@ -287,7 +270,6 @@ impl Node {
             template_contents: None,
             shadow_root: None,
             custom_element_defined: false,
-            assigned_nodes: Vec::new(),
             parent: WeakNode::default(),
         }));
         // Link any children supplied at construction time to this new node.
