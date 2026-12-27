@@ -1,0 +1,348 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sun, 27 Dec 2026 11:45:41 +0000
+Subject: [PATCH] Build boxes from the flat tree
+
+Box construction and damage propagation visit flat tree children, so that shadow
+trees and slotted nodes are laid out in place. iter_subtree_mut now includes
+shadow trees: it resets and removes whole subtrees.
+
+diff --git a/src/layout/construct.rs b/src/layout/construct.rs
+index cc4d164..b5dac1d 100644
+--- a/src/layout/construct.rs
++++ b/src/layout/construct.rs
+@@ -183,7 +183,7 @@ fn push_children_and_pseudos(layout_children: &mut ThinVec<NodeId>, node: &Node)
+     if let Some(before) = node.before() {
+         layout_children.push(before);
+     }
+-    layout_children.extend(node.children.iter().copied().filter(|child_id| {
++    layout_children.extend(node.flat_children().iter().copied().filter(|child_id| {
+         let child_node = node.with(*child_id);
+         child_node.data.kind() != NodeKind::Comment
+     }));
+@@ -264,7 +264,7 @@ fn push_hoisted_children_and_pseudos(
+         push_hoisted_child(doc, before, out, wrap);
+     }
+     // Take children array from node to avoid borrow checker issues.
+-    let children = std::mem::take(&mut doc.nodes[container_node_id].children);
++    let children = doc.nodes.take_flat_children(container_node_id);
+     for child_id in children.iter().copied() {
+         let child = &doc.nodes[child_id];
+         if child.data.kind() == NodeKind::Comment || child.is_collapsible_whitespace_node() {
+@@ -272,7 +272,7 @@ fn push_hoisted_children_and_pseudos(
+         }
+         push_hoisted_child(doc, child_id, out, wrap);
+     }
+-    doc.nodes[container_node_id].children = children;
++    doc.nodes.put_flat_children(children);
+     if let Some(after) = doc.nodes[container_node_id].after() {
+         push_hoisted_child(doc, after, out, wrap);
+     }
+@@ -282,7 +282,7 @@ fn push_non_whitespace_children_and_pseudos(layout_children: &mut ThinVec<NodeId
+     if let Some(before) = node.before() {
+         layout_children.push(before);
+     }
+-    layout_children.extend(node.children.iter().copied().filter(|child_id| {
++    layout_children.extend(node.flat_children().iter().copied().filter(|child_id| {
+         let child_node = node.with(*child_id);
+         !child_node.is_whitespace_node() && child_node.data.kind() != NodeKind::Comment
+     }));
+@@ -329,7 +329,7 @@ fn classify_flow_children(
+     // in the container's formatting context, and any other pseudo generates its own
+     // inline or block box in that formatting context.
+     let pseudo_ids = node.before().into_iter().chain(node.after());
+-    let child_ids = node.children.iter().copied().chain(pseudo_ids);
++    let child_ids = node.flat_children().iter().copied().chain(pseudo_ids);
+     for child_id in child_ids {
+         let child = &doc.nodes[child_id];
+
+@@ -513,7 +513,7 @@ fn collect_layout_children_with_wrap(
+     // Skip further construction if the node has no children or psuedo-children
+     {
+         let node = &doc.nodes[container_node_id];
+-        if node.children.is_empty() && node.before().is_none() && node.after().is_none() {
++        if node.flat_children().is_empty() && node.before().is_none() && node.after().is_none() {
+             return;
+         }
+     }
+@@ -540,7 +540,7 @@ fn collect_layout_children_with_wrap(
+             // display:contents hoists its text content into the container.
+             let container = &doc.nodes[container_node_id];
+             let has_text_node_or_contents = container
+-                .children
++                .flat_children()
+                 .iter()
+                 .copied()
+                 .chain(container.before())
+@@ -997,7 +997,7 @@ pub(crate) fn find_inline_layout_embedded_boxes(
+ ) {
+     flush_inline_pseudos_recursive(doc, inline_context_root_node_id);
+
+-    iter_children_and_pseudos!(doc.nodes[inline_context_root_node_id], |child_id| {
++    iter_children_and_pseudos!(doc.nodes, inline_context_root_node_id, |child_id| {
+         find_inline_layout_embedded_boxes_recursive(
+             &mut doc.nodes,
+             inline_context_root_node_id,
+@@ -1051,7 +1051,7 @@ pub(crate) fn find_inline_layout_embedded_boxes(
+                     }
+                     (DisplayOutside::None, DisplayInside::Contents) => {
+                         node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+-                        iter_children_and_pseudos!(nodes[node_id], |child_id| {
++                        iter_children_and_pseudos!(nodes, node_id, |child_id| {
+                             find_inline_layout_embedded_boxes_recursive(
+                                 nodes,
+                                 parent_id,
+@@ -1069,7 +1069,7 @@ pub(crate) fn find_inline_layout_embedded_boxes(
+                             node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+                         } else {
+                             node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+-                            iter_children_and_pseudos!(nodes[node_id], |child_id| {
++                            iter_children_and_pseudos!(nodes, node_id, |child_id| {
+                                 find_inline_layout_embedded_boxes_recursive(
+                                     nodes,
+                                     node_id,
+diff --git a/src/layout/damage.rs b/src/layout/damage.rs
+index e2c9996..928673c 100644
+--- a/src/layout/damage.rs
++++ b/src/layout/damage.rs
+@@ -78,7 +78,7 @@ impl BaseDocument {
+         }
+
+         let mut damage_from_children = RestyleDamage::empty();
+-        let children = std::mem::take(&mut self.nodes[node_id].children);
++        let children = self.nodes.take_flat_children(node_id);
+         for child in children.iter() {
+             damage_from_children |= self.propagate_damage_flags(*child);
+         }
+@@ -104,7 +104,7 @@ impl BaseDocument {
+         damage |= damage_from_children;
+
+         // Put children back
+-        self.nodes[node_id].children = children;
++        self.nodes.put_flat_children(children);
+
+         if damage.contains(CONSTRUCT_BOX) {
+             damage.insert(RestyleDamage::RELAYOUT);
+@@ -306,8 +306,8 @@ impl BaseDocument {
+             return;
+         }
+         let anonymous_blocks = std::mem::take(&mut node.anonymous_blocks);
+-        let children = std::mem::take(&mut node.children);
+         let (before, after) = (node.before(), node.after());
++        let children = self.nodes.take_flat_children(node_id);
+
+         for anon_id in anonymous_blocks.iter() {
+             self.clear_damage_and_dirty_flags(*anon_id);
+@@ -326,10 +326,10 @@ impl BaseDocument {
+
+         let node = &mut self.nodes[node_id];
+         node.anonymous_blocks = anonymous_blocks;
+-        node.children = children;
+         node.clear_damage_mut();
+         node.unset_damaged_descendants();
+         node.unset_dirty_descendants();
++        self.nodes.put_flat_children(children);
+     }
+ }
+
+diff --git a/src/layout/inline/build.rs b/src/layout/inline/build.rs
+index cfbe0bf..6afdf05 100644
+--- a/src/layout/inline/build.rs
++++ b/src/layout/inline/build.rs
+@@ -37,7 +37,7 @@ pub(crate) fn build_inline_layout_into(
+     let root_node = &nodes[inline_context_root_node_id];
+     let root_node_style = root_node.primary_styles().or_else(|| {
+         root_node
+-            .parent
++            .flat_parent()
+             .and_then(|parent_id| nodes[parent_id].primary_styles())
+     });
+
+@@ -115,7 +115,7 @@ pub(crate) fn build_inline_layout_into(
+         if let Some(before_id) = node.before() {
+             build_inline_layout_recursive(builder, boxes, nodes, before_id);
+         }
+-        for &child_id in node.children.iter() {
++        for &child_id in node.flat_children().iter() {
+             build_inline_layout_recursive(builder, boxes, nodes, child_id);
+         }
+         if let Some(after_id) = node.after() {
+@@ -179,7 +179,7 @@ pub(crate) fn build_inline_layout_into(
+                             // TODO: update span id for br spans
+                             builder.push_line_break(node_id);
+                         } else if node.before().is_some()
+-                            || !node.children.is_empty()
++                            || !node.flat_children().is_empty()
+                             || node.after().is_some()
+                         {
+                             let style = style
+diff --git a/src/layout/list.rs b/src/layout/list.rs
+index 8ac0380..cebcd02 100644
+--- a/src/layout/list.rs
++++ b/src/layout/list.rs
+@@ -22,7 +22,7 @@ pub(super) fn collect_list_item_children(
+     reversed: bool,
+     node_id: NodeId,
+ ) {
+-    let mut children = doc.nodes[node_id].children.clone();
++    let mut children = doc.nodes[node_id].flat_children().to_vec();
+     if reversed {
+         children.reverse();
+     }
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index 8a8c8f2..f66459c 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -174,7 +174,7 @@ impl BaseDocument {
+         // Anonymous blocks borrow their children from the DOM tree.
+         if !node.is_anonymous() {
+             for child in node
+-                .children
++                .flat_children()
+                 .iter()
+                 .copied()
+                 .chain(node.before())
+diff --git a/src/layout/table.rs b/src/layout/table.rs
+index 9c070a0..56bc4c3 100644
+--- a/src/layout/table.rs
++++ b/src/layout/table.rs
+@@ -214,10 +214,9 @@ pub(crate) fn build_table_context(
+     let mut cursor = ColumnCursor::default();
+
+     let wm = table_wm(doc, table_root_node_id);
++    let children = doc.nodes.take_flat_children(table_root_node_id);
+     let root_node = &mut doc.nodes[table_root_node_id];
+
+-    let children = std::mem::take(&mut root_node.children);
+-
+     let Some(stylo_styles) = root_node.primary_styles() else {
+         panic!("Ignoring table because it has no styles");
+     };
+@@ -419,8 +418,7 @@ pub(crate) fn build_table_context(
+         .map(|cell| cell.node_id)
+         .chain(oof_children.iter().map(|(node_id, _)| *node_id))
+         .collect();
+-    let root_node = &mut doc.nodes[table_root_node_id];
+-    root_node.children = children;
++    doc.nodes.put_flat_children(children);
+
+     (
+         TableContext {
+@@ -459,11 +457,11 @@ fn collect_columns(
+     match display.inside() {
+         DisplayInside::TableColumnGroup => {
+             let first_column = columns.len();
+-            let children = std::mem::take(&mut doc.nodes[node_id].children);
++            let children = doc.nodes.take_flat_children(node_id);
+             for child_id in children.iter().copied() {
+                 collect_columns(doc, child_id, wm, columns, column_sizes);
+             }
+-            doc.nodes[node_id].children = children;
++            doc.nodes.put_flat_children(children);
+             for column in &mut columns[first_column..] {
+                 column.group.get_or_insert(node_id);
+             }
+@@ -561,7 +559,7 @@ fn collect_table_cells(
+         | DisplayInside::TableFooterGroup
+         | DisplayInside::Contents => {
+             let first_row = rows.len();
+-            let children = std::mem::take(&mut doc.nodes[node_id].children);
++            let children = doc.nodes.take_flat_children(node_id);
+             for child_id in children.iter().copied() {
+                 doc.nodes[child_id]
+                     .remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+@@ -581,7 +579,7 @@ fn collect_table_cells(
+                     percent_columns,
+                 );
+             }
+-            doc.nodes[node_id].children = children;
++            doc.nodes.put_flat_children(children);
+             if display.inside() != DisplayInside::Contents {
+                 for row in &mut rows[first_row..] {
+                     row.group.get_or_insert(node_id);
+@@ -604,7 +602,7 @@ fn collect_table_cells(
+                 is_constrained: height.is_some(),
+             });
+
+-            let children = std::mem::take(&mut doc.nodes[node_id].children);
++            let children = doc.nodes.take_flat_children(node_id);
+             for child_id in children.iter().copied() {
+                 collect_table_cells(
+                     doc,
+@@ -622,7 +620,7 @@ fn collect_table_cells(
+                     percent_columns,
+                 );
+             }
+-            doc.nodes[node_id].children = children;
++            doc.nodes.put_flat_children(children);
+         }
+         DisplayInside::TableCell => {
+             // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+diff --git a/src/traversal.rs b/src/traversal.rs
+index 3147a67..6c392cc 100644
+--- a/src/traversal.rs
++++ b/src/traversal.rs
+@@ -4,14 +4,11 @@ use std::cmp::Ordering;
+ use crate::{BaseDocument, Node};
+
+ macro_rules! iter_children_and_pseudos {
+-    ($node_expr:expr, $cb:expr) => {{
+-        // Load node
+-        let node = &mut $node_expr;
+-
+-        // Copy before, after, and take children
+-        let before = node.before();
+-        let after = node.after();
+-        let children = core::mem::take(&mut node.children);
++    ($nodes:expr, $node_id:expr, $cb:expr) => {{
++        // Copy before, after, and take the flat tree children
++        let before = $nodes[$node_id].before();
++        let after = $nodes[$node_id].after();
++        let children = $nodes.take_flat_children($node_id);
+
+         if let Some(before) = before {
+             $cb(before)
+@@ -23,8 +20,7 @@ macro_rules! iter_children_and_pseudos {
+             $cb(after)
+         }
+
+-        // Reload node and put children back
+-        $node_expr.children = children;
++        $nodes.put_flat_children(children);
+     }};
+ }
+ pub(crate) use iter_children_and_pseudos;
+@@ -141,18 +137,20 @@ impl BaseDocument {
+         }
+     }
+
++    /// Visit the node's children in the flat tree
+     pub fn iter_children_mut(
+         &mut self,
+         node_id: NodeId,
+         mut cb: impl FnMut(NodeId, &mut BaseDocument),
+     ) {
+-        let children = std::mem::take(&mut self.nodes[node_id].children);
++        let children = self.nodes.take_flat_children(node_id);
+         for child_id in children.iter().cloned() {
+             cb(child_id, self);
+         }
+-        self.nodes[node_id].children = children;
++        self.nodes.put_flat_children(children);
+     }
+
++    /// Visit the node and its descendants, including those in shadow trees
+     pub fn iter_subtree_mut(
+         &mut self,
+         node_id: NodeId,
+@@ -165,6 +163,10 @@ impl BaseDocument {
+             node_id: NodeId,
+             cb: &mut impl FnMut(NodeId, &mut BaseDocument),
+         ) {
++            if let Some(root_id) = doc.nodes[node_id].shadow_root_id() {
++                cb(root_id, doc);
++                iter_subtree_mut_inner(doc, root_id, cb);
++            }
+             let children = std::mem::take(&mut doc.nodes[node_id].children);
+             for child_id in children.iter().cloned() {
+                 cb(child_id, doc);

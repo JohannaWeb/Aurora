@@ -1,0 +1,392 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sun, 27 Dec 2026 11:45:41 +0000
+Subject: [PATCH] Add shadow root nodes
+
+A shadow root is a node kind of its own, NodeData::ShadowRoot. Its host refers
+to it through ElementData::shadow_root and it is not among the host's children,
+so a walk over `children` stays inside one tree. Its parent is the host, so a
+walk over `parent` gets from a shadow tree to the document.
+
+First of a series that gives Blitz shadow DOM. Nothing creates shadow roots yet.
+Drop the series once upstream has shadow DOM.
+
+diff --git a/src/layout/construct.rs b/src/layout/construct.rs
+index 7dfd9a3..cc4d164 100644
+--- a/src/layout/construct.rs
++++ b/src/layout/construct.rs
+@@ -1088,7 +1088,7 @@ pub(crate) fn find_inline_layout_embedded_boxes(
+             NodeData::Comment { .. } | NodeData::Text(_) => {
+                 node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+             }
+-            NodeData::Document(_) => unreachable!(),
++            NodeData::Document(_) | NodeData::ShadowRoot(_) => unreachable!(),
+         }
+     }
+ }
+diff --git a/src/layout/inline/build.rs b/src/layout/inline/build.rs
+index de58517..cfbe0bf 100644
+--- a/src/layout/inline/build.rs
++++ b/src/layout/inline/build.rs
+@@ -240,7 +240,7 @@ pub(crate) fn build_inline_layout_into(
+             NodeData::Comment { .. } => {
+                 // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+             }
+-            NodeData::Document(_) => unreachable!(),
++            NodeData::Document(_) | NodeData::ShadowRoot(_) => unreachable!(),
+         }
+     }
+ }
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index aa21086..8a8c8f2 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -954,6 +954,7 @@ impl PrintTree for TaffyDebugTree<'_> {
+             // NodeData::Doctype { .. } => return "DOCTYPE",
+             NodeData::Text { .. } => node.node_debug_str().leak(),
+             NodeData::Comment { .. } => "COMMENT",
++            NodeData::ShadowRoot(_) => "SHADOW ROOT",
+             NodeData::AnonymousBlock(_) => "ANONYMOUS BLOCK",
+             NodeData::Element(_) => {
+                 let style = node.layout_style();
+diff --git a/src/lib.rs b/src/lib.rs
+index ca1ee26..5fe9971 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -100,7 +100,10 @@ pub use markup5ever::{
+     namespace_prefix, namespace_url, ns,
+ };
+ pub use mutator::DocumentMutator;
+-pub use node::{Attribute, DocumentData, ElementData, Node, NodeData, TextNodeData};
++pub use node::{
++    Attribute, DocumentData, ElementData, Node, NodeData, ShadowRootData, ShadowRootMode,
++    TextNodeData,
++};
+ pub use parley::FontContext;
+ pub use scrolling::{ScrollBehavior, ScrollLogicalPosition};
+ pub use stylo::UserAgentStylesheet;
+diff --git a/src/node/element.rs b/src/node/element.rs
+index 4a21bcd..f6760cc 100644
+--- a/src/node/element.rs
++++ b/src/node/element.rs
+@@ -93,6 +93,12 @@ pub struct ElementData {
+
+     /// The element's template contents (\<template\> elements only)
+     pub template_contents: Option<NodeId>,
++
++    /// The shadow root this element hosts
++    pub shadow_root: Option<NodeId>,
++
++    /// The nodes assigned to this element (\<slot\> elements in a shadow tree only)
++    pub(crate) slot: Option<Box<super::SlotData>>,
+     // /// Whether the node is a [HTML integration point] (https://html.spec.whatwg.org/multipage/#html-integration-point)
+     // pub mathml_annotation_xml_integration_point: bool,
+
+@@ -329,6 +335,9 @@ impl Clone for ElementData {
+             inline_layout_data: self.inline_layout_data.clone(),
+             list_item_data: self.list_item_data.clone(),
+             template_contents: self.template_contents,
++            // Both belong to the original's tree
++            shadow_root: None,
++            slot: None,
+
+             // Runtime state: reset to defaults.
+             presentational_hints: OnceLock::new(),
+@@ -444,6 +453,8 @@ impl ElementData {
+             list_item_data: None,
+             special_data: SpecialElementData::None,
+             template_contents: None,
++            shadow_root: None,
++            slot: None,
+             background_images: ThinVec::new(),
+             mask_images: ThinVec::new(),
+
+diff --git a/src/node/mod.rs b/src/node/mod.rs
+index e97afd6..bc57b6a 100644
+--- a/src/node/mod.rs
++++ b/src/node/mod.rs
+@@ -7,6 +7,7 @@ mod element;
+ mod node;
+ pub(crate) mod scrollbar;
+ mod serialize;
++mod shadow;
+ mod stylo_data;
+ #[cfg(feature = "svg")]
+ mod svg;
+@@ -28,6 +29,7 @@ pub use element::{
+ pub use node::*;
+ pub use parley_web::Affinity;
+ pub use scrollbar::{ScrollbarColor, ScrollbarRef, ScrollbarWidth};
++pub use shadow::{ShadowRootData, ShadowRootMode, SlotData};
+ pub use stylo_data::ComputedStyleRef;
+ #[cfg(feature = "svg")]
+ pub use svg::{SvgImageData, SvgIntrinsicDimensions};
+diff --git a/src/node/node.rs b/src/node/node.rs
+index bf0fcf1..f6d43c2 100644
+--- a/src/node/node.rs
++++ b/src/node/node.rs
+@@ -62,6 +62,8 @@ bitflags! {
+         const IS_IN_DOCUMENT = 0b00000100;
+         /// Whether the node is an inline box whose in-flow content is block-level only
+         const IS_INLINE_WITH_ONLY_BLOCK_CHILDREN = 0b00001000;
++        /// Whether the node is a descendant of a shadow root (kept for nodes in the document)
++        const IS_IN_SHADOW_TREE = 0b00010000;
+     }
+ }
+
+@@ -197,10 +199,20 @@ universal_accessors! {
+     // carries these:
+     element_state / element_state_mut: ElementState,
+     snapshot_handled / snapshot_handled_mut: AtomicBool,
+-    // `apply_selector_flags` deposits `for_parent()` flags on the parent node,
+-    // and the parent of the root <html> element is the document -- so the
+-    // document has to be able to hold selector flags too.
+-    selector_flags / selector_flags_mut: AtomicSelectorFlags,
++}
++
++impl Node {
++    /// `apply_selector_flags` deposits `for_parent()` flags on the parent node,
++    /// which can also be the document (for `<html>`) or a shadow root.
++    #[inline]
++    pub fn selector_flags(&self) -> &AtomicSelectorFlags {
++        match &self.data {
++            NodeData::Element(data) | NodeData::AnonymousBlock(data) => &data.selector_flags,
++            NodeData::Document(data) => &data.selector_flags,
++            NodeData::ShadowRoot(data) => &data.selector_flags,
++            _ => panic!("`selector_flags` is not available on this node kind"),
++        }
++    }
+ }
+
+ impl Node {
+@@ -919,6 +931,7 @@ pub enum NodeKind {
+     AnonymousBlock,
+     Text,
+     Comment,
++    ShadowRoot,
+ }
+
+ /// The different kinds of nodes in the DOM.
+@@ -941,6 +954,9 @@ pub enum NodeData {
+         /// The textual content of the comment
+         contents: String,
+     },
++
++    /// The root of a shadow tree. Its `parent` is the host.
++    ShadowRoot(Box<super::ShadowRootData>),
+     // /// A `DOCTYPE` with name, public id, and system id. See
+     // /// [document type declaration on wikipedia][https://en.wikipedia.org/wiki/Document_type_declaration]
+     // Doctype { name: String, public_id: String, system_id: String },
+@@ -993,6 +1009,7 @@ impl NodeData {
+             NodeData::AnonymousBlock(_) => NodeKind::AnonymousBlock,
+             NodeData::Text(_) => NodeKind::Text,
+             NodeData::Comment { .. } => NodeKind::Comment,
++            NodeData::ShadowRoot(_) => NodeKind::ShadowRoot,
+         }
+     }
+ }
+@@ -1199,6 +1216,7 @@ impl Node {
+                 )
+             }
+             NodeData::Comment { .. } => write!(s, "COMMENT"),
++            NodeData::ShadowRoot(_) => write!(s, "SHADOW ROOT"),
+             NodeData::AnonymousBlock(_) => write!(s, "AnonymousBlock"),
+             NodeData::Element(data) => {
+                 let name = &data.name;
+@@ -1379,7 +1397,7 @@ impl Node {
+             NodeData::Text(data) => {
+                 out.push_str(&data.content);
+             }
+-            NodeData::Element(..) | NodeData::AnonymousBlock(..) => {
++            NodeData::Element(..) | NodeData::AnonymousBlock(..) | NodeData::ShadowRoot(..) => {
+                 for child_id in self.children.iter() {
+                     self.with(*child_id).write_text_content(out);
+                 }
+diff --git a/src/node/serialize.rs b/src/node/serialize.rs
+index 743fef8..1cf94bf 100644
+--- a/src/node/serialize.rs
++++ b/src/node/serialize.rs
+@@ -182,6 +182,7 @@ impl Node {
+         match &self.data {
+             NodeData::Document(_) => {}
+             NodeData::Comment { .. } => {}
++            NodeData::ShadowRoot(_) => {}
+             NodeData::AnonymousBlock(_) => {}
+             // NodeData::Doctype { name, .. } => write!(s, "DOCTYPE {name}"),
+             NodeData::Text(data) => {
+diff --git a/src/node/shadow.rs b/src/node/shadow.rs
+new file mode 100644
+index 0000000..de1e8bc
+--- /dev/null
++++ b/src/node/shadow.rs
+@@ -0,0 +1,146 @@
++//! Shadow roots, slot assignment and the flat tree.
++//!
++//! A shadow root is a node of its own kind. Its host refers to it through
++//! [`ElementData::shadow_root`](super::ElementData::shadow_root) and it is not
++//! one of the host's `children`, so walking `children` stays inside one tree.
++//! The root's `parent` is the host, so walking `parent` upwards reaches the
++//! document from inside a shadow tree.
++//!
++//! Style, layout and painting use the flat tree instead, see [`super::flat_tree`].
++
++use blitz_traits::node_id::NodeId;
++use markup5ever::{local_name, ns};
++use std::collections::HashMap;
++use style::author_styles::AuthorStyles;
++use style::stylesheets::DocumentStyleSheet;
++use thin_vec::ThinVec;
++
++use super::{AtomicSelectorFlags, Node, NodeData, NodeFlags};
++
++/// Whether script outside the shadow tree can reach it through `Element.shadowRoot`
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum ShadowRootMode {
++    Open,
++    Closed,
++}
++
++/// The data of a shadow root node
++pub struct ShadowRootData {
++    pub mode: ShadowRootMode,
++    /// Selector flags of the root's children, as on their parent
++    pub(crate) selector_flags: AtomicSelectorFlags,
++    /// The stylesheets of the shadow tree, which apply to that tree only
++    pub(crate) styles: AuthorStyles<DocumentStyleSheet>,
++    /// The slot that each slotted child of the host is assigned to
++    pub(crate) assigned_slots: HashMap<NodeId, NodeId>,
++    /// The slots of the shadow tree, in tree order
++    pub(crate) slots: Vec<NodeId>,
++}
++
++impl ShadowRootData {
++    pub fn new(mode: ShadowRootMode) -> Self {
++        Self {
++            mode,
++            selector_flags: AtomicSelectorFlags::default(),
++            styles: AuthorStyles::new(),
++            assigned_slots: HashMap::new(),
++            slots: Vec::new(),
++        }
++    }
++}
++
++impl std::fmt::Debug for ShadowRootData {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        f.debug_struct("ShadowRootData")
++            .field("mode", &self.mode)
++            .field("slots", &self.slots)
++            .finish_non_exhaustive()
++    }
++}
++
++/// A copy starts without styles or assignments: those belong to the original's tree
++impl Clone for ShadowRootData {
++    fn clone(&self) -> Self {
++        Self::new(self.mode)
++    }
++}
++
++/// The nodes assigned to a slot
++#[derive(Debug, Default)]
++pub struct SlotData {
++    pub(crate) assigned: ThinVec<NodeId>,
++    /// `assigned` as pointers, for Stylo. Only filled during a style traversal,
++    /// when no node can move.
++    pub(crate) handles: Vec<*const Node>,
++}
++
++impl Node {
++    pub fn is_shadow_root(&self) -> bool {
++        matches!(self.data, NodeData::ShadowRoot(_))
++    }
++
++    pub fn shadow_root_data(&self) -> Option<&ShadowRootData> {
++        match &self.data {
++            NodeData::ShadowRoot(data) => Some(data),
++            _ => None,
++        }
++    }
++
++    pub(crate) fn shadow_root_data_mut(&mut self) -> Option<&mut ShadowRootData> {
++        match &mut self.data {
++            NodeData::ShadowRoot(data) => Some(data),
++            _ => None,
++        }
++    }
++
++    /// The shadow root this element hosts
++    pub fn shadow_root_id(&self) -> Option<NodeId> {
++        match &self.data {
++            NodeData::Element(data) => data.shadow_root,
++            _ => None,
++        }
++    }
++
++    /// The root of the shadow tree this node is in. A shadow root is in its own tree.
++    pub fn containing_shadow_root(&self) -> Option<&Node> {
++        let mut node = self;
++        while !node.is_shadow_root() {
++            node = node.parent_node()?;
++        }
++        Some(node)
++    }
++
++    /// [`Self::containing_shadow_root`] for a node in the document, where a flag
++    /// spares most nodes the walk
++    pub(crate) fn styled_containing_shadow_root(&self) -> Option<&Node> {
++        self.flags
++            .contains(NodeFlags::IS_IN_SHADOW_TREE)
++            .then(|| self.containing_shadow_root())
++            .flatten()
++    }
++
++    /// Whether children of this node are in a shadow tree
++    pub(crate) fn has_children_in_shadow_tree(&self) -> bool {
++        self.is_shadow_root() || self.flags.contains(NodeFlags::IS_IN_SHADOW_TREE)
++    }
++
++    pub fn is_slot_element(&self) -> bool {
++        matches!(&self.data, NodeData::Element(data)
++            if data.name.local == local_name!("slot") && data.name.ns == ns!(html))
++    }
++
++    /// The slot this child of a shadow host is assigned to
++    pub fn assigned_slot(&self) -> Option<NodeId> {
++        let root = self.parent_node()?.shadow_root_id()?;
++        let root = self.tree().get(root)?.shadow_root_data()?;
++        root.assigned_slots.get(&self.id).copied()
++    }
++
++    /// The nodes assigned to this slot
++    pub fn assigned_nodes(&self) -> &[NodeId] {
++        match &self.data {
++            NodeData::Element(data) => data.slot.as_ref().map_or(&[], |slot| &slot.assigned),
++            _ => &[],
++        }
++    }
++}
+diff --git a/src/util.rs b/src/util.rs
+index a6f8a11..d295674 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -114,6 +114,8 @@ pub fn walk_tree(indent: usize, node: &Node) {
+
+         NodeData::Comment { .. } => println!("<!-- COMMENT {id} -->"),
+
++        NodeData::ShadowRoot(data) => println!("#shadow-root {id} {:?}", data.mode),
++
+         NodeData::AnonymousBlock(_) => println!("{id} AnonymousBlock"),
+
+         NodeData::Element(data) => {
+@@ -134,6 +136,10 @@ pub fn walk_tree(indent: usize, node: &Node) {
+           // NodeData::ProcessingInstruction { .. } => unreachable!(),
+     }
+
++    if let Some(root) = node.shadow_root_id() {
++        walk_tree(indent + 2, node.with(root));
++    }
++
+     if !node.children.is_empty() {
+         for child_id in node.children.iter() {
+             walk_tree(indent + 2, node.with(*child_id));

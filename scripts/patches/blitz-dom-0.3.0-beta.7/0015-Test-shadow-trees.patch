@@ -1,0 +1,365 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sun, 27 Dec 2026 11:45:41 +0000
+Subject: [PATCH] Test shadow trees
+
+Run from the crate's directory with cargo test --lib, with the patched stylo and
+stylo_atoms given through --config patch.crates-io.
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 6a29bb2..a81ce3d 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -59,6 +59,8 @@ mod resolved_style;
+ mod scrolling;
+ mod selection;
+ mod shadow_styles;
++#[cfg(test)]
++mod shadow_tree_tests;
+ mod slots;
+ /// Implementations that interact with servo's style engine
+ mod stylo;
+diff --git a/src/shadow_tree_tests.rs b/src/shadow_tree_tests.rs
+new file mode 100644
+index 0000000..3fb2459
+--- /dev/null
++++ b/src/shadow_tree_tests.rs
+@@ -0,0 +1,338 @@
++use crate::node::ShadowRootMode;
++use crate::{Attribute, BaseDocument, DocumentConfig, DocumentMutator, NodeId, QualName};
++use blitz_traits::shell::{ColorScheme, Viewport};
++use markup5ever::{LocalName, ns};
++
++fn name(local: &str) -> QualName {
++    QualName::new(None, ns!(html), LocalName::from(local))
++}
++
++fn attr(local: &str) -> QualName {
++    QualName::new(None, ns!(), LocalName::from(local))
++}
++
++fn el(m: &mut DocumentMutator<'_>, tag: &str, attrs: &[(&str, &str)], kids: &[NodeId]) -> NodeId {
++    let attrs = attrs.iter().map(|(key, value)| Attribute {
++        name: attr(key),
++        value: value.to_string(),
++    });
++    let id = m.create_element(name(tag), attrs.collect());
++    m.append_children(id, kids);
++    id
++}
++
++fn sheet(m: &mut DocumentMutator<'_>, css: &str) -> NodeId {
++    let text = m.create_text_node(css);
++    el(m, "style", &[], &[text])
++}
++
++/// A document with `<html><body>`, and the body
++fn page() -> (BaseDocument, NodeId) {
++    let mut doc = BaseDocument::new(DocumentConfig {
++        viewport: Some(Viewport::new(800, 600, 1.0, ColorScheme::Light)),
++        ..Default::default()
++    });
++    let root = doc.root_node().id;
++    let mut m = doc.mutate();
++    let body = el(&mut m, "body", &[("style", "margin: 0")], &[]);
++    let html = el(&mut m, "html", &[], &[body]);
++    m.append_children(root, &[html]);
++    drop(m);
++    (doc, body)
++}
++
++fn style(doc: &BaseDocument, id: NodeId, property: &str) -> String {
++    doc.resolved_style_value(id, property)
++}
++
++fn height(doc: &BaseDocument, id: NodeId) -> f32 {
++    doc.get_node(id).unwrap().final_layout().size.height
++}
++
++const RED: &str = "rgb(255, 0, 0)";
++const GREEN: &str = "rgb(0, 128, 0)";
++const BLUE: &str = "rgb(0, 0, 255)";
++const BLACK: &str = "rgb(0, 0, 0)";
++
++/// A host with a light child, whose shadow tree has a box and a slot
++struct Example {
++    doc: BaseDocument,
++    body: NodeId,
++    host: NodeId,
++    light: NodeId,
++    root: NodeId,
++    inner: NodeId,
++    slot: NodeId,
++    fallback: NodeId,
++}
++
++fn example(document_css: &str, shadow_css: &str) -> Example {
++    let (mut doc, body) = page();
++    let mut m = doc.mutate();
++    let document_sheet = sheet(&mut m, document_css);
++    let light = el(
++        &mut m,
++        "p",
++        &[("class", "light"), ("style", "height: 10px; margin: 0")],
++        &[],
++    );
++    let host = el(&mut m, "div", &[("class", "host")], &[light]);
++    let root = m.attach_shadow(host, ShadowRootMode::Open);
++    let shadow_sheet = sheet(&mut m, shadow_css);
++    let inner = el(
++        &mut m,
++        "p",
++        &[("part", "box"), ("style", "height: 20px; margin: 0")],
++        &[],
++    );
++    let fallback = el(&mut m, "p", &[("style", "height: 40px; margin: 0")], &[]);
++    let slot = el(&mut m, "slot", &[], &[fallback]);
++    m.append_children(root, &[shadow_sheet, inner, slot]);
++    m.append_children(body, &[document_sheet, host]);
++    drop(m);
++    doc.resolve_at_frame_time();
++    Example {
++        doc,
++        body,
++        host,
++        light,
++        root,
++        inner,
++        slot,
++        fallback,
++    }
++}
++
++#[test]
++fn a_host_renders_its_shadow_tree_with_its_children_in_the_slot() {
++    let e = example("", "");
++    assert_eq!(height(&e.doc, e.host), 30.0);
++    assert_eq!(
++        e.doc.get_node(e.light).unwrap().assigned_slot(),
++        Some(e.slot)
++    );
++    assert_eq!(e.doc.get_node(e.slot).unwrap().assigned_nodes(), [e.light]);
++    // The shadow root is not one of the host's children
++    assert_eq!(e.doc.get_node(e.host).unwrap().children[..], [e.light]);
++    assert!(!e.doc.get_node(e.fallback).unwrap().is_in_flat_tree());
++}
++
++#[test]
++fn a_slot_without_nodes_renders_its_fallback_content() {
++    let mut e = example("", "");
++    e.doc.mutate().remove_node(e.light);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(height(&e.doc, e.host), 60.0);
++
++    e.doc.mutate().append_children(e.host, &[e.light]);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(height(&e.doc, e.host), 30.0);
++
++    e.doc.mutate().remove_and_drop_node(e.light);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(height(&e.doc, e.host), 60.0);
++}
++
++#[test]
++fn a_child_goes_to_the_slot_it_names() {
++    let mut e = example("", "");
++    let mut m = e.doc.mutate();
++    m.set_attribute(e.light, attr("slot"), "other");
++    drop(m);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(e.doc.get_node(e.light).unwrap().assigned_slot(), None);
++    assert_eq!(height(&e.doc, e.host), 60.0);
++
++    let mut m = e.doc.mutate();
++    m.set_attribute(e.slot, attr("name"), "other");
++    drop(m);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(
++        e.doc.get_node(e.light).unwrap().assigned_slot(),
++        Some(e.slot)
++    );
++    assert_eq!(height(&e.doc, e.host), 30.0);
++
++    // The first slot of a name in tree order wins, also when it comes later
++    let mut m = e.doc.mutate();
++    let first = el(&mut m, "slot", &[("name", "other")], &[]);
++    m.insert_nodes_before(e.inner, &[first]);
++    drop(m);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(
++        e.doc.get_node(e.light).unwrap().assigned_slot(),
++        Some(first)
++    );
++    assert_eq!(height(&e.doc, e.host), 70.0);
++
++    e.doc.mutate().remove_and_drop_node(first);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(
++        e.doc.get_node(e.light).unwrap().assigned_slot(),
++        Some(e.slot)
++    );
++    assert_eq!(height(&e.doc, e.host), 30.0);
++}
++
++#[test]
++fn attaching_a_shadow_root_hides_the_children_until_there_is_a_slot() {
++    let (mut doc, body) = page();
++    let mut m = doc.mutate();
++    let light = el(&mut m, "p", &[("style", "height: 10px; margin: 0")], &[]);
++    let host = el(&mut m, "div", &[], &[light]);
++    m.append_children(body, &[host]);
++    drop(m);
++    doc.resolve_at_frame_time();
++    assert_eq!(height(&doc, host), 10.0);
++
++    let root = doc.mutate().attach_shadow(host, ShadowRootMode::Closed);
++    doc.resolve_at_frame_time();
++    assert_eq!(height(&doc, host), 0.0);
++
++    let mut m = doc.mutate();
++    let slot = el(&mut m, "slot", &[], &[]);
++    m.append_children(root, &[slot]);
++    drop(m);
++    doc.resolve_at_frame_time();
++    assert_eq!(height(&doc, host), 10.0);
++}
++
++#[test]
++fn stylesheets_apply_to_their_own_tree() {
++    let mut e = example("p { color: red }", "p { color: blue }");
++    assert_eq!(style(&e.doc, e.light, "color"), RED);
++    assert_eq!(style(&e.doc, e.inner, "color"), BLUE);
++
++    // A sheet that goes away takes its rules along
++    let sheet = e.doc.get_node(e.root).unwrap().children[0];
++    e.doc.mutate().remove_and_drop_node(sheet);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(style(&e.doc, e.light, "color"), RED);
++    assert_eq!(style(&e.doc, e.inner, "color"), BLACK);
++
++    // One that moves out of the shadow tree applies to the document
++    let mut m = e.doc.mutate();
++    let moving = self::sheet(&mut m, "p { color: green !important }");
++    m.append_children(e.root, &[moving]);
++    drop(m);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(style(&e.doc, e.light, "color"), RED);
++    assert_eq!(style(&e.doc, e.inner, "color"), GREEN);
++    e.doc.mutate().append_children(e.body, &[moving]);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(style(&e.doc, e.light, "color"), GREEN);
++    assert_eq!(style(&e.doc, e.inner, "color"), BLACK);
++}
++
++#[test]
++fn host_slotted_and_part_selectors() {
++    let mut e = example(
++        ".host::part(box) { color: green }",
++        ":host { color: red } :host(.on) p { color: blue } \
++         ::slotted(p) { background-color: red } ::slotted(.on) { background-color: blue }",
++    );
++    assert_eq!(style(&e.doc, e.host, "color"), RED);
++    // Slotted nodes inherit through the slot, so from the host here
++    assert_eq!(style(&e.doc, e.light, "color"), RED);
++    assert_eq!(style(&e.doc, e.light, "background-color"), RED);
++    assert_eq!(style(&e.doc, e.inner, "color"), GREEN);
++    assert_ne!(style(&e.doc, e.inner, "background-color"), RED);
++
++    let mut m = e.doc.mutate();
++    m.set_attribute(e.light, attr("class"), "on");
++    m.clear_attribute(e.inner, attr("part"));
++    drop(m);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(style(&e.doc, e.light, "background-color"), BLUE);
++    // A lone restyle inherits from the host too, through the shadow root
++    assert_eq!(style(&e.doc, e.inner, "color"), RED);
++
++    e.doc.mutate().set_attribute(e.host, attr("class"), "on");
++    e.doc.resolve_at_frame_time();
++    assert_eq!(style(&e.doc, e.inner, "color"), BLUE);
++    assert_eq!(style(&e.doc, e.light, "color"), RED);
++}
++
++#[test]
++fn a_change_around_a_slot_restyles_the_slotted_nodes() {
++    let mut e = example("", ".wrap.on ::slotted(p) { color: blue }");
++    let mut m = e.doc.mutate();
++    let wrap = el(&mut m, "div", &[("class", "wrap")], &[]);
++    m.append_children(e.root, &[wrap]);
++    m.append_children(wrap, &[e.slot]);
++    drop(m);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(style(&e.doc, e.light, "color"), BLACK);
++
++    e.doc.mutate().set_attribute(wrap, attr("class"), "wrap on");
++    e.doc.resolve_at_frame_time();
++    assert_eq!(style(&e.doc, e.light, "color"), BLUE);
++}
++
++#[test]
++fn nested_hosts_pass_a_node_from_slot_to_slot() {
++    let mut e = example("", "::slotted(*) { color: blue }");
++    // Put the slot into another host, whose own slot then holds it
++    let mut m = e.doc.mutate();
++    let nested = el(&mut m, "div", &[], &[]);
++    m.append_children(e.root, &[nested]);
++    m.append_children(nested, &[e.slot]);
++    let nested_root = m.attach_shadow(nested, ShadowRootMode::Open);
++    let outer_slot = el(&mut m, "slot", &[], &[]);
++    let nested_sheet = sheet(
++        &mut m,
++        "::slotted(p) { font-size: 30px } ::slotted(slot) { opacity: 0 }",
++    );
++    m.append_children(nested_root, &[nested_sheet, outer_slot]);
++    drop(m);
++    e.doc.resolve_at_frame_time();
++    assert_eq!(
++        e.doc.get_node(e.slot).unwrap().assigned_slot(),
++        Some(outer_slot)
++    );
++    assert_eq!(height(&e.doc, nested), 10.0);
++    assert_eq!(style(&e.doc, e.light, "color"), BLUE);
++    assert_eq!(style(&e.doc, e.light, "font-size"), "30px");
++    // `::slotted()` sees the node that ends up in the slot, never a slot
++    assert_eq!(style(&e.doc, e.slot, "opacity"), "1");
++}
++
++#[test]
++fn ids_in_a_shadow_tree_are_not_the_documents() {
++    let (mut doc, body) = page();
++    let mut m = doc.mutate();
++    let host = el(&mut m, "div", &[], &[]);
++    let root = m.attach_shadow(host, ShadowRootMode::Open);
++    let inner = el(&mut m, "p", &[("id", "a")], &[]);
++    m.append_children(root, &[inner]);
++    m.append_children(body, &[host]);
++    drop(m);
++    assert_eq!(doc.get_element_by_id("a"), None);
++    doc.mutate().set_attribute(inner, attr("id"), "b");
++    assert_eq!(doc.get_element_by_id("b"), None);
++    doc.mutate().append_children(body, &[inner]);
++    assert_eq!(doc.get_element_by_id("b"), Some(inner));
++}
++
++#[test]
++fn removing_a_host_drops_its_shadow_tree() {
++    let mut e = example("p { color: red }", "p { color: blue }");
++    let before = e.doc.tree().len();
++    let mut dropped = Vec::new();
++    e.doc
++        .mutate()
++        .remove_and_drop_node_with(e.host, &mut |id| dropped.push(id));
++    e.doc.resolve_at_frame_time();
++    for id in [e.host, e.root, e.light, e.inner, e.slot, e.fallback] {
++        assert!(dropped.contains(&id));
++        assert!(e.doc.get_node(id).is_none());
++    }
++    assert!(e.doc.tree().len() < before);
++}
++
++#[test]
++fn a_click_reaches_the_element_inside_the_shadow_tree() {
++    let e = example("", "");
++    assert_eq!(e.doc.element_from_point(5.0, 5.0), Some(e.inner));
++    assert_eq!(e.doc.element_from_point(5.0, 25.0), Some(e.light));
++}

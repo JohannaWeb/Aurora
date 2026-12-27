@@ -1,0 +1,367 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sun, 27 Dec 2026 11:45:41 +0000
+Subject: [PATCH] Add the flat tree
+
+Node::flat_children and Node::flat_parent walk the document as it is rendered:
+a host's children are those of its shadow root, and a slot's are the nodes
+assigned to it, or its own (fallback) children if there are none.
+
+Dirty and damage marks go up the flat tree, since that is what the style and
+layout passes walk down. Accessibility, scroll chaining and flex/grid item
+checks follow it too. Without shadow roots it is the same as the DOM tree.
+
+diff --git a/src/accessibility.rs b/src/accessibility.rs
+index 80e032c..211d2e0 100644
+--- a/src/accessibility.rs
++++ b/src/accessibility.rs
+@@ -13,18 +13,19 @@ impl BaseDocument {
+         let mut labelled_by_nodes = Vec::new();
+         let mut described_by_nodes = Vec::new();
+
+-        self.visit(|node_id, node| {
++        for node_id in crate::traversal::TreeTraverser::new_flat(self) {
++            let node = &self.nodes[node_id];
+             if node.is_hidden_from_accessibility_tree()
+                 || node
+-                    .parent
++                    .flat_parent()
+                     .map(|p| hidden_nodes.contains(&p))
+                     .unwrap_or(false)
+             {
+                 hidden_nodes.insert(node_id);
+-                return;
++                continue;
+             }
+             let parent = node
+-                .parent
++                .flat_parent()
+                 .and_then(|parent_id| nodes.get_mut(&parent_id))
+                 .map(|(_, parent)| parent)
+                 .unwrap_or(&mut window);
+@@ -37,7 +38,7 @@ impl BaseDocument {
+                 described_by_nodes.push(node_id);
+             }
+             nodes.insert(node_id, (id, builder));
+-        });
++        }
+
+         let mut label = FlatText::default();
+         for node_id in labelled_by_nodes {
+@@ -211,7 +212,7 @@ impl BlitzDomNode {
+         match &self.data {
+             NodeData::Text(data) => out.push(&data.content),
+             NodeData::Element(..) | NodeData::AnonymousBlock(..) => {
+-                for &child_id in &self.children {
++                for &child_id in self.flat_children() {
+                     self.with(child_id).write_flat_text_content(out);
+                 }
+             }
+diff --git a/src/document.rs b/src/document.rs
+index 6491b43..1a09aec 100644
+--- a/src/document.rs
++++ b/src/document.rs
+@@ -3143,7 +3143,7 @@ impl BaseDocument {
+     }
+
+     pub(crate) fn compute_has_canvas(&self) -> bool {
+-        TreeTraverser::new(self).any(|node_id| {
++        TreeTraverser::new_flat(self).any(|node_id| {
+             let node = &self.nodes[node_id];
+             let Some(element) = node.element_data() else {
+                 return false;
+diff --git a/src/layout/inline/layout.rs b/src/layout/inline/layout.rs
+index e962996..f2ce029 100644
+--- a/src/layout/inline/layout.rs
++++ b/src/layout/inline/layout.rs
+@@ -323,7 +323,7 @@ impl LayoutPassState<'_> {
+         let root_parent = root.is_anonymous().then_some(root.parent).flatten();
+
+         let mut flags = StyleFlags::empty();
+-        let mut current = self.nodes[box_id].parent;
++        let mut current = self.nodes[box_id].flat_parent();
+         while let Some(id) = current {
+             if id == root_id || Some(id) == root_parent {
+                 return flags;
+@@ -343,7 +343,7 @@ impl LayoutPassState<'_> {
+                     }
+                 }
+             }
+-            current = ancestor.parent;
++            current = ancestor.flat_parent();
+         }
+         StyleFlags::empty()
+     }
+diff --git a/src/node/flat_tree.rs b/src/node/flat_tree.rs
+new file mode 100644
+index 0000000..3496266
+--- /dev/null
++++ b/src/node/flat_tree.rs
+@@ -0,0 +1,96 @@
++//! The flat tree: the document as it is rendered, with each shadow tree in place
++//! of its host's children, and those children in the slots they are assigned to
++//! (<https://drafts.csswg.org/css-scoping/#flattening>).
++
++use blitz_traits::node_id::NodeId;
++use thin_vec::ThinVec;
++
++use super::{Node, NodeData};
++use crate::NodeTree;
++
++/// The children of a node in the flat tree, taken out of the tree so that the
++/// tree can be changed while they are visited.
++pub(crate) struct TakenChildren {
++    owner: NodeId,
++    from_slot: bool,
++    ids: ThinVec<NodeId>,
++}
++
++impl std::ops::Deref for TakenChildren {
++    type Target = [NodeId];
++    fn deref(&self) -> &[NodeId] {
++        &self.ids
++    }
++}
++
++impl NodeTree {
++    /// Pair with [`Self::put_flat_children`]
++    pub(crate) fn take_flat_children(&mut self, id: NodeId) -> TakenChildren {
++        let owner = self[id].shadow_root_id().unwrap_or(id);
++        let node = &mut self[owner];
++        let slotted = node
++            .element_data_mut()
++            .and_then(|data| data.slot.as_mut())
++            .filter(|slot| !slot.assigned.is_empty())
++            .map(|slot| std::mem::take(&mut slot.assigned));
++        let from_slot = slotted.is_some();
++        TakenChildren {
++            owner,
++            from_slot,
++            ids: slotted.unwrap_or_else(|| std::mem::take(&mut node.children)),
++        }
++    }
++
++    pub(crate) fn put_flat_children(&mut self, taken: TakenChildren) {
++        let node = &mut self[taken.owner];
++        if !taken.from_slot {
++            node.children = taken.ids;
++        } else if let Some(slot) = node.element_data_mut().and_then(|data| data.slot.as_mut()) {
++            slot.assigned = taken.ids;
++        }
++    }
++}
++
++impl Node {
++    /// The node's children as rendered: a host's are those of its shadow root,
++    /// and a slot's are the nodes assigned to it, if there are any.
++    pub fn flat_children(&self) -> &[NodeId] {
++        if let Some(root) = self.shadow_root_id().and_then(|id| self.tree().get(id)) {
++            return &root.children;
++        }
++        match self.assigned_nodes() {
++            [] => &self.children,
++            assigned => assigned,
++        }
++    }
++
++    /// Whether the node is in the document's flat tree
++    pub fn is_in_flat_tree(&self) -> bool {
++        let mut node = self;
++        while let Some(parent) = node.flat_parent().and_then(|id| self.tree().get(id)) {
++            node = parent;
++        }
++        node.flags.is_in_document() && matches!(node.data, NodeData::Document(_))
++    }
++
++    /// The node whose rendering contains this node's. `None` for the document,
++    /// and for a node that isn't rendered: a host's child without a slot, or the
++    /// fallback content of a slot that has nodes assigned to it.
++    pub fn flat_parent(&self) -> Option<NodeId> {
++        let parent_id = self.parent?;
++        // Boxes made for layout are children of the element that made them
++        if self.is_anonymous() {
++            return Some(parent_id);
++        }
++        let parent = self.tree().get(parent_id)?;
++        if parent.is_shadow_root() {
++            parent.parent
++        } else if parent.shadow_root_id().is_some() && !self.is_shadow_root() {
++            self.assigned_slot()
++        } else if parent.assigned_nodes().is_empty() || self.is_shadow_root() {
++            Some(parent_id)
++        } else {
++            None
++        }
++    }
++}
+diff --git a/src/node/mod.rs b/src/node/mod.rs
+index bc57b6a..5c23cf7 100644
+--- a/src/node/mod.rs
++++ b/src/node/mod.rs
+@@ -4,6 +4,7 @@ mod attributes;
+ #[cfg(feature = "custom-widget")]
+ mod custom_widget;
+ mod element;
++mod flat_tree;
+ mod node;
+ pub(crate) mod scrollbar;
+ mod serialize;
+diff --git a/src/node/node.rs b/src/node/node.rs
+index f6d43c2..f5012bc 100644
+--- a/src/node/node.rs
++++ b/src/node/node.rs
+@@ -584,7 +584,7 @@ impl Node {
+     }
+
+     fn any_child_is_or_contains_block(&self) -> bool {
+-        self.children
++        self.flat_children()
+             .iter()
+             .any(|&child_id| self.tree()[child_id].is_or_contains_block())
+     }
+@@ -617,7 +617,7 @@ impl Node {
+             return false;
+         }
+         let white_space_collapse = self
+-            .parent
++            .flat_parent()
+             .and_then(|parent_id| self.with(parent_id).primary_styles())
+             .map(|style| style.clone_white_space_collapse());
+         match white_space_collapse {
+@@ -673,7 +673,7 @@ impl Node {
+     /// This propagates the dirty flag up the tree so that the style traversal
+     /// knows to visit the subtree containing this node.
+     pub fn mark_ancestors_dirty(&self) {
+-        let mut current_id = self.parent;
++        let mut current_id = self.flat_parent();
+         while let Some(parent_id) = current_id {
+             let parent = &self.tree()[parent_id];
+             // If this ancestor already has dirty_descendants set, we can stop
+@@ -683,7 +683,27 @@ impl Node {
+                     break;
+                 }
+             }
+-            current_id = parent.parent;
++            current_id = parent.flat_parent();
++        }
++    }
++
++    /// Marks this node's flat tree ancestors as having dirty and damaged
++    /// descendants, up to the root. Unlike [`Self::mark_ancestors_dirty`] this
++    /// doesn't stop at one that is already marked: when a node gets another flat
++    /// tree parent, marks below it can be newer than the ones above.
++    pub(crate) fn mark_flat_ancestors(&self) {
++        let mut current_id = self.flat_parent();
++        while let Some(parent_id) = current_id {
++            let parent = &self.tree()[parent_id];
++            for flag in [
++                parent.dirty_descendants_flag(),
++                parent.damaged_descendants_flag(),
++            ] {
++                if let Some(flag) = flag {
++                    flag.store(true, Ordering::Relaxed);
++                }
++            }
++            current_id = parent.flat_parent();
+         }
+     }
+
+@@ -712,7 +732,7 @@ impl Node {
+                 return;
+             }
+         }
+-        let mut current_id = self.parent;
++        let mut current_id = self.flat_parent();
+         while let Some(parent_id) = current_id {
+             let parent = &self.tree()[parent_id];
+             // If this ancestor already has damaged_descendants set, we can stop
+@@ -722,7 +742,7 @@ impl Node {
+                     break;
+                 }
+             }
+-            current_id = parent.parent;
++            current_id = parent.flat_parent();
+         }
+     }
+
+diff --git a/src/resolved_style.rs b/src/resolved_style.rs
+index bcc83fa..9c7ee1a 100644
+--- a/src/resolved_style.rs
++++ b/src/resolved_style.rs
+@@ -688,14 +688,14 @@ impl BaseDocument {
+     /// that generates a box (skipping `display: contents` ancestors) is a flex
+     /// or grid container.
+     fn is_flex_or_grid_item(&self, node_id: NodeId) -> bool {
+-        let mut parent_id = self.get_node(node_id).and_then(|node| node.parent);
++        let mut parent_id = self.get_node(node_id).and_then(|node| node.flat_parent());
+         while let Some(parent) = parent_id.and_then(|id| self.get_node(id)) {
+             let Some(parent_styles) = parent.primary_styles() else {
+                 return false;
+             };
+             let display = parent_styles.clone_display();
+             if display.is_contents() {
+-                parent_id = parent.parent;
++                parent_id = parent.flat_parent();
+                 continue;
+             }
+             return matches!(display.inside(), DisplayInside::Flex | DisplayInside::Grid);
+diff --git a/src/scrolling.rs b/src/scrolling.rs
+index bb1eee2..6b58386 100644
+--- a/src/scrolling.rs
++++ b/src/scrolling.rs
+@@ -403,7 +403,7 @@ impl BaseDocument {
+             ScrollTarget::Node(node_id) => Some(
+                 self.nodes
+                     .get(node_id)
+-                    .and_then(|node| node.parent)
++                    .and_then(|node| node.flat_parent())
+                     .map_or(ScrollTarget::Viewport, ScrollTarget::Node),
+             ),
+         }
+diff --git a/src/traversal.rs b/src/traversal.rs
+index 58f61f4..3147a67 100644
+--- a/src/traversal.rs
++++ b/src/traversal.rs
+@@ -34,6 +34,7 @@ pub(crate) use iter_children_and_pseudos;
+ pub struct TreeTraverser<'a> {
+     doc: &'a BaseDocument,
+     stack: Vec<NodeId>,
++    flat: bool,
+ }
+
+ impl<'a> TreeTraverser<'a> {
+@@ -46,7 +47,19 @@ impl<'a> TreeTraverser<'a> {
+     pub fn new_with_root(doc: &'a BaseDocument, root: NodeId) -> Self {
+         let mut stack = Vec::with_capacity(32);
+         stack.push(root);
+-        TreeTraverser { doc, stack }
++        TreeTraverser {
++            doc,
++            stack,
++            flat: false,
++        }
++    }
++
++    /// Creates a traverser for the document's flat tree: what is rendered, with
++    /// the content of shadow trees in place.
++    pub fn new_flat(doc: &'a BaseDocument) -> Self {
++        let mut this = Self::new(doc);
++        this.flat = true;
++        this
+     }
+ }
+ impl Iterator for TreeTraverser<'_> {
+@@ -55,7 +68,12 @@ impl Iterator for TreeTraverser<'_> {
+     fn next(&mut self) -> Option<Self::Item> {
+         let id = self.stack.pop()?;
+         let node = self.doc.get_node(id)?;
+-        self.stack.extend(node.children.iter().rev());
++        let children = if self.flat {
++            node.flat_children()
++        } else {
++            &node.children
++        };
++        self.stack.extend(children.iter().rev());
+         Some(id)
+     }
+ }

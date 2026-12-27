@@ -1,0 +1,360 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sun, 27 Dec 2026 11:45:41 +0000
+Subject: [PATCH] Apply stylesheets to the tree their node is in
+
+A <style> or <link> in a shadow tree goes to the AuthorStyles of its root rather
+than to the document's stylist. A change to the sheets of a root restyles its
+host's subtree; sheets are not diffed for what they affect.
+
+diff --git a/src/cssom.rs b/src/cssom.rs
+index 42c97b5..46d398f 100644
+--- a/src/cssom.rs
++++ b/src/cssom.rs
+@@ -24,7 +24,7 @@ use style::shared_lock::{Locked, SharedRwLockReadGuard, ToCssWithGuard};
+ use style::stylesheets::keyframes_rule::{Keyframe, KeyframesRule};
+ use style::stylesheets::{
+     AllowImportRules, CssRule, CssRuleRef, CssRuleType, CssRuleTypes, CssRules, DocumentStyleSheet,
+-    Origin, OriginSet, RulesMutateError, StylesheetInDocument,
++    Origin, RulesMutateError, StylesheetInDocument,
+ };
+ use style_traits::{CssStringWriter, ParsingMode, ToCss};
+ // For `SelectorList::to_css_string`
+@@ -323,8 +323,7 @@ impl BaseDocument {
+             return false;
+         };
+         if sheet.0.set_disabled(disabled) {
+-            self.stylist
+-                .force_stylesheet_origins_dirty(OriginSet::all());
++            self.invalidate_stylesheet_of_node(node_id);
+         }
+         true
+     }
+@@ -533,8 +532,8 @@ impl BaseDocument {
+             ),
+         };
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+-        self.stylist
+-            .rule_changed(&sheet, &new_rule, &guard, change_kind, &ancestor_refs);
++        drop(guard);
++        self.stylesheet_rule_changed(node_id, &sheet, &new_rule, change_kind, &ancestor_refs);
+         Ok(index)
+     }
+
+@@ -585,8 +584,8 @@ impl BaseDocument {
+
+         let guard = lock.read();
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+-        self.stylist
+-            .rule_changed(&sheet, &removed_rule, &guard, change_kind, &ancestor_refs);
++        drop(guard);
++        self.stylesheet_rule_changed(node_id, &sheet, &removed_rule, change_kind, &ancestor_refs);
+         Ok(())
+     }
+
+@@ -787,8 +786,8 @@ impl BaseDocument {
+
+         let guard = lock.read();
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+-        self.stylist
+-            .rule_changed(&sheet, &rule, &guard, change_kind, &ancestor_refs);
++        drop(guard);
++        self.stylesheet_rule_changed(node_id, &sheet, &rule, change_kind, &ancestor_refs);
+         Ok(())
+     }
+
+@@ -841,8 +840,8 @@ impl BaseDocument {
+
+         let guard = lock.read();
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+-        self.stylist
+-            .rule_changed(&sheet, &rule, &guard, change_kind, &ancestor_refs);
++        drop(guard);
++        self.stylesheet_rule_changed(node_id, &sheet, &rule, change_kind, &ancestor_refs);
+         Ok(removed_value)
+     }
+
+@@ -913,10 +912,11 @@ impl BaseDocument {
+         let guard = lock.read();
+         let rule = CssRule::Style(style_rule);
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+-        self.stylist.rule_changed(
++        drop(guard);
++        self.stylesheet_rule_changed(
++            node_id,
+             &sheet,
+             &rule,
+-            &guard,
+             RuleChangeKind::Generic,
+             &ancestor_refs,
+         );
+@@ -955,8 +955,8 @@ impl BaseDocument {
+             CssRuleType::PositionTry => RuleChangeKind::PositionTryDeclarations,
+             _ => RuleChangeKind::StyleRuleDeclarations,
+         };
+-        self.stylist
+-            .rule_changed(&sheet, &rule, &guard, change_kind, &ancestor_refs);
++        drop(guard);
++        self.stylesheet_rule_changed(node_id, &sheet, &rule, change_kind, &ancestor_refs);
+         Ok(())
+     }
+ }
+diff --git a/src/document.rs b/src/document.rs
+index 1a09aec..3b9ffba 100644
+--- a/src/document.rs
++++ b/src/document.rs
+@@ -42,7 +42,7 @@ use selectors::matching::QuirksMode;
+ use smallvec::SmallVec;
+ use std::any::Any;
+ use std::cell::RefCell;
+-use std::collections::{BTreeMap, Bound, HashMap, HashSet};
++use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+ use std::ops::{Deref, DerefMut};
+ use std::rc::Rc;
+ use std::str::FromStr;
+@@ -390,6 +390,13 @@ pub struct BaseDocument {
+     pub(crate) nodes_to_id: HashMap<String, SmallVec<[NodeId; 1]>>,
+     /// Map of `<style>` and `<link>` node IDs to their associated stylesheet
+     pub(crate) nodes_to_stylesheet: BTreeMap<NodeId, DocumentStyleSheet>,
++    /// The shadow root whose tree the stylesheet of a node applies to, for the
++    /// stylesheets in `nodes_to_stylesheet` that don't apply to the document
++    pub(crate) stylesheet_shadow_roots: BTreeMap<NodeId, NodeId>,
++    /// The shadow roots in the document
++    pub(crate) shadow_roots: BTreeSet<NodeId>,
++    /// Shadow roots whose slots need assigning again
++    pub(crate) unassigned_shadow_roots: BTreeSet<NodeId>,
+     /// Incremented whenever `nodes_to_stylesheet` changes (a stylesheet is
+     /// added, replaced or removed), so that CSSOM wrappers can detect that
+     /// their cached rule data is stale.
+@@ -566,6 +573,9 @@ impl BaseDocument {
+             devtool_settings: DevtoolSettings::default(),
+             url: base_url,
+             nodes_to_stylesheet: BTreeMap::new(),
++            stylesheet_shadow_roots: BTreeMap::new(),
++            shadow_roots: BTreeSet::new(),
++            unassigned_shadow_roots: BTreeSet::new(),
+             stylesheet_generation: 0,
+             font_ctx,
+             #[cfg(feature = "parallel-construct")]
+@@ -1168,6 +1178,8 @@ impl BaseDocument {
+     /// it so that stale NodeIds are never dereferenced after the slot is freed.
+     pub(crate) fn remove_node_from_tree(&mut self, node_id: NodeId) -> Option<Node> {
+         self.clear_interaction_state_for_removed_node(node_id);
++        self.shadow_roots.remove(&node_id);
++        self.unassigned_shadow_roots.remove(&node_id);
+         self.nodes.remove(node_id)
+     }
+
+@@ -1290,6 +1302,9 @@ impl BaseDocument {
+                 self.drop_node_ignoring_parent_with(after, on_drop);
+             }
+
++            if let Some(root) = node.shadow_root_id() {
++                self.drop_node_ignoring_parent_with(root, on_drop);
++            }
+             for &child in &node.children {
+                 self.drop_node_ignoring_parent_with(child, on_drop);
+             }
+@@ -1542,8 +1557,7 @@ impl BaseDocument {
+     pub(crate) fn update_stylesheet_media(&mut self, node_id: NodeId, media: &str) {
+         if let Some(sheet) = self.nodes_to_stylesheet.get(&node_id) {
+             self.set_stylesheet_media(sheet, media);
+-            self.stylist
+-                .force_stylesheet_origins_dirty(Origin::Author.into());
++            self.invalidate_stylesheet_of_node(node_id);
+         }
+     }
+
+@@ -1569,7 +1583,7 @@ impl BaseDocument {
+         self.stylesheet_generation += 1;
+
+         if let Some(old) = old {
+-            self.stylist.remove_stylesheet(old, &self.guard.read())
++            self.detach_stylesheet(node_id, old);
+         }
+
+         // Fetch @font-face fonts
+@@ -1588,23 +1602,7 @@ impl BaseDocument {
+         let element = &mut self.nodes[node_id].element_data_mut().unwrap();
+         element.special_data = SpecialElementData::Stylesheet(stylesheet.clone());
+
+-        // TODO: Nodes could potentially get reused so ordering by node_id might be wrong.
+-        let insertion_point = self
+-            .nodes_to_stylesheet
+-            .range((Bound::Excluded(node_id), Bound::Unbounded))
+-            .next()
+-            .map(|(_, sheet)| sheet);
+-
+-        if let Some(insertion_point) = insertion_point {
+-            self.stylist.insert_stylesheet_before(
+-                stylesheet,
+-                insertion_point.clone(),
+-                &self.guard.read(),
+-            )
+-        } else {
+-            self.stylist
+-                .append_stylesheet(stylesheet, &self.guard.read())
+-        }
++        self.attach_stylesheet(node_id, stylesheet);
+     }
+
+     pub fn handle_messages(&mut self) {
+@@ -1917,9 +1915,15 @@ impl BaseDocument {
+     /// Returns whether any style rule depends on any of the given [`ElementState`] bits.
+     /// If not, changing those bits cannot affect styling and snapshotting can be skipped.
+     pub fn style_depends_on_state(&self, state: ElementState) -> bool {
+-        self.stylist.iter_origins().any(|(data, _)| {
+-            data.has_state_dependency(state) || data.has_nth_of_state_dependency(state)
+-        })
++        let shadow_styles = self.shadow_roots.iter().filter_map(|id| {
++            let root = self.nodes.get(*id)?.shadow_root_data()?;
++            Some(&*root.styles.data)
++        });
++        self.stylist
++            .iter_origins()
++            .map(|(data, _)| data)
++            .chain(shadow_styles)
++            .any(|data| data.has_state_dependency(state) || data.has_nth_of_state_dependency(state))
+     }
+
+     /// Apply a state change (hover/focus/active/etc affecting the given [`ElementState`]
+@@ -2803,6 +2807,11 @@ impl BaseDocument {
+         if !origins.is_empty() {
+             self.stylist.force_stylesheet_origins_dirty(origins);
+         }
++        for id in &self.shadow_roots {
++            if let Some(root) = self.nodes[*id].shadow_root_data_mut() {
++                root.styles.stylesheets.force_dirty();
++            }
++        }
+
+         // Styles that resolve viewport units (vw/vh/etc) still need recomputing
+         // when the viewport size changes, even if no media query results
+diff --git a/src/lib.rs b/src/lib.rs
+index 5fe9971..414e670 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -58,6 +58,7 @@ mod resolved_style;
+ /// Scrolling of nodes and the viewport, and scroll animations.
+ mod scrolling;
+ mod selection;
++mod shadow_styles;
+ /// Implementations that interact with servo's style engine
+ mod stylo;
+ mod stylo_to_cursor_icon;
+diff --git a/src/shadow_styles.rs b/src/shadow_styles.rs
+new file mode 100644
+index 0000000..fcff8a9
+--- /dev/null
++++ b/src/shadow_styles.rs
+@@ -0,0 +1,110 @@
++//! Stylesheets apply to the tree their node is in: the document's go to the
++//! stylist, a shadow tree's to its root (see [`crate::node::ShadowRootData`]).
++
++use blitz_traits::node_id::NodeId;
++use std::collections::Bound;
++use style::invalidation::element::restyle_hints::RestyleHint;
++use style::invalidation::stylesheets::RuleChangeKind;
++use style::stylesheets::{CssRule, CssRuleRef, DocumentStyleSheet, OriginSet};
++
++use crate::BaseDocument;
++
++impl BaseDocument {
++    /// Apply a node's stylesheet to the tree that the node is in
++    pub(crate) fn attach_stylesheet(&mut self, node_id: NodeId, sheet: DocumentStyleSheet) {
++        let root = self.nodes[node_id].containing_shadow_root();
++        let root_id = root.map(|root| root.id);
++
++        // TODO: Nodes could potentially get reused so ordering by node_id might be wrong.
++        let next = self
++            .nodes_to_stylesheet
++            .range((Bound::Excluded(node_id), Bound::Unbounded))
++            .find(|(id, _)| self.stylesheet_shadow_roots.get(id).copied() == root_id)
++            .map(|(_, sheet)| sheet.clone());
++
++        let guard = self.guard.read();
++        let Some(root_id) = root_id else {
++            match next {
++                Some(next) => self.stylist.insert_stylesheet_before(sheet, next, &guard),
++                None => self.stylist.append_stylesheet(sheet, &guard),
++            }
++            return;
++        };
++        self.stylesheet_shadow_roots.insert(node_id, root_id);
++        let sheets = &mut self.nodes[root_id].shadow_root_data_mut().unwrap().styles;
++        match next {
++            Some(next) => sheets
++                .stylesheets
++                .insert_stylesheet_before(sheet, next, &guard),
++            None => sheets.stylesheets.append_stylesheet(sheet, &guard),
++        }
++        sheets.stylesheets.force_dirty();
++    }
++
++    /// Stop applying a node's stylesheet
++    pub(crate) fn detach_stylesheet(&mut self, node_id: NodeId, sheet: DocumentStyleSheet) {
++        let guard = self.guard.read();
++        let Some(root_id) = self.stylesheet_shadow_roots.remove(&node_id) else {
++            self.stylist.remove_stylesheet(sheet, &guard);
++            return;
++        };
++        let root = self.nodes.get_mut(root_id);
++        if let Some(root) = root.and_then(|node| node.shadow_root_data_mut()) {
++            let media = root.styles.data.custom_media_map().clone();
++            let sheets = &mut root.styles.stylesheets;
++            sheets.remove_stylesheet(None, &media, sheet, &guard);
++            sheets.force_dirty();
++        }
++    }
++
++    /// Something about a node's stylesheet as a whole changed
++    pub(crate) fn invalidate_stylesheet_of_node(&mut self, node_id: NodeId) {
++        let Some(root_id) = self.stylesheet_shadow_roots.get(&node_id) else {
++            self.stylist
++                .force_stylesheet_origins_dirty(OriginSet::all());
++            return;
++        };
++        let root = self.nodes.get_mut(*root_id);
++        if let Some(root) = root.and_then(|node| node.shadow_root_data_mut()) {
++            root.styles.stylesheets.force_dirty();
++        }
++    }
++
++    /// A rule of a node's stylesheet changed
++    pub(crate) fn stylesheet_rule_changed(
++        &mut self,
++        node_id: NodeId,
++        sheet: &DocumentStyleSheet,
++        rule: &CssRule,
++        change_kind: RuleChangeKind,
++        ancestors: &[CssRuleRef],
++    ) {
++        if self.stylesheet_shadow_roots.contains_key(&node_id) {
++            self.invalidate_stylesheet_of_node(node_id);
++            return;
++        }
++        let guard = self.guard.read();
++        self.stylist
++            .rule_changed(sheet, rule, &guard, change_kind, ancestors);
++    }
++
++    /// Bring the styles of each shadow tree up to date with its stylesheets, and
++    /// restyle the trees where they changed
++    pub(crate) fn flush_shadow_styles(&mut self) {
++        let guard = self.guard.read();
++        for &root_id in &self.shadow_roots {
++            let node = &mut self.nodes[root_id];
++            let host_id = node.parent;
++            let root = node.shadow_root_data_mut().unwrap();
++            if !root.styles.stylesheets.dirty() {
++                continue;
++            }
++            root.styles.flush(&mut self.stylist, &guard);
++            if let Some(host_id) = host_id {
++                let host = &mut self.nodes[host_id];
++                host.set_restyle_hint(RestyleHint::restyle_subtree());
++                host.mark_flat_ancestors();
++            }
++        }
++    }
++}

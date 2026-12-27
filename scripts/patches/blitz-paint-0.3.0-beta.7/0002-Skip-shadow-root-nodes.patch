@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Sun, 27 Dec 2026 11:45:41 +0000
+Subject: [PATCH] Skip shadow root nodes
+
+A shadow root has no box; its children are painted as its host's. Goes with
+blitz-dom's shadow DOM series.
+
+diff --git a/src/render.rs b/src/render.rs
+index c26843f..61504c9 100644
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -802,6 +802,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+                 // unreachable!()
+             }
+             NodeData::Document(_) => {}
++            NodeData::ShadowRoot(_) => {}
+             // NodeData::Doctype => {}
+             NodeData::Comment { .. } => {} // NodeData::ProcessingInstruction { .. } => {}
+         }
