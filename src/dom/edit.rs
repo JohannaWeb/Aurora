@@ -3,8 +3,6 @@
 //! An edit is checked before anything changes, and returns a [`ChangeSet`]
 //! that says what did, for observers and the rendering.
 
-use std::rc::Rc;
-
 use super::change::{ChangeSet, DomChange, DomError};
 use super::{Attribute, Node, NodePtr, clear_parent, parent_ptr, set_parent};
 
@@ -42,7 +40,7 @@ pub(crate) fn is_host_including_ancestor(ancestor: &NodePtr, node: &NodePtr) -> 
         let Some(candidate) = current else {
             return false;
         };
-        if Rc::ptr_eq(&candidate, ancestor) {
+        if candidate == *ancestor {
             return true;
         }
         current = parent_ptr(&candidate);
@@ -52,7 +50,7 @@ pub(crate) fn is_host_including_ancestor(ancestor: &NodePtr, node: &NodePtr) -> 
 
 fn child_index(parent: &NodePtr, child: &NodePtr) -> Option<usize> {
     read_children(parent, |children| {
-        children.iter().position(|it| Rc::ptr_eq(it, child))
+        children.iter().position(|it| it == child)
     })?
 }
 
@@ -69,7 +67,7 @@ fn next_sibling_of(parent: &NodePtr, child: &NodePtr) -> Option<NodePtr> {
 fn detach(node: &NodePtr) -> Option<NodePtr> {
     let parent = parent_ptr(node)?;
     write_children(&parent, |children| {
-        children.retain(|child| !Rc::ptr_eq(child, node));
+        children.retain(|child| child != node);
     });
     clear_parent(node);
     Some(parent)
@@ -103,7 +101,7 @@ pub(crate) fn insert_before(
         return Err(DomError::NotFound);
     }
     let reference = match reference {
-        Some(reference) if Rc::ptr_eq(reference, node) => next_sibling_of(parent, node),
+        Some(reference) if reference == node => next_sibling_of(parent, node),
         reference => reference.cloned(),
     };
 
@@ -155,10 +153,7 @@ pub(crate) fn replace_child(
     child_index(parent, old_child).ok_or(DomError::NotFound)?;
     // What the new child goes before, found before either of them moves
     let mut reference = next_sibling_of(parent, old_child);
-    if reference
-        .as_ref()
-        .is_some_and(|it| Rc::ptr_eq(it, new_child))
-    {
+    if reference.as_ref().is_some_and(|it| it == new_child) {
         reference = next_sibling_of(parent, new_child);
     }
 

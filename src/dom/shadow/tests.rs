@@ -16,17 +16,13 @@ fn attach_shadow_links_root_to_host_and_is_idempotent() {
     let Node::Element(el) = &*host_ref else {
         panic!("expected element host");
     };
-    assert!(
-        el.shadow_root
-            .as_ref()
-            .is_some_and(|sr| Rc::ptr_eq(sr, &root))
-    );
+    assert!(el.shadow_root.as_ref().is_some_and(|sr| *sr == root));
     drop(host_ref);
-    assert!(parent_ptr(&root).is_some_and(|p| Rc::ptr_eq(&p, &host)));
+    assert!(parent_ptr(&root).is_some_and(|p| p == host));
 
     // A second attach returns the same root rather than replacing it.
     let root_again = backend().attach_shadow(&host, "open");
-    assert!(Rc::ptr_eq(&root, &root_again));
+    assert!(root == root_again);
 }
 
 #[test]
@@ -42,9 +38,9 @@ fn append_shadow_child_populates_root_and_parents_child() {
         panic!("expected fragment");
     };
     assert_eq!(el.children.len(), 1);
-    assert!(Rc::ptr_eq(&el.children[0], &child));
+    assert!(el.children[0] == child);
     drop(root_ref);
-    assert!(parent_ptr(&child).is_some_and(|p| Rc::ptr_eq(&p, &root)));
+    assert!(parent_ptr(&child).is_some_and(|p| p == root));
     // The child is now inside a shadow tree.
     assert!(backend().is_in_shadow_tree(&child));
 }
@@ -56,7 +52,7 @@ fn host_for_shadow_root_resolves_only_for_roots() {
     assert!(
         backend()
             .host_for_shadow_root(&root)
-            .is_some_and(|h| Rc::ptr_eq(&h, &host))
+            .is_some_and(|h| h == host)
     );
 
     // A plain detached fragment is not a shadow root.
@@ -81,12 +77,12 @@ fn nearest_shadow_root_walks_up_to_enclosing_root() {
     assert!(
         backend()
             .nearest_shadow_root(&leaf)
-            .is_some_and(|r| Rc::ptr_eq(&r, &root))
+            .is_some_and(|r| r == root)
     );
     assert!(
         backend()
             .nearest_shadow_root(&root)
-            .is_some_and(|r| Rc::ptr_eq(&r, &root))
+            .is_some_and(|r| r == root)
     );
     // A light-DOM node outside any shadow tree has none.
     assert!(backend().nearest_shadow_root(&host).is_none());
@@ -100,7 +96,7 @@ fn composed_children_returns_shadow_root_as_sole_child_of_host() {
 
     let composed = backend().composed_children(&host);
     assert_eq!(composed.len(), 1);
-    assert!(Rc::ptr_eq(&composed[0], &root));
+    assert!(composed[0] == root);
 
     // A host without a shadow root composes to just its light children.
     let plain = Node::element("div", vec![Node::element("b", Vec::new())]);
@@ -156,12 +152,12 @@ fn distribute_slots_routes_named_and_default_slottables() {
 
     let default_assigned = backend().assigned_nodes(&default_slot);
     assert_eq!(default_assigned.len(), 2);
-    assert!(Rc::ptr_eq(&default_assigned[0], &plain));
-    assert!(Rc::ptr_eq(&default_assigned[1], &text));
+    assert!(default_assigned[0] == plain);
+    assert!(default_assigned[1] == text);
 
     let footer_assigned = backend().assigned_nodes(&footer_slot);
     assert_eq!(footer_assigned.len(), 1);
-    assert!(Rc::ptr_eq(&footer_assigned[0], &footer_child));
+    assert!(footer_assigned[0] == footer_child);
 }
 
 #[test]
@@ -178,7 +174,7 @@ fn distribute_slots_treats_empty_slot_attr_as_default() {
 
     let assigned = backend().assigned_nodes(&default_slot);
     assert_eq!(assigned.len(), 1);
-    assert!(Rc::ptr_eq(&assigned[0], &child));
+    assert!(assigned[0] == child);
 }
 
 #[test]

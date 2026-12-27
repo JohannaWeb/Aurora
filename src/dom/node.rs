@@ -1,36 +1,89 @@
 use std::cell::RefCell;
+use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
 use super::{AttrNode, Attributes};
 
-/// Shared mutable DOM node pointer.
-///
-/// RUST FUNDAMENTAL: `Rc<T>` provides shared ownership and `RefCell<T>`
-/// provides runtime-checked interior mutability.
-pub type NodePtr = Rc<RefCell<Node>>;
+/// A node of a page. Clones are the same node, and `==` tells whether two are.
+#[derive(Debug, Clone)]
+pub struct NodePtr(Rc<RefCell<Node>>);
 
-/// Back-pointer from a node to its parent.
-///
-/// Stored as a `Weak` so the parent→child `Rc` ownership doesn't form a cycle.
-/// Wrapped in a newtype with trivial equality so `ElementNode` can keep deriving
-/// `PartialEq`/`Eq` (structural node equality intentionally ignores the parent
-/// back-reference, and `Weak` doesn't implement `PartialEq` anyway).
-#[derive(Debug, Clone, Default)]
-pub struct ParentLink(pub Weak<RefCell<Node>>);
+impl NodePtr {
+    pub(crate) fn new(node: Node) -> Self {
+        Self(Rc::new(RefCell::new(node)))
+    }
 
-impl PartialEq for ParentLink {
-    fn eq(&self, _: &Self) -> bool {
-        true
+    /// Tells nodes apart for as long as they are alive.
+    pub(crate) fn address(&self) -> usize {
+        Rc::as_ptr(&self.0) as usize
+    }
+
+    pub(crate) fn downgrade(&self) -> WeakNode {
+        WeakNode(Rc::downgrade(&self.0))
+    }
+
+    /// Whether both have the same content:
+    /// <https://dom.spec.whatwg.org/#concept-node-equals>. Elements have no
+    /// namespace here yet.
+    pub(crate) fn is_equal_node(&self, other: &Self) -> bool {
+        let equal = |left: &[Self], right: &[Self]| {
+            let mut pairs = left.iter().zip(right);
+            left.len() == right.len() && pairs.all(|(left, right)| left.is_equal_node(right))
+        };
+        match (&*self.borrow(), &*other.borrow()) {
+            (Node::Element(left), Node::Element(right)) => {
+                left.tag_name == right.tag_name
+                    && left.attributes == right.attributes
+                    && equal(&left.children, &right.children)
+            }
+            (Node::Text(left), Node::Text(right)) | (Node::Comment(left), Node::Comment(right)) => {
+                left.content == right.content
+            }
+            (Node::Attr(left), Node::Attr(right)) => left.attribute() == right.attribute(),
+            (
+                Node::Document { children: left, .. },
+                Node::Document {
+                    children: right, ..
+                },
+            ) => equal(left, right),
+            _ => false,
+        }
     }
 }
-impl Eq for ParentLink {}
+
+impl PartialEq for NodePtr {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for NodePtr {}
+
+/// Until nothing outside `dom` reads the fields of a node any more.
+impl Deref for NodePtr {
+    type Target = RefCell<Node>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+/// A link to a node that does not keep it alive, such as the one to its parent.
+#[derive(Debug, Clone, Default)]
+pub struct WeakNode(Weak<RefCell<Node>>);
+
+impl WeakNode {
+    pub(crate) fn upgrade(&self) -> Option<NodePtr> {
+        self.0.upgrade().map(NodePtr)
+    }
+}
 
 /// Set `child`'s parent back-pointer to `parent` (no-op for non-element/text children).
 pub fn set_parent(child: &NodePtr, parent: &NodePtr) {
     super::version::tree_changed();
     match &mut *child.borrow_mut() {
-        Node::Element(el) => el.parent = ParentLink(Rc::downgrade(parent)),
-        Node::Text(text) | Node::Comment(text) => text.parent = ParentLink(Rc::downgrade(parent)),
+        Node::Element(el) => el.parent = parent.downgrade(),
+        Node::Text(text) | Node::Comment(text) => text.parent = parent.downgrade(),
         _ => {}
     }
 }
@@ -39,8 +92,8 @@ pub fn set_parent(child: &NodePtr, parent: &NodePtr) {
 pub fn clear_parent(child: &NodePtr) {
     super::version::tree_changed();
     match &mut *child.borrow_mut() {
-        Node::Element(el) => el.parent = ParentLink(Weak::new()),
-        Node::Text(text) | Node::Comment(text) => text.parent = ParentLink(Weak::new()),
+        Node::Element(el) => el.parent = WeakNode::default(),
+        Node::Text(text) | Node::Comment(text) => text.parent = WeakNode::default(),
         _ => {}
     }
 }
@@ -48,8 +101,8 @@ pub fn clear_parent(child: &NodePtr) {
 /// Read `node`'s stored parent, if it is an element/text/comment with a live parent pointer.
 pub fn parent_ptr(node: &NodePtr) -> Option<NodePtr> {
     match &*node.borrow() {
-        Node::Element(el) => el.parent.0.upgrade(),
-        Node::Text(text) | Node::Comment(text) => text.parent.0.upgrade(),
+        Node::Element(el) => el.parent.upgrade(),
+        Node::Text(text) | Node::Comment(text) => text.parent.upgrade(),
         _ => None,
     }
 }
@@ -130,7 +183,7 @@ pub enum DocumentMode {
 }
 
 /// Enum representing different types of DOM nodes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub enum Node {
     /// Document root node containing top-level children.
     Document {
@@ -153,15 +206,15 @@ pub enum Node {
 }
 
 /// HTML text node.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct TextNode {
     pub content: String,
     /// Back-pointer to the parent node.
-    pub parent: ParentLink,
+    pub parent: WeakNode,
 }
 
 /// HTML element node.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ElementNode {
     /// HTML tag name, for example `div`, `p`, or `span`.
     pub tag_name: String,
@@ -181,7 +234,7 @@ pub struct ElementNode {
     pub assigned_nodes: Vec<NodePtr>,
     /// Back-pointer to the parent node, maintained by the mutation primitives so
     /// connectivity/ancestor queries are O(depth) instead of full-tree scans.
-    pub parent: ParentLink,
+    pub parent: WeakNode,
 }
 
 impl Node {
@@ -206,7 +259,7 @@ impl Node {
     }
 
     pub fn document_with_mode(children: Vec<NodePtr>, mode: DocumentMode) -> NodePtr {
-        Rc::new(RefCell::new(Self::Document { children, mode }))
+        NodePtr::new(Self::Document { children, mode })
     }
 
     pub fn document_fragment(children: Vec<NodePtr>) -> NodePtr {
@@ -219,7 +272,7 @@ impl Node {
         attributes: impl Into<Attributes>,
         children: Vec<NodePtr>,
     ) -> NodePtr {
-        let node = Rc::new(RefCell::new(Self::Element(ElementNode {
+        let node = NodePtr::new(Self::Element(ElementNode {
             tag_name: tag_name.into(),
             attributes: attributes.into(),
             children,
@@ -227,8 +280,8 @@ impl Node {
             shadow_root: None,
             custom_element_defined: false,
             assigned_nodes: Vec::new(),
-            parent: ParentLink::default(),
-        })));
+            parent: WeakNode::default(),
+        }));
         // Link any children supplied at construction time to this new node.
         link_children(&node);
         node
@@ -241,17 +294,17 @@ impl Node {
 
     /// Create a text node containing a string.
     pub fn text(value: impl Into<String>) -> NodePtr {
-        Rc::new(RefCell::new(Self::Text(TextNode {
+        NodePtr::new(Self::Text(TextNode {
             content: value.into(),
-            parent: ParentLink::default(),
-        })))
+            parent: WeakNode::default(),
+        }))
     }
 
     /// Create a comment node containing a string.
     pub fn comment(value: impl Into<String>) -> NodePtr {
-        Rc::new(RefCell::new(Self::Comment(TextNode {
+        NodePtr::new(Self::Comment(TextNode {
             content: value.into(),
-            parent: ParentLink::default(),
-        })))
+            parent: WeakNode::default(),
+        }))
     }
 }

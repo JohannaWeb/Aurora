@@ -79,7 +79,7 @@ fn form_entries(
         let value = match local_name(&control).as_str() {
             "input" => match kind.as_str() {
                 "submit" | "image" | "button" | "reset" | "file" => {
-                    if submitter.is_some_and(|s| Rc::ptr_eq(s, &control)) {
+                    if submitter.is_some_and(|s| *s == control) {
                         Some(attribute(&control, "value").unwrap_or_default())
                     } else {
                         None
@@ -100,7 +100,7 @@ fn form_entries(
                     .or(options.first())
                     .map(|o| attribute(o, "value").unwrap_or_else(|| mutation::collect_text(o)))
             }
-            "button" if submitter.is_some_and(|s| Rc::ptr_eq(s, &control)) => {
+            "button" if submitter.is_some_and(|s| *s == control) => {
                 Some(attribute(&control, "value").unwrap_or_default())
             }
             _ => None,

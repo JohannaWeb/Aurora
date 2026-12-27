@@ -275,10 +275,7 @@ fn common_dom_ancestor(
     }
     let mut cur_b = Some(b.clone());
     while let Some(node) = cur_b {
-        if ancestors
-            .iter()
-            .any(|cand| std::rc::Rc::ptr_eq(cand, &node))
-        {
+        if ancestors.contains(&node) {
             return Some(node);
         }
         cur_b = next_parent(&node);

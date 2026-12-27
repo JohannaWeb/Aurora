@@ -27,10 +27,7 @@ fn ids_in(scope: &NodePtr, selector: &str) -> String {
     let registry = NodeRegistry::new();
     let found = all_matches(&registry, scope, &selectors);
     let first = first_match(&registry, scope, &selectors);
-    assert_eq!(
-        first.as_ref().map(std::rc::Rc::as_ptr),
-        found.first().map(std::rc::Rc::as_ptr)
-    );
+    assert!(first.as_ref() == found.first());
     let ids = found.iter().map(|node| {
         // For `matches`, `:scope` is the node itself.
         assert!(selector.contains(":scope") || matches(&registry, node, &selectors));

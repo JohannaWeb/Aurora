@@ -124,7 +124,7 @@ fn is_first_legend_child(fieldset: &NodePtr, child: &NodePtr) -> bool {
     element_children(fieldset)
         .iter()
         .find(|candidate| is_tag(candidate, "legend"))
-        .is_some_and(|first| Rc::ptr_eq(first, child))
+        .is_some_and(|first| first == child)
 }
 
 /// Whether the element is disabled: either it carries `disabled` itself, or it
@@ -290,7 +290,7 @@ pub(crate) fn enqueue_reset_reactions(registry: &Rc<NodeRegistry>, form: &NodePt
         if !definition.form_associated {
             continue;
         }
-        if !form_owner_of(&document, &element).is_some_and(|owner| Rc::ptr_eq(&owner, form)) {
+        if !form_owner_of(&document, &element).is_some_and(|owner| owner == *form) {
             continue;
         }
         let node_id = registry.register(element.clone());

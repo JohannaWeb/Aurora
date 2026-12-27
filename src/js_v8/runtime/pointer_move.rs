@@ -4,8 +4,6 @@
 //! `pointerenter` on the new one, then their mouse counterparts. Every
 //! movement over an element then fires `pointermove` and `mousemove`.
 
-use std::rc::Rc;
-
 use crate::dom::{Node, NodePtr, ShadowTreeBackend, SyntheticShadowTreeBackend, parent_ptr};
 
 use super::super::node_create::create_js_node;
@@ -47,7 +45,7 @@ fn element_chain(node: Option<&NodePtr>) -> Vec<NodePtr> {
 
 fn same(a: Option<&NodePtr>, b: Option<&NodePtr>) -> bool {
     match (a, b) {
-        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (Some(a), Some(b)) => a == b,
         (None, None) => true,
         _ => false,
     }
@@ -106,8 +104,7 @@ impl V8Runtime {
             (Vec::new(), Vec::new())
         };
         if changed {
-            let shared =
-                |chain: &[NodePtr], node: &NodePtr| chain.iter().any(|n| Rc::ptr_eq(n, node));
+            let shared = |chain: &[NodePtr], node: &NodePtr| chain.iter().any(|n| n == node);
             let leaving: Vec<&NodePtr> = from_chain
                 .iter()
                 .filter(|n| !shared(&to_chain, n))

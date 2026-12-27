@@ -1,7 +1,6 @@
 //! Finding nodes by id, tag, class and parent.
 
 use crate::dom::{Node, NodePtr};
-use std::rc::Rc;
 
 pub(crate) fn find_by_id(node: &NodePtr, id: &str) -> Option<NodePtr> {
     let b = node.borrow();
@@ -110,13 +109,11 @@ fn is_retained_subtree_root(parent: &NodePtr, target: &NodePtr) -> bool {
         matches!(&*target.borrow(), Node::Element(el) if el.tag_name == "#document-fragment");
     match &*parent.borrow() {
         Node::Element(el) => {
-            el.shadow_root
-                .as_ref()
-                .is_some_and(|root| Rc::ptr_eq(root, target))
+            el.shadow_root.as_ref().is_some_and(|root| root == target)
                 || el
                     .template_contents
                     .as_ref()
-                    .is_some_and(|content| Rc::ptr_eq(content, target))
+                    .is_some_and(|content| content == target)
                 || (target_is_fragment && el.tag_name.eq_ignore_ascii_case("template"))
         }
         _ => false,
@@ -130,7 +127,7 @@ fn is_direct_child(parent: &NodePtr, target: &NodePtr) -> bool {
         Node::Element(el) => &el.children,
         _ => return false,
     };
-    kids.iter().any(|child| Rc::ptr_eq(child, target))
+    kids.iter().any(|child| child == target)
 }
 
 fn find_parent_scan(root: &NodePtr, target: &NodePtr) -> Option<NodePtr> {
@@ -140,7 +137,7 @@ fn find_parent_scan(root: &NodePtr, target: &NodePtr) -> Option<NodePtr> {
         _ => return None,
     };
     for child in &kids {
-        if Rc::ptr_eq(child, target) {
+        if child == target {
             return Some(root.clone());
         }
         if let Some(found) = find_parent_scan(child, target) {
@@ -150,7 +147,7 @@ fn find_parent_scan(root: &NodePtr, target: &NodePtr) -> Option<NodePtr> {
     if let Node::Element(el) = &*root.borrow()
         && let Some(content) = &el.template_contents
     {
-        if Rc::ptr_eq(content, target) {
+        if content == target {
             return Some(root.clone());
         }
         if let Some(found) = find_parent_scan(content, target) {

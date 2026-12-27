@@ -1,5 +1,4 @@
 use crate::dom::{Node, NodePtr, edit};
-use std::rc::Rc;
 
 pub(crate) fn collect_text(node: &NodePtr) -> String {
     let b = node.borrow();
@@ -79,9 +78,7 @@ pub(crate) fn is_template_content_link(parent: &NodePtr, child: &NodePtr) -> boo
         matches!(&*child.borrow(), Node::Element(el) if el.tag_name == "#document-fragment");
     match &*parent.borrow() {
         Node::Element(el) => {
-            el.template_contents
-                .as_ref()
-                .is_some_and(|tc| Rc::ptr_eq(tc, child))
+            el.template_contents.as_ref().is_some_and(|tc| tc == child)
                 || (child_is_fragment && el.tag_name.eq_ignore_ascii_case("template"))
         }
         _ => false,
@@ -114,7 +111,7 @@ pub(crate) fn is_connected_to(document: &NodePtr, node: &NodePtr) -> bool {
     let mut current = node.clone();
     // Bounded to guard against a cycle introduced by a stale parent pointer.
     for _ in 0..100_000 {
-        if Rc::ptr_eq(&current, document) {
+        if current == *document {
             return true;
         }
         match crate::dom::parent_ptr(&current) {
@@ -134,7 +131,7 @@ pub(crate) fn is_connected_to(document: &NodePtr, node: &NodePtr) -> bool {
 pub(crate) fn is_inclusive_ancestor(ancestor: &NodePtr, node: &NodePtr) -> bool {
     let mut current = Some(node.clone());
     while let Some(candidate) = current {
-        if Rc::ptr_eq(&candidate, ancestor) {
+        if candidate == *ancestor {
             return true;
         }
         // The pointer of a shadow root and of a template's contents leads to

@@ -9,7 +9,6 @@
 
 use super::node::{Node, NodePtr};
 use super::{parent_ptr, set_parent};
-use std::rc::Rc;
 
 #[cfg(test)]
 mod tests;
@@ -115,10 +114,10 @@ impl ShadowTreeBackend for SyntheticShadowTreeBackend {
         // A logical root is detached by construction, but defensively remove it
         // from a regular parent if a polyfill temporarily inserted it there.
         if let Some(previous_parent) = parent_ptr(shadow_root)
-            && !Rc::ptr_eq(&previous_parent, host)
+            && previous_parent != *host
             && let Node::Element(el) = &mut *previous_parent.borrow_mut()
         {
-            el.children.retain(|child| !Rc::ptr_eq(child, shadow_root));
+            el.children.retain(|child| child != shadow_root);
         }
 
         let previous_root = match &mut *host.borrow_mut() {
@@ -126,7 +125,7 @@ impl ShadowTreeBackend for SyntheticShadowTreeBackend {
             _ => return false,
         };
         if let Some(previous_root) = previous_root
-            && !Rc::ptr_eq(&previous_root, shadow_root)
+            && previous_root != *shadow_root
         {
             super::clear_parent(&previous_root);
         }
@@ -286,7 +285,7 @@ impl ShadowTreeBackend for SyntheticShadowTreeBackend {
             Node::Element(el) => el
                 .shadow_root
                 .as_ref()
-                .is_some_and(|shadow_root| Rc::ptr_eq(shadow_root, node)),
+                .is_some_and(|shadow_root| shadow_root == node),
             _ => false,
         }
     }

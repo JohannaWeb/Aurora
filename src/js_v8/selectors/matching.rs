@@ -1,8 +1,6 @@
 //! Matching selectors against Aurora's nodes with Stylo, as Blitz does for the
 //! page's stylesheets.
 
-use std::rc::Rc;
-
 use ::selectors::Element;
 use ::selectors::context::{
     MatchingForInvalidation, MatchingMode, NeedsSelectorFlags, SelectorCaches,
@@ -129,7 +127,7 @@ fn with_scope<R>(
 }
 
 fn quirks_mode(node: &NodePtr) -> QuirksMode {
-    let mut root = Rc::clone(node);
+    let mut root = node.clone();
     while let Some(parent) = crate::dom::parent_ptr(&root) {
         root = parent;
     }

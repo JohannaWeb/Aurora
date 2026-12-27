@@ -116,7 +116,7 @@ fn queue_record(
 fn is_descendant_of(node: &NodePtr, root: &NodePtr) -> bool {
     let mut current = node.clone();
     for _ in 0..4096 {
-        if Rc::ptr_eq(&current, root) {
+        if current == *root {
             return true;
         }
         match crate::dom::parent_ptr(&current) {

@@ -12,7 +12,7 @@ use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::{mutation, navigation};
 
 use super::namespaces::{locate, locate_prefix};
-use super::tree_helpers::{insert, nodes_equal, normalize_children};
+use super::tree_helpers::{insert, normalize_children};
 use super::{Dom, Scope, document};
 
 const ATTRIBUTE_NODE: i32 = 2;
@@ -47,7 +47,7 @@ impl NodeMembers for Dom {
     ) -> Fallible<Option<NodePtr>> {
         let document = document(registry, this);
         Ok(
-            (!Rc::ptr_eq(&document, this) && !matches!(&*this.borrow(), Node::Document { .. }))
+            (document != *this && !matches!(&*this.borrow(), Node::Document { .. }))
                 .then_some(document),
         )
     }
@@ -214,7 +214,7 @@ impl NodeMembers for Dom {
         this: &NodePtr,
         other: Option<NodePtr>,
     ) -> Fallible<bool> {
-        Ok(other.is_some_and(|other| nodes_equal(this, &other)))
+        Ok(other.is_some_and(|other| this.is_equal_node(&other)))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-comparedocumentposition>
@@ -234,7 +234,7 @@ impl NodeMembers for Dom {
         this: &NodePtr,
         other: Option<NodePtr>,
     ) -> Fallible<bool> {
-        Ok(other.is_some_and(|other| Rc::ptr_eq(this, &other)))
+        Ok(other.is_some_and(|other| *this == other))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-lookupprefix>

@@ -90,7 +90,7 @@ impl ElementAttrNodesMembers for Dom {
         attr: NodePtr,
     ) -> Fallible<Option<NodePtr>> {
         match attr_nodes::element(&attr) {
-            Some(element) if Rc::ptr_eq(&element, this) => return Ok(Some(attr)),
+            Some(element) if element == *this => return Ok(Some(attr)),
             Some(_) => {
                 return Err(Error::Dom {
                     name: "InUseAttributeError",
@@ -122,7 +122,7 @@ impl ElementAttrNodesMembers for Dom {
         this: &NodePtr,
         attr: NodePtr,
     ) -> Fallible<NodePtr> {
-        if !attr_nodes::element(&attr).is_some_and(|element| Rc::ptr_eq(&element, this)) {
+        if !attr_nodes::element(&attr).is_some_and(|element| element == *this) {
             return Err(Error::Dom {
                 name: "NotFoundError",
                 message: "The attribute is not one of this element's.".into(),

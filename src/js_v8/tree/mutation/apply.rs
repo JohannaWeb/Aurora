@@ -129,7 +129,7 @@ pub(crate) fn apply_dom_mutation(
             let inserted_nodes = insertion_nodes(new_child);
             let added_ids = node_ids(registry, &inserted_nodes);
             let old_id = registry.register(old_child.clone());
-            let self_replace = Rc::ptr_eq(new_child, old_child);
+            let self_replace = new_child == old_child;
             let moved_from = if self_replace {
                 None
             } else {

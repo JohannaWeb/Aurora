@@ -100,8 +100,7 @@ pub(super) fn scroll_element(
 }
 
 fn is_root(registry: &Rc<NodeRegistry>, this: &NodePtr) -> bool {
-    crate::dom::parent_ptr(this)
-        .is_some_and(|parent| Rc::ptr_eq(&parent, &document(registry, this)))
+    crate::dom::parent_ptr(this).is_some_and(|parent| parent == document(registry, this))
 }
 
 impl HTMLElementMembers for Dom {

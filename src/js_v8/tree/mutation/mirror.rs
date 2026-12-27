@@ -67,7 +67,7 @@ fn next_render_mapped_sibling(
     node: &NodePtr,
 ) -> Option<NodePtr> {
     let children = child_nodes(parent);
-    let pos = children.iter().position(|child| Rc::ptr_eq(child, node))?;
+    let pos = children.iter().position(|child| child == node)?;
     children
         .into_iter()
         .skip(pos + 1)

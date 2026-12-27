@@ -286,5 +286,5 @@ pub(super) fn remove_subtree_mapping(
 }
 
 pub(super) fn legacy_node_key(node: &NodePtr) -> usize {
-    std::rc::Rc::as_ptr(node) as usize
+    node.address()
 }

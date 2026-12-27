@@ -1,8 +1,6 @@
 //! `Node.compareDocumentPosition()`.
 //! <https://dom.spec.whatwg.org/#dom-node-comparedocumentposition>
 
-use std::rc::Rc;
-
 use crate::dom::{Node, NodePtr};
 use crate::js_v8::attr_nodes;
 use crate::js_v8::node_create::child_nodes_of;
@@ -18,7 +16,7 @@ const IMPLEMENTATION_SPECIFIC: u16 = 0x20;
 
 /// Where `other` is, seen from `this`.
 pub(super) fn compare(this: &NodePtr, other: &NodePtr) -> u16 {
-    if Rc::ptr_eq(this, other) {
+    if this == other {
         return 0;
     }
     // An attribute is where its element is.
@@ -31,7 +29,7 @@ pub(super) fn compare(this: &NodePtr, other: &NodePtr) -> u16 {
     let (Some(this_node), Some(other_node)) = (this_node, other_node) else {
         return disconnected(this, other);
     };
-    if Rc::ptr_eq(&this_node, &other_node) {
+    if this_node == other_node {
         return match (this_is_attr, other_is_attr) {
             (true, true) => IMPLEMENTATION_SPECIFIC | attribute_order(&this_node, this, other),
             (true, false) => CONTAINS | PRECEDING, // `other` is the element
@@ -40,13 +38,13 @@ pub(super) fn compare(this: &NodePtr, other: &NodePtr) -> u16 {
     }
     let this_chain = ancestors_from_root(&this_node);
     let other_chain = ancestors_from_root(&other_node);
-    if !Rc::ptr_eq(&this_chain[0], &other_chain[0]) {
+    if this_chain[0] != other_chain[0] {
         return disconnected(this, other);
     }
     let shared = this_chain
         .iter()
         .zip(&other_chain)
-        .take_while(|(a, b)| Rc::ptr_eq(a, b))
+        .take_while(|(a, b)| a == b)
         .count();
     if shared == other_chain.len() {
         // `other`, or the element it is an attribute of, is an ancestor.
@@ -65,7 +63,7 @@ pub(super) fn compare(this: &NodePtr, other: &NodePtr) -> u16 {
     }
     // Siblings under the deepest common ancestor decide tree order.
     let siblings = child_nodes_of(&this_chain[shared - 1]);
-    let index = |node: &NodePtr| siblings.iter().position(|n| Rc::ptr_eq(n, node));
+    let index = |node: &NodePtr| siblings.iter().position(|n| n == node);
     match (index(&this_chain[shared]), index(&other_chain[shared])) {
         (Some(mine), Some(theirs)) if theirs < mine => PRECEDING,
         _ => FOLLOWING,
@@ -74,7 +72,7 @@ pub(super) fn compare(this: &NodePtr, other: &NodePtr) -> u16 {
 
 /// Different trees: ordered consistently by address.
 fn disconnected(this: &NodePtr, other: &NodePtr) -> u16 {
-    let order = if Rc::as_ptr(other) < Rc::as_ptr(this) {
+    let order = if other.address() < this.address() {
         PRECEDING
     } else {
         FOLLOWING

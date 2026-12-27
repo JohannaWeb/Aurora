@@ -117,7 +117,7 @@ impl AuroraTreeSink {
             Node::Element(element) => &mut element.children,
             Node::Text(_) | Node::Comment(_) | Node::Attr(_) => return,
         };
-        children.retain(|child| !Rc::ptr_eq(child, target));
+        children.retain(|child| child != target);
     }
 
     fn append_before(&self, sibling: &NodePtr, child: NodePtr) {
@@ -132,7 +132,7 @@ impl AuroraTreeSink {
         };
         let index = children
             .iter()
-            .position(|node| Rc::ptr_eq(node, sibling))
+            .position(|node| node == sibling)
             .unwrap_or(children.len());
         children.insert(index, child.clone());
         self.parents
@@ -278,7 +278,7 @@ impl TreeSink for AuroraTreeSink {
     }
 
     fn same_node(&self, x: &Self::Handle, y: &Self::Handle) -> bool {
-        Rc::ptr_eq(&x.node, &y.node)
+        x.node == y.node
     }
 
     fn set_quirks_mode(&self, mode: QuirksMode) {
@@ -323,7 +323,7 @@ impl TreeSink for AuroraTreeSink {
 }
 
 fn node_key(node: &NodePtr) -> usize {
-    Rc::as_ptr(node) as usize
+    node.address()
 }
 
 fn append_or_merge_text(children: &mut Vec<NodePtr>, child: NodePtr) {

@@ -1,8 +1,6 @@
 //! Authoritative DOM identity newtypes, closed change model, and narrow
 //! [`RenderSink`] boundary separating logical DOM edits from mirror sync.
 
-use std::rc::Rc;
-
 use super::NodePtr;
 
 /// Opaque identity of a logical DOM node within its owning document.
@@ -13,7 +11,7 @@ pub(crate) struct DocumentNodeId(usize);
 #[cfg_attr(not(test), allow(dead_code))]
 impl DocumentNodeId {
     pub(crate) fn from_ptr(node: &NodePtr) -> Self {
-        Self(Rc::as_ptr(node) as usize)
+        Self(node.address())
     }
 }
 

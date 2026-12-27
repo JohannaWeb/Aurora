@@ -2,7 +2,6 @@
 
 use std::cell::RefCell;
 use std::fmt;
-use std::rc::Rc;
 
 use ::selectors::attr::{AttrSelectorOperation, CaseSensitivity, NamespaceConstraint};
 use ::selectors::bloom::{BLOOM_HASH_MASK, BloomFilter};
@@ -96,7 +95,7 @@ impl ElementRef<'_> {
     }
 
     fn parent(&self) -> Option<NodePtr> {
-        self.read(|el| el.parent.0.upgrade())
+        self.read(|el| el.parent.upgrade())
     }
 
     /// The nearest element before (`step` -1) or after (1) this one.
@@ -106,7 +105,7 @@ impl ElementRef<'_> {
         let siblings = children(&parent);
         let mut index = {
             let entry = &self.elements.entries.borrow()[self.at];
-            let here = |sibling: &NodePtr| Rc::ptr_eq(sibling, &entry.node);
+            let here = |sibling: &NodePtr| *sibling == entry.node;
             match entry.index {
                 Some(index) => index,
                 None => siblings.iter().position(here)?,

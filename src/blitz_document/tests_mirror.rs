@@ -100,9 +100,7 @@ fn debug_mirror_integrity_accepts_synced_dom_mutations() {
     blitz_doc.validate_mirror_integrity().unwrap();
 
     if let Node::Element(body_el) = &mut *body.borrow_mut() {
-        body_el
-            .children
-            .retain(|child| !std::rc::Rc::ptr_eq(child, &appended));
+        body_el.children.retain(|child| *child != appended);
     }
     crate::dom::clear_parent(&appended);
     assert!(blitz_doc.sync_remove_child(&appended));

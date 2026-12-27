@@ -1,8 +1,6 @@
 //! The pseudo-classes that depend on the state of the page:
 //! <https://html.spec.whatwg.org/multipage/semantics-other.html#pseudo-classes>.
 
-use std::rc::Rc;
-
 use style::selector_parser::NonTSPseudoClass;
 
 use crate::dom::{ElementNode, Node, NodePtr, parent_ptr};
@@ -35,13 +33,13 @@ pub(super) fn matches(
         // How the element got the focus is not known.
         NonTSPseudoClass::Focus | NonTSPseudoClass::FocusVisible => {
             let focused = registry.focused.borrow();
-            focused.as_ref().is_some_and(|it| Rc::ptr_eq(it, node))
+            focused.as_ref().is_some_and(|it| it == node)
         }
         NonTSPseudoClass::FocusWithin => {
             // Through shadow roots, whose parent is their host
             let mut current = registry.focused.borrow().clone();
             while let Some(inner) = current {
-                if Rc::ptr_eq(&inner, node) {
+                if inner == *node {
                     return true;
                 }
                 current = parent_ptr(&inner);

@@ -60,7 +60,7 @@ fn given_nodes(nodes: &[NodeOrString]) -> Vec<NodePtr> {
 fn viable_sibling(this: &NodePtr, step: i32, excluded: &[NodePtr]) -> Option<NodePtr> {
     let mut current = sibling_of(this, step, false);
     while let Some(node) = current {
-        if !excluded.iter().any(|n| Rc::ptr_eq(n, &node)) {
+        if !excluded.contains(&node) {
             return Some(node);
         }
         current = sibling_of(&node, step, false);
@@ -131,7 +131,7 @@ impl ChildNodeMembers for Dom {
         };
         let next = viable_sibling(this, 1, &given_nodes(&nodes));
         let node = nodes_into_a_node(registry, nodes)?;
-        let still_child = parent_of(this).is_some_and(|p| Rc::ptr_eq(&p, &parent));
+        let still_child = parent_of(this).is_some_and(|p| p == parent);
         match node {
             Some(node) if still_child => insert(scope, registry, &parent, &node, |parent, node| {
                 mutation::DomMutation::ReplaceChild {

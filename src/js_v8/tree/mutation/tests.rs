@@ -58,7 +58,7 @@ fn dispatcher_applies_append_child_and_marks_dirty() {
     assert_eq!(result.kind, DomMutationKind::AppendChild);
     assert!(result.render_synced);
     assert_eq!(element_children(&parent).len(), 1);
-    assert!(Rc::ptr_eq(&element_children(&parent)[0], &child));
+    assert!(element_children(&parent)[0] == child);
     assert!(registry.has_dirty_bits());
 }
 
@@ -121,7 +121,7 @@ fn dispatcher_append_child_moves_render_mirror_between_parents() {
 
     assert!(result.render_synced);
     assert!(element_children(&from).is_empty());
-    assert!(Rc::ptr_eq(&element_children(&to)[0], &moved));
+    assert!(element_children(&to)[0] == moved);
     assert_eq!(registry.take_snapshot_rebuild_reason(), None);
     render_doc
         .borrow()
@@ -148,8 +148,8 @@ fn dispatcher_applies_insert_before() {
 
     let children = element_children(&parent);
     assert_eq!(result.kind, DomMutationKind::InsertBefore);
-    assert!(Rc::ptr_eq(&children[0], &first));
-    assert!(Rc::ptr_eq(&children[1], &second));
+    assert!(children[0] == first);
+    assert!(children[1] == second);
     assert!(registry.has_dirty_bits());
 }
 
@@ -175,9 +175,9 @@ fn dispatcher_insert_before_document_fragment_preserves_order() {
     let children = element_children(&parent);
     assert_eq!(result.kind, DomMutationKind::InsertBefore);
     assert_eq!(children.len(), 3);
-    assert!(Rc::ptr_eq(&children[0], &first));
-    assert!(Rc::ptr_eq(&children[1], &second));
-    assert!(Rc::ptr_eq(&children[2], &anchor));
+    assert!(children[0] == first);
+    assert!(children[1] == second);
+    assert!(children[2] == anchor);
     assert!(element_children(&fragment).is_empty());
 }
 
@@ -222,7 +222,7 @@ fn dispatcher_applies_replace_child() {
     let children = element_children(&parent);
     assert_eq!(result.kind, DomMutationKind::ReplaceChild);
     assert_eq!(children.len(), 1);
-    assert!(Rc::ptr_eq(&children[0], &new_child));
+    assert!(children[0] == new_child);
     assert!(crate::dom::parent_ptr(&old_child).is_none());
     assert!(registry.has_dirty_bits());
 }

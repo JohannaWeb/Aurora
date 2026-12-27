@@ -41,7 +41,7 @@ fn form_owner_is_the_nearest_ancestor_form() {
     append(&inner, &control);
 
     let owner = form_owner_of(&document, &control).expect("an ancestor form owns the control");
-    assert!(Rc::ptr_eq(&owner, &inner), "the nearest form wins");
+    assert!(owner == inner, "the nearest form wins");
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn form_attribute_associates_across_the_document_and_beats_ancestry() {
 
     let owner = form_owner_of(&document, &control).expect("the form attribute resolves");
     assert!(
-        Rc::ptr_eq(&owner, &target_form),
+        owner == target_form,
         "the form attribute wins over the ancestor form"
     );
 }

@@ -66,7 +66,7 @@ pub(super) fn adopt_node(
         throw_dom_exception(scope, "NotSupportedError", "A document cannot be adopted");
         return;
     }
-    if !std::rc::Rc::ptr_eq(&target.node, &source.document) {
+    if target.node != source.document {
         throw_dom_exception(
             scope,
             "NotSupportedError",

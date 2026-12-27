@@ -31,18 +31,31 @@ fn document_with_head_and_body(
     )
 }
 
+#[track_caller]
+fn assert_same_tree(actual: NodePtr, expected: NodePtr) {
+    let mode = |node: &NodePtr| match &*node.borrow() {
+        Node::Document { mode, .. } => Some(*mode),
+        _ => None,
+    };
+    assert_eq!(mode(&actual), mode(&expected));
+    assert!(
+        actual.is_equal_node(&expected),
+        "{actual:#?}\nis not\n{expected:#?}"
+    );
+}
+
 #[test]
 fn parses_nested_html_into_dom_tree() {
     let mut parser =
         Parser::new("<!doctype html><html><body><p>Hello</p><p>World</p></body></html>");
     let document = parser.parse_document();
 
-    assert_eq!(
+    assert_same_tree(
         document,
         standards_document_with_body(vec![
             element("p", vec![Node::text("Hello")]),
             element("p", vec![Node::text("World")]),
-        ])
+        ]),
     );
 }
 
@@ -51,12 +64,12 @@ fn ignores_whitespace_only_text_nodes() {
     let mut parser = Parser::new("<div>\n  <p>Text</p>\n</div>");
     let document = parser.parse_document();
 
-    assert_eq!(
+    assert_same_tree(
         document,
         document_with_body(vec![Node::element(
             "div",
             vec![Node::element("p", vec![Node::text("Text")])],
-        )])
+        )]),
     );
 }
 
@@ -65,7 +78,7 @@ fn keeps_script_contents_as_raw_text() {
     let mut parser = Parser::new("<script>if (a < b) { run(); }</script>");
     let document = parser.parse_document();
 
-    assert_eq!(
+    assert_same_tree(
         document,
         document_with_head_and_body(
             vec![Node::element(
@@ -74,7 +87,7 @@ fn keeps_script_contents_as_raw_text() {
             )],
             Vec::new(),
             DocumentMode::Quirks,
-        )
+        ),
     );
 }
 
@@ -83,12 +96,12 @@ fn keeps_mismatched_closing_tag_for_parent_recovery() {
     let mut parser = Parser::new("<div><span>t</div><p>x</p>");
     let document = parser.parse_document();
 
-    assert_eq!(
+    assert_same_tree(
         document,
         document_with_body(vec![
-            Node::element("div", vec![Node::element("span", vec![Node::text("t")])],),
+            Node::element("div", vec![Node::element("span", vec![Node::text("t")])]),
             Node::element("p", vec![Node::text("x")]),
-        ])
+        ]),
     );
 }
 
@@ -102,7 +115,7 @@ fn treats_img_as_void_element() {
     img_attributes.insert("alt".to_string(), "sleepy cat".to_string());
     img_attributes.insert("src".to_string(), "cat.txt".to_string());
 
-    assert_eq!(
+    assert_same_tree(
         document,
         document_with_body(vec![Node::element(
             "div",
@@ -110,7 +123,7 @@ fn treats_img_as_void_element() {
                 Node::element_with_attributes("img", img_attributes, Vec::new()),
                 Node::element("p", vec![Node::text("caption")]),
             ],
-        )])
+        )]),
     );
 }
 
@@ -128,7 +141,7 @@ fn preserves_tag_attributes() {
     p_attributes.insert("data-role".to_string(), "hero".to_string());
     p_attributes.insert("hidden".to_string(), String::new());
 
-    assert_eq!(
+    assert_same_tree(
         document,
         document_with_body(vec![Node::element_with_attributes(
             "div",
@@ -138,7 +151,7 @@ fn preserves_tag_attributes() {
                 p_attributes,
                 vec![Node::text("Hello")],
             )],
-        )])
+        )]),
     );
 }
 
@@ -159,13 +172,13 @@ fn handles_quoted_attributes_with_special_characters() {
         "Text with 'quotes' > inside".to_string(),
     );
 
-    assert_eq!(
+    assert_same_tree(
         document,
         document_with_body(vec![Node::element_with_attributes(
             "a",
             a_attributes,
             vec![Node::text("Link")],
-        )])
+        )]),
     );
 }
 
@@ -180,13 +193,13 @@ fn handles_json_in_data_attributes() {
         "{\"key\":\"value\",\"num\":>0}".to_string(),
     );
 
-    assert_eq!(
+    assert_same_tree(
         document,
         document_with_body(vec![Node::element_with_attributes(
             "div",
             div_attributes,
             vec![],
-        )])
+        )]),
     );
 }
 
@@ -195,7 +208,7 @@ fn foster_parents_text_around_table_content() {
     let mut parser = Parser::new("<div><table>before<tr><td>cell</td></tr>after</table></div>");
     let document = parser.parse_document();
 
-    assert_eq!(
+    assert_same_tree(
         document,
         document_with_body(vec![Node::element(
             "div",
@@ -213,7 +226,7 @@ fn foster_parents_text_around_table_content() {
                     )],
                 ),
             ],
-        )])
+        )]),
     );
 }
 
@@ -222,7 +235,7 @@ fn reconstructs_formatting_elements_with_adoption_agency_algorithm() {
     let mut parser = Parser::new("<p><b>one<i>two</b>three</i></p>");
     let document = parser.parse_document();
 
-    assert_eq!(
+    assert_same_tree(
         document,
         document_with_body(vec![Node::element(
             "p",
@@ -236,7 +249,7 @@ fn reconstructs_formatting_elements_with_adoption_agency_algorithm() {
                 ),
                 Node::element("i", vec![Node::text("three")]),
             ],
-        )])
+        )]),
     );
 }
 
@@ -245,12 +258,12 @@ fn parses_textarea_as_rcdata_and_decodes_entities() {
     let mut parser = Parser::new("<textarea>Tom &amp; Jerry &lt;b&gt;</textarea>");
     let document = parser.parse_document();
 
-    assert_eq!(
+    assert_same_tree(
         document,
         document_with_body(vec![Node::element(
             "textarea",
             vec![Node::text("Tom & Jerry <b>")],
-        )])
+        )]),
     );
 }
 

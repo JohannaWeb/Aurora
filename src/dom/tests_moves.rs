@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use super::change::{
     ChangeSet, DocumentNodeId, DomChange, DomError, MirrorError, RenderNodeId, RenderSink,
     WrapperId,
@@ -44,26 +42,26 @@ fn self_insert_before_and_self_replace_child_preserve_order_and_parents() {
     // insertBefore(a, a) keeps [a, b] and emits a ChangeSet without V8/GPU.
     let cs = edit::insert_before(&p, &a, Some(&a)).expect("self insertBefore");
     assert_eq!(child_tags(&p), vec!["a", "b"]);
-    assert!(Rc::ptr_eq(&parent_ptr(&a).unwrap(), &p));
+    assert!(parent_ptr(&a).unwrap() == p);
     assert_eq!(cs.changes().len(), 1);
 
     // replaceChild(a, a) keeps [a, b] and preserves parent link.
     let cs = edit::replace_child(&p, &a, &a).expect("self replaceChild");
     assert_eq!(child_tags(&p), vec!["a", "b"]);
-    assert!(Rc::ptr_eq(&parent_ptr(&a).unwrap(), &p));
+    assert!(parent_ptr(&a).unwrap() == p);
     assert!(matches!(
         cs.changes(),
         [
             DomChange::ChildRemoved { parent, .. },
             DomChange::ChildInserted { previous_parent: None, .. }
-        ] if Rc::ptr_eq(parent, &p)
+        ] if *parent == p
     ));
 
     // replaceChild(b, a) removes a and moves b into a's slot -> [b].
     edit::replace_child(&p, &b, &a).expect("sibling replaceChild");
     assert_eq!(child_tags(&p), vec!["b"]);
     assert!(parent_ptr(&a).is_none());
-    assert!(Rc::ptr_eq(&parent_ptr(&b).unwrap(), &p));
+    assert!(parent_ptr(&b).unwrap() == p);
 }
 
 #[test]
@@ -96,7 +94,7 @@ fn fragment_insertion_replace_children_and_hierarchy_validation() {
     assert!(parent_ptr(&a).is_none());
     assert!(parent_ptr(&b).is_none());
     assert!(parent_ptr(&c).is_none());
-    assert!(Rc::ptr_eq(&parent_ptr(&d).unwrap(), &p));
+    assert!(parent_ptr(&d).unwrap() == p);
     assert!(matches!(
         cs.changes(),
         [DomChange::ChildrenReplaced { removed, inserted, .. }]
@@ -118,7 +116,7 @@ fn render_sink_failure_does_not_undo_committed_dom_edit() {
     assert_eq!(sink.seen, 1);
     // Logical DOM retains the committed edit even though the mirror failed.
     assert_eq!(child_tags(&p), vec!["span"]);
-    assert!(Rc::ptr_eq(&parent_ptr(&child).unwrap(), &p));
+    assert!(parent_ptr(&child).unwrap() == p);
 }
 
 #[test]

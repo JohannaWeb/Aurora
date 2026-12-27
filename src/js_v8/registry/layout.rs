@@ -210,7 +210,7 @@ impl NodeRegistry {
         pseudo: Option<crate::blitz_document::ComputedPseudo>,
         valid_pseudo: bool,
     ) -> u32 {
-        let key = (Rc::as_ptr(node) as usize, pseudo, valid_pseudo);
+        let key = (node.address(), pseudo, valid_pseudo);
         let mut ids = self.computed_style_ids.borrow_mut();
         if let Some(&id) = ids.get(&key) {
             return id;

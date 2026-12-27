@@ -1,7 +1,6 @@
 use super::V8Runtime;
 use crate::dom::NodePtr;
 use crate::html::Parser;
-use std::rc::Rc;
 
 fn fresh_dom() -> NodePtr {
     let dom = Parser::new("<!doctype html><html><body><div id='root'></div></body></html>")
@@ -41,9 +40,9 @@ fn interleaved_tabs_with_styles_and_computed_styles_drop_all_native_owners() {
     let dom2 = fresh_dom();
     let dom3 = fresh_dom();
 
-    let w_dom1 = Rc::downgrade(&dom1);
-    let w_dom2 = Rc::downgrade(&dom2);
-    let w_dom3 = Rc::downgrade(&dom3);
+    let w_dom1 = dom1.downgrade();
+    let w_dom2 = dom2.downgrade();
+    let w_dom3 = dom3.downgrade();
 
     let mut first = V8Runtime::new(dom1);
     let mut second = V8Runtime::new(dom2);
@@ -92,7 +91,7 @@ fn hundred_open_close_cycles_leave_zero_live_native_owners() {
 
     for i in 0..100 {
         let dom = fresh_dom();
-        weak_doms.push(Rc::downgrade(&dom));
+        weak_doms.push(dom.downgrade());
         let mut runtime = V8Runtime::new(dom);
         let (reg, win, net) = runtime.weak_owners();
         weak_registries.push(reg);

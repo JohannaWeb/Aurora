@@ -109,12 +109,10 @@ mod tests {
 
     #[test]
     fn test_serialize_template_contents() {
-        use std::cell::RefCell;
-        use std::rc::Rc;
         let style_text = Node::text("div { color: red; }");
         let style_el = Node::element_with_attributes("style", BTreeMap::new(), vec![style_text]);
         let content_fragment = Node::document(vec![style_el]);
-        let tpl = Rc::new(RefCell::new(Node::Element(crate::dom::ElementNode {
+        let tpl = NodePtr::new(Node::Element(crate::dom::ElementNode {
             tag_name: "template".into(),
             attributes: Default::default(),
             children: vec![],
@@ -123,7 +121,7 @@ mod tests {
             custom_element_defined: false,
             assigned_nodes: vec![],
             parent: Default::default(),
-        })));
+        }));
         let doc = Node::document(vec![tpl]);
         let serialized = serialize_outer_html(&doc);
         assert!(

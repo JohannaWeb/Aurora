@@ -4,7 +4,6 @@
 //! after a script still has to wait for that script, because its page may use
 //! what the script defines on `parent`.
 use std::collections::BTreeSet;
-use std::rc::Rc;
 
 use super::NodeRegistry;
 use crate::dom::{Node, NodePtr};
@@ -17,7 +16,7 @@ pub(in crate::js_v8) enum Step {
 }
 
 fn key(node: &NodePtr) -> usize {
-    Rc::as_ptr(node) as usize
+    node.address()
 }
 
 /// Holds back every pending frame that follows a script of the document.

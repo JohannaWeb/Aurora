@@ -138,29 +138,3 @@ pub(super) fn ancestors_from_root(node: &NodePtr) -> Vec<NodePtr> {
     chain.reverse();
     chain
 }
-
-/// DOM's "equals" (<https://dom.spec.whatwg.org/#concept-node-equals>).
-/// Elements compare by tag name and attribute set (Aurora keeps no separate
-/// namespace or prefix), character data by data, and every node by its
-/// children in order. Template contents and shadow roots are not children.
-pub(super) fn nodes_equal(a: &NodePtr, b: &NodePtr) -> bool {
-    if Rc::ptr_eq(a, b) {
-        return true;
-    }
-    let same = match (&*a.borrow(), &*b.borrow()) {
-        (Node::Element(x), Node::Element(y)) => {
-            x.tag_name == y.tag_name && x.attributes == y.attributes
-        }
-        (Node::Text(x), Node::Text(y)) | (Node::Comment(x), Node::Comment(y)) => {
-            x.content == y.content
-        }
-        (Node::Attr(x), Node::Attr(y)) => x.attribute() == y.attribute(),
-        (Node::Document { .. }, Node::Document { .. }) => true,
-        _ => false,
-    };
-    if !same {
-        return false;
-    }
-    let (left, right) = (child_nodes_of(a), child_nodes_of(b));
-    left.len() == right.len() && left.iter().zip(&right).all(|(x, y)| nodes_equal(x, y))
-}

@@ -220,9 +220,7 @@ pub(in crate::js_v8) fn sibling_of(
 ) -> Option<NodePtr> {
     let parent = crate::dom::parent_ptr(node)?;
     let kids = child_nodes_of(&parent);
-    let pos = kids
-        .iter()
-        .position(|candidate| Rc::ptr_eq(candidate, node))?;
+    let pos = kids.iter().position(|candidate| candidate == node)?;
     let step = if delta > 0 { 1 } else { -1 };
     let mut remaining = delta.abs();
     let mut current = pos as i32;

@@ -4,7 +4,6 @@ use crate::dom::{Node, NodePtr};
 use crate::fetch::Initiator;
 use crate::identity::Identity;
 
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -102,7 +101,7 @@ fn fixed_boxes_stay_in_the_viewport_when_it_scrolls() {
         // Hit testing takes document coordinates, like the window's clicks.
         let hit = blitz_doc.hit_test_dom_node(10.0, 3010.0);
         assert!(
-            hit.is_some_and(|node| Rc::ptr_eq(&node, &header)),
+            hit.is_some_and(|node| node == header),
             "z-index {z_index}: the fixed box is hit"
         );
     }

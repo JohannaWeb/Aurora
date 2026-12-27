@@ -260,7 +260,7 @@ pub(super) fn try_next_source(
             let children = &media.as_element()?.children;
             let from = element.source.as_ref().map_or(0, |(last, index)| {
                 // If it was removed, whatever took its place is next.
-                let position = children.iter().position(|child| Rc::ptr_eq(child, last));
+                let position = children.iter().position(|child| child == last);
                 position.map_or(*index, |position| position + 1)
             });
             next_source(&element.node, from)

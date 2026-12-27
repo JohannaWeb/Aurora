@@ -142,7 +142,7 @@ pub(in crate::js_v8) fn fire_event(
 pub(super) fn set_focus(scope: Scope, registry: &Rc<NodeRegistry>, new: Option<NodePtr>) {
     let old = registry.focused.borrow().clone();
     if match (&old, &new) {
-        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+        (Some(a), Some(b)) => a == b,
         (None, None) => true,
         _ => false,
     } {
@@ -168,7 +168,7 @@ pub(super) fn set_focus(scope: Scope, registry: &Rc<NodeRegistry>, new: Option<N
 pub(in crate::js_v8) fn removing(registry: &NodeRegistry, removed: &NodePtr) {
     let mut current = registry.focused.borrow().clone();
     while let Some(node) = current {
-        if Rc::ptr_eq(&node, removed) {
+        if node == *removed {
             *registry.focused.borrow_mut() = None;
             if let Some(render) = registry.render_document() {
                 render.borrow_mut().set_focus_node(None);
@@ -268,7 +268,7 @@ impl HTMLOrSVGElementMembers for Dom {
     /// <https://html.spec.whatwg.org/multipage/interaction.html#dom-blur>
     fn blur(scope: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<()> {
         let focused = registry.focused.borrow().clone();
-        if focused.is_some_and(|f| Rc::ptr_eq(&f, this)) {
+        if focused.is_some_and(|f| f == *this) {
             set_focus(scope, registry, None);
         }
         Ok(())

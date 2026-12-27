@@ -7,12 +7,11 @@
 use super::dom_impl::set_element_attribute;
 use super::registry::NodeRegistry;
 use crate::dom::{AttrNode, Attribute, Node, NodePtr};
-use std::cell::RefCell;
 use std::rc::Rc;
 
 /// A new node for an attribute that no element has.
 pub(super) fn detached(attribute: Attribute) -> NodePtr {
-    Rc::new(RefCell::new(Node::Attr(AttrNode::new(attribute))))
+    NodePtr::new(Node::Attr(AttrNode::new(attribute)))
 }
 
 fn is(node: &NodePtr, (namespace, local_name): (Option<&str>, &str)) -> bool {

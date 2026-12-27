@@ -137,11 +137,11 @@ pub(super) fn set_input_checked(registry: &Rc<NodeRegistry>, node: &NodePtr, che
         let mut candidates = Vec::new();
         descendant_elements(&root, &mut candidates);
         for other in candidates {
-            if Rc::ptr_eq(&other, node) {
+            if other == *node {
                 continue;
             }
             let same_group = match (&radio_form, form_owner(&other)) {
-                (Some(a), Some(b)) => Rc::ptr_eq(a, &b),
+                (Some(a), Some(b)) => *a == b,
                 (None, None) => true,
                 _ => false,
             };

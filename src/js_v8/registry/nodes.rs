@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use crate::dom::NodePtr;
 
 use super::NodeRegistry;
@@ -29,7 +27,7 @@ impl NodeRegistry {
     }
 
     pub(in crate::js_v8) fn register(&self, node: NodePtr) -> u32 {
-        let key = Rc::as_ptr(&node) as usize;
+        let key = node.address();
         if let Some(&existing) = self.reverse_nodes.borrow().get(&key) {
             return existing;
         }
@@ -70,7 +68,7 @@ impl NodeRegistry {
 
     #[allow(dead_code)]
     pub(in crate::js_v8) fn node_id(&self, node: &NodePtr) -> Option<u32> {
-        let key = Rc::as_ptr(node) as usize;
+        let key = node.address();
         self.reverse_nodes.borrow().get(&key).copied()
     }
 

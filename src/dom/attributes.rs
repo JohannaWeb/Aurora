@@ -10,7 +10,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use super::node::{Node, NodePtr, ParentLink};
+use super::node::{Node, NodePtr, WeakNode};
 use super::version::attributes_changed;
 
 thread_local! {
@@ -119,11 +119,11 @@ impl Eq for Attribute {}
 
 /// An `Attr` node: an attribute that script holds on its own, whether or not
 /// an element has it. <https://dom.spec.whatwg.org/#interface-attr>
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct AttrNode {
     /// Its value is out of date while an element has the attribute.
     attribute: Attribute,
-    element: ParentLink,
+    element: WeakNode,
 }
 
 impl AttrNode {
@@ -131,22 +131,22 @@ impl AttrNode {
     pub fn new(attribute: Attribute) -> Self {
         Self {
             attribute,
-            element: ParentLink::default(),
+            element: WeakNode::default(),
         }
     }
 
     pub fn element(&self) -> Option<NodePtr> {
-        self.element.0.upgrade()
+        self.element.upgrade()
     }
 
     pub fn attach(&mut self, element: &NodePtr) {
-        self.element = ParentLink(std::rc::Rc::downgrade(element));
+        self.element = element.downgrade();
     }
 
     /// Its element lost it, when it had `value`.
     pub fn detach(&mut self, value: String) {
         self.attribute.value = value;
-        self.element = ParentLink::default();
+        self.element = WeakNode::default();
     }
 
     /// The attribute with its current value, which the element keeps.
