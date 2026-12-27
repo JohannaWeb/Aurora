@@ -353,3 +353,32 @@ fn the_page_knows_when_it_has_the_keyboard() {
          window:blur:true:FocusEvent",
     );
 }
+
+#[test]
+fn a_focused_element_that_leaves_the_page_loses_the_focus() {
+    let dom = Parser::new(
+        "<!doctype html><body><p id=a><input id=b></p><p id=c></p><div id=host></div></body>",
+    )
+    .parse_document();
+    let mut runtime = V8Runtime::new(dom);
+    let script = "(() => {
+        const [a, b, c, host] = ['a', 'b', 'c', 'host'].map((id) => document.getElementById(id));
+        const seen = [];
+        const look = () => seen.push(`${document.querySelectorAll(':focus-within').length}`
+            + b.matches(':focus') + document.activeElement.localName);
+        b.addEventListener('blur', () => seen.push('blur'));
+        b.focus(); look();
+        c.remove(); look();
+        a.remove(); look();
+        b.focus(); look();
+        document.body.append(a); b.focus(); look();
+        document.body.append(b); look();
+        host.attachShadow({ mode: 'open' }).append(b); b.focus(); look();
+        host.remove(); look();
+        return seen.join(' ');
+    })()";
+    assert_eq!(
+        runtime.eval_to_string(script).unwrap(),
+        "4trueinput 4trueinput 0falsebody 0falsebody 4trueinput 0falsebody 3trueinput 0falsebody"
+    );
+}

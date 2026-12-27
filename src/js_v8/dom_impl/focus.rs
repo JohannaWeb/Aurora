@@ -162,6 +162,24 @@ pub(super) fn set_focus(scope: Scope, registry: &Rc<NodeRegistry>, new: Option<N
     }
 }
 
+/// <https://html.spec.whatwg.org/multipage/interaction.html#focus-fixup-rule>:
+/// the focused element loses the focus, without events, when the subtree
+/// `removed` leaves the page with it.
+pub(in crate::js_v8) fn removing(registry: &NodeRegistry, removed: &NodePtr) {
+    let mut current = registry.focused.borrow().clone();
+    while let Some(node) = current {
+        if Rc::ptr_eq(&node, removed) {
+            *registry.focused.borrow_mut() = None;
+            if let Some(render) = registry.render_document() {
+                render.borrow_mut().set_focus_node(None);
+            }
+            return;
+        }
+        // Through shadow roots, whose parent is their host
+        current = crate::dom::parent_ptr(&node);
+    }
+}
+
 /// The page as a whole gained or lost the keyboard. The focused element stays
 /// the same; it and the window hear about it, innermost first when leaving:
 /// <https://html.spec.whatwg.org/multipage/interaction.html#focus-update-steps>
