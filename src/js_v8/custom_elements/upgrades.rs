@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::NodePtr;
+use crate::dom::{AttributeExt, NodePtr};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::runtime::scoped_elements;
 
@@ -144,7 +144,7 @@ pub(super) fn run_upgrade_constructor(
             let _ = hook.call(scope, wrapper.into(), &[ctor.into()]);
         }
 
-        let attributes = node.read_attributes(|attributes| attributes.as_slice().to_vec());
+        let attributes = node.read_attributes(<[_]>::to_vec);
         for attribute in attributes.unwrap_or_default() {
             let name = attribute.local_name();
             if !definition.observed_attributes.contains(name) {
@@ -160,7 +160,7 @@ pub(super) fn run_upgrade_constructor(
                         callback: callback.clone(),
                         name: name.to_string(),
                         old_value: None,
-                        new_value: Some(attribute.value().to_string()),
+                        new_value: Some(attribute.value.clone()),
                         namespace: attribute.namespace().map(str::to_string),
                     },
                 );

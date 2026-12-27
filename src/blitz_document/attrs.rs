@@ -1,6 +1,6 @@
 use markup5ever::{LocalName, QualName, namespace_prefix, ns};
 
-use crate::dom::NodePtr;
+use crate::dom::{Attribute, AttributeExt, NodePtr};
 
 #[cfg(any(test, debug_assertions))]
 use std::collections::BTreeMap;
@@ -67,10 +67,8 @@ impl BlitzDocument {
             self.record_mirror_failure(&op, MirrorMutationFailure::MissingMapping);
             return false;
         };
-        let copied = |(name, value): (&String, &String)| (name.clone(), value.clone());
-        let attrs: Vec<_> = node
-            .read_attributes(|attributes| attributes.iter().map(copied).collect())
-            .unwrap_or_default();
+        let desired = node.read_attributes(mirrored_attributes);
+        let desired = desired.unwrap_or_default();
         let updated = catch_stylo_panic("replacing DOM attributes in Blitz document", || {
             // Diff existing Blitz attributes against the desired DOM attributes
             // and apply only real changes. A blanket clear-all-then-set-all
@@ -81,38 +79,20 @@ impl BlitzDocument {
             // rebuild. Polymer re-stamps already-present attributes constantly,
             // so diffing keeps those as in-place value updates (set_attribute)
             // instead of a remove+add that trips the stylesheet-unload path.
-            let existing: Vec<(QualName, String)> = self
-                .inner
-                .get_node(node_id)
-                .and_then(|node| node.data.downcast_element())
-                .map(|element| {
-                    element
-                        .attrs
-                        .iter()
-                        .map(|attr| (attr.name.clone(), attr.value.clone()))
-                        .collect()
-                })
-                .unwrap_or_default();
-            let desired: Vec<(QualName, String)> = attrs
-                .iter()
-                .map(|(name, value)| (attr_qual_name_from_str(name), value.clone()))
-                .collect();
+            let element = self.inner.get_node(node_id);
+            let element = element.and_then(|node| node.data.downcast_element());
+            let existing = element.map_or_else(Vec::new, |element| element.attrs.to_vec());
 
             let mut mutator = self.inner.mutate();
             // Remove attributes that are no longer present in the DOM.
-            for (name, _) in &existing {
-                if !desired.iter().any(|(dname, _)| dname == name) {
+            for Attribute { name, .. } in &existing {
+                if !desired.iter().any(|it| it.name == *name) {
                     mutator.clear_attribute(node_id, name.clone());
                 }
             }
             // Add new attributes and update those whose value changed.
-            for (name, value) in &desired {
-                let unchanged = existing
-                    .iter()
-                    .any(|(ename, evalue)| ename == name && evalue == value);
-                if !unchanged {
-                    mutator.set_attribute(node_id, name.clone(), value);
-                }
+            for attribute in desired.iter().filter(|it| !existing.contains(it)) {
+                mutator.set_attribute(node_id, attribute.name.clone(), &attribute.value);
             }
             true
         })
@@ -136,6 +116,15 @@ impl BlitzDocument {
         self.finish_mirror_mutation(&op, Some(node_id), updated);
         updated
     }
+}
+
+/// The attributes as the mirror knows them, by their qualified name.
+pub(super) fn mirrored_attributes(attributes: &[Attribute]) -> Vec<Attribute> {
+    let mirrored = |attribute: &Attribute| Attribute {
+        name: attr_qual_name_from_str(&attribute.qualified_name()),
+        value: attribute.value.clone(),
+    };
+    attributes.iter().map(mirrored).collect()
 }
 
 pub(super) fn attr_qual_name_from_str(name: &str) -> QualName {

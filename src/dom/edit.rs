@@ -4,7 +4,9 @@
 //! that says what did, for observers and the rendering.
 
 use super::change::{ChangeSet, DomChange, DomError};
-use super::{Attribute, DocumentMode, Node, NodePtr, clear_parent, parent_ptr, set_parent};
+use super::{
+    Attribute, DocumentMode, Node, NodePtr, attribute, clear_parent, parent_ptr, set_parent,
+};
 
 const MAX_DEPTH: usize = 100_000;
 
@@ -267,7 +269,7 @@ pub(crate) fn detach_attr(node: &NodePtr, value: String) {
 /// Sets an attribute that has a namespace; returns the value it had.
 pub(crate) fn set_attribute_ns(node: &NodePtr, attribute: Attribute) -> Option<String> {
     match &mut *node.borrow_mut() {
-        Node::Element(el) => el.attributes.set_ns(attribute),
+        Node::Element(el) => el.attributes.set(attribute),
         _ => None,
     }
 }
@@ -278,7 +280,7 @@ pub(crate) fn remove_attribute_ns(
     local_name: &str,
 ) -> Option<Attribute> {
     match &mut *node.borrow_mut() {
-        Node::Element(el) => el.attributes.remove_ns(Some(namespace), local_name),
+        Node::Element(el) => el.attributes.remove(Some(namespace), local_name),
         _ => None,
     }
 }
@@ -291,7 +293,9 @@ pub(crate) fn set_attribute(
     let old_value = {
         let mut b = node.borrow_mut();
         match &mut *b {
-            Node::Element(el) => el.attributes.insert(name.clone(), value.clone()),
+            Node::Element(el) => el
+                .attributes
+                .set(attribute(None, None, &name, value.clone())),
             _ => return Err(DomError::NotSupported),
         }
     };
@@ -309,7 +313,7 @@ pub(crate) fn remove_attribute(node: &NodePtr, name: &str) -> Result<ChangeSet, 
     let old_value = {
         let mut b = node.borrow_mut();
         match &mut *b {
-            Node::Element(el) => el.attributes.remove(name),
+            Node::Element(el) => el.attributes.remove(None, name).map(|it| it.value),
             _ => return Err(DomError::NotSupported),
         }
     };

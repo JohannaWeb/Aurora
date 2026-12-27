@@ -1,6 +1,6 @@
 #[cfg(any(test, debug_assertions))]
 #[cfg(any(test, debug_assertions))]
-use crate::dom::{NodeKind, NodePtr};
+use crate::dom::{AttributeExt, AttributeList, NodeKind, NodePtr};
 #[cfg(any(test, debug_assertions))]
 use blitz_dom::NodeId;
 
@@ -164,12 +164,13 @@ impl BlitzDocument {
                 }
                 let shown = blitz_attrs_to_map(blitz_el);
                 dom_node.read_attributes(|attributes| {
-                    for (name, value) in attributes {
-                        if shown.get(name) != Some(value) {
+                    for attribute in attributes {
+                        let name = attribute.qualified_name();
+                        if shown.get(&*name) != Some(&attribute.value) {
                             return Some(format!("attribute mismatch for {name:?}"));
                         }
                     }
-                    let extra = shown.keys().find(|name| !attributes.contains_key(name))?;
+                    let extra = shown.keys().find(|name| attributes.find(name).is_none())?;
                     Some(format!("unexpected Blitz attribute {extra:?}"))
                 })?
             }

@@ -108,14 +108,11 @@ impl AuroraTreeSink {
 }
 
 /// The parser gives `xlink:href` and the like on foreign elements a namespace.
-fn dom_attribute(attr: &Attribute) -> crate::dom::Attribute {
-    let namespace = &*attr.name.ns;
-    crate::dom::Attribute::new(
-        (!namespace.is_empty()).then_some(namespace),
-        attr.name.prefix.as_deref(),
-        &attr.name.local,
-        attr.value.to_string(),
-    )
+fn dom_attribute(attribute: Attribute) -> crate::dom::Attribute {
+    crate::dom::Attribute {
+        name: attribute.name,
+        value: attribute.value.to_string(),
+    }
 }
 
 impl TreeSink for AuroraTreeSink {
@@ -149,8 +146,8 @@ impl TreeSink for AuroraTreeSink {
         _flags: ElementFlags,
     ) -> Self::Handle {
         let mut attributes = Attributes::default();
-        for attr in &attrs {
-            attributes.set_ns(dom_attribute(attr));
+        for attribute in attrs {
+            attributes.set(dom_attribute(attribute));
         }
         let node = Node::element_with_attributes(name.local.to_string(), attributes, Vec::new());
 
@@ -226,12 +223,11 @@ impl TreeSink for AuroraTreeSink {
     }
 
     fn add_attrs_if_missing(&self, target: &Self::Handle, attrs: Vec<Attribute>) {
-        for attr in attrs {
-            let attr = dom_attribute(&attr);
-            let is_missing =
-                |it: &Attributes| it.find_ns(attr.namespace(), attr.local_name()).is_none();
-            if target.node.read_attributes(is_missing) == Some(true) {
-                edit::set_attribute_ns(&target.node, attr);
+        for attribute in attrs {
+            let is_known =
+                |known: &[crate::dom::Attribute]| known.iter().any(|it| it.name == attribute.name);
+            if target.node.read_attributes(is_known) == Some(false) {
+                edit::set_attribute_ns(&target.node, dom_attribute(attribute));
             }
         }
     }

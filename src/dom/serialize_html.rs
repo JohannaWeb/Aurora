@@ -1,3 +1,4 @@
+use crate::dom::AttributeExt;
 use crate::dom::{Node, NodePtr};
 
 pub(crate) fn serialize_outer_html(node: &NodePtr) -> String {
@@ -23,11 +24,11 @@ fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
         Node::Element(el) => {
             out.push('<');
             out.push_str(&el.tag_name);
-            for (k, v) in &el.attributes {
+            for attribute in el.attributes.iter() {
                 out.push(' ');
-                out.push_str(k);
+                out.push_str(&attribute.qualified_name());
                 out.push_str("=\"");
-                out.push_str(&html_escape(v).replace('"', "&quot;"));
+                out.push_str(&html_escape(&attribute.value).replace('"', "&quot;"));
                 out.push('"');
             }
             out.push('>');

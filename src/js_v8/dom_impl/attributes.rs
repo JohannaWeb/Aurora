@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use crate::dom::{Attribute, NodePtr};
+use crate::dom::{Attribute, AttributeExt, AttributeList, NodePtr, attribute};
 use crate::js_v8::bindings::{Error, Fallible};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation::{DomMutation, apply_dom_mutation};
@@ -52,7 +52,12 @@ pub(super) fn find_ns<T>(
 /// <https://dom.spec.whatwg.org/#concept-element-attributes-set>
 pub(in crate::js_v8) fn set(registry: &Rc<NodeRegistry>, this: &NodePtr, attribute: Attribute) {
     if attribute.namespace().is_none() {
-        return set_attribute(registry, this, attribute.name(), attribute.value());
+        return set_attribute(
+            registry,
+            this,
+            &attribute.qualified_name(),
+            &attribute.value,
+        );
     }
     let node = this;
     apply_dom_mutation(registry, DomMutation::SetAttributeNs { node, attribute });
@@ -61,7 +66,7 @@ pub(in crate::js_v8) fn set(registry: &Rc<NodeRegistry>, this: &NodePtr, attribu
 /// Removes the attribute with this one's namespace and local name.
 pub(super) fn remove(registry: &Rc<NodeRegistry>, this: &NodePtr, attribute: &Attribute) {
     let Some(namespace) = attribute.namespace() else {
-        return remove_attribute(registry, this, attribute.name());
+        return remove_attribute(registry, this, &attribute.qualified_name());
     };
     apply_dom_mutation(
         registry,
@@ -84,7 +89,11 @@ pub(super) fn set_by_name(
     let name = known_name(this, valid_local_name(name)?);
     let known = find(this, name.clone(), |known| {
         known.namespace()?;
-        Some(known.with_value(value.clone()))
+        let name = known.name.clone();
+        Some(Attribute {
+            name,
+            value: value.clone(),
+        })
     });
     match known.flatten() {
         Some(attribute) => set(registry, this, attribute),
@@ -130,5 +139,5 @@ pub(super) fn validate_and_extract(
         let message = format!("'{qualified_name}' cannot be used with this namespace.");
         return dom_error("NamespaceError", message);
     }
-    Ok(Attribute::new(namespace, prefix, local_name, value))
+    Ok(attribute(namespace, prefix, local_name, value))
 }

@@ -1,6 +1,6 @@
 //! What there is to ask about a node.
 
-use super::{Attribute, Attributes, DocumentMode, Node, NodePtr};
+use super::{Attribute, AttributeList, DocumentMode, Node, NodePtr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NodeKind {
@@ -83,15 +83,15 @@ impl NodePtr {
 
     /// The value of the attribute `name`, one without a namespace.
     pub(crate) fn attribute(&self, name: &str) -> Option<String> {
-        self.read_attributes(|attributes| attributes.get(name).cloned())?
+        self.read_attributes(|attributes| attributes.value_of(name).cloned())?
     }
 
     pub(crate) fn has_attribute(&self, name: &str) -> bool {
-        self.read_attributes(|attributes| attributes.contains_key(name)) == Some(true)
+        self.read_attributes(|attributes| attributes.value_of(name).is_some()) == Some(true)
     }
 
     /// `None` for nodes that are not elements.
-    pub(crate) fn read_attributes<R>(&self, read: impl FnOnce(&Attributes) -> R) -> Option<R> {
+    pub(crate) fn read_attributes<R>(&self, read: impl FnOnce(&[Attribute]) -> R) -> Option<R> {
         match &*self.borrow() {
             Node::Element(el) => Some(read(&el.attributes)),
             _ => None,

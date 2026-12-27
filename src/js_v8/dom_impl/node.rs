@@ -176,7 +176,7 @@ impl NodeMembers for Dom {
     /// and comment nodes, an attribute's value, null for every other node.
     fn node_value(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
         let data = this.read_data(str::to_string);
-        Ok(data.or_else(|| Some(this.attr()?.value().to_string())))
+        Ok(data.or_else(|| Some(this.attr()?.value)))
     }
 
     /// Setting it replaces a text or comment node's data or an attribute's

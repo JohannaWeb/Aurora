@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{Attribute, NodePtr, change::DomChange, edit};
+use crate::dom::{Attribute, AttributeExt, AttributeList, NodePtr, change::DomChange, edit};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::{
     attr_nodes, form_associated, image_load, link_load, media_element, mutation_observer,
@@ -98,7 +98,7 @@ pub(super) fn set_namespaced_attribute(
 ) -> DomMutationResult {
     let old_value = edit::set_attribute_ns(node, attribute.clone());
     let kind = DomMutationKind::SetAttribute;
-    let value = Some(attribute.value());
+    let value = Some(&*attribute.value);
     namespaced_attribute_changed(
         registry,
         node,
@@ -118,7 +118,7 @@ pub(super) fn remove_namespaced_attribute(
     let kind = DomMutationKind::RemoveAttribute;
     match edit::remove_attribute_ns(node, namespace, local_name) {
         Some(removed) => {
-            let old_value = Some(removed.value());
+            let old_value = Some(&*removed.value);
             namespaced_attribute_changed(registry, node, kind, &removed, old_value, None)
         }
         None => DomMutationResult {
@@ -154,12 +154,14 @@ fn namespaced_attribute_changed(
     registry.mark_style_dirty(node);
     // The renderer knows attributes by qualified name; another attribute may
     // share this one's.
-    let shown = node.read_attributes(|it| it.find(attribute.name()).cloned());
+    let shown = node.read_attributes(|it| it.find(&attribute.qualified_name()).cloned());
     let render_synced = match shown.flatten() {
         Some(shown) => {
-            registry.sync_attribute_to_render_document(node, shown.name(), shown.value())
+            registry.sync_attribute_to_render_document(node, &shown.qualified_name(), &shown.value)
         }
-        None => registry.sync_remove_attribute_from_render_document(node, attribute.name()),
+        None => {
+            registry.sync_remove_attribute_from_render_document(node, &attribute.qualified_name())
+        }
     };
     if !render_synced {
         schedule_sync_failure(registry);

@@ -6,7 +6,7 @@
 
 use super::dom_impl::set_element_attribute;
 use super::registry::NodeRegistry;
-use crate::dom::{Attribute, Attributes, Node, NodePtr, edit};
+use crate::dom::{Attribute, AttributeExt, AttributeList, Node, NodePtr, edit};
 use std::rc::Rc;
 
 fn is(node: &NodePtr, (namespace, local_name): (Option<&str>, &str)) -> bool {
@@ -49,9 +49,9 @@ pub(super) fn set_on_element(registry: &Rc<NodeRegistry>, element: &NodePtr, nod
     };
     let id = registry.register(element.clone());
     let name = (attribute.namespace(), attribute.local_name());
-    let find = |attributes: &Attributes| attributes.find_ns(name.0, name.1).cloned();
+    let find = |attributes: &[Attribute]| attributes.find_ns(name.0, name.1).cloned();
     if let Some(replaced) = element.read_attributes(find).flatten() {
-        removed(registry, id, name, Some(replaced.value()));
+        removed(registry, id, name, Some(&replaced.value));
     }
     attach(registry, element, node);
     set_element_attribute(registry, element, attribute);
@@ -81,12 +81,13 @@ pub(super) fn removed(
 
 /// <https://dom.spec.whatwg.org/#set-an-existing-attribute-value>
 pub(super) fn set_value(registry: &Rc<NodeRegistry>, node: &NodePtr, value: String) {
-    let Some(attribute) = node.attr() else {
+    let Some(mut attribute) = node.attr() else {
         return;
     };
     match node.attr_element() {
         Some(element) => {
-            set_element_attribute(registry, &element, attribute.with_value(value));
+            attribute.value = value;
+            set_element_attribute(registry, &element, attribute);
         }
         None => edit::detach_attr(node, value),
     }

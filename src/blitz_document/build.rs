@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::BlitzDocument;
-use super::attrs::attr_qual_name_from_str;
+use super::attrs::mirrored_attributes;
 use super::mapping::legacy_node_key;
 use super::net::{AuroraNetProvider, NetResourceState};
 use super::paint::catch_stylo_panic;
@@ -198,11 +198,7 @@ fn create_dom_node(
             mutator.create_element(element_qual_name_from_str("div", parent_ns), Vec::new())
         }
         NodeKind::Element | NodeKind::Fragment => {
-            let mirrored = |(name, value): (&String, &String)| Attribute {
-                name: attr_qual_name_from_str(name),
-                value: value.clone(),
-            };
-            let attrs = node.read_attributes(|it| it.iter().map(mirrored).collect());
+            let attrs: Option<Vec<Attribute>> = node.read_attributes(mirrored_attributes);
             let tag = node.tag_name().unwrap_or_default();
             let name = element_qual_name_from_str(&tag, parent_ns);
             let child_ns = namespace_for_children(&tag, &name.ns);

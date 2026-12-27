@@ -16,7 +16,7 @@ mod tests_moves;
 mod version;
 
 pub(crate) use attributes::may_be_named;
-pub use attributes::{AttrNode, Attribute, Attributes};
+pub use attributes::{AttrNode, Attribute, AttributeExt, AttributeList, Attributes, attribute};
 pub use node::{DocumentMode, Node, NodePtr};
 use node::{clear_parent, parent_ptr, set_parent};
 pub(crate) use read::NodeKind;

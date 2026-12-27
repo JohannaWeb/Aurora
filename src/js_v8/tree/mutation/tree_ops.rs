@@ -4,9 +4,7 @@ use crate::dom::{Attributes, Node, NodeKind, NodePtr, edit};
 pub(crate) fn collect_text(node: &NodePtr) -> String {
     match node.kind() {
         NodeKind::Text | NodeKind::Comment => node.read_data(str::to_string).unwrap_or_default(),
-        NodeKind::Attr => node
-            .attr()
-            .map_or_else(String::new, |it| it.value().to_string()),
+        NodeKind::Attr => node.attr().map_or_else(String::new, |it| it.value),
         _ => node.subtree().filter_map(|node| node.text()).collect(),
     }
 }
@@ -32,7 +30,8 @@ pub(crate) fn clone_node(node: &NodePtr, deep: bool) -> NodePtr {
             _ => Node::text(data),
         };
     };
-    let attributes = node.read_attributes(Attributes::clone).unwrap_or_default();
+    let attributes = node.read_attributes(|it| Attributes::from(it));
+    let attributes = attributes.unwrap_or_default();
     let cloned = Node::element_with_attributes(name, attributes, children);
     // The contents of a template are not among its children
     if let Some(contents) = node.template_contents().filter(|_| deep) {

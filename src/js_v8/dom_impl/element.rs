@@ -99,9 +99,7 @@ impl ElementMembers for Dom {
         this: &NodePtr,
         name: String,
     ) -> Fallible<Option<String>> {
-        Ok(attributes::find(this, name, |found| {
-            found.value().to_string()
-        }))
+        Ok(attributes::find(this, name, |found| found.value.clone()))
     }
 
     fn get_attribute_ns(
@@ -113,7 +111,7 @@ impl ElementMembers for Dom {
     ) -> Fallible<Option<String>> {
         let namespace = namespace.as_deref();
         Ok(attributes::find_ns(this, namespace, &local_name, |found| {
-            found.value().to_string()
+            found.value.clone()
         }))
     }
 

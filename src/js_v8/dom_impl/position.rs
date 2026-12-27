@@ -83,7 +83,7 @@ fn disconnected(this: &NodePtr, other: &NodePtr) -> u16 {
 fn attribute_order(element: &NodePtr, this: &NodePtr, other: &NodePtr) -> u16 {
     let index = |node: &NodePtr| {
         let attribute = node.attr()?;
-        element.read_attributes(|it| it.as_slice().iter().position(|a| *a == attribute))?
+        element.read_attributes(|it| it.iter().position(|a| a.name == attribute.name))?
     };
     if index(other) < index(this) {
         PRECEDING

@@ -1,6 +1,6 @@
 use std::fmt::{self, Display, Formatter};
 
-use super::{Node, NodePtr};
+use super::{AttributeExt, Node, NodePtr};
 
 impl Node {
     fn fmt_with_indent(&self, f: &mut Formatter<'_>, depth: usize) -> fmt::Result {
@@ -16,7 +16,8 @@ impl Node {
             }
             Node::Element(element) => {
                 write!(f, "{indent}<{}", element.tag_name)?;
-                for (name, value) in &element.attributes {
+                for attribute in element.attributes.iter() {
+                    let (name, value) = (attribute.qualified_name(), &attribute.value);
                     write!(f, " {name}=\"{value}\"")?;
                 }
                 writeln!(f, ">")?;
@@ -29,7 +30,12 @@ impl Node {
             Node::Comment(text) => writeln!(f, "{indent}<!--{}-->", text.content),
             Node::Attr(attr) => {
                 let attribute = attr.attribute();
-                writeln!(f, "{indent}{}={:?}", attribute.name(), attribute.value())
+                writeln!(
+                    f,
+                    "{indent}{}={:?}",
+                    attribute.qualified_name(),
+                    attribute.value
+                )
             }
         }
     }

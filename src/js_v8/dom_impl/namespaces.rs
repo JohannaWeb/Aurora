@@ -1,7 +1,7 @@
 //! `Node`'s namespace lookups, from the elements' own namespaces and their
 //! `xmlns` attributes. <https://dom.spec.whatwg.org/#locating-a-namespace>
 
-use crate::dom::{Attribute, NodeKind, NodePtr};
+use crate::dom::{Attribute, AttributeExt, NodeKind, NodePtr};
 use crate::js_v8::node_create::parent_of;
 
 use super::attributes::{XML_NAMESPACE, XMLNS_NAMESPACE};
@@ -21,7 +21,7 @@ fn from_inclusive_ancestors<T>(
     };
     while let Some(element) = current {
         let namespace = namespace_of(&element);
-        let found = element.read_attributes(|it| find(namespace, it.as_slice()));
+        let found = element.read_attributes(|it| find(namespace, it));
         if let Some(found) = found.flatten() {
             return Some(found);
         }
@@ -35,7 +35,7 @@ fn declares(attribute: &Attribute, prefix: Option<&str>) -> bool {
     attribute.namespace() == Some(XMLNS_NAMESPACE)
         && match prefix {
             Some(prefix) => attribute.prefix() == Some("xmlns") && attribute.local_name() == prefix,
-            None => attribute.name() == "xmlns",
+            None => attribute.qualified_name() == "xmlns",
         }
 }
 
@@ -50,7 +50,7 @@ pub(super) fn locate(node: &NodePtr, prefix: Option<&str>) -> Option<String> {
         Some(_) => attributes
             .iter()
             .find(|attribute| declares(attribute, prefix))
-            .map(|attribute| attribute.value().to_string()),
+            .map(|attribute| attribute.value.clone()),
     });
     found.filter(|namespace| !namespace.is_empty())
 }
@@ -60,7 +60,7 @@ pub(super) fn locate_prefix(node: &NodePtr, namespace: &str) -> Option<String> {
     from_inclusive_ancestors(node, |_, attributes| {
         attributes
             .iter()
-            .find(|a| a.prefix() == Some("xmlns") && a.value() == namespace)
+            .find(|a| a.prefix() == Some("xmlns") && a.value == namespace)
             .map(|a| a.local_name().to_string())
     })
 }

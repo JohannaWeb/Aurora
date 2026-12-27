@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use crate::dom::{Attribute, Node, NodePtr};
+use crate::dom::{Attribute, AttributeExt, Node, NodePtr};
 use crate::js_v8::attr_nodes;
 use crate::js_v8::bindings::{
     AttrMembers, DocumentAttrNodesMembers, ElementAttrNodesMembers, Error, Fallible,
@@ -32,11 +32,11 @@ impl AttrMembers for Dom {
     }
 
     fn name(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        Ok(attribute(this).name().to_string())
+        Ok(attribute(this).qualified_name().into_owned())
     }
 
     fn value(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        Ok(attribute(this).value().to_string())
+        Ok(attribute(this).value)
     }
 
     fn set_value(
@@ -142,7 +142,7 @@ impl DocumentAttrNodesMembers for Dom {
         local_name: String,
     ) -> Fallible<NodePtr> {
         let local_name = valid_local_name(local_name)?.to_ascii_lowercase();
-        let attribute = Attribute::new(None, None, &local_name, String::new());
+        let attribute = crate::dom::attribute(None, None, &local_name, String::new());
         Ok(Node::attr(attribute))
     }
 

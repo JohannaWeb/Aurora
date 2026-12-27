@@ -2,7 +2,7 @@
 //! to those and to elements.
 use std::rc::Rc;
 
-use crate::dom::NodePtr;
+use crate::dom::{AttributeList, NodePtr};
 
 use super::super::bindings::ToJs;
 use super::super::collections::{Collection, View};
@@ -68,7 +68,7 @@ pub(super) fn install_length(scope: &mut v8::PinScope<'_, '_>, global: v8::Local
 pub(super) fn initial_name(element: &NodePtr, previous: Option<&Frame>) -> Option<String> {
     match previous {
         Some(previous) => previous.registry.target_name.borrow().clone(),
-        None => element.read_attributes(|it| it.get("name").cloned().unwrap_or_default()),
+        None => element.read_attributes(|it| it.value_of("name").cloned().unwrap_or_default()),
     }
 }
 

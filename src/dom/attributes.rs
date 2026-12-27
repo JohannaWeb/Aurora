@@ -6,9 +6,14 @@
 //! a namespace, which is what HTML gives a meaning to; [`Attributes::find`]
 //! takes a qualified name, as `getAttribute` does.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Deref;
+
+pub use blitz_dom::Attribute;
+use markup5ever::{LocalName, Namespace, Prefix, QualName, ns};
 
 use super::node::{Node, NodePtr, WeakNode};
 use super::version::attributes_changed;
@@ -38,84 +43,82 @@ fn note_name(namespace: Option<&str>, attribute: &str, value: &str) {
     }
 }
 
-/// One attribute of an element.
-#[derive(Debug, Clone)]
-pub struct Attribute {
-    /// The qualified name, for example `class` or `xlink:href`.
-    name: String,
-    /// How much of `name` is the prefix; 0 without one.
-    prefix_len: usize,
-    namespace: Option<Box<str>>,
+/// An attribute, whose namespace is "" without one.
+pub fn attribute(
+    namespace: Option<&str>,
+    prefix: Option<&str>,
+    local_name: &str,
     value: String,
+) -> Attribute {
+    let name = QualName {
+        prefix: prefix.map(Prefix::from),
+        ns: namespace.map_or(ns!(), Namespace::from),
+        local: LocalName::from(local_name),
+    };
+    Attribute { name, value }
 }
 
-impl Attribute {
-    pub fn new(
-        namespace: Option<&str>,
-        prefix: Option<&str>,
-        local_name: &str,
-        value: String,
-    ) -> Self {
-        Self {
-            name: match prefix {
-                Some(prefix) => format!("{prefix}:{local_name}"),
-                None => local_name.to_string(),
-            },
-            prefix_len: prefix.map_or(0, str::len),
-            namespace: namespace.map(Into::into),
-            value,
-        }
-    }
+pub trait AttributeExt {
+    /// With its prefix, for example `class` or `xlink:href`.
+    fn qualified_name(&self) -> Cow<'_, str>;
 
-    /// The qualified name.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
+    fn local_name(&self) -> &str;
 
-    pub fn local_name(&self) -> &str {
-        match self.prefix_len {
-            0 => &self.name,
-            len => &self.name[len + 1..],
-        }
-    }
+    fn prefix(&self) -> Option<&str>;
 
-    pub fn prefix(&self) -> Option<&str> {
-        (self.prefix_len > 0).then(|| &self.name[..self.prefix_len])
-    }
-
-    pub fn namespace(&self) -> Option<&str> {
-        self.namespace.as_deref()
-    }
-
-    pub fn value(&self) -> &str {
-        &self.value
-    }
-
-    /// The same attribute with another value.
-    pub fn with_value(&self, value: String) -> Self {
-        Self {
-            name: self.name.clone(),
-            prefix_len: self.prefix_len,
-            namespace: self.namespace.clone(),
-            value,
-        }
-    }
+    fn namespace(&self) -> Option<&str>;
 
     /// Whether this is the attribute with that namespace and local name,
     /// which an element has at most one of.
-    pub fn is(&self, namespace: Option<&str>, local_name: &str) -> bool {
+    fn is(&self, namespace: Option<&str>, local_name: &str) -> bool {
         self.namespace() == namespace && self.local_name() == local_name
     }
 }
 
-/// The prefix does not matter: <https://dom.spec.whatwg.org/#concept-node-equals>.
-impl PartialEq for Attribute {
-    fn eq(&self, other: &Self) -> bool {
-        self.is(other.namespace(), other.local_name()) && self.value == other.value
+impl AttributeExt for Attribute {
+    fn qualified_name(&self) -> Cow<'_, str> {
+        match self.prefix() {
+            Some(prefix) => Cow::Owned(format!("{prefix}:{}", self.local_name())),
+            None => Cow::Borrowed(self.local_name()),
+        }
+    }
+
+    fn local_name(&self) -> &str {
+        &self.name.local
+    }
+
+    fn prefix(&self) -> Option<&str> {
+        self.name.prefix.as_deref()
+    }
+
+    fn namespace(&self) -> Option<&str> {
+        let namespace: &str = &self.name.ns;
+        (!namespace.is_empty()).then_some(namespace)
     }
 }
 
-impl Eq for Attribute {}
+/// What to look for among the attributes of an element.
+pub trait AttributeList {
+    /// The first attribute with that qualified name, in any namespace.
+    fn find(&self, qualified_name: &str) -> Option<&Attribute>;
+
+    fn find_ns(&self, namespace: Option<&str>, local_name: &str) -> Option<&Attribute>;
+
+    /// The value of the attribute `name`, one without a namespace.
+    fn value_of(&self, name: &str) -> Option<&String> {
+        self.find_ns(None, name).map(|attribute| &attribute.value)
+    }
+}
+
+impl AttributeList for [Attribute] {
+    fn find(&self, qualified_name: &str) -> Option<&Attribute> {
+        self.iter().find(|it| it.qualified_name() == qualified_name)
+    }
+
+    fn find_ns(&self, namespace: Option<&str>, local_name: &str) -> Option<&Attribute> {
+        self.iter().find(|it| it.is(namespace, local_name))
+    }
+}
 
 /// An `Attr` node: an attribute that script holds on its own, whether or not
 /// an element has it. <https://dom.spec.whatwg.org/#interface-attr>
@@ -157,138 +160,75 @@ impl AttrNode {
             _ => None,
         });
         match current {
-            Some(value) => self.attribute.with_value(value),
+            Some(value) => Attribute {
+                name: self.attribute.name.clone(),
+                value,
+            },
             None => self.attribute.clone(),
         }
     }
 }
 
 /// The ordered attributes of an element. Two lists are equal when they hold
-/// the same attributes, in any order.
+/// the same attributes, in any order and with any prefix:
+/// <https://dom.spec.whatwg.org/#concept-node-equals>.
 #[derive(Debug, Clone, Default)]
 pub struct Attributes(Vec<Attribute>);
 
-type Entry<'a> = (&'a String, &'a String);
-type Iter<'a> = std::iter::Map<std::slice::Iter<'a, Attribute>, fn(&Attribute) -> Entry<'_>>;
-
 impl Attributes {
-    fn position(&self, name: &str) -> Option<usize> {
-        self.0
-            .iter()
-            .position(|attribute| attribute.name == name && attribute.namespace.is_none())
-    }
-
-    /// The first attribute with that qualified name, in any namespace.
-    pub fn find(&self, qualified_name: &str) -> Option<&Attribute> {
-        self.0
-            .iter()
-            .find(|attribute| attribute.name == qualified_name)
-    }
-
-    pub fn find_ns(&self, namespace: Option<&str>, local_name: &str) -> Option<&Attribute> {
-        self.0
-            .iter()
-            .find(|attribute| attribute.is(namespace, local_name))
-    }
-
     /// Changes the value of the attribute with the same namespace and local
     /// name, or appends `attribute`; returns the value it had.
-    pub fn set_ns(&mut self, attribute: Attribute) -> Option<String> {
-        note_name(attribute.namespace(), &attribute.name, &attribute.value);
-        let same = |known: &&mut Attribute| known.is(attribute.namespace(), attribute.local_name());
-        if let Some(known) = self.0.iter_mut().find(same) {
+    pub fn set(&mut self, attribute: Attribute) -> Option<String> {
+        let (namespace, local_name) = (attribute.namespace(), attribute.local_name());
+        note_name(namespace, local_name, &attribute.value);
+        if let Some(known) = self.0.iter_mut().find(|it| it.is(namespace, local_name)) {
             return Some(std::mem::replace(&mut known.value, attribute.value));
         }
         self.0.push(attribute);
         None
     }
 
-    pub fn remove_ns(&mut self, namespace: Option<&str>, local_name: &str) -> Option<Attribute> {
-        let found = |attribute: &Attribute| attribute.is(namespace, local_name);
-        let index = self.0.iter().position(found)?;
+    pub fn remove(&mut self, namespace: Option<&str>, local_name: &str) -> Option<Attribute> {
+        let index = self.0.iter().position(|it| it.is(namespace, local_name))?;
         attributes_changed();
         Some(self.0.remove(index))
     }
+}
 
-    pub fn as_slice(&self) -> &[Attribute] {
+impl Deref for Attributes {
+    type Target = [Attribute];
+
+    fn deref(&self) -> &[Attribute] {
         &self.0
-    }
-
-    /// The value of the attribute `name`.
-    pub fn get(&self, name: &str) -> Option<&String> {
-        self.position(name).map(|index| &self.0[index].value)
-    }
-
-    pub fn contains_key(&self, name: &str) -> bool {
-        self.position(name).is_some()
-    }
-
-    /// Sets the attribute `name`, or appends one; returns the value it had.
-    pub fn insert(&mut self, name: String, value: String) -> Option<String> {
-        note_name(None, &name, &value);
-        if let Some(index) = self.position(&name) {
-            return Some(std::mem::replace(&mut self.0[index].value, value));
-        }
-        self.0.push(Attribute {
-            name,
-            prefix_len: 0,
-            namespace: None,
-            value,
-        });
-        None
-    }
-
-    /// Removes the attribute `name` and returns its value.
-    pub fn remove(&mut self, name: &str) -> Option<String> {
-        attributes_changed();
-        self.position(name).map(|index| self.0.remove(index).value)
-    }
-
-    /// The qualified names and values of all attributes, in order.
-    pub fn iter(&self) -> Iter<'_> {
-        self.0
-            .iter()
-            .map(|attribute| (&attribute.name, &attribute.value))
-    }
-
-    /// The qualified names, in order.
-    pub fn keys(&self) -> impl Iterator<Item = &String> {
-        self.iter().map(|(name, _)| name)
-    }
-
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
     }
 }
 
 impl PartialEq for Attributes {
     fn eq(&self, other: &Self) -> bool {
-        self.len() == other.len() && self.0.iter().all(|attribute| other.0.contains(attribute))
+        let is_in_other = |it: &Attribute| {
+            let same = other.find_ns(it.namespace(), it.local_name());
+            same.is_some_and(|same| same.value == it.value)
+        };
+        self.len() == other.len() && self.iter().all(is_in_other)
     }
 }
 
 impl Eq for Attributes {}
 
-impl<'a> IntoIterator for &'a Attributes {
-    type Item = Entry<'a>;
-    type IntoIter = Iter<'a>;
-
-    fn into_iter(self) -> Iter<'a> {
-        self.iter()
-    }
-}
-
 impl FromIterator<(String, String)> for Attributes {
     fn from_iter<I: IntoIterator<Item = (String, String)>>(entries: I) -> Self {
         let mut attributes = Self::default();
         for (name, value) in entries {
-            attributes.insert(name, value);
+            attributes.set(attribute(None, None, &name, value));
         }
         attributes
+    }
+}
+
+/// Those of another element.
+impl From<&[Attribute]> for Attributes {
+    fn from(attributes: &[Attribute]) -> Self {
+        Self(attributes.to_vec())
     }
 }
 
@@ -300,7 +240,7 @@ impl From<BTreeMap<String, String>> for Attributes {
 
 #[cfg(test)]
 mod tests {
-    use super::{Attribute, Attributes};
+    use super::{Attribute, AttributeExt, AttributeList, Attributes, attribute};
 
     fn list(entries: &[(&str, &str)]) -> Attributes {
         entries
@@ -309,33 +249,34 @@ mod tests {
             .collect()
     }
 
+    fn plain(name: &str, value: &str) -> Attribute {
+        attribute(None, None, name, value.into())
+    }
+
     #[test]
     fn attributes_keep_their_order() {
         let mut attributes = list(&[("title", "t"), ("class", "c"), ("id", "i")]);
-        assert_eq!(
-            attributes.insert("class".into(), "d".into()),
-            Some("c".into())
-        );
-        assert_eq!(attributes.remove("title"), Some("t".into()));
-        assert_eq!(attributes.insert("title".into(), "u".into()), None);
-        let names: Vec<_> = attributes.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(attributes.set(plain("class", "d")), Some("c".into()));
+        assert_eq!(attributes.remove(None, "title"), Some(plain("title", "t")));
+        assert_eq!(attributes.set(plain("title", "u")), None);
+        let names: Vec<_> = attributes.iter().map(|it| it.local_name()).collect();
         assert_eq!(names, ["class", "id", "title"]);
     }
 
     #[test]
     fn attributes_differ_by_namespace() {
         let mut attributes = list(&[("x", "none")]);
-        let namespaced = |prefix, value: &str| Attribute::new(Some("n"), prefix, "x", value.into());
-        assert_eq!(attributes.set_ns(namespaced(Some("p"), "a")), None);
-        assert_eq!(attributes.set_ns(namespaced(None, "b")), Some("a".into()));
-        assert_eq!(attributes.get("x"), Some(&"none".to_string()));
-        assert_eq!(attributes.get("p:x"), None);
+        let namespaced = |prefix, value: &str| attribute(Some("n"), prefix, "x", value.into());
+        assert_eq!(attributes.set(namespaced(Some("p"), "a")), None);
+        assert_eq!(attributes.set(namespaced(None, "b")), Some("a".into()));
+        assert_eq!(attributes.value_of("x"), Some(&"none".to_string()));
+        assert_eq!(attributes.value_of("p:x"), None);
         let found = attributes.find("p:x").expect("keeps its first prefix");
         assert_eq!(
-            (found.prefix(), found.local_name(), found.value()),
+            (found.prefix(), found.local_name(), &*found.value),
             (Some("p"), "x", "b")
         );
-        assert!(attributes.remove_ns(Some("n"), "x").is_some());
+        assert!(attributes.remove(Some("n"), "x").is_some());
         assert_eq!(attributes, list(&[("x", "none")]));
     }
 

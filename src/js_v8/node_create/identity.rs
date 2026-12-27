@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{NodeKind, NodePtr};
+use crate::dom::{AttributeExt, NodeKind, NodePtr};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::templates;
 use crate::js_v8::tree::mutation;
@@ -94,7 +94,9 @@ pub(in crate::js_v8) fn node_name(node: &NodePtr) -> String {
         NodeKind::Element => name.to_uppercase(),
         NodeKind::Text => "#text".to_string(),
         NodeKind::Comment => "#comment".to_string(),
-        NodeKind::Attr => node.attr().map_or(name, |it| it.name().to_string()),
+        NodeKind::Attr => node
+            .attr()
+            .map_or(name, |it| it.qualified_name().into_owned()),
         NodeKind::Document => "#document".to_string(),
     }
 }

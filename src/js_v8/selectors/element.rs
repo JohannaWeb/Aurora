@@ -13,7 +13,7 @@ use style::selector_parser::{NonTSPseudoClass, PseudoElement, SelectorImpl};
 use style::values::{AtomIdent, AtomString};
 use style::{LocalName, Namespace};
 
-use crate::dom::{Attribute, NodeKind, NodePtr};
+use crate::dom::{Attribute, AttributeExt, NodeKind, NodePtr};
 use crate::js_v8::dom_impl::collected::is_svg;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::selectors::states;
@@ -76,7 +76,7 @@ impl ElementRef<'_> {
     }
 
     fn any_attribute(&self, matches: impl FnMut(&Attribute) -> bool) -> bool {
-        self.read(|node| node.read_attributes(|it| it.as_slice().iter().any(matches))) == Some(true)
+        self.read(|node| node.read_attributes(|it| it.iter().any(matches))) == Some(true)
     }
 
     fn is_tag(&self, name: &str) -> bool {
@@ -187,14 +187,12 @@ impl Element for ElementRef<'_> {
         operation: &AttrSelectorOperation<&AtomString>,
     ) -> bool {
         self.any_attribute(|attribute| {
-            attribute.local_name() == &**local_name
+            attribute.name.local == **local_name
                 && match ns {
                     NamespaceConstraint::Any => true,
-                    NamespaceConstraint::Specific(ns) => {
-                        attribute.namespace().unwrap_or("") == &****ns
-                    }
+                    NamespaceConstraint::Specific(ns) => attribute.name.ns == ***ns,
                 }
-                && operation.eval_str(attribute.value())
+                && operation.eval_str(&attribute.value)
         })
     }
 
@@ -237,14 +235,14 @@ impl Element for ElementRef<'_> {
     fn has_id(&self, id: &AtomIdent, case_sensitivity: CaseSensitivity) -> bool {
         self.any_attribute(|attribute| {
             attribute.is(None, "id")
-                && case_sensitivity.eq(attribute.value().as_bytes(), id.as_bytes())
+                && case_sensitivity.eq(attribute.value.as_bytes(), id.as_bytes())
         })
     }
 
     fn has_class(&self, name: &AtomIdent, case_sensitivity: CaseSensitivity) -> bool {
         let is_name = |class: &str| case_sensitivity.eq(class.as_bytes(), name.as_bytes());
         self.any_attribute(|attribute| {
-            attribute.is(None, "class") && attribute.value().split_ascii_whitespace().any(is_name)
+            attribute.is(None, "class") && attribute.value.split_ascii_whitespace().any(is_name)
         })
     }
 
@@ -279,14 +277,14 @@ impl Element for ElementRef<'_> {
         let node = self.node();
         node.read_tag_name(|name| add(LocalName::from(name).precomputed_hash()));
         node.read_attributes(|attributes| {
-            for attribute in attributes.as_slice() {
-                let value = attribute.value();
+            for attribute in attributes {
+                let value = &*attribute.value;
                 match attribute.local_name() {
                     "id" => add(AtomIdent::from(value).precomputed_hash()),
                     "class" => value
                         .split_ascii_whitespace()
                         .for_each(|class| add(AtomIdent::from(class).precomputed_hash())),
-                    name => add(LocalName::from(name).precomputed_hash()),
+                    _ => add(attribute.name.local.precomputed_hash()),
                 }
             }
         });

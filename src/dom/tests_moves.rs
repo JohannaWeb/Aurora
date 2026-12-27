@@ -2,7 +2,7 @@ use super::change::{
     ChangeSet, DocumentNodeId, DomChange, DomError, MirrorError, RenderNodeId, RenderSink,
     WrapperId,
 };
-use super::{Node, NodePtr, edit, parent_ptr};
+use super::{AttributeExt, Node, NodePtr, edit, parent_ptr};
 
 fn child_tags(parent: &NodePtr) -> Vec<String> {
     match &*parent.borrow() {
@@ -14,7 +14,7 @@ fn child_tags(parent: &NodePtr) -> Vec<String> {
                 Node::Text(t) => format!("#text({})", t.content),
                 Node::Comment(c) => format!("#comment({})", c.content),
                 Node::Document { .. } => "#document".to_string(),
-                Node::Attr(a) => format!("#attr({})", a.attribute().name()),
+                Node::Attr(a) => format!("#attr({})", a.attribute().qualified_name()),
             })
             .collect(),
         _ => Vec::new(),

@@ -1,10 +1,10 @@
 //! Finding nodes by id, tag, class and parent.
 
-use crate::dom::NodePtr;
+use crate::dom::{AttributeList, NodePtr};
 
 pub(crate) fn find_by_id(node: &NodePtr, id: &str) -> Option<NodePtr> {
     node.subtree().find(|node| {
-        node.read_attributes(|it| it.get("id").is_some_and(|it| it == id)) == Some(true)
+        node.read_attributes(|it| it.value_of("id").is_some_and(|it| it == id)) == Some(true)
     })
 }
 
