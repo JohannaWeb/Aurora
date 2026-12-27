@@ -14,6 +14,12 @@ fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
                 serialize_node(child, out, false);
             }
         }
+        // A template's contents, or a shadow root
+        Node::Element(el) if el.tag_name == "#document-fragment" => {
+            for child in &el.children {
+                serialize_node(child, out, false);
+            }
+        }
         Node::Element(el) => {
             out.push('<');
             out.push_str(&el.tag_name);
@@ -21,15 +27,16 @@ fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
                 out.push(' ');
                 out.push_str(k);
                 out.push_str("=\"");
-                out.push_str(&html_escape(v));
+                out.push_str(&html_escape(v).replace('"', "&quot;"));
                 out.push('"');
             }
             out.push('>');
 
-            // Rawtext tags like <style> and <script> should not have their child text nodes HTML-escaped.
+            // <https://html.spec.whatwg.org/multipage/parsing.html#serialising-html-fragments>
+            // writes the text in these as it is ("noscript" since scripting is on).
             let el_is_raw = matches!(
                 el.tag_name.to_ascii_lowercase().as_str(),
-                "script" | "style"
+                "script" | "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript"
             );
 
             // <template> elements store their inert content in template_contents,
@@ -91,7 +98,7 @@ fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
-        .replace('"', "&quot;")
+        .replace('\u{a0}', "&nbsp;")
 }
 
 #[cfg(test)]

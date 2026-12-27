@@ -268,16 +268,27 @@ pub(in crate::js_v8) fn child_nodes_of(node: &NodePtr) -> Vec<NodePtr> {
     }
 }
 
-/// ParentNode/ChildNode `(Node or DOMString)...` arguments as nodes.
-pub(in crate::js_v8) fn parsed_html_nodes(html: &str) -> Vec<NodePtr> {
-    let parsed = crate::html::Parser::new(html).parse_document();
-    let mut bodies = Vec::new();
-    query::collect_by_tag(&parsed, "body", &mut bodies);
-    if let Some(body) = bodies.first() {
-        return child_nodes_of(body);
+/// `html` parsed as the contents of `context`.
+/// <https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#fragment-parsing-algorithm-steps>
+pub(in crate::js_v8) fn parsed_html_nodes(context: &NodePtr, html: &str) -> Vec<NodePtr> {
+    let host = crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(context);
+    let element = host.as_ref().unwrap_or(context);
+    let name = match &*element.borrow() {
+        Node::Element(el) if el.tag_name == "#document-fragment" => "template".into(),
+        Node::Element(el) => el.tag_name.as_str().into(),
+        _ => markup5ever::local_name!("body"),
+    };
+    let namespace = if crate::js_v8::dom_impl::collected::is_svg(element) {
+        markup5ever::ns!(svg)
+    } else {
+        markup5ever::ns!(html)
+    };
+    let mut ancestor = Some(element.clone());
+    let mut in_form = false;
+    while let Some(node) = ancestor.filter(|_| !in_form) {
+        in_form = matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "form");
+        ancestor = crate::dom::parent_ptr(&node);
     }
-    match &*parsed.borrow() {
-        Node::Document { children, .. } => children.clone(),
-        _ => Vec::new(),
-    }
+    crate::html::Parser::new(html)
+        .parse_fragment(markup5ever::QualName::new(None, namespace, name), in_form)
 }

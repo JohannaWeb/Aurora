@@ -99,7 +99,18 @@ pub(super) fn insert_adjacent_html(
         return;
     };
     let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
-    insert_nodes_at_position(scope, &node_data, &position, parsed_html_nodes(&html));
+    let context = match position.to_ascii_lowercase().as_str() {
+        "beforebegin" | "afterend" => find_parent_for_node(&node_data),
+        _ => Some(node_data.node.clone()),
+    };
+    let Some(mut context) = context else {
+        return;
+    };
+    if matches!(&*context.borrow(), Node::Element(el) if el.tag_name == "html") {
+        context = Node::element("body", Vec::new());
+    }
+    let nodes = parsed_html_nodes(&context, &html);
+    insert_nodes_at_position(scope, &node_data, &position, nodes);
 }
 
 pub(super) fn insert_adjacent_text(

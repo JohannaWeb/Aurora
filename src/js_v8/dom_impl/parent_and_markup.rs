@@ -183,7 +183,7 @@ impl InnerHTMLMembers for Dom {
         value: String,
     ) -> Fallible<()> {
         let target = inner_html_target(this);
-        let children = parsed_html_nodes(&value);
+        let children = parsed_html_nodes(this, &value);
         mutation::apply_dom_mutation(
             registry,
             mutation::DomMutation::ReplaceChildren {

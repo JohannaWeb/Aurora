@@ -1,5 +1,6 @@
 use super::blank_dom;
 use crate::html::Parser;
+use crate::js_engine::JsRuntime;
 use crate::js_v8::V8Runtime;
 
 #[test]
@@ -175,8 +176,75 @@ fn v8_template_inner_html_parses_as_fragment() {
             })()
             "#
         ),
-        Ok("2|1|yt-guide-manager|div|true".to_string())
+        Ok("3|8|#comment|yt-guide-manager|true".to_string())
     );
+}
+
+#[test]
+fn v8_markup_is_parsed_as_the_contents_of_its_element() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(
+            r#"
+            var parsed = (tag, html) => {
+                const el = document.createElement(tag);
+                el.innerHTML = html;
+                return el.innerHTML;
+            };
+            var adjacent = (outer, position, html) => {
+                const el = document.createElement('div');
+                el.innerHTML = outer;
+                el.firstChild.insertAdjacentHTML(position, html);
+                for (const node of el.querySelectorAll('*'))
+                    if (!node.parentNode.contains(node)) return 'no parent';
+                return el.innerHTML;
+            };
+            "#,
+        )
+        .unwrap();
+    for (script, expected) in [
+        // What a document has in its head
+        (
+            "parsed('div', '<!--c--><style>a{}</style><title>t</title><p></p>')",
+            "<!--c--><style>a{}</style><title>t</title><p></p>",
+        ),
+        (
+            "parsed('div', '<template><b></b></template><i></i>')",
+            "<template><b></b></template><i></i>",
+        ),
+        // Text needs no escaped quotes, attributes do
+        (
+            "parsed('p', '<a title=\"&quot;\">\"&amp;&nbsp;</a>')",
+            "<a title=\"&quot;\">\"&amp;&nbsp;</a>",
+        ),
+        // What only a table can contain
+        ("parsed('tr', '<td>1</td>')", "<td>1</td>"),
+        ("parsed('div', '<td>1</td>')", "1"),
+        ("parsed('template', '<tr></tr>')", "<tr></tr>"),
+        ("parsed('textarea', '<b>')", "&lt;b&gt;"),
+        (
+            "parsed('html', '<p></p>')",
+            "<head></head><body><p></p></body>",
+        ),
+        (
+            "adjacent('<p></p>', 'beforebegin', '<style></style>')",
+            "<style></style><p></p>",
+        ),
+        (
+            "adjacent('<p></p>', 'afterend', '<ul><li><b></b></li></ul>')",
+            "<p></p><ul><li><b></b></li></ul>",
+        ),
+        (
+            "adjacent('<form></form>', 'beforeend', '<form><b></b></form>')",
+            "<form><b></b></form>",
+        ),
+    ] {
+        assert_eq!(
+            runtime.eval_to_string(script),
+            Ok(expected.into()),
+            "{script}"
+        );
+    }
 }
 
 #[test]

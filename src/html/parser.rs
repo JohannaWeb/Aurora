@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::rc::Rc;
 
+use html5ever::driver::parse_fragment_for_element;
 use html5ever::interface::QualName;
 use html5ever::tendril::{StrTendril, TendrilSink};
 use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
@@ -31,6 +32,37 @@ impl<'a> Parser<'a> {
         // never need to re-walk the tree during startup, navigation, or V8 init.
         crate::dom::reparent_subtree(&doc);
         doc
+    }
+
+    /// Parses the source as the contents of an element named `context`, which
+    /// may have a `<form>` around it.
+    /// <https://html.spec.whatwg.org/multipage/parsing.html#parsing-html-fragments>
+    pub fn parse_fragment(&mut self, context: QualName, in_form: bool) -> Vec<NodePtr> {
+        let sink = AuroraTreeSink::new();
+        let element = |name| sink.create_element(name, Vec::new(), ElementFlags::default());
+        let form = in_form.then(|| {
+            element(QualName::new(
+                None,
+                html5ever::ns!(html),
+                html5ever::local_name!("form"),
+            ))
+        });
+        let context = element(context);
+        let scripting = true;
+        let doc = parse_fragment_for_element(sink, ParseOpts::default(), context, scripting, form)
+            .one(self.source);
+        crate::dom::reparent_subtree(&doc);
+        // The nodes are in an <html> element that is not part of the result
+        let Node::Document { children, .. } = &*doc.borrow() else {
+            return Vec::new();
+        };
+        let root = children
+            .iter()
+            .find_map(|child| match &mut *child.borrow_mut() {
+                Node::Element(root) => Some(std::mem::take(&mut root.children)),
+                _ => None,
+            });
+        root.unwrap_or_default()
     }
 }
 
