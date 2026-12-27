@@ -33,11 +33,7 @@ fn document_with_head_and_body(
 
 #[track_caller]
 fn assert_same_tree(actual: NodePtr, expected: NodePtr) {
-    let mode = |node: &NodePtr| match &*node.borrow() {
-        Node::Document { mode, .. } => Some(*mode),
-        _ => None,
-    };
-    assert_eq!(mode(&actual), mode(&expected));
+    assert_eq!(actual.document_mode(), expected.document_mode());
     assert!(
         actual.is_equal_node(&expected),
         "{actual:#?}\nis not\n{expected:#?}"
@@ -213,8 +209,7 @@ fn foster_parents_text_around_table_content() {
         document_with_body(vec![Node::element(
             "div",
             vec![
-                Node::text("before"),
-                Node::text("after"),
+                Node::text("beforeafter"),
                 Node::element(
                     "table",
                     vec![Node::element(
@@ -269,7 +264,6 @@ fn parses_textarea_as_rcdata_and_decodes_entities() {
 
 #[test]
 fn style_text_stays_inside_style_element() {
-    use crate::dom::Node;
     let html = r#"<!DOCTYPE html>
 <html><head>
 <style>body{background:#eee;width:60vw}a:link,a:visited{color:#348}</style>
@@ -277,46 +271,8 @@ fn style_text_stays_inside_style_element() {
 
     let dom = super::Parser::new(html).parse_document();
 
-    // Walk the DOM and find any text node containing CSS
-    fn find_css_text(node: &crate::dom::NodePtr, path: &str) -> Vec<String> {
-        let mut found = Vec::new();
-        let b = node.borrow();
-        match &*b {
-            Node::Text(t) if t.content.contains('{') => {
-                found.push(format!(
-                    "{path}: {:?}",
-                    &t.content[..t.content.len().min(60)]
-                ));
-            }
-            Node::Element(el) => {
-                let new_path = format!("{path}/<{}>", el.tag_name);
-                let children = el.children.clone();
-                drop(b);
-                for child in children {
-                    found.extend(find_css_text(&child, &new_path));
-                }
-                return found;
-            }
-            Node::Document { children, .. } => {
-                let children = children.clone();
-                drop(b);
-                for child in children {
-                    found.extend(find_css_text(&child, path));
-                }
-                return found;
-            }
-            _ => {}
-        }
-        found
-    }
-
-    let occurrences = find_css_text(&dom, "doc");
-    println!("CSS text locations: {occurrences:#?}");
-
-    for loc in &occurrences {
-        assert!(
-            loc.contains("<style>"),
-            "CSS text found outside <style> element: {loc}"
-        );
-    }
+    let is_css = |node: &NodePtr| node.text().is_some_and(|text| text.contains('{'));
+    let styles: Vec<_> = dom.subtree().filter(is_css).collect();
+    assert_eq!(styles.len(), 1);
+    assert!(styles[0].parent().is_some_and(|it| it.is_tag("style")));
 }

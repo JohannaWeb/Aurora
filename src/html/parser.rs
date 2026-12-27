@@ -1,7 +1,4 @@
-use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::io::Cursor;
-use std::rc::Rc;
 
 use html5ever::driver::parse_fragment_for_element;
 use html5ever::interface::QualName;
@@ -10,7 +7,7 @@ use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::{Attribute, ParseOpts, parse_document};
 use markup5ever::ExpandedName;
 
-use crate::dom::{Attributes, DocumentMode, Node, NodePtr};
+use crate::dom::{Attributes, DocumentMode, Node, NodeKind, NodePtr, edit};
 
 pub struct Parser<'a> {
     source: &'a str,
@@ -24,14 +21,10 @@ impl<'a> Parser<'a> {
     pub fn parse_document(&mut self) -> NodePtr {
         let sink = AuroraTreeSink::new();
         let mut bytes = Cursor::new(self.source.as_bytes());
-        let doc = parse_document(sink, ParseOpts::default())
+        parse_document(sink, ParseOpts::default())
             .from_utf8()
             .read_from(&mut bytes)
-            .expect("html5ever should parse from an in-memory buffer");
-        // Establish parent back-pointers once per parsed document so callers
-        // never need to re-walk the tree during startup, navigation, or V8 init.
-        crate::dom::reparent_subtree(&doc);
-        doc
+            .expect("html5ever should parse from an in-memory buffer")
     }
 
     /// Parses the source as the contents of an element named `context`, which
@@ -51,26 +44,23 @@ impl<'a> Parser<'a> {
         let scripting = true;
         let doc = parse_fragment_for_element(sink, ParseOpts::default(), context, scripting, form)
             .one(self.source);
-        crate::dom::reparent_subtree(&doc);
         // The nodes are in an <html> element that is not part of the result
-        let Node::Document { children, .. } = &*doc.borrow() else {
+        let Some(root) = doc.children().into_iter().find(NodePtr::is_element) else {
             return Vec::new();
         };
-        let root = children
-            .iter()
-            .find_map(|child| match &mut *child.borrow_mut() {
-                Node::Element(root) => Some(std::mem::take(&mut root.children)),
-                _ => None,
-            });
-        root.unwrap_or_default()
+        take_children(&root)
     }
+}
+
+/// `node`'s children, out of their tree.
+fn take_children(node: &NodePtr) -> Vec<NodePtr> {
+    let children = node.children();
+    let _ = edit::replace_children(node, Vec::new());
+    children
 }
 
 struct AuroraTreeSink {
     document: HtmlHandle,
-    parents: RefCell<BTreeMap<usize, NodePtr>>,
-    template_contents: RefCell<BTreeMap<usize, NodePtr>>,
-    mode: Rc<RefCell<DocumentMode>>,
 }
 
 #[derive(Clone)]
@@ -81,7 +71,6 @@ struct HtmlHandle {
 
 impl AuroraTreeSink {
     fn new() -> Self {
-        let mode = Rc::new(RefCell::new(DocumentMode::NoQuirks));
         Self {
             document: HtmlHandle {
                 node: Node::document_with_mode(Vec::new(), DocumentMode::NoQuirks),
@@ -91,60 +80,30 @@ impl AuroraTreeSink {
                     html5ever::local_name!(""),
                 )),
             },
-            parents: RefCell::new(BTreeMap::new()),
-            template_contents: RefCell::new(BTreeMap::new()),
-            mode,
         }
     }
 
-    fn append_child(&self, parent: &NodePtr, child: NodePtr) {
-        let key = node_key(&child);
-        match &mut *parent.borrow_mut() {
-            Node::Document { children, .. } => append_or_merge_text(children, child.clone()),
-            Node::Element(element) => append_or_merge_text(&mut element.children, child.clone()),
-            Node::Text(_) | Node::Comment(_) | Node::Attr(_) => return,
-        }
-        self.parents.borrow_mut().insert(key, parent.clone());
-    }
-
-    fn remove_child_from_parent(&self, target: &NodePtr) {
-        let Some(parent) = self.parents.borrow_mut().remove(&node_key(target)) else {
-            return;
+    /// Inserts before `reference`, or at the end without one. Text joins the
+    /// text that is there already:
+    /// <https://html.spec.whatwg.org/multipage/parsing.html#insert-a-character>.
+    fn insert(&self, parent: &NodePtr, child: NodeOrText<HtmlHandle>, reference: Option<&NodePtr>) {
+        let node = match child {
+            NodeOrText::AppendNode(handle) => handle.node,
+            NodeOrText::AppendText(text) => {
+                let previous = parent.read_children(|children| {
+                    let end = match reference {
+                        Some(reference) => children.iter().position(|it| it == reference)?,
+                        None => children.len(),
+                    };
+                    children.get(end.checked_sub(1)?).cloned()
+                });
+                if previous.is_some_and(|previous| edit::append_text(&previous, &text)) {
+                    return;
+                }
+                Node::text(text.to_string())
+            }
         };
-        let mut parent_borrow = parent.borrow_mut();
-        let children = match &mut *parent_borrow {
-            Node::Document { children, .. } => children,
-            Node::Element(element) => &mut element.children,
-            Node::Text(_) | Node::Comment(_) | Node::Attr(_) => return,
-        };
-        children.retain(|child| child != target);
-    }
-
-    fn append_before(&self, sibling: &NodePtr, child: NodePtr) {
-        let Some(parent) = self.parents.borrow().get(&node_key(sibling)).cloned() else {
-            return;
-        };
-        let mut parent_borrow = parent.borrow_mut();
-        let children = match &mut *parent_borrow {
-            Node::Document { children, .. } => children,
-            Node::Element(element) => &mut element.children,
-            Node::Text(_) | Node::Comment(_) | Node::Attr(_) => return,
-        };
-        let index = children
-            .iter()
-            .position(|node| node == sibling)
-            .unwrap_or(children.len());
-        children.insert(index, child.clone());
-        self.parents
-            .borrow_mut()
-            .insert(node_key(&child), parent.clone());
-    }
-
-    fn append_node_or_text(&self, parent: &NodePtr, child: NodeOrText<HtmlHandle>) {
-        match child {
-            NodeOrText::AppendNode(node) => self.append_child(parent, node.node),
-            NodeOrText::AppendText(text) => self.append_child(parent, Node::text(text.to_string())),
-        }
+        let _ = edit::insert_before(parent, &node, reference);
     }
 }
 
@@ -165,10 +124,7 @@ impl TreeSink for AuroraTreeSink {
     type ElemName<'a> = ExpandedName<'a>;
 
     fn finish(self) -> Self::Output {
-        if let Node::Document { mode, .. } = &mut *self.document.node.borrow_mut() {
-            *mode = *self.mode.borrow();
-        }
-        prune_whitespace_text(&self.document.node, false);
+        prune_whitespace_text(&self.document.node);
         self.document.node
     }
 
@@ -198,16 +154,6 @@ impl TreeSink for AuroraTreeSink {
         }
         let node = Node::element_with_attributes(name.local.to_string(), attributes, Vec::new());
 
-        if &*name.local == "template" {
-            let content = Node::document_fragment(Vec::new());
-            self.template_contents
-                .borrow_mut()
-                .insert(node_key(&node), content.clone());
-            if let Node::Element(element) = &mut *node.borrow_mut() {
-                element.template_contents = Some(content);
-            }
-        }
-
         HtmlHandle {
             node,
             name: Some(name),
@@ -229,15 +175,12 @@ impl TreeSink for AuroraTreeSink {
     }
 
     fn append(&self, parent: &Self::Handle, child: NodeOrText<Self::Handle>) {
-        self.append_node_or_text(&parent.node, child);
+        self.insert(&parent.node, child, None);
     }
 
     fn append_before_sibling(&self, sibling: &Self::Handle, child: NodeOrText<Self::Handle>) {
-        match child {
-            NodeOrText::AppendNode(node) => self.append_before(&sibling.node, node.node),
-            NodeOrText::AppendText(text) => {
-                self.append_before(&sibling.node, Node::text(text.to_string()))
-            }
+        if let Some(parent) = sibling.node.parent() {
+            self.insert(&parent, child, Some(&sibling.node));
         }
     }
 
@@ -247,15 +190,9 @@ impl TreeSink for AuroraTreeSink {
         prev_element: &Self::Handle,
         child: NodeOrText<Self::Handle>,
     ) {
-        if self.parents.borrow().contains_key(&node_key(&element.node)) {
-            match child {
-                NodeOrText::AppendNode(node) => self.append_before(&element.node, node.node),
-                NodeOrText::AppendText(text) => {
-                    self.append_before(&element.node, Node::text(text.to_string()));
-                }
-            }
-        } else {
-            self.append_node_or_text(&prev_element.node, child);
+        match element.node.parent() {
+            Some(parent) => self.insert(&parent, child, Some(&element.node)),
+            None => self.insert(&prev_element.node, child, None),
         }
     }
 
@@ -268,13 +205,11 @@ impl TreeSink for AuroraTreeSink {
     }
 
     fn get_template_contents(&self, target: &Self::Handle) -> Self::Handle {
-        let node = self
-            .template_contents
-            .borrow()
-            .get(&node_key(&target.node))
-            .cloned()
-            .unwrap_or_else(|| target.node.clone());
-        HtmlHandle { node, name: None }
+        let contents = edit::template_contents(&target.node);
+        HtmlHandle {
+            node: contents.unwrap_or_else(|| target.node.clone()),
+            name: None,
+        }
     }
 
     fn same_node(&self, x: &Self::Handle, y: &Self::Handle) -> bool {
@@ -282,85 +217,58 @@ impl TreeSink for AuroraTreeSink {
     }
 
     fn set_quirks_mode(&self, mode: QuirksMode) {
-        *self.mode.borrow_mut() = match mode {
+        let mode = match mode {
             QuirksMode::NoQuirks => DocumentMode::NoQuirks,
             QuirksMode::Quirks => DocumentMode::Quirks,
             QuirksMode::LimitedQuirks => DocumentMode::LimitedQuirks,
         };
+        edit::set_document_mode(&self.document.node, mode);
     }
 
     fn add_attrs_if_missing(&self, target: &Self::Handle, attrs: Vec<Attribute>) {
-        let Node::Element(element) = &mut *target.node.borrow_mut() else {
-            return;
-        };
         for attr in attrs {
             let attr = dom_attribute(&attr);
-            let known = element
-                .attributes
-                .find_ns(attr.namespace(), attr.local_name());
-            if known.is_none() {
-                element.attributes.set_ns(attr);
+            let is_missing =
+                |it: &Attributes| it.find_ns(attr.namespace(), attr.local_name()).is_none();
+            if target.node.read_attributes(is_missing) == Some(true) {
+                edit::set_attribute_ns(&target.node, attr);
             }
         }
     }
 
     fn remove_from_parent(&self, target: &Self::Handle) {
-        self.remove_child_from_parent(&target.node);
+        if let Some(parent) = target.node.parent() {
+            let _ = edit::remove_child(&parent, &target.node);
+        }
     }
 
     fn reparent_children(&self, node: &Self::Handle, new_parent: &Self::Handle) {
-        let children = match &mut *node.node.borrow_mut() {
-            Node::Document { children, .. } => std::mem::take(children),
-            Node::Element(element) => std::mem::take(&mut element.children),
-            Node::Text(_) | Node::Comment(_) | Node::Attr(_) => Vec::new(),
-        };
-        for child in children {
-            self.append_child(&new_parent.node, child);
+        for child in take_children(&node.node) {
+            let _ = edit::insert_before(&new_parent.node, &child, None);
         }
     }
 
     fn mark_script_already_started(&self, _node: &Self::Handle) {}
 }
 
-fn node_key(node: &NodePtr) -> usize {
-    node.address()
-}
-
-fn append_or_merge_text(children: &mut Vec<NodePtr>, child: NodePtr) {
-    let text = child.text();
-
-    if let (Some(text), Some(last)) = (text, children.last())
-        && let Node::Text(last_text) = &mut *last.borrow_mut()
-    {
-        last_text.content.push_str(&text);
-        return;
-    }
-
-    children.push(child);
-}
-
-fn prune_whitespace_text(node: &NodePtr, preserve_text_whitespace: bool) {
-    let preserve_children = match &*node.borrow() {
-        Node::Element(element) => matches!(
-            element.tag_name.as_str(),
-            "script" | "style" | "textarea" | "title"
-        ),
-        _ => preserve_text_whitespace,
-    };
-
-    let mut node_borrow = node.borrow_mut();
-    let children = match &mut *node_borrow {
-        Node::Document { children, .. } => children,
-        Node::Element(element) => &mut element.children,
-        Node::Text(_) | Node::Comment(_) | Node::Attr(_) => return,
-    };
-
-    children.retain(|child| {
-        preserve_children
-            || !matches!(&*child.borrow(), Node::Text(text) if text.content.trim().is_empty())
-    });
-
-    for child in children {
-        prune_whitespace_text(child, preserve_children);
+/// Drops text that is only white space, except where it shows or is code.
+fn prune_whitespace_text(root: &NodePtr) {
+    let mut pending = vec![(root.clone(), false)];
+    while let Some((node, in_kept)) = pending.pop() {
+        let mut kinds = ["script", "style", "textarea", "title"].iter();
+        let keeps_all = match node.kind() {
+            NodeKind::Element | NodeKind::Fragment => kinds.any(|kind| node.is_tag(kind)),
+            _ => in_kept,
+        };
+        let is_blank = |data: &str| data.trim().is_empty();
+        let children = node.children();
+        let is_kept = |child: &NodePtr| {
+            keeps_all || child.kind() != NodeKind::Text || child.read_data(is_blank) == Some(false)
+        };
+        let kept: Vec<_> = children.iter().filter(|it| is_kept(it)).cloned().collect();
+        if kept.len() < children.len() {
+            let _ = edit::replace_children(&node, kept.clone());
+        }
+        pending.extend(kept.into_iter().map(|child| (child, keeps_all)));
     }
 }

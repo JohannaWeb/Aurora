@@ -4,7 +4,7 @@
 //! that says what did, for observers and the rendering.
 
 use super::change::{ChangeSet, DomChange, DomError};
-use super::{Attribute, Node, NodePtr, clear_parent, parent_ptr, set_parent};
+use super::{Attribute, DocumentMode, Node, NodePtr, clear_parent, parent_ptr, set_parent};
 
 const MAX_DEPTH: usize = 100_000;
 
@@ -213,6 +213,21 @@ pub(crate) fn set_template_contents(node: &NodePtr, contents: NodePtr) {
         el.template_contents = Some(contents.clone());
     }
     set_parent(&contents, node);
+}
+
+pub(crate) fn set_document_mode(node: &NodePtr, new_mode: DocumentMode) {
+    if let Node::Document { mode, .. } = &mut *node.borrow_mut() {
+        *mode = new_mode;
+    }
+}
+
+/// Adds to the data of a text node; false if `node` is something else.
+pub(crate) fn append_text(node: &NodePtr, more: &str) -> bool {
+    match &mut *node.borrow_mut() {
+        Node::Text(text) => text.content.push_str(more),
+        _ => return false,
+    }
+    true
 }
 
 pub(crate) fn set_custom_element_defined(node: &NodePtr, defined: bool) {
