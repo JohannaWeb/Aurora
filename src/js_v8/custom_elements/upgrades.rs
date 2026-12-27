@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::runtime::scoped_elements;
 
@@ -144,11 +144,8 @@ pub(super) fn run_upgrade_constructor(
             let _ = hook.call(scope, wrapper.into(), &[ctor.into()]);
         }
 
-        let attributes = match &*node.borrow() {
-            Node::Element(el) => el.attributes.as_slice().to_vec(),
-            _ => Vec::new(),
-        };
-        for attribute in attributes {
+        let attributes = node.read_attributes(|attributes| attributes.as_slice().to_vec());
+        for attribute in attributes.unwrap_or_default() {
             let name = attribute.local_name();
             if !definition.observed_attributes.contains(name) {
                 continue;
@@ -213,9 +210,8 @@ pub(in crate::js_v8) fn try_upgrade_element(
     if crate::js_v8::tree::mutation::is_in_template_contents(node) {
         return false;
     }
-    let tag = match &*node.borrow() {
-        Node::Element(el) => el.tag_name.clone(),
-        _ => return false,
+    let Some(tag) = node.tag_name() else {
+        return false;
     };
     // A name that can never be customized, or one with no definition yet,
     // needs no bookkeeping: `:defined` and `ce_state_native` both fall back
@@ -261,9 +257,8 @@ pub(in crate::js_v8) fn upgrade_element_now(
     if crate::js_v8::tree::mutation::is_in_template_contents(node) {
         return false;
     }
-    let tag = match &*node.borrow() {
-        Node::Element(el) => el.tag_name.clone(),
-        _ => return false,
+    let Some(tag) = node.tag_name() else {
+        return false;
     };
     if !is_valid_custom_element_name(&tag) {
         return false;
@@ -304,13 +299,8 @@ pub(in crate::js_v8) fn enqueue_adopted_reactions(
     if old_document == new_document {
         return;
     }
-    let mut stack = vec![root.clone()];
-    while let Some(node) = stack.pop() {
-        let (tag, children) = match &*node.borrow() {
-            Node::Element(el) => (Some(el.tag_name.clone()), el.children.clone()),
-            _ => (None, Vec::new()),
-        };
-        if let Some(tag) = tag {
+    for node in root.subtree() {
+        if let Some(tag) = node.tag_name() {
             let node_id = registry.register(node.clone());
             if matches!(registry.ce_registry.element_state(node_id), CeState::Custom)
                 && let Some(definition) = scoped_elements::definition(registry, &node, &tag)
@@ -324,6 +314,5 @@ pub(in crate::js_v8) fn enqueue_adopted_reactions(
                 );
             }
         }
-        stack.extend(children);
     }
 }

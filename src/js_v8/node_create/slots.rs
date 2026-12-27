@@ -1,4 +1,4 @@
-use crate::dom::{Node, NodePtr, ShadowTreeBackend};
+use crate::dom::{NodeKind, NodePtr, ShadowTreeBackend};
 
 use super::identity::{this_node, v8_str};
 use super::{NodeData, create_js_node};
@@ -77,41 +77,22 @@ pub(super) fn assigned_elements(
     let flatten = assigned_flatten_flag(scope, &args);
     let elements = slot_assigned_nodes(&node_data.node, flatten)
         .into_iter()
-        .filter(|node| matches!(&*node.borrow(), Node::Element(_)))
+        .filter(NodePtr::is_element)
         .collect();
     retval.set(nodes_to_js_array(scope, elements, &node_data).into());
 }
 
 /// Match a slottable to the first slot of that name in its parent's shadow tree.
 fn find_slot(node: &NodePtr) -> Option<(NodePtr, NodePtr)> {
-    let name = match &*node.borrow() {
-        Node::Text(_) => String::new(),
-        Node::Element(el) if el.tag_name != "#document-fragment" => {
-            el.attributes.get("slot").cloned().unwrap_or_default()
-        }
-        _ => return None,
-    };
-    let host = node.parent()?;
-    let shadow = host.borrow().as_element()?.shadow_root.clone()?;
-    let mut stack = vec![shadow.clone()];
-    while let Some(node) = stack.pop() {
-        let borrowed = node.borrow();
-        let Some(el) = borrowed.as_element() else {
-            continue;
-        };
-        if el.tag_name == "slot"
-            && el
-                .attributes
-                .get("name")
-                .map(String::as_str)
-                .unwrap_or_default()
-                == name
-        {
-            return Some((shadow, node.clone()));
-        }
-        stack.extend(el.children.iter().rev().cloned());
+    if !matches!(node.kind(), NodeKind::Text | NodeKind::Element) {
+        return None;
     }
-    None
+    let name = node.attribute("slot").unwrap_or_default();
+    let shadow = node.parent()?.shadow_root()?;
+    let slot = shadow
+        .subtree()
+        .find(|node| node.is_tag("slot") && node.attribute("name").unwrap_or_default() == name)?;
+    Some((shadow, slot))
 }
 
 pub(super) fn get_assigned_slot(

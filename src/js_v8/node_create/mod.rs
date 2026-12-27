@@ -12,7 +12,7 @@ mod template;
 
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::style_class::style;
 use crate::js_v8::templates::{self, TemplateKind};
@@ -77,17 +77,10 @@ pub(super) fn create_js_node<'s>(
     let proto_name = interface_for(&node);
     crate::js_v8::bindings::set_prototype(scope, registry, obj, proto_name);
 
-    let mut is_custom_element = false;
-    let mut is_canvas = false;
-    let mut is_media = false;
-    if let Node::Element(el) = &*node.borrow() {
-        is_canvas = el.tag_name.eq_ignore_ascii_case("canvas");
-        is_media =
-            el.tag_name.eq_ignore_ascii_case("video") || el.tag_name.eq_ignore_ascii_case("audio");
-        if el.tag_name != "#document-fragment" {
-            is_custom_element = el.tag_name.contains('-');
-        }
-    }
+    let is_canvas = node.is_tag("canvas");
+    let is_media = node.is_tag("video") || node.is_tag("audio");
+    let is_custom_element =
+        node.is_element() && node.read_tag_name(|name| name.contains('-')) == Some(true);
 
     if let Some(content) = crate::dom::edit::template_contents(&node) {
         let content_obj = create_js_node(scope, content, registry, _document);

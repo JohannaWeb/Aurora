@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr, ShadowTreeBackend};
+use crate::dom::{NodeKind, NodePtr, ShadowTreeBackend};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::selectors::query;
 use crate::js_v8::templates;
@@ -56,74 +56,49 @@ pub(super) fn holder_node(
 
 /// The generated interface a wrapper for `node` is an instance of.
 pub(in crate::js_v8) fn interface_for(node: &NodePtr) -> &'static str {
-    match &*node.borrow() {
-        Node::Element(el) if el.tag_name != "#document-fragment" => {
-            if matches!(
-                el.tag_name.as_str(),
-                "svg"
-                    | "path"
-                    | "g"
-                    | "circle"
-                    | "rect"
-                    | "line"
-                    | "polyline"
-                    | "polygon"
-                    | "ellipse"
-                    | "text"
-                    | "use"
-                    | "defs"
-                    | "symbol"
-                    | "clipPath"
-                    | "linearGradient"
-                    | "radialGradient"
-                    | "stop"
-                    | "mask"
-                    | "pattern"
-                    | "marker"
-                    | "foreignObject"
-                    | "feGaussianBlur"
-                    | "feOffset"
-                    | "feColorMatrix"
-            ) {
-                "SVGElement"
-            } else {
-                crate::js_v8::bindings::html_interface(&el.tag_name)
-            }
-        }
-        Node::Element(_) if crate::dom::SyntheticShadowTreeBackend.is_shadow_root(node) => {
+    match node.kind() {
+        NodeKind::Element => node
+            .read_tag_name(|name| match name {
+                "svg" | "path" | "g" | "circle" | "rect" | "line" | "polyline" | "polygon"
+                | "ellipse" | "text" | "use" | "defs" | "symbol" | "clipPath"
+                | "linearGradient" | "radialGradient" | "stop" | "mask" | "pattern" | "marker"
+                | "foreignObject" | "feGaussianBlur" | "feOffset" | "feColorMatrix" => "SVGElement",
+                name => crate::js_v8::bindings::html_interface(name),
+            })
+            .unwrap_or_default(),
+        NodeKind::Fragment if crate::dom::SyntheticShadowTreeBackend.is_shadow_root(node) => {
             "ShadowRoot"
         }
-        Node::Element(_) => "DocumentFragment",
-        Node::Text(_) => "Text",
-        Node::Comment(_) => "Comment",
-        Node::Attr(_) => "Attr",
-        Node::Document { .. } => "HTMLDocument",
+        NodeKind::Fragment => "DocumentFragment",
+        NodeKind::Text => "Text",
+        NodeKind::Comment => "Comment",
+        NodeKind::Attr => "Attr",
+        NodeKind::Document => "HTMLDocument",
     }
 }
 
 pub(in crate::js_v8) fn node_type(node: &NodePtr) -> i32 {
-    match &*node.borrow() {
-        Node::Element(el) if el.tag_name == "#document-fragment" => 11,
-        Node::Element(_) => 1,
-        Node::Attr(_) => 2,
-        Node::Text(_) => 3,
-        Node::Comment(_) => 8,
-        Node::Document { .. } => 9,
+    match node.kind() {
+        NodeKind::Element => 1,
+        NodeKind::Attr => 2,
+        NodeKind::Text => 3,
+        NodeKind::Comment => 8,
+        NodeKind::Document => 9,
+        NodeKind::Fragment => 11,
     }
 }
 
 pub(in crate::js_v8) fn node_name(node: &NodePtr) -> String {
-    match &*node.borrow() {
-        Node::Element(el) if el.tag_name == "#document-fragment" => {
-            "#document-fragment".to_string()
-        }
+    let name = node.tag_name().unwrap_or_default();
+    match node.kind() {
+        NodeKind::Fragment => name,
         // The element's tagName: SVG names keep their case.
-        Node::Element(el) if interface_for(node) == "SVGElement" => el.tag_name.clone(),
-        Node::Element(el) => el.tag_name.to_uppercase(),
-        Node::Text(_) => "#text".to_string(),
-        Node::Comment(_) => "#comment".to_string(),
-        Node::Attr(attr) => attr.attribute().name().to_string(),
-        Node::Document { .. } => "#document".to_string(),
+        NodeKind::Element if interface_for(node) == "SVGElement" => name,
+        NodeKind::Element => name.to_uppercase(),
+        NodeKind::Text => "#text".to_string(),
+        NodeKind::Comment => "#comment".to_string(),
+        NodeKind::Attr => node.attr().map_or(name, |it| it.name().to_string()),
+        NodeKind::Document => "#document".to_string(),
     }
 }
 
@@ -256,10 +231,10 @@ pub(in crate::js_v8) fn child_nodes_of(node: &NodePtr) -> Vec<NodePtr> {
 pub(in crate::js_v8) fn parsed_html_nodes(context: &NodePtr, html: &str) -> Vec<NodePtr> {
     let host = crate::dom::SyntheticShadowTreeBackend.host_for_shadow_root(context);
     let element = host.as_ref().unwrap_or(context);
-    let name = match &*element.borrow() {
-        Node::Element(el) if el.tag_name == "#document-fragment" => "template".into(),
-        Node::Element(el) => el.tag_name.as_str().into(),
-        _ => markup5ever::local_name!("body"),
+    let name = match element.read_tag_name(|name| markup5ever::LocalName::from(name)) {
+        Some(_) if element.is_fragment() => markup5ever::local_name!("template"),
+        Some(name) => name,
+        None => markup5ever::local_name!("body"),
     };
     let namespace = if crate::js_v8::dom_impl::collected::is_svg(element) {
         markup5ever::ns!(svg)

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{Attribute, Node, NodePtr};
+use crate::dom::{Attribute, NodePtr};
 use crate::js_v8::bindings::{ElementMembers, Fallible};
 use crate::js_v8::collections::{Collection, View};
 use crate::js_v8::node_create::interface_for;
@@ -29,10 +29,7 @@ pub(super) fn namespace_of(this: &NodePtr) -> &'static str {
 }
 
 pub(super) fn tag_name_of(this: &NodePtr) -> String {
-    match &*this.borrow() {
-        Node::Element(el) => el.tag_name.clone(),
-        _ => String::new(),
-    }
+    this.tag_name().unwrap_or_default()
 }
 
 impl ElementMembers for Dom {
@@ -92,7 +89,7 @@ impl ElementMembers for Dom {
 
     /// <https://dom.spec.whatwg.org/#dom-element-hasattributes>
     fn has_attributes(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<bool> {
-        Ok(matches!(&*this.borrow(), Node::Element(el) if !el.attributes.is_empty()))
+        Ok(this.read_attributes(|attributes| !attributes.is_empty()) == Some(true))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-element-getattribute>
@@ -276,10 +273,7 @@ impl ElementMembers for Dom {
 
     /// <https://dom.spec.whatwg.org/#dom-element-classname>
     fn class_name(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        Ok(match &*this.borrow() {
-            Node::Element(el) => el.attributes.get("class").cloned().unwrap_or_default(),
-            _ => String::new(),
-        })
+        Ok(attribute(this, "class").unwrap_or_default())
     }
 
     /// Clearing removes the attribute, as the hand-written accessor did.

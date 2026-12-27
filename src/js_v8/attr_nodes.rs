@@ -6,16 +6,12 @@
 
 use super::dom_impl::set_element_attribute;
 use super::registry::NodeRegistry;
-use crate::dom::{AttrNode, Attribute, Node, NodePtr};
+use crate::dom::{Attribute, Attributes, Node, NodePtr, edit};
 use std::rc::Rc;
 
-/// A new node for an attribute that no element has.
-pub(super) fn detached(attribute: Attribute) -> NodePtr {
-    NodePtr::new(Node::Attr(AttrNode::new(attribute)))
-}
-
 fn is(node: &NodePtr, (namespace, local_name): (Option<&str>, &str)) -> bool {
-    matches!(&*node.borrow(), Node::Attr(attr) if attr.attribute().is(namespace, local_name))
+    node.attr()
+        .is_some_and(|attribute| attribute.is(namespace, local_name))
 }
 
 /// The node for `attribute`, one that `element` has.
@@ -32,16 +28,14 @@ pub(super) fn of_element(
         nodes.find(|node| is(node, name)).cloned()
     };
     known.unwrap_or_else(|| {
-        let node = detached(attribute.clone());
+        let node = Node::attr(attribute.clone());
         attach(registry, element, &node);
         node
     })
 }
 
 fn attach(registry: &Rc<NodeRegistry>, element: &NodePtr, node: &NodePtr) {
-    if let Node::Attr(attr) = &mut *node.borrow_mut() {
-        attr.attach(element);
-    }
+    edit::attach_attr(node, element);
     let id = registry.register(element.clone());
     let mut nodes = registry.attr_nodes.borrow_mut();
     nodes.entry(id).or_default().push(node.clone());
@@ -50,16 +44,13 @@ fn attach(registry: &Rc<NodeRegistry>, element: &NodePtr, node: &NodePtr) {
 /// Gives `element` the attribute of `node`, which no other element has, and
 /// makes `node` stand for it.
 pub(super) fn set_on_element(registry: &Rc<NodeRegistry>, element: &NodePtr, node: &NodePtr) {
-    let Some(attribute) = attribute(node) else {
+    let Some(attribute) = node.attr() else {
         return;
     };
     let id = registry.register(element.clone());
     let name = (attribute.namespace(), attribute.local_name());
-    let replaced = match &*element.borrow() {
-        Node::Element(el) => el.attributes.find_ns(name.0, name.1).cloned(),
-        _ => None,
-    };
-    if let Some(replaced) = replaced {
+    let find = |attributes: &Attributes| attributes.find_ns(name.0, name.1).cloned();
+    if let Some(replaced) = element.read_attributes(find).flatten() {
         removed(registry, id, name, Some(replaced.value()));
     }
     attach(registry, element, node);
@@ -85,35 +76,18 @@ pub(super) fn removed(
     if of_element.is_empty() {
         nodes.remove(&id);
     }
-    if let Node::Attr(attr) = &mut *node.borrow_mut() {
-        attr.detach(value.unwrap_or_default().to_string());
-    }
-}
-
-/// The attribute an `Attr` node stands for, with its current value.
-pub(super) fn attribute(node: &NodePtr) -> Option<Attribute> {
-    match &*node.borrow() {
-        Node::Attr(attr) => Some(attr.attribute()),
-        _ => None,
-    }
-}
-
-/// The element that has the attribute.
-pub(super) fn element(node: &NodePtr) -> Option<NodePtr> {
-    match &*node.borrow() {
-        Node::Attr(attr) => attr.element(),
-        _ => None,
-    }
+    edit::detach_attr(&node, value.unwrap_or_default().to_string());
 }
 
 /// <https://dom.spec.whatwg.org/#set-an-existing-attribute-value>
 pub(super) fn set_value(registry: &Rc<NodeRegistry>, node: &NodePtr, value: String) {
-    let Some(attribute) = attribute(node) else {
+    let Some(attribute) = node.attr() else {
         return;
     };
-    if let Some(element) = element(node) {
-        set_element_attribute(registry, &element, attribute.with_value(value));
-    } else if let Node::Attr(attr) = &mut *node.borrow_mut() {
-        attr.detach(value);
+    match node.attr_element() {
+        Some(element) => {
+            set_element_attribute(registry, &element, attribute.with_value(value));
+        }
+        None => edit::detach_attr(node, value),
     }
 }

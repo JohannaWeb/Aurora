@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::ops::Deref;
 use std::rc::{Rc, Weak};
 
-use super::{AttrNode, Attributes};
+use super::{AttrNode, Attribute, Attributes};
 
 /// A node of a page. Clones are the same node, and `==` tells whether two are.
 #[derive(Debug, Clone)]
@@ -16,6 +16,11 @@ impl NodePtr {
     /// Tells nodes apart for as long as they are alive.
     pub(crate) fn address(&self) -> usize {
         Rc::as_ptr(&self.0) as usize
+    }
+
+    /// The same for selector matching.
+    pub(crate) fn opaque(&self) -> selectors::OpaqueElement {
+        selectors::OpaqueElement::new(&*self.0)
     }
 
     pub(crate) fn downgrade(&self) -> WeakNode {
@@ -259,7 +264,9 @@ impl Node {
     }
 
     pub fn document_with_mode(children: Vec<NodePtr>, mode: DocumentMode) -> NodePtr {
-        NodePtr::new(Self::Document { children, mode })
+        let node = NodePtr::new(Self::Document { children, mode });
+        link_children(&node);
+        node
     }
 
     pub fn document_fragment(children: Vec<NodePtr>) -> NodePtr {
@@ -298,6 +305,11 @@ impl Node {
             content: value.into(),
             parent: WeakNode::default(),
         }))
+    }
+
+    /// An `Attr` node for an attribute that no element has.
+    pub(crate) fn attr(attribute: Attribute) -> NodePtr {
+        NodePtr::new(Self::Attr(AttrNode::new(attribute)))
     }
 
     /// Create a comment node containing a string.

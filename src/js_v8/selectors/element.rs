@@ -13,7 +13,7 @@ use style::selector_parser::{NonTSPseudoClass, PseudoElement, SelectorImpl};
 use style::values::{AtomIdent, AtomString};
 use style::{LocalName, Namespace};
 
-use crate::dom::{ElementNode, Node, NodePtr, ShadowTreeBackend, SyntheticShadowTreeBackend};
+use crate::dom::{Attribute, NodeKind, NodePtr, ShadowTreeBackend, SyntheticShadowTreeBackend};
 use crate::js_v8::dom_impl::collected::is_svg;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::selectors::states;
@@ -41,7 +41,7 @@ impl<'a> Elements<'a> {
 
     /// `None` when `node` is not an element.
     pub(super) fn add(&self, node: NodePtr, index: Option<usize>) -> Option<ElementRef<'_>> {
-        if !is_element(&node) {
+        if !node.is_element() {
             return None;
         }
         let mut entries = self.entries.borrow_mut();
@@ -58,18 +58,6 @@ impl<'a> Elements<'a> {
     }
 }
 
-fn is_element(node: &NodePtr) -> bool {
-    node.is_element()
-}
-
-pub(super) fn children(node: &Node) -> &[NodePtr] {
-    match node {
-        Node::Element(el) => &el.children,
-        Node::Document { children, .. } => children,
-        _ => &[],
-    }
-}
-
 #[derive(Clone, Copy)]
 pub(super) struct ElementRef<'a> {
     elements: &'a Elements<'a>,
@@ -78,52 +66,51 @@ pub(super) struct ElementRef<'a> {
 
 impl fmt::Debug for ElementRef<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.read(|el| write!(f, "<{}>", el.tag_name))
+        write!(f, "<{}>", self.node().tag_name().unwrap_or_default())
     }
 }
 
 impl ElementRef<'_> {
-    fn read<R>(&self, read: impl FnOnce(&ElementNode) -> R) -> R {
-        match &*self.elements.entries.borrow()[self.at].node.borrow() {
-            Node::Element(el) => read(el),
-            _ => unreachable!("only elements are added"),
-        }
+    fn read<R>(&self, read: impl FnOnce(&NodePtr) -> R) -> R {
+        read(&self.elements.entries.borrow()[self.at].node)
+    }
+
+    fn any_attribute(&self, matches: impl FnMut(&Attribute) -> bool) -> bool {
+        self.read(|node| node.read_attributes(|it| it.as_slice().iter().any(matches))) == Some(true)
+    }
+
+    fn is_tag(&self, name: &str) -> bool {
+        self.read(|node| node.is_tag(name))
     }
 
     pub(super) fn node(&self) -> NodePtr {
-        self.elements.entries.borrow()[self.at].node.clone()
+        self.read(NodePtr::clone)
     }
 
     fn parent(&self) -> Option<NodePtr> {
-        self.read(|el| el.parent.upgrade())
+        self.read(NodePtr::parent)
     }
 
     /// The nearest element before (`step` -1) or after (1) this one.
     fn sibling(&self, step: isize) -> Option<Self> {
-        let parent = self.parent()?;
-        let parent = parent.borrow();
-        let siblings = children(&parent);
-        let mut index = {
-            let entry = &self.elements.entries.borrow()[self.at];
-            let here = |sibling: &NodePtr| *sibling == entry.node;
-            match entry.index {
-                Some(index) => index,
-                None => siblings.iter().position(here)?,
+        let known = self.elements.entries.borrow()[self.at].index;
+        self.parent()?.read_children(|siblings| {
+            let here = |node: &NodePtr| siblings.iter().position(|it| it == node);
+            let mut index = known.or_else(|| self.read(here))?;
+            loop {
+                index = index.checked_add_signed(step)?;
+                let sibling = siblings.get(index)?;
+                if sibling.is_element() {
+                    return self.elements.add(sibling.clone(), Some(index));
+                }
             }
-        };
-        loop {
-            index = index.checked_add_signed(step)?;
-            let sibling = siblings.get(index)?;
-            if is_element(sibling) {
-                return self.elements.add(sibling.clone(), Some(index));
-            }
-        }
+        })
     }
 
     fn language_matches(&self, range: &str) -> bool {
         let mut current = Some(*self);
         while let Some(element) = current {
-            let language = element.read(|el| el.attributes.get("lang").cloned());
+            let language = element.read(|node| node.attribute("lang"));
             if let Some(language) = language {
                 let (start, rest) = match language.split_at_checked(range.len()) {
                     Some(parts) => parts,
@@ -142,7 +129,7 @@ impl Element for ElementRef<'_> {
     type Impl = SelectorImpl;
 
     fn opaque(&self) -> OpaqueElement {
-        OpaqueElement::new(&*self.elements.entries.borrow()[self.at].node)
+        self.read(NodePtr::opaque)
     }
 
     fn parent_element(&self) -> Option<Self> {
@@ -172,11 +159,10 @@ impl Element for ElementRef<'_> {
     }
 
     fn first_element_child(&self) -> Option<Self> {
-        let first = self.read(|el| {
-            let index = el.children.iter().position(is_element)?;
-            Some((el.children[index].clone(), index))
-        });
-        first.and_then(|(child, index)| self.elements.add(child, Some(index)))
+        self.node().read_children(|children| {
+            let index = children.iter().position(NodePtr::is_element)?;
+            self.elements.add(children[index].clone(), Some(index))
+        })
     }
 
     fn is_html_element_in_html_document(&self) -> bool {
@@ -184,7 +170,7 @@ impl Element for ElementRef<'_> {
     }
 
     fn has_local_name(&self, local_name: &markup5ever::LocalName) -> bool {
-        self.read(|el| el.tag_name == **local_name)
+        self.is_tag(local_name)
     }
 
     fn has_namespace(&self, ns: &markup5ever::Namespace) -> bool {
@@ -192,7 +178,7 @@ impl Element for ElementRef<'_> {
     }
 
     fn is_same_type(&self, other: &Self) -> bool {
-        self.read(|el| other.read(|other| el.tag_name == other.tag_name))
+        self.node().read_tag_name(|name| other.is_tag(name)) == Some(true)
     }
 
     fn attr_matches(
@@ -201,17 +187,15 @@ impl Element for ElementRef<'_> {
         local_name: &LocalName,
         operation: &AttrSelectorOperation<&AtomString>,
     ) -> bool {
-        self.read(|el| {
-            el.attributes.as_slice().iter().any(|attribute| {
-                attribute.local_name() == &**local_name
-                    && match ns {
-                        NamespaceConstraint::Any => true,
-                        NamespaceConstraint::Specific(ns) => {
-                            attribute.namespace().unwrap_or("") == &****ns
-                        }
+        self.any_attribute(|attribute| {
+            attribute.local_name() == &**local_name
+                && match ns {
+                    NamespaceConstraint::Any => true,
+                    NamespaceConstraint::Specific(ns) => {
+                        attribute.namespace().unwrap_or("") == &****ns
                     }
-                    && operation.eval_str(attribute.value())
-            })
+                }
+                && operation.eval_str(attribute.value())
         })
     }
 
@@ -223,7 +207,10 @@ impl Element for ElementRef<'_> {
         match pseudo_class {
             NonTSPseudoClass::AnyLink | NonTSPseudoClass::Link => self.is_link(),
             NonTSPseudoClass::Defined => {
-                self.read(|el| el.custom_element_defined || !el.tag_name.contains('-'))
+                let is_custom = |name: &str| name.contains('-');
+                self.read(|node| {
+                    node.is_custom_element_defined() || node.read_tag_name(is_custom) == Some(false)
+                })
             }
             NonTSPseudoClass::Lang(range) => self.language_matches(range),
             _ => states::matches(self.elements.registry, &self.node(), pseudo_class),
@@ -241,28 +228,24 @@ impl Element for ElementRef<'_> {
     fn apply_selector_flags(&self, _flags: ElementSelectorFlags) {}
 
     fn is_link(&self) -> bool {
-        self.read(|el| {
-            matches!(el.tag_name.as_str(), "a" | "area") && el.attributes.contains_key("href")
-        })
+        (self.is_tag("a") || self.is_tag("area")) && self.read(|node| node.has_attribute("href"))
     }
 
     fn is_html_slot_element(&self) -> bool {
-        self.read(|el| el.tag_name == "slot")
+        self.is_tag("slot")
     }
 
     fn has_id(&self, id: &AtomIdent, case_sensitivity: CaseSensitivity) -> bool {
-        self.read(|el| {
-            let known = el.attributes.get("id");
-            known.is_some_and(|known| case_sensitivity.eq(known.as_bytes(), id.as_bytes()))
+        self.any_attribute(|attribute| {
+            attribute.is(None, "id")
+                && case_sensitivity.eq(attribute.value().as_bytes(), id.as_bytes())
         })
     }
 
     fn has_class(&self, name: &AtomIdent, case_sensitivity: CaseSensitivity) -> bool {
-        self.read(|el| {
-            let classes = el.attributes.get("class").map_or("", String::as_str);
-            classes
-                .split_ascii_whitespace()
-                .any(|class| case_sensitivity.eq(class.as_bytes(), name.as_bytes()))
+        let is_name = |class: &str| case_sensitivity.eq(class.as_bytes(), name.as_bytes());
+        self.any_attribute(|attribute| {
+            attribute.is(None, "class") && attribute.value().split_ascii_whitespace().any(is_name)
         })
     }
 
@@ -279,13 +262,12 @@ impl Element for ElementRef<'_> {
     }
 
     fn is_empty(&self) -> bool {
-        self.read(|el| {
-            !el.children.iter().any(|child| match &*child.borrow() {
-                Node::Element(_) => true,
-                Node::Text(text) => !text.content.is_empty(),
-                _ => false,
-            })
-        })
+        let is_content = |child: &NodePtr| match child.kind() {
+            NodeKind::Text => child.read_data(str::is_empty) == Some(false),
+            kind => kind == NodeKind::Element,
+        };
+        self.node()
+            .read_children(|children| !children.iter().any(is_content))
     }
 
     fn is_root(&self) -> bool {
@@ -295,9 +277,10 @@ impl Element for ElementRef<'_> {
     fn add_element_unique_hashes(&self, filter: &mut BloomFilter) -> bool {
         let mut add = |hash: u32| filter.insert_hash(hash & BLOOM_HASH_MASK);
         add(namespace(&self.node()).precomputed_hash());
-        self.read(|el| {
-            add(LocalName::from(el.tag_name.as_str()).precomputed_hash());
-            for attribute in el.attributes.as_slice() {
+        let node = self.node();
+        node.read_tag_name(|name| add(LocalName::from(name).precomputed_hash()));
+        node.read_attributes(|attributes| {
+            for attribute in attributes.as_slice() {
                 let value = attribute.value();
                 match attribute.local_name() {
                     "id" => add(AtomIdent::from(value).precomputed_hash()),

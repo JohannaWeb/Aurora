@@ -77,8 +77,7 @@ pub(super) fn attach_shadow(
     let Some(ce) = options.get(scope, v8_str(scope, "customElementRegistry").into()) else {
         return;
     };
-    if matches!(&*node_data.node.borrow(), crate::dom::Node::Element(el) if el.shadow_root.is_some())
-    {
+    if node_data.node.shadow_root().is_some() {
         crate::js_v8::dom_exception::throw_dom_exception(
             scope,
             "NotSupportedError",

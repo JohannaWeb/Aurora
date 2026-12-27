@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use crate::dom::{Attribute, Node, NodePtr};
+use crate::dom::{Attribute, NodePtr};
 use crate::js_v8::bindings::{Error, Fallible};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation::{DomMutation, apply_dom_mutation};
@@ -34,10 +34,7 @@ pub(super) fn find<T>(
     read: impl FnOnce(&Attribute) -> T,
 ) -> Option<T> {
     let name = known_name(this, name);
-    match &*this.borrow() {
-        Node::Element(el) => el.attributes.find(&name).map(read),
-        _ => None,
-    }
+    this.read_attributes(|attributes| attributes.find(&name).map(read))?
 }
 
 /// What `read` finds in the attribute with that local name and namespace,
@@ -49,10 +46,7 @@ pub(super) fn find_ns<T>(
     read: impl FnOnce(&Attribute) -> T,
 ) -> Option<T> {
     let namespace = namespace.filter(|namespace| !namespace.is_empty());
-    match &*this.borrow() {
-        Node::Element(el) => el.attributes.find_ns(namespace, local_name).map(read),
-        _ => None,
-    }
+    this.read_attributes(|attributes| attributes.find_ns(namespace, local_name).map(read))?
 }
 
 /// <https://dom.spec.whatwg.org/#concept-element-attributes-set>

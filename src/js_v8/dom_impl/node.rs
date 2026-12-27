@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::{NodeKind, NodePtr};
 use crate::js_v8::attr_nodes;
 use crate::js_v8::bindings::{Fallible, GetRootNodeOptions, NodeMembers};
 use crate::js_v8::collections::{Collection, View};
@@ -176,11 +176,8 @@ impl NodeMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-node-nodevalue>: the data of text
     /// and comment nodes, an attribute's value, null for every other node.
     fn node_value(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
-        Ok(match &*this.borrow() {
-            Node::Text(text) | Node::Comment(text) => Some(text.content.clone()),
-            Node::Attr(attr) => Some(attr.attribute().value().to_string()),
-            _ => None,
-        })
+        let data = this.read_data(str::to_string);
+        Ok(data.or_else(|| Some(this.attr()?.value().to_string())))
     }
 
     /// Setting it replaces a text or comment node's data or an attribute's
@@ -194,7 +191,7 @@ impl NodeMembers for Dom {
         let text = value.unwrap_or_default();
         if node_type(this) == ATTRIBUTE_NODE {
             attr_nodes::set_value(registry, this, text);
-        } else if matches!(&*this.borrow(), Node::Text(_) | Node::Comment(_)) {
+        } else if matches!(this.kind(), NodeKind::Text | NodeKind::Comment) {
             mutation::apply_dom_mutation(
                 registry,
                 mutation::DomMutation::SetTextContent { node: this, text },

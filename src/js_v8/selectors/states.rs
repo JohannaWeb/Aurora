@@ -3,7 +3,7 @@
 
 use style::selector_parser::NonTSPseudoClass;
 
-use crate::dom::{ElementNode, Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::dom_impl::{input_value, is_input_checked, is_text_control};
 use crate::js_v8::form_associated::is_actually_disabled;
 use crate::js_v8::registry::NodeRegistry;
@@ -23,13 +23,12 @@ pub(super) fn matches(
         NonTSPseudoClass::ReadOnly => !is_editable(node),
         NonTSPseudoClass::PlaceholderShown => {
             is_text_control(node)
-                && read(node, |el| el.attributes.contains_key("placeholder"))
+                && node.has_attribute("placeholder")
                 && input_value(registry, node).is_empty()
         }
-        NonTSPseudoClass::Open => read(node, |el| {
-            matches!(el.tag_name.as_str(), "details" | "dialog")
-                && el.attributes.contains_key("open")
-        }),
+        NonTSPseudoClass::Open => {
+            (node.is_tag("details") || node.is_tag("dialog")) && node.has_attribute("open")
+        }
         // How the element got the focus is not known.
         NonTSPseudoClass::Focus | NonTSPseudoClass::FocusVisible => {
             let focused = registry.focused.borrow();
@@ -52,13 +51,6 @@ pub(super) fn matches(
     }
 }
 
-fn read<R: Default>(node: &NodePtr, read: impl FnOnce(&ElementNode) -> R) -> R {
-    match &*node.borrow() {
-        Node::Element(el) => read(el),
-        _ => R::default(),
-    }
-}
-
 /// Whether the pointer is over the element, and whether it is pressed there.
 fn pointer(registry: &NodeRegistry, node: &NodePtr) -> (bool, bool) {
     registry
@@ -67,32 +59,24 @@ fn pointer(registry: &NodeRegistry, node: &NodePtr) -> (bool, bool) {
 }
 
 fn is_checked(registry: &NodeRegistry, node: &NodePtr) -> bool {
-    let (is_box, is_selected_option) = read(node, |el| {
-        let kind = el.attributes.get("type").map_or("", String::as_str);
-        let is_box = kind.eq_ignore_ascii_case("checkbox") || kind.eq_ignore_ascii_case("radio");
-        (
-            el.tag_name == "input" && is_box,
-            el.tag_name == "option" && el.attributes.contains_key("selected"),
-        )
-    });
-    is_selected_option || (is_box && is_input_checked(registry, node))
+    if node.is_tag("option") {
+        return node.has_attribute("selected");
+    }
+    let kind = node.attribute("type").unwrap_or_default();
+    let is_box = kind.eq_ignore_ascii_case("checkbox") || kind.eq_ignore_ascii_case("radio");
+    node.is_tag("input") && is_box && is_input_checked(registry, node)
 }
 
 /// `None` for elements that cannot be disabled.
 fn is_disabled(node: &NodePtr) -> Option<bool> {
-    let (tag, disabled) = read(node, |el| {
-        (el.tag_name.clone(), el.attributes.contains_key("disabled"))
-    });
-    match tag.as_str() {
+    let disabled = node.has_attribute("disabled");
+    match node.tag_name()?.as_str() {
         "button" | "input" | "select" | "textarea" | "fieldset" => Some(is_actually_disabled(node)),
         "optgroup" => Some(disabled),
         "option" => {
             let group = node.parent().filter(|_| !disabled);
-            let in_disabled_group = group.is_some_and(|parent| {
-                read(&parent, |el| {
-                    el.tag_name == "optgroup" && el.attributes.contains_key("disabled")
-                })
-            });
+            let in_disabled_group =
+                group.is_some_and(|it| it.is_tag("optgroup") && it.has_attribute("disabled"));
             Some(disabled || in_disabled_group)
         }
         _ => None,
@@ -101,21 +85,20 @@ fn is_disabled(node: &NodePtr) -> Option<bool> {
 
 /// `None` for elements that cannot be required.
 fn is_required(node: &NodePtr) -> Option<bool> {
-    read(node, |el| {
-        matches!(el.tag_name.as_str(), "input" | "select" | "textarea")
-            .then(|| el.attributes.contains_key("required"))
-    })
+    ["input", "select", "textarea"]
+        .iter()
+        .any(|name| node.is_tag(name))
+        .then(|| node.has_attribute("required"))
 }
 
 /// Whether the user can change the element's text.
 fn is_editable(node: &NodePtr) -> bool {
     if is_text_control(node) {
-        return !is_actually_disabled(node)
-            && !read(node, |el| el.attributes.contains_key("readonly"));
+        return !is_actually_disabled(node) && !node.has_attribute("readonly");
     }
     let mut current = Some(node.clone());
     while let Some(element) = current {
-        let editable = read(&element, |el| el.attributes.get("contenteditable").cloned());
+        let editable = element.attribute("contenteditable");
         match editable.map(|value| value.to_ascii_lowercase()).as_deref() {
             Some("" | "true" | "plaintext-only") => return true,
             Some("false") => return false,

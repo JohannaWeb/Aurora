@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{Attribute, Node, NodePtr, change::DomChange, edit};
+use crate::dom::{Attribute, NodePtr, change::DomChange, edit};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::{
     attr_nodes, form_associated, image_load, link_load, media_element, mutation_observer,
@@ -154,11 +154,8 @@ fn namespaced_attribute_changed(
     registry.mark_style_dirty(node);
     // The renderer knows attributes by qualified name; another attribute may
     // share this one's.
-    let shown = match &*node.borrow() {
-        Node::Element(el) => el.attributes.find(attribute.name()).cloned(),
-        _ => None,
-    };
-    let render_synced = match shown {
+    let shown = node.read_attributes(|it| it.find(attribute.name()).cloned());
+    let render_synced = match shown.flatten() {
         Some(shown) => {
             registry.sync_attribute_to_render_document(node, shown.name(), shown.value())
         }

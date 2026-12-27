@@ -6,7 +6,7 @@
 use super::NodeData;
 use super::identity::{this_node, v8_str};
 use super::template::install_method;
-use crate::dom::{Attribute, Node};
+use crate::dom::{Attribute, Attributes};
 use crate::js_v8::attr_nodes;
 use crate::js_v8::bindings::{
     ElementAttrNodesMembers, Error, Fallible, ToJs, attr_argument, check_arity, finish, string,
@@ -18,10 +18,11 @@ use crate::js_v8::templates::{self, TemplateKind};
 type Args<'s> = v8::FunctionCallbackArguments<'s>;
 
 fn attributes_of(node_data: &NodeData) -> Vec<Attribute> {
-    match &*node_data.node.borrow() {
-        Node::Element(el) => el.attributes.as_slice().to_vec(),
-        _ => Vec::new(),
-    }
+    let attributes = |it: &Attributes| it.as_slice().to_vec();
+    node_data
+        .node
+        .read_attributes(attributes)
+        .unwrap_or_default()
 }
 
 pub(super) fn get_attribute_names<'s>(

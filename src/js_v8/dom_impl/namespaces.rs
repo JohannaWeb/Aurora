@@ -1,8 +1,8 @@
 //! `Node`'s namespace lookups, from the elements' own namespaces and their
 //! `xmlns` attributes. <https://dom.spec.whatwg.org/#locating-a-namespace>
 
-use crate::dom::{Attribute, Node, NodePtr};
-use crate::js_v8::node_create::{child_nodes_of, node_type, parent_of};
+use crate::dom::{Attribute, NodeKind, NodePtr};
+use crate::js_v8::node_create::parent_of;
 
 use super::attributes::{XML_NAMESPACE, XMLNS_NAMESPACE};
 use super::element::namespace_of;
@@ -13,20 +13,19 @@ fn from_inclusive_ancestors<T>(
     node: &NodePtr,
     find: impl Fn(&str, &[Attribute]) -> Option<T>,
 ) -> Option<T> {
-    let is_element = |node: &NodePtr| node_type(node) == 1;
-    let mut current = match &*node.borrow() {
-        Node::Document { .. } => child_nodes_of(node).into_iter().find(is_element),
-        Node::Element(_) => is_element(node).then(|| node.clone()),
-        _ => parent_of(node).filter(is_element),
+    let mut current = match node.kind() {
+        NodeKind::Document => node.children().into_iter().find(NodePtr::is_element),
+        NodeKind::Element => Some(node.clone()),
+        NodeKind::Fragment => None,
+        _ => parent_of(node).filter(NodePtr::is_element),
     };
     while let Some(element) = current {
-        if let Node::Element(el) = &*element.borrow() {
-            let found = find(namespace_of(&element), el.attributes.as_slice());
-            if found.is_some() {
-                return found;
-            }
+        let namespace = namespace_of(&element);
+        let found = element.read_attributes(|it| find(namespace, it.as_slice()));
+        if let Some(found) = found.flatten() {
+            return Some(found);
         }
-        current = parent_of(&element).filter(is_element);
+        current = parent_of(&element).filter(NodePtr::is_element);
     }
     None
 }

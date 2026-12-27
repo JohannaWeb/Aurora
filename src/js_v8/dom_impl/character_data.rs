@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::bindings::{CharacterDataMembers, Error, Fallible};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
@@ -9,10 +9,8 @@ use super::{Dom, Scope};
 
 /// The node's data as UTF-16 code units, the unit CharacterData offsets count.
 fn code_units(node: &NodePtr) -> Vec<u16> {
-    match &*node.borrow() {
-        Node::Text(text) | Node::Comment(text) => text.content.encode_utf16().collect(),
-        _ => Vec::new(),
-    }
+    node.read_data(|data| data.encode_utf16().collect())
+        .unwrap_or_default()
 }
 
 /// The end of the `count` units from `offset`, clamped to the data's length.

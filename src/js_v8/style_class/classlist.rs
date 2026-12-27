@@ -1,7 +1,7 @@
 //! `DOMTokenList`s: an element's `classList` and an iframe's `sandbox`,
 //! each a view of one attribute's whitespace-separated tokens.
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::node_create::{NodeData, this_node, v8_str};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::templates::{self, TemplateKind};
@@ -95,14 +95,8 @@ pub(crate) fn build_token_list<'s>(
     // Array-like shape (length + indexed tokens) so iteration helpers work.
     // The classList object is rebuilt on every `.classList` access, so a
     // snapshot taken here stays consistent with the live class attribute.
-    let tokens: Vec<String> = match &*node_data.node.borrow() {
-        Node::Element(el) => el
-            .attributes
-            .get(attribute)
-            .map(|v| v.split_whitespace().map(String::from).collect())
-            .unwrap_or_default(),
-        _ => Vec::new(),
-    };
+    let tokens = node_data.node.attribute(attribute).unwrap_or_default();
+    let tokens: Vec<&str> = tokens.split_whitespace().collect();
     let length_key = v8_str(scope, "length");
     let length_val = v8::Integer::new(scope, tokens.len() as i32);
     obj.set(scope, length_key.into(), length_val.into());
@@ -201,15 +195,9 @@ fn contains(
         return;
     };
 
-    let b = node_data.node.borrow();
-    if let Node::Element(el) = &*b
-        && let Some(v) = el.attributes.get(&attribute(scope, &args))
-    {
-        let present = v.split_whitespace().any(|c| c == cls);
-        retval.set(v8::Boolean::new(scope, present).into());
-        return;
-    }
-    retval.set(v8::Boolean::new(scope, false).into());
+    let value = node_data.node.attribute(&attribute(scope, &args));
+    let present = value.is_some_and(|value| value.split_whitespace().any(|c| c == cls));
+    retval.set(v8::Boolean::new(scope, present).into());
 }
 
 fn toggle(
@@ -293,16 +281,12 @@ fn item(
         return;
     };
 
-    let b = node_data.node.borrow();
-    if let Node::Element(el) = &*b
-        && let Some(v) = el.attributes.get(&attribute(scope, &args))
-        && let Some(cls) = v.split_whitespace().nth(idx)
-    {
-        let s = v8_str(scope, cls);
-        retval.set(s.into());
-        return;
+    let value = node_data.node.attribute(&attribute(scope, &args));
+    let value = value.unwrap_or_default();
+    match value.split_whitespace().nth(idx) {
+        Some(token) => retval.set(v8_str(scope, token).into()),
+        None => retval.set(v8::null(scope).into()),
     }
-    retval.set(v8::null(scope).into());
 }
 
 fn to_string(
@@ -314,16 +298,8 @@ fn to_string(
         return;
     };
 
-    let b = node_data.node.borrow();
-    if let Node::Element(el) = &*b
-        && let Some(v) = el.attributes.get(&attribute(scope, &args))
-    {
-        let s = v8_str(scope, v);
-        retval.set(s.into());
-        return;
-    }
-    let empty = v8_str(scope, "");
-    retval.set(empty.into());
+    let value = node_data.node.attribute(&attribute(scope, &args));
+    retval.set(v8_str(scope, &value.unwrap_or_default()).into());
 }
 
 fn modify_classlist<F: FnOnce(&mut BTreeSet<String>) -> bool>(
@@ -332,18 +308,13 @@ fn modify_classlist<F: FnOnce(&mut BTreeSet<String>) -> bool>(
     attribute: &str,
     f: F,
 ) {
-    let (had_class, mut set) = match &*node.borrow() {
-        Node::Element(el) => match el.attributes.get(attribute) {
-            Some(s) => (
-                true,
-                s.split_whitespace()
-                    .map(String::from)
-                    .collect::<BTreeSet<_>>(),
-            ),
-            None => (false, BTreeSet::new()),
-        },
-        _ => return,
-    };
+    if !node.is_element() {
+        return;
+    }
+    let value = node.attribute(attribute);
+    let had_class = value.is_some();
+    let value = value.unwrap_or_default();
+    let mut set: BTreeSet<_> = value.split_whitespace().map(String::from).collect();
     if !f(&mut set) {
         return;
     }

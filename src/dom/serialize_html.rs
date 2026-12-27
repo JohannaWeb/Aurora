@@ -112,7 +112,7 @@ mod tests {
         let style_text = Node::text("div { color: red; }");
         let style_el = Node::element_with_attributes("style", BTreeMap::new(), vec![style_text]);
         let content_fragment = Node::document(vec![style_el]);
-        let tpl = NodePtr::new(Node::Element(crate::dom::ElementNode {
+        let tpl = NodePtr::new(Node::Element(crate::dom::node::ElementNode {
             tag_name: "template".into(),
             attributes: Default::default(),
             children: vec![],

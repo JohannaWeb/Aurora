@@ -215,6 +215,26 @@ pub(crate) fn set_template_contents(node: &NodePtr, contents: NodePtr) {
     set_parent(&contents, node);
 }
 
+pub(crate) fn set_custom_element_defined(node: &NodePtr, defined: bool) {
+    if let Node::Element(el) = &mut *node.borrow_mut() {
+        el.custom_element_defined = defined;
+    }
+}
+
+/// `node` is the `Attr` node of an attribute that `element` has from now on.
+pub(crate) fn attach_attr(node: &NodePtr, element: &NodePtr) {
+    if let Node::Attr(attr) = &mut *node.borrow_mut() {
+        attr.attach(element);
+    }
+}
+
+/// No element has the attribute of the `Attr` node any more, which had `value`.
+pub(crate) fn detach_attr(node: &NodePtr, value: String) {
+    if let Node::Attr(attr) = &mut *node.borrow_mut() {
+        attr.detach(value);
+    }
+}
+
 /// Sets an attribute that has a namespace; returns the value it had.
 pub(crate) fn set_attribute_ns(node: &NodePtr, attribute: Attribute) -> Option<String> {
     match &mut *node.borrow_mut() {

@@ -1,75 +1,28 @@
 //! Finding nodes by id, tag, class and parent.
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 
 pub(crate) fn find_by_id(node: &NodePtr, id: &str) -> Option<NodePtr> {
-    let b = node.borrow();
-    match &*b {
-        Node::Element(el) => {
-            if el.attributes.get("id").map(|s| s.as_str()) == Some(id) {
-                drop(b);
-                return Some(node.clone());
-            }
-            for c in &el.children {
-                if let Some(found) = find_by_id(c, id) {
-                    return Some(found);
-                }
-            }
-            None
-        }
-        Node::Document { children, .. } => {
-            for c in children {
-                if let Some(found) = find_by_id(c, id) {
-                    return Some(found);
-                }
-            }
-            None
-        }
-        _ => None,
-    }
+    node.subtree().find(|node| {
+        node.read_attributes(|it| it.get("id").is_some_and(|it| it == id)) == Some(true)
+    })
 }
 
 pub(crate) fn collect_by_tag(node: &NodePtr, tag: &str, out: &mut Vec<NodePtr>) {
-    let b = node.borrow();
-    match &*b {
-        Node::Element(el) => {
-            if tag == "*" || el.tag_name.eq_ignore_ascii_case(tag) {
-                out.push(node.clone());
-            }
-            for c in &el.children {
-                collect_by_tag(c, tag, out);
-            }
-        }
-        Node::Document { children, .. } => {
-            for c in children {
-                collect_by_tag(c, tag, out);
-            }
-        }
-        _ => {}
-    }
+    let matches = |name: &str| tag == "*" || name.eq_ignore_ascii_case(tag);
+    out.extend(
+        node.subtree()
+            .filter(|node| node.read_tag_name(matches) == Some(true)),
+    );
 }
 
 #[allow(dead_code)]
 pub(crate) fn collect_by_class(node: &NodePtr, class: &str, out: &mut Vec<NodePtr>) {
-    let b = node.borrow();
-    match &*b {
-        Node::Element(el) => {
-            if let Some(cls) = el.attributes.get("class")
-                && cls.split_whitespace().any(|c| c == class)
-            {
-                out.push(node.clone());
-            }
-            for c in &el.children {
-                collect_by_class(c, class, out);
-            }
-        }
-        Node::Document { children, .. } => {
-            for c in children {
-                collect_by_class(c, class, out);
-            }
-        }
-        _ => {}
-    }
+    let has_class = |node: &NodePtr| {
+        let classes = node.attribute("class").unwrap_or_default();
+        classes.split_whitespace().any(|it| it == class)
+    };
+    out.extend(node.subtree().filter(has_class));
 }
 
 pub(crate) fn find_parent(root: &NodePtr, target: &NodePtr) -> Option<NodePtr> {
@@ -105,52 +58,24 @@ pub(crate) fn find_parent(root: &NodePtr, target: &NodePtr) -> Option<NodePtr> {
 /// retained via a dedicated field rather than the light `children` list, but a
 /// legitimate (non-stale) parent relationship.
 fn is_retained_subtree_root(parent: &NodePtr, target: &NodePtr) -> bool {
-    let target_is_fragment = target.is_fragment();
-    match &*parent.borrow() {
-        Node::Element(el) => {
-            el.shadow_root.as_ref().is_some_and(|root| root == target)
-                || el
-                    .template_contents
-                    .as_ref()
-                    .is_some_and(|content| content == target)
-                || (target_is_fragment && el.tag_name.eq_ignore_ascii_case("template"))
-        }
-        _ => false,
-    }
+    parent.shadow_root().as_ref() == Some(target)
+        || parent.template_contents().as_ref() == Some(target)
+        || (target.is_fragment() && parent.is_tag("template"))
 }
 
 fn is_direct_child(parent: &NodePtr, target: &NodePtr) -> bool {
-    let borrow = parent.borrow();
-    let kids: &[NodePtr] = match &*borrow {
-        Node::Document { children, .. } => children,
-        Node::Element(el) => &el.children,
-        _ => return false,
-    };
-    kids.iter().any(|child| child == target)
+    parent.read_children(|children| children.contains(target))
 }
 
 fn find_parent_scan(root: &NodePtr, target: &NodePtr) -> Option<NodePtr> {
-    let kids: Vec<NodePtr> = match &*root.borrow() {
-        Node::Document { children, .. } => children.clone(),
-        Node::Element(el) => el.children.clone(),
-        _ => return None,
-    };
-    for child in &kids {
-        if child == target {
-            return Some(root.clone());
-        }
-        if let Some(found) = find_parent_scan(child, target) {
-            return Some(found);
-        }
-    }
-    if let Node::Element(el) = &*root.borrow()
-        && let Some(content) = &el.template_contents
-    {
-        if content == target {
-            return Some(root.clone());
-        }
-        if let Some(found) = find_parent_scan(content, target) {
-            return Some(found);
+    let mut roots = vec![root.clone()];
+    while let Some(root) = roots.pop() {
+        for node in root.subtree() {
+            let contents = node.template_contents();
+            if is_direct_child(&node, target) || contents.as_ref() == Some(target) {
+                return Some(node);
+            }
+            roots.extend(contents);
         }
     }
     None

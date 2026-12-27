@@ -1,20 +1,48 @@
 //! What there is to ask about a node.
 
-use super::{Attributes, Node, NodePtr};
+use super::{Attribute, Attributes, DocumentMode, Node, NodePtr};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NodeKind {
+    Document,
+    /// Shadow roots and the contents of templates are fragments too.
+    Fragment,
+    Element,
+    Text,
+    Comment,
+    Attr,
+}
 
 impl NodePtr {
-    pub(crate) fn is_document(&self) -> bool {
-        matches!(&*self.borrow(), Node::Document { .. })
+    pub(crate) fn kind(&self) -> NodeKind {
+        match &*self.borrow() {
+            Node::Document { .. } => NodeKind::Document,
+            Node::Element(el) if el.tag_name == "#document-fragment" => NodeKind::Fragment,
+            Node::Element(_) => NodeKind::Element,
+            Node::Text(_) => NodeKind::Text,
+            Node::Comment(_) => NodeKind::Comment,
+            Node::Attr(_) => NodeKind::Attr,
+        }
     }
 
-    /// Whether it is a document fragment, which shadow roots and the contents
-    /// of templates are too.
+    pub(crate) fn is_document(&self) -> bool {
+        self.kind() == NodeKind::Document
+    }
+
     pub(crate) fn is_fragment(&self) -> bool {
-        self.is_tag("#document-fragment")
+        self.kind() == NodeKind::Fragment
     }
 
     pub(crate) fn is_element(&self) -> bool {
-        matches!(&*self.borrow(), Node::Element(el) if el.tag_name != "#document-fragment")
+        self.kind() == NodeKind::Element
+    }
+
+    /// `None` for nodes that are not documents.
+    pub(crate) fn document_mode(&self) -> Option<DocumentMode> {
+        match &*self.borrow() {
+            Node::Document { mode, .. } => Some(*mode),
+            _ => None,
+        }
     }
 
     /// The parent, or for a shadow root and the contents of a template, the
@@ -36,10 +64,15 @@ impl NodePtr {
         }
     }
 
-    /// `None` for nodes that are not elements.
+    /// `None` for nodes that are not elements or fragments.
     pub(crate) fn tag_name(&self) -> Option<String> {
+        self.read_tag_name(str::to_string)
+    }
+
+    /// `None` for nodes that are not elements or fragments.
+    pub(crate) fn read_tag_name<R>(&self, read: impl FnOnce(&str) -> R) -> Option<R> {
         match &*self.borrow() {
-            Node::Element(el) => Some(el.tag_name.clone()),
+            Node::Element(el) => Some(read(&el.tag_name)),
             _ => None,
         }
     }
@@ -51,6 +84,10 @@ impl NodePtr {
     /// The value of the attribute `name`, one without a namespace.
     pub(crate) fn attribute(&self, name: &str) -> Option<String> {
         self.read_attributes(|attributes| attributes.get(name).cloned())?
+    }
+
+    pub(crate) fn has_attribute(&self, name: &str) -> bool {
+        self.read_attributes(|attributes| attributes.contains_key(name)) == Some(true)
     }
 
     /// `None` for nodes that are not elements.
@@ -67,6 +104,43 @@ impl NodePtr {
             Node::Text(text) => Some(text.content.clone()),
             _ => None,
         }
+    }
+
+    /// Reads the data of a text node or a comment.
+    pub(crate) fn read_data<R>(&self, read: impl FnOnce(&str) -> R) -> Option<R> {
+        match &*self.borrow() {
+            Node::Text(text) | Node::Comment(text) => Some(read(&text.content)),
+            _ => None,
+        }
+    }
+
+    /// The attribute an `Attr` node stands for, with its current value.
+    pub(crate) fn attr(&self) -> Option<Attribute> {
+        match &*self.borrow() {
+            Node::Attr(attr) => Some(attr.attribute()),
+            _ => None,
+        }
+    }
+
+    /// The element that has the attribute of an `Attr` node.
+    pub(crate) fn attr_element(&self) -> Option<Self> {
+        match &*self.borrow() {
+            Node::Attr(attr) => attr.element(),
+            _ => None,
+        }
+    }
+
+    /// The contents of a `<template>`, unless nothing has asked for those of a
+    /// script-created one yet.
+    pub(crate) fn template_contents(&self) -> Option<Self> {
+        match &*self.borrow() {
+            Node::Element(el) => el.template_contents.clone(),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_custom_element_defined(&self) -> bool {
+        matches!(&*self.borrow(), Node::Element(el) if el.custom_element_defined)
     }
 
     pub(crate) fn shadow_root(&self) -> Option<Self> {

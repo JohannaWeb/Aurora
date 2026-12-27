@@ -1,4 +1,3 @@
-use crate::dom::Node;
 use crate::js_v8::custom_elements::CeReactionsGuard;
 use crate::js_v8::dom_exception::throw_dom_exception as throw_named_error;
 use crate::js_v8::form_associated;
@@ -25,10 +24,7 @@ pub(super) fn attach_internals<'s>(
     let Some(node_data) = this_node(scope, &args) else {
         return;
     };
-    let tag = match &*node_data.node.borrow() {
-        Node::Element(el) => el.tag_name.clone(),
-        _ => String::new(),
-    };
+    let tag = node_data.node.tag_name().unwrap_or_default();
     let ce = &node_data.registry.ce_registry;
     if !crate::js_v8::runtime::scoped_elements::definition(
         &node_data.registry,
@@ -90,11 +86,7 @@ fn get_internals_shadow(
     let Some(node_data) = holder_node(scope, &args) else {
         return;
     };
-    let shadow = match &*node_data.node.borrow() {
-        Node::Element(el) => el.shadow_root.clone(),
-        _ => None,
-    };
-    match shadow {
+    match node_data.node.shadow_root() {
         Some(root) => {
             let id = node_data.registry.register(root);
             match node_data.registry.lookup_js_wrapper(scope, id) {

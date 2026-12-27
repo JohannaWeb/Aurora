@@ -1,4 +1,4 @@
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 
 pub(crate) mod mutation;
 pub(crate) mod navigation;

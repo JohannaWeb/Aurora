@@ -9,9 +9,9 @@ use ::selectors::matching::matches_selector_list;
 use style::context::QuirksMode;
 use style::selector_parser::SelectorImpl;
 
-use super::element::{ElementRef, Elements, children, shadow_host_around};
+use super::element::{ElementRef, Elements, shadow_host_around};
 use super::parser::Selectors;
-use crate::dom::{DocumentMode, Node, NodePtr};
+use crate::dom::{DocumentMode, NodePtr};
 use crate::js_v8::registry::NodeRegistry;
 
 type MatchingContext<'a> = ::selectors::context::MatchingContext<'a, SelectorImpl>;
@@ -84,7 +84,7 @@ fn visit_matches(
         let mut path = vec![(scope.clone(), 0)];
         while let Some((parent, next)) = path.last_mut() {
             let index = *next;
-            let Some(child) = children(&parent.borrow()).get(index).cloned() else {
+            let Some(child) = parent.read_children(|it| it.get(index).cloned()) else {
                 path.pop();
                 continue;
             };
@@ -131,12 +131,9 @@ fn quirks_mode(node: &NodePtr) -> QuirksMode {
     while let Some(parent) = root.parent() {
         root = parent;
     }
-    match &*root.borrow() {
-        Node::Document { mode, .. } => match mode {
-            DocumentMode::NoQuirks => QuirksMode::NoQuirks,
-            DocumentMode::Quirks => QuirksMode::Quirks,
-            DocumentMode::LimitedQuirks => QuirksMode::LimitedQuirks,
-        },
-        _ => QuirksMode::NoQuirks,
+    match root.document_mode() {
+        None | Some(DocumentMode::NoQuirks) => QuirksMode::NoQuirks,
+        Some(DocumentMode::Quirks) => QuirksMode::Quirks,
+        Some(DocumentMode::LimitedQuirks) => QuirksMode::LimitedQuirks,
     }
 }

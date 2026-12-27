@@ -1,4 +1,4 @@
-use crate::dom::{Node, ShadowTreeBackend};
+use crate::dom::ShadowTreeBackend;
 use crate::js_v8::custom_elements::CeReactionsGuard;
 use crate::js_v8::style_class::classlist;
 use crate::js_v8::tree::mutation;
@@ -14,7 +14,7 @@ pub(super) fn get_hidden(
     let Some(node_data) = this_node(scope, &args) else {
         return;
     };
-    let hidden = matches!(&*node_data.node.borrow(), Node::Element(el) if el.attributes.contains_key("hidden"));
+    let hidden = node_data.node.has_attribute("hidden");
     retval.set(v8::Boolean::new(scope, hidden).into());
 }
 

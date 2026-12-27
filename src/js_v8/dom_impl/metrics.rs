@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::bindings::{
     ElementCSSOMViewMembers, ElementPointerCaptureMembers, Fallible, HTMLElementMembers,
 };
@@ -12,7 +12,7 @@ use crate::js_v8::node_create::layout_metric;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
 
-use super::{Dom, Scope, document};
+use super::{Dom, Scope, document, local_name};
 
 /// The viewport size layout falls back to before there is a render document.
 const DEFAULT_VIEWPORT: (f32, f32) = (1200.0, 800.0);
@@ -34,7 +34,8 @@ pub(super) fn metric(registry: &Rc<NodeRegistry>, this: &NodePtr, name: &str) ->
 }
 
 fn is_unsized_custom_element(registry: &Rc<NodeRegistry>, this: &NodePtr) -> bool {
-    matches!(&*this.borrow(), Node::Element(el) if el.tag_name.contains('-'))
+    this.is_element()
+        && local_name(this).contains('-')
         && mutation::is_connected_to(&document(registry, this), this)
 }
 
@@ -42,9 +43,7 @@ fn fallback(registry: &Rc<NodeRegistry>, this: &NodePtr, name: &str) -> f64 {
     let viewport = registry.viewport_size().unwrap_or(DEFAULT_VIEWPORT);
     match name {
         "clientWidth" | "offsetWidth" | "scrollWidth" => {
-            let parent = this
-                .parent()
-                .filter(|parent| matches!(&*parent.borrow(), Node::Element(_)));
+            let parent = this.parent().filter(|parent| !parent.is_document());
             let parent_width = parent.map_or(0, |parent| {
                 let client = metric(registry, &parent, "clientWidth");
                 if client > 0 {

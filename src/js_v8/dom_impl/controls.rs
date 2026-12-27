@@ -3,7 +3,6 @@ use super::{Dom, Scope};
 use super::{
     attribute, descendant_elements, document, local_name, set_attribute, set_boolean_attribute,
 };
-use crate::dom::Node;
 use crate::dom::NodePtr;
 use crate::js_v8::bindings::{Fallible, HTMLInputElementMembers, HTMLTextAreaElementMembers};
 use crate::js_v8::registry::NodeRegistry;
@@ -17,21 +16,14 @@ use std::rc::Rc;
 
 /// `<input>` types whose value is edited as text, plus `<textarea>`.
 pub(in crate::js_v8) fn is_text_control(node: &NodePtr) -> bool {
-    match &*node.borrow() {
-        Node::Element(el) if el.tag_name.eq_ignore_ascii_case("input") => {
-            let kind = el
-                .attributes
-                .get("type")
-                .map(|t| t.to_ascii_lowercase())
-                .unwrap_or_default();
-            matches!(
-                kind.as_str(),
-                "" | "text" | "search" | "email" | "url" | "tel" | "password" | "number"
-            )
-        }
-        Node::Element(el) if el.tag_name.eq_ignore_ascii_case("textarea") => true,
-        _ => false,
+    if !node.is_tag("input") {
+        return node.is_tag("textarea");
     }
+    let kind = node.attribute("type").unwrap_or_default();
+    matches!(
+        kind.to_ascii_lowercase().as_str(),
+        "" | "text" | "search" | "email" | "url" | "tel" | "password" | "number"
+    )
 }
 
 pub(in crate::js_v8) fn input_value(registry: &NodeRegistry, node: &NodePtr) -> String {

@@ -1,5 +1,5 @@
 use crate::css::parse_style_text;
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::custom_elements::CeReactionsGuard;
 use crate::js_v8::node_create::v8_str;
 use crate::js_v8::registry::NodeRegistry;
@@ -42,18 +42,9 @@ pub(crate) fn build_style_object<'s>(
 }
 
 fn read_style_map(node: &NodePtr) -> BTreeMap<String, String> {
-    match &*node.borrow() {
-        Node::Element(el) => el
-            .attributes
-            .get("style")
-            .map(|css| parse_style_text(css))
-            .unwrap_or_default(),
-        _ => BTreeMap::new(),
-    }
-}
-
-fn has_style_attribute(node: &NodePtr) -> bool {
-    matches!(&*node.borrow(), Node::Element(el) if el.attributes.contains_key("style"))
+    node.attribute("style")
+        .map(|css| parse_style_text(&css))
+        .unwrap_or_default()
 }
 
 /// Writes `style` back as the element's style attribute. Every CSSOM setter is
@@ -67,7 +58,7 @@ fn commit_style_map(
     let _reactions = CeReactionsGuard::new(scope, &style_data.registry);
     let css = serialize_style(style);
     if css.is_empty() {
-        if has_style_attribute(&style_data.node) {
+        if style_data.node.has_attribute("style") {
             mutation::apply_dom_mutation(
                 &style_data.registry,
                 DomMutation::RemoveAttribute {

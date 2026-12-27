@@ -3,7 +3,7 @@ mod callbacks;
 use std::rc::Rc;
 
 use crate::blitz_document::ComputedPseudo;
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::dom_exception::throw_dom_exception;
 use crate::js_v8::node_create::v8_str;
 use crate::js_v8::registry::NodeRegistry;
@@ -44,7 +44,7 @@ pub(crate) fn get_computed_style(
         throw_element_type_error(scope);
         return;
     };
-    if !matches!(&*node_data.node.borrow(), Node::Element(_)) {
+    if !node_data.node.is_element() {
         throw_element_type_error(scope);
         return;
     }

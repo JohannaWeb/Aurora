@@ -1,6 +1,5 @@
 use super::{Dom, Scope};
-use super::{document, set_attribute};
-use crate::dom::Node;
+use super::{attribute, document, local_name, set_attribute};
 use crate::dom::NodePtr;
 use crate::js_v8::bindings::{Fallible, FocusOptions, HTMLOrSVGElementMembers};
 use crate::js_v8::node_create::{create_js_node, parent_of, v8_str};
@@ -13,41 +12,28 @@ use std::rc::Rc;
 // one focused element per document, no sequential navigation yet.
 
 /// Elements focusable without a tabindex attribute.
-fn focusable_by_default(el: &crate::dom::ElementNode) -> bool {
-    let disabled = el.attributes.contains_key("disabled");
-    match el.tag_name.to_ascii_lowercase().as_str() {
-        "input" => {
-            !disabled
-                && !el
-                    .attributes
-                    .get("type")
-                    .is_some_and(|t| t.eq_ignore_ascii_case("hidden"))
-        }
+fn focusable_by_default(node: &NodePtr) -> bool {
+    let is = |name, expected| {
+        attribute(node, name).is_some_and(|value| value.eq_ignore_ascii_case(expected))
+    };
+    let disabled = node.has_attribute("disabled");
+    match local_name(node).as_str() {
+        "input" => !disabled && !is("type", "hidden"),
         "select" | "textarea" | "button" => !disabled,
-        "a" | "area" => el.attributes.contains_key("href"),
+        "a" | "area" => node.has_attribute("href"),
         "iframe" | "summary" => true,
-        _ => el
-            .attributes
-            .get("contenteditable")
-            .is_some_and(|v| !v.eq_ignore_ascii_case("false")),
+        _ => node.has_attribute("contenteditable") && !is("contenteditable", "false"),
     }
 }
 
-fn parsed_tab_index(el: &crate::dom::ElementNode) -> Option<i32> {
-    el.attributes
-        .get("tabindex")
-        .and_then(|v| v.trim().parse::<i32>().ok())
+fn parsed_tab_index(node: &NodePtr) -> Option<i32> {
+    attribute(node, "tabindex")?.trim().parse().ok()
 }
 
 /// Whether focusing `node` would succeed: an element that is focusable by
 /// default or has a valid tabindex.
 pub(super) fn is_focusable(node: &NodePtr) -> bool {
-    match &*node.borrow() {
-        Node::Element(el) if el.tag_name != "#document-fragment" => {
-            parsed_tab_index(el).is_some() || focusable_by_default(el)
-        }
-        _ => false,
-    }
+    node.is_element() && (parsed_tab_index(node).is_some() || focusable_by_default(node))
 }
 
 /// Constructs a trusted DOM event via `ctor_name` and dispatches it on `target`.
@@ -233,12 +219,8 @@ impl HTMLOrSVGElementMembers for Dom {
     /// the attribute's value, else 0 for elements focusable by default, -1
     /// otherwise.
     fn tab_index(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<i32> {
-        Ok(match &*this.borrow() {
-            Node::Element(el) => {
-                parsed_tab_index(el).unwrap_or(if focusable_by_default(el) { 0 } else { -1 })
-            }
-            _ => -1,
-        })
+        let default = if focusable_by_default(this) { 0 } else { -1 };
+        Ok(parsed_tab_index(this).unwrap_or(default))
     }
 
     fn set_tab_index(

@@ -1,8 +1,7 @@
 //! `Node.compareDocumentPosition()`.
 //! <https://dom.spec.whatwg.org/#dom-node-comparedocumentposition>
 
-use crate::dom::{Node, NodePtr};
-use crate::js_v8::attr_nodes;
+use crate::dom::{NodeKind, NodePtr};
 use crate::js_v8::node_create::child_nodes_of;
 
 use super::tree_helpers::ancestors_from_root;
@@ -20,8 +19,8 @@ pub(super) fn compare(this: &NodePtr, other: &NodePtr) -> u16 {
         return 0;
     }
     // An attribute is where its element is.
-    let element = |node: &NodePtr| match &*node.borrow() {
-        Node::Attr(attr) => (true, attr.element()),
+    let element = |node: &NodePtr| match node.kind() {
+        NodeKind::Attr => (true, node.attr_element()),
         _ => (false, Some(node.clone())),
     };
     let (this_is_attr, this_node) = element(this);
@@ -83,15 +82,8 @@ fn disconnected(this: &NodePtr, other: &NodePtr) -> u16 {
 /// Two attributes of `element` are in the order of its list.
 fn attribute_order(element: &NodePtr, this: &NodePtr, other: &NodePtr) -> u16 {
     let index = |node: &NodePtr| {
-        let attribute = attr_nodes::attribute(node)?;
-        match &*element.borrow() {
-            Node::Element(el) => el
-                .attributes
-                .as_slice()
-                .iter()
-                .position(|a| *a == attribute),
-            _ => None,
-        }
+        let attribute = node.attr()?;
+        element.read_attributes(|it| it.as_slice().iter().position(|a| *a == attribute))?
     };
     if index(other) < index(this) {
         PRECEDING

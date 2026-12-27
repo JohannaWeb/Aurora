@@ -1,4 +1,4 @@
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::registry::NodeRegistry;
 use std::rc::Rc;
 
@@ -15,10 +15,7 @@ pub(super) fn node_ids(registry: &Rc<NodeRegistry>, nodes: &[NodePtr]) -> Vec<u3
 }
 
 fn document_fragment_children(node: &NodePtr) -> Option<Vec<NodePtr>> {
-    match &*node.borrow() {
-        Node::Element(el) if el.tag_name == "#document-fragment" => Some(el.children.clone()),
-        _ => None,
-    }
+    node.is_fragment().then(|| node.children())
 }
 
 pub(super) fn sync_removed_node_from_render_document(
@@ -66,18 +63,10 @@ fn next_render_mapped_sibling(
     parent: &NodePtr,
     node: &NodePtr,
 ) -> Option<NodePtr> {
-    let children = child_nodes(parent);
+    let children = parent.children();
     let pos = children.iter().position(|child| child == node)?;
     children
         .into_iter()
         .skip(pos + 1)
         .find(|child| registry.has_render_mapping(child))
-}
-
-fn child_nodes(node: &NodePtr) -> Vec<NodePtr> {
-    match &*node.borrow() {
-        Node::Element(el) => el.children.clone(),
-        Node::Document { children, .. } => children.clone(),
-        Node::Text(_) | Node::Comment(_) | Node::Attr(_) => Vec::new(),
-    }
 }

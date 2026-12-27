@@ -2,7 +2,7 @@
 //! `data-*` attributes.
 //! <https://html.spec.whatwg.org/multipage/dom.html#domstringmap>
 
-use crate::dom::Node;
+use crate::dom::Attributes;
 use crate::js_v8::custom_elements::CeReactionsGuard;
 use crate::js_v8::templates::{self, TemplateKind};
 use crate::js_v8::tree::mutation;
@@ -187,14 +187,8 @@ fn named_enumerator(
     let Some(node_data) = templates::node_handle(scope, args.holder()) else {
         return;
     };
-    let keys: Vec<String> = match &*node_data.node.borrow() {
-        Node::Element(el) => el
-            .attributes
-            .keys()
-            .filter_map(|n| dataset_key(n))
-            .collect(),
-        _ => Vec::new(),
-    };
+    let keys = |it: &Attributes| it.keys().filter_map(|n| dataset_key(n)).collect();
+    let keys: Vec<String> = node_data.node.read_attributes(keys).unwrap_or_default();
     let values: Vec<v8::Local<v8::Value>> =
         keys.iter().map(|key| v8_str(scope, key).into()).collect();
     retval.set(v8::Array::new_with_elements(scope, &values));

@@ -132,7 +132,7 @@ mod tree_helpers;
 
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::node_create::{child_nodes_of, node_type};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
@@ -204,8 +204,6 @@ pub(super) fn set_boolean_attribute(
 }
 
 pub(super) fn local_name(node: &NodePtr) -> String {
-    match &*node.borrow() {
-        Node::Element(el) => el.tag_name.to_ascii_lowercase(),
-        _ => String::new(),
-    }
+    node.read_tag_name(str::to_ascii_lowercase)
+        .unwrap_or_default()
 }

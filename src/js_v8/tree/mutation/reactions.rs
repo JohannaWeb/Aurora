@@ -1,5 +1,5 @@
 use super::tree_ops::is_connected_to;
-use crate::dom::{Node, NodePtr};
+use crate::dom::NodePtr;
 use crate::js_v8::custom_elements::{self, CeState};
 use crate::js_v8::form_associated;
 use crate::js_v8::registry::NodeRegistry;
@@ -39,15 +39,8 @@ fn enqueue_lifecycle_reactions(
     // parent's reaction enqueues before its descendants'.
     let mut stack: Vec<NodePtr> = roots.iter().rev().cloned().collect();
     while let Some(node) = stack.pop() {
-        let (tag, children, shadow) = match &*node.borrow() {
-            Node::Element(el) => (
-                Some(el.tag_name.clone()),
-                el.children.clone(),
-                el.shadow_root.clone(),
-            ),
-            _ => (None, Vec::new(), None),
-        };
-        if let Some(tag) = tag
+        let (children, shadow) = (node.children(), node.shadow_root());
+        if let Some(tag) = node.tag_name()
             && is_connected_to(&document, &node)
         {
             // "Try to upgrade" runs first: an element inserted before its
@@ -180,9 +173,8 @@ pub(super) fn enqueue_attribute_changed_reaction(
     if !registry.native_ce_reactions.get() {
         return;
     }
-    let tag = match &*node.borrow() {
-        Node::Element(el) => el.tag_name.clone(),
-        _ => return,
+    let Some(tag) = node.tag_name() else {
+        return;
     };
     let definition = match scoped_elements::definition(registry, node, &tag) {
         Some(definition) => definition,

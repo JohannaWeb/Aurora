@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use crate::dom::{Attribute, NodePtr};
+use crate::dom::{Attribute, Node, NodePtr};
 use crate::js_v8::attr_nodes;
 use crate::js_v8::bindings::{
     AttrMembers, DocumentAttrNodesMembers, ElementAttrNodesMembers, Error, Fallible,
@@ -15,7 +15,7 @@ use super::{Dom, Scope};
 
 /// The attribute of a node that the bindings have checked to be an `Attr`.
 fn attribute(this: &NodePtr) -> Attribute {
-    attr_nodes::attribute(this).expect("an Attr node")
+    this.attr().expect("an Attr node")
 }
 
 impl AttrMembers for Dom {
@@ -50,7 +50,7 @@ impl AttrMembers for Dom {
     }
 
     fn owner_element(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<NodePtr>> {
-        Ok(attr_nodes::element(this))
+        Ok(this.attr_element())
     }
 
     fn specified(_: Scope, _: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<bool> {
@@ -89,7 +89,7 @@ impl ElementAttrNodesMembers for Dom {
         this: &NodePtr,
         attr: NodePtr,
     ) -> Fallible<Option<NodePtr>> {
-        match attr_nodes::element(&attr) {
+        match attr.attr_element() {
             Some(element) if element == *this => return Ok(Some(attr)),
             Some(_) => {
                 return Err(Error::Dom {
@@ -122,7 +122,7 @@ impl ElementAttrNodesMembers for Dom {
         this: &NodePtr,
         attr: NodePtr,
     ) -> Fallible<NodePtr> {
-        if !attr_nodes::element(&attr).is_some_and(|element| element == *this) {
+        if !attr.attr_element().is_some_and(|element| element == *this) {
             return Err(Error::Dom {
                 name: "NotFoundError",
                 message: "The attribute is not one of this element's.".into(),
@@ -143,7 +143,7 @@ impl DocumentAttrNodesMembers for Dom {
     ) -> Fallible<NodePtr> {
         let local_name = valid_local_name(local_name)?.to_ascii_lowercase();
         let attribute = Attribute::new(None, None, &local_name, String::new());
-        Ok(attr_nodes::detached(attribute))
+        Ok(Node::attr(attribute))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-document-createattributens>
@@ -155,6 +155,6 @@ impl DocumentAttrNodesMembers for Dom {
         qualified_name: String,
     ) -> Fallible<NodePtr> {
         let attribute = validate_and_extract(namespace, &qualified_name, String::new())?;
-        Ok(attr_nodes::detached(attribute))
+        Ok(Node::attr(attribute))
     }
 }

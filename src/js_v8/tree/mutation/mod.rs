@@ -104,17 +104,14 @@ pub(crate) enum DomMutation<'a> {
 /// inserting `node` into `parent` is invalid. The child/doctype checks of
 /// steps 3, 5 and 6 are not enforced yet.
 pub(crate) fn hierarchy_error(parent: &NodePtr, node: &NodePtr) -> Option<&'static str> {
-    let parent_kind = &*parent.borrow();
-    if matches!(
-        parent_kind,
-        Node::Text(_) | Node::Comment(_) | Node::Attr(_)
-    ) {
+    use crate::dom::NodeKind::{Attr, Comment, Text};
+    if matches!(parent.kind(), Text | Comment | Attr) {
         return Some("This node type does not support children.");
     }
     if node.is_document() {
         return Some("Nodes of type '#document' may not be inserted inside nodes.");
     }
-    if matches!(&*node.borrow(), Node::Attr(_)) {
+    if node.kind() == Attr {
         return Some("Nodes of type 'Attr' may not be inserted inside nodes.");
     }
     if crate::dom::edit::is_host_including_ancestor(node, parent) {
