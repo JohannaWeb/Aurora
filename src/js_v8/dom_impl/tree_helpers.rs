@@ -47,7 +47,7 @@ pub(super) fn insert<'n>(
         None
     };
     if let Some(owner) = &inherited_template_owner {
-        crate::dom::set_parent(parent, owner);
+        crate::dom::edit::set_template_owner(parent, owner);
     }
     mutation::apply_dom_mutation(registry, mutation(parent, node));
     if !mutation::is_in_template_contents(parent) {

@@ -211,7 +211,6 @@ fn v8_link_stylesheet_loads_and_fires_events() {
     let base_url = format!("http://127.0.0.1:{port}/index.html");
     let dom = Parser::new("<html><head></head><body><div id='target'></div></body></html>")
         .parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, Some(&base_url), &test_identity(), 800, 600).unwrap(),
     ));

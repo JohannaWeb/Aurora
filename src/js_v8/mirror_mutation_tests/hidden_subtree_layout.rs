@@ -16,7 +16,6 @@ fn layout_constructs_content_filled_while_hidden() {
 <div id="dlg" style="display:none;position:fixed;width:300px"></div>
 </body></html>"#;
     let dom = Parser::new(html).parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));

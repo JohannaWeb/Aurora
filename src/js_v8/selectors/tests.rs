@@ -6,9 +6,7 @@ use crate::html::Parser;
 use crate::js_v8::registry::NodeRegistry;
 
 fn page(html: &str) -> NodePtr {
-    let document = Parser::new(html).parse_document();
-    crate::dom::reparent_subtree(&document);
-    document
+    Parser::new(html).parse_document()
 }
 
 fn id(node: &NodePtr) -> String {

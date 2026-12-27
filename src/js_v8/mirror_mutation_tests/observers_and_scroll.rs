@@ -90,7 +90,6 @@ fn intersection_observer_follows_layout_and_scrolling() {
          <div id='gone' style='display:none'></div></body></html>",
     )
     .parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));
@@ -152,7 +151,6 @@ fn resize_observer_reports_layout_changes_in_depth_order() {
          <div id='empty' style='display:none'></div></body></html>",
     )
     .parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));
@@ -243,7 +241,6 @@ fn page_script_scrolls_the_viewport_and_sees_scroll_events() {
     let dom =
         Parser::new("<html><body style='margin:0'><div style='height:2600px'></div></body></html>")
             .parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));
@@ -309,7 +306,6 @@ fn client_rects_and_hit_tests_are_viewport_relative() {
          <div style='height:1500px'></div></body></html>",
     )
     .parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));

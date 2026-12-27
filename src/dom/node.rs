@@ -85,7 +85,7 @@ impl WeakNode {
 }
 
 /// Set `child`'s parent back-pointer to `parent` (no-op for non-element/text children).
-pub fn set_parent(child: &NodePtr, parent: &NodePtr) {
+pub(super) fn set_parent(child: &NodePtr, parent: &NodePtr) {
     super::version::tree_changed();
     match &mut *child.borrow_mut() {
         Node::Element(el) => el.parent = parent.downgrade(),
@@ -95,7 +95,7 @@ pub fn set_parent(child: &NodePtr, parent: &NodePtr) {
 }
 
 /// Clear `child`'s parent back-pointer (e.g. when detaching it from the tree).
-pub fn clear_parent(child: &NodePtr) {
+pub(super) fn clear_parent(child: &NodePtr) {
     super::version::tree_changed();
     match &mut *child.borrow_mut() {
         Node::Element(el) => el.parent = WeakNode::default(),
@@ -105,7 +105,7 @@ pub fn clear_parent(child: &NodePtr) {
 }
 
 /// Read `node`'s stored parent, if it is an element/text/comment with a live parent pointer.
-pub fn parent_ptr(node: &NodePtr) -> Option<NodePtr> {
+pub(super) fn parent_ptr(node: &NodePtr) -> Option<NodePtr> {
     match &*node.borrow() {
         Node::Element(el) => el.parent.upgrade(),
         Node::Text(text) | Node::Comment(text) => text.parent.upgrade(),
@@ -113,71 +113,9 @@ pub fn parent_ptr(node: &NodePtr) -> Option<NodePtr> {
     }
 }
 
-/// Point every direct child (plus `<template>` content and shadow root
-/// subtrees) at its parent using an explicit stack so deep DOM trees cannot
-/// overflow the call stack.
-pub fn link_children(root: &NodePtr) {
-    let mut stack = vec![root.clone()];
-    while let Some(node) = stack.pop() {
-        let (children, template_contents, shadow_root): (
-            Vec<NodePtr>,
-            Option<NodePtr>,
-            Option<NodePtr>,
-        ) = match &*node.borrow() {
-            Node::Element(el) => (
-                el.children.clone(),
-                el.template_contents.clone(),
-                el.shadow_root.clone(),
-            ),
-            Node::Document { children, .. } => (children.clone(), None, None),
-            _ => continue,
-        };
-        for child in &children {
-            set_parent(child, &node);
-        }
-        if let Some(content) = template_contents {
-            set_parent(&content, &node);
-            stack.push(content);
-        }
-        if let Some(shadow_root) = shadow_root {
-            set_parent(&shadow_root, &node);
-            stack.push(shadow_root);
-        }
-    }
-}
-
-/// Iteratively (re)establish parent back-pointers for an entire subtree using
-/// an explicit stack (safe for arbitrarily deep DOM trees, including template
-/// contents and shadow roots).
-pub fn reparent_subtree(root: &NodePtr) {
-    super::version::tree_changed();
-    let mut stack = vec![root.clone()];
-    while let Some(node) = stack.pop() {
-        let (children, template_contents, shadow_root): (
-            Vec<NodePtr>,
-            Option<NodePtr>,
-            Option<NodePtr>,
-        ) = match &*node.borrow() {
-            Node::Element(el) => (
-                el.children.clone(),
-                el.template_contents.clone(),
-                el.shadow_root.clone(),
-            ),
-            Node::Document { children, .. } => (children.clone(), None, None),
-            _ => continue,
-        };
-        for child in children {
-            set_parent(&child, &node);
-            stack.push(child);
-        }
-        if let Some(content) = template_contents {
-            set_parent(&content, &node);
-            stack.push(content);
-        }
-        if let Some(shadow_root) = shadow_root {
-            set_parent(&shadow_root, &node);
-            stack.push(shadow_root);
-        }
+fn link_children(node: &NodePtr) {
+    for child in node.children() {
+        set_parent(&child, node);
     }
 }
 

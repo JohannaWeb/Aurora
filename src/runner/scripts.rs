@@ -96,7 +96,6 @@ mod tests {
         let last_script = Node::element("script", vec![Node::text("last()".to_string())]);
         let doc = Node::document(vec![first_script, current, last_script]);
 
-        crate::dom::reparent_subtree(&doc);
         let scripts = extract_scripts(&doc);
         let sources: Vec<ScriptSource> = scripts.into_iter().map(|s| s.source).collect();
         assert_eq!(

@@ -223,6 +223,12 @@ pub(crate) fn attach_shadow(host: &NodePtr, shadow_root: &NodePtr) {
     set_parent(shadow_root, host);
 }
 
+/// Counts a loose fragment as contents of the template `owner`, which keeps the
+/// contents it has.
+pub(crate) fn set_template_owner(fragment: &NodePtr, owner: &NodePtr) {
+    set_parent(fragment, owner);
+}
+
 pub(crate) fn set_document_mode(node: &NodePtr, new_mode: DocumentMode) {
     if let Node::Document { mode, .. } = &mut *node.borrow_mut() {
         *mode = new_mode;

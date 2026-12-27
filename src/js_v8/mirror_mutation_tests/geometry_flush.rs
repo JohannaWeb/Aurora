@@ -15,7 +15,6 @@ fn geometry_reads_force_layout_after_dom_and_style_changes() {
 <div style="height:2000px"></div><div id="box" style="width:100px;height:50px"></div>
 </body></html>"#;
     let dom = Parser::new(html).parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));
@@ -56,7 +55,6 @@ fn geometry_reads_rebuild_a_stale_render_snapshot_first() {
 
     let html = r#"<!DOCTYPE html><html><body style="margin:0"><div id="top" style="height:30px"></div></body></html>"#;
     let dom = Parser::new(html).parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));

@@ -3,10 +3,7 @@ use crate::dom::NodePtr;
 use crate::html::Parser;
 
 fn fresh_dom() -> NodePtr {
-    let dom = Parser::new("<!doctype html><html><body><div id='root'></div></body></html>")
-        .parse_document();
-    crate::dom::reparent_subtree(&dom);
-    dom
+    Parser::new("<!doctype html><html><body><div id='root'></div></body></html>").parse_document()
 }
 
 fn exercise_native_owners(runtime: &mut V8Runtime, label: &str) {

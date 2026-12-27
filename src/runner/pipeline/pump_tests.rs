@@ -172,7 +172,6 @@ fn idle_runtime_exits_immediately_without_spending_budget() {
 #[test]
 fn real_v8_idle_document_stops_in_one_turn_with_zero_elapsed_time() {
     let dom = Parser::new("<!doctype html><body>idle</body>").parse_document();
-    crate::dom::reparent_subtree(&dom);
     let mut runtime = V8Runtime::new(dom);
     runtime.execute("void 0").unwrap();
     let mut clock = FakeClock::new();
@@ -230,7 +229,6 @@ fn timer_scheduling_raf_runs_before_raf_and_nested_raf_waits_for_next_frame() {
 #[test]
 fn real_v8_timer_schedules_raf_and_nested_raf_waits_for_next_frame() {
     let dom = Parser::new("<!doctype html><body>test</body>").parse_document();
-    crate::dom::reparent_subtree(&dom);
     let mut runtime = V8Runtime::new(dom);
     runtime
         .execute(

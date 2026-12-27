@@ -47,7 +47,6 @@ fn dispatcher_applies_append_child_and_marks_dirty() {
 fn dispatcher_append_child_keeps_render_mirror_valid() {
     let registry = registry();
     let dom = Parser::new("<html><body><div id='parent'></div></body></html>").parse_document();
-    crate::dom::reparent_subtree(&dom);
     let parent = find_element_by_id(&dom, "parent").expect("parent should exist");
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600)
@@ -82,7 +81,6 @@ fn dispatcher_append_child_moves_render_mirror_between_parents() {
         "<html><body><div id='a'><span id='m'>move</span></div><div id='b'></div></body></html>",
     )
     .parse_document();
-    crate::dom::reparent_subtree(&dom);
     let from = find_element_by_id(&dom, "a").expect("source parent should exist");
     let to = find_element_by_id(&dom, "b").expect("target parent should exist");
     let moved = find_element_by_id(&dom, "m").expect("moved child should exist");
@@ -116,7 +114,6 @@ fn dispatcher_applies_insert_before() {
     let first = Node::element("first", Vec::new());
     let second = Node::element("second", Vec::new());
     let parent = Node::element("div", vec![second.clone()]);
-    crate::dom::reparent_subtree(&parent);
 
     let result = apply_dom_mutation(
         &registry,
@@ -142,7 +139,6 @@ fn dispatcher_insert_before_document_fragment_preserves_order() {
     let anchor = Node::element("anchor", Vec::new());
     let fragment = Node::document_fragment(vec![first.clone(), second.clone()]);
     let parent = Node::element("div", vec![anchor.clone()]);
-    crate::dom::reparent_subtree(&parent);
 
     let result = apply_dom_mutation(
         &registry,
@@ -167,7 +163,6 @@ fn dispatcher_applies_remove_child() {
     let registry = registry();
     let child = Node::element("span", Vec::new());
     let parent = Node::element("div", vec![child.clone()]);
-    crate::dom::reparent_subtree(&parent);
 
     let result = apply_dom_mutation(
         &registry,
@@ -189,7 +184,6 @@ fn dispatcher_applies_replace_child() {
     let old_child = Node::element("old", Vec::new());
     let new_child = Node::element("new", Vec::new());
     let parent = Node::element("div", vec![old_child.clone()]);
-    crate::dom::reparent_subtree(&parent);
 
     let result = apply_dom_mutation(
         &registry,
@@ -294,7 +288,6 @@ fn dispatcher_schedules_rebuild_when_render_sync_fails_and_still_notifies_observ
     let identity = test_identity();
     let render_dom = crate::html::Parser::new("<html><body><div id='parent'></div></body></html>")
         .parse_document();
-    crate::dom::reparent_subtree(&render_dom);
     let render_doc = Rc::new(RefCell::new(
         crate::blitz_document::BlitzDocument::try_from_dom(&render_dom, None, &identity, 800, 600)
             .expect("render document should build"),

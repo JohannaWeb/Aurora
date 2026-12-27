@@ -65,11 +65,9 @@ pub(crate) fn is_in_template_contents(node: &NodePtr) -> bool {
 
 /// Whether `node` is reachable from `document` by walking parent pointers.
 ///
-/// Walks the authoritative parent back-pointers directly. A registered shadow
-/// root deliberately is not in its host's light `children` list, so the normal
-/// `find_parent` relation (which implements `parentNode`) must not be used for
-/// connectivity across that boundary. Stops at `<template>` content boundaries,
-/// since template contents belong to an inert fragment and are never connected.
+/// Goes on from a shadow root to its host, unlike `parentNode`. Stops at
+/// `<template>` content boundaries, since template contents belong to an inert
+/// fragment and are never connected.
 pub(crate) fn is_connected_to(document: &NodePtr, node: &NodePtr) -> bool {
     let mut current = node.clone();
     // Bounded to guard against a cycle introduced by a stale parent pointer.

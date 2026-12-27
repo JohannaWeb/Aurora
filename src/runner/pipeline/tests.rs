@@ -30,7 +30,6 @@ fn inline_page_scripts_are_named_by_the_document_url() {
                 document.body.setAttribute('data-stack', new Error('x').stack);\
                 </script></body></html>";
     let dom = Parser::new(html).parse_document();
-    crate::dom::reparent_subtree(&dom);
     let url = "https://example.com/watch?v=1";
     let runtime = super::scripts::run_scripts(
         &dom,

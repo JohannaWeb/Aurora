@@ -2,7 +2,6 @@ use std::rc::Rc;
 
 use crate::dom::{NodeKind, NodePtr};
 use crate::js_v8::registry::NodeRegistry;
-use crate::js_v8::selectors::query;
 use crate::js_v8::templates;
 use crate::js_v8::tree::mutation;
 
@@ -164,24 +163,10 @@ pub(in crate::js_v8) fn track_fragment_children(
     }
 }
 
-/// The node's parent, or `None` for roots and shadow roots.
+/// The node's parent. A fragment has none for script, although a shadow root and
+/// the contents of a template know what they belong to.
 pub(in crate::js_v8) fn parent_of(node: &NodePtr) -> Option<NodePtr> {
-    // Per DOM semantics DocumentFragment.parentNode and ShadowRoot.parentNode
-    // are null. More importantly, do not feed the host back-pointer through
-    // `query::find_parent`: a shadow root or template content fragment is
-    // intentionally absent from the host's light child list, so that helper
-    // would treat the valid pointer as stale and clear it. Connectivity and the
-    // `host` accessor use the retained back-pointer directly.
-    if is_document_fragment(node) {
-        return None;
-    }
-    // The back-pointer is authoritative (see `query::find_parent`): no pointer
-    // means no parent. `find_parent` checks the pointer, and rescans under it
-    // and repairs it if a move left it stale. Searching other roots cannot
-    // find more: a node without a pointer is a miss from every root, and
-    // collecting the registry for that cost O(nodes) per `parentNode` read.
-    let parent = node.parent()?;
-    query::find_parent(&parent, node)
+    node.parent().filter(|_| !node.is_fragment())
 }
 
 /// The sibling `delta` positions away (negative: before), optionally

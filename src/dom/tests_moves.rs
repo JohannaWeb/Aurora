@@ -2,7 +2,7 @@ use super::change::{
     ChangeSet, DocumentNodeId, DomChange, DomError, MirrorError, RenderNodeId, RenderSink,
     WrapperId,
 };
-use super::{Node, NodePtr, edit, parent_ptr, reparent_subtree};
+use super::{Node, NodePtr, edit, parent_ptr};
 
 fn child_tags(parent: &NodePtr) -> Vec<String> {
     match &*parent.borrow() {
@@ -37,7 +37,6 @@ fn self_insert_before_and_self_replace_child_preserve_order_and_parents() {
     let a = Node::element("a", Vec::new());
     let b = Node::element("b", Vec::new());
     let p = Node::element("div", vec![a.clone(), b.clone()]);
-    reparent_subtree(&p);
 
     // insertBefore(a, a) keeps [a, b] and emits a ChangeSet without V8/GPU.
     let cs = edit::insert_before(&p, &a, Some(&a)).expect("self insertBefore");
@@ -70,11 +69,9 @@ fn fragment_insertion_replace_children_and_hierarchy_validation() {
     let b = Node::element("b", Vec::new());
     let c = Node::element("c", Vec::new());
     let p = Node::element("div", vec![a.clone()]);
-    reparent_subtree(&p);
 
     // Inserting a DocumentFragment moves its children and empties the fragment.
     let frag = Node::element("#document-fragment", vec![b.clone(), c.clone()]);
-    reparent_subtree(&frag);
     let cs = edit::insert_before(&p, &frag, Some(&a)).expect("fragment insert");
     assert_eq!(child_tags(&p), vec!["b", "c", "a"]);
     assert!(child_tags(&frag).is_empty());

@@ -26,7 +26,6 @@ fn test_identity() -> Identity {
 fn setup_runtime(mode: MirrorMode) -> (V8Runtime, NodePtr, Option<Rc<RefCell<BlitzDocument>>>) {
     let html = "<!doctype html><html><body><div id='p'><span id='a'>a</span><span id='b'>b</span></div></body></html>";
     let dom = Parser::new(html).parse_document();
-    crate::dom::reparent_subtree(&dom);
     match mode {
         MirrorMode::NoMirror => (V8Runtime::new(dom.clone()), dom, None),
         MirrorMode::WithMirror => {

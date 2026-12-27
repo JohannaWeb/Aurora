@@ -100,7 +100,6 @@ fn window_resize_updates_viewport_globals_events_and_match_media() {
          </style></head><body><div id='box'></div></body></html>",
     )
     .parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));
@@ -192,7 +191,6 @@ fn replacing_render_document_preserves_scroll_position_and_tracks_image_delivery
          <img id='pic' style='display:block;width:120px;height:80px'></body></html>",
     )
     .parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));
@@ -269,7 +267,6 @@ fn get_computed_style_reads_stylo_values_layout_boxes_custom_props_and_pseudos()
 </body>
 </html>"#;
     let dom = Parser::new(html).parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(
             &dom,
@@ -354,7 +351,6 @@ fn inline_style_exposes_every_stylo_property() {
 <div style="height:2000px"></div><div id="dlg" style="width:100px;height:50px"></div>
 </body></html>"#;
     let dom = Parser::new(html).parse_document();
-    crate::dom::reparent_subtree(&dom);
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));

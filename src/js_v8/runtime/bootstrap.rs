@@ -18,11 +18,6 @@ impl V8Runtime {
         profile: crate::fetch::profile::ProfileContext,
     ) -> Self {
         ensure_platform();
-        // Parsed documents already have parent back-pointers linked once in
-        // `Parser::parse_document`; only repair hand-built trees lacking them.
-        if document.read_children(|children| children.iter().any(|it| it.parent().is_none())) {
-            crate::dom::reparent_subtree(&document);
-        }
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
         isolate.set_promise_reject_callback(super::rejections::track);
         isolate.add_message_listener(super::script_errors::on_message);
