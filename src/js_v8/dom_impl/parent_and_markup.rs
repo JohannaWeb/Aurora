@@ -3,7 +3,7 @@ use std::rc::Rc;
 use crate::dom::NodePtr;
 use crate::js_v8::bindings::{
     Error, Fallible, InnerHTMLMembers, NodeOrString, NonDocumentTypeChildNodeMembers,
-    ParentNodeMembers,
+    NonElementParentNodeMembers, ParentNodeMembers,
 };
 use crate::js_v8::collections::{Collection, View};
 use crate::js_v8::node_create::{child_nodes_of, inner_html_target, parsed_html_nodes, sibling_of};
@@ -15,6 +15,18 @@ use super::child_node::nodes_into_a_node;
 use super::document::{parse_selectors, selector_root};
 use super::tree_helpers::insert;
 use super::{Dom, Scope, element_children};
+
+impl NonElementParentNodeMembers for Dom {
+    /// <https://dom.spec.whatwg.org/#dom-nonelementparentnode-getelementbyid>
+    fn get_element_by_id(
+        _: Scope,
+        _: &Rc<NodeRegistry>,
+        this: &NodePtr,
+        element_id: String,
+    ) -> Fallible<Option<NodePtr>> {
+        Ok(query::find_by_id(this, &element_id))
+    }
+}
 
 impl ParentNodeMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-parentnode-prepend>

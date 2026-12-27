@@ -101,7 +101,6 @@ interface mixin DocumentTree {
   readonly attribute HTMLElement? head;
   [CEReactions] attribute DOMString title;
 
-  Element? getElementById(DOMString elementId);
   [CEReactions, NewObject] Element createElement(DOMString localName);
   [NewObject] Text createTextNode(DOMString data);
   [NewObject] Comment createComment(DOMString data);
@@ -283,6 +282,12 @@ interface mixin ChildNode {
 DocumentType includes ChildNode;
 Element includes ChildNode;
 CharacterData includes ChildNode;
+
+interface mixin NonElementParentNode {
+  Element? getElementById(DOMString elementId);
+};
+Document includes NonElementParentNode;
+DocumentFragment includes NonElementParentNode;
 
 // ShadyDOM copies all of Node's and the mixins' navigation accessors from the
 // prototypes as soon as Node.prototype.firstChild is a getter, so these move

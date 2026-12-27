@@ -1,12 +1,11 @@
-//! `document.documentElement`, `body`, `head`, `title`, `getElementById`,
-//! the node factories and `elementFromPoint`, read live from the tree.
+//! `document.documentElement`, `body`, `head`, `title`, the node factories and
+//! `elementFromPoint`, read live from the tree.
 
 use std::rc::Rc;
 
 use crate::dom::{Node, NodePtr};
 use crate::js_v8::bindings::{DocumentTreeMembers, Fallible};
 use crate::js_v8::registry::NodeRegistry;
-use crate::js_v8::selectors::query;
 use crate::js_v8::tree::mutation;
 
 use super::element::is_svg;
@@ -108,16 +107,6 @@ impl DocumentTreeMembers for Dom {
             },
         );
         Ok(())
-    }
-
-    /// <https://dom.spec.whatwg.org/#dom-nonelementparentnode-getelementbyid>
-    fn get_element_by_id(
-        _: Scope,
-        _: &Rc<NodeRegistry>,
-        this: &NodePtr,
-        element_id: String,
-    ) -> Fallible<Option<NodePtr>> {
-        Ok(query::find_by_id(this, &element_id))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-document-createelement>: an HTML

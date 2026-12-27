@@ -149,6 +149,32 @@ fn v8_shadow_children_are_not_light_dom_children() {
 }
 
 #[test]
+fn v8_ids_are_looked_up_within_their_own_tree() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    assert_eq!(
+        runtime.eval_to_string(
+            r#"(() => {
+                document.body.innerHTML = '<div id="host"><i id="light"></i></div>';
+                const host = document.getElementById('host');
+                const root = host.attachShadow({ mode: 'open' });
+                root.innerHTML = '<p><b id="inner"></b></p>';
+                const fragment = document.createDocumentFragment();
+                fragment.append(document.createElement('u'));
+                fragment.firstChild.id = 'detached';
+                return [
+                    root.getElementById('inner') === root.querySelector('b'),
+                    root.getElementById('light'),
+                    document.getElementById('inner'),
+                    fragment.getElementById('detached') === fragment.firstChild,
+                    'getElementById' in Element.prototype,
+                ].join('|');
+            })()"#
+        ),
+        Ok("true|||true|false".to_string())
+    );
+}
+
+#[test]
 fn v8_query_selector_respects_shadow_boundary() {
     // DOM selector queries use the logical DOM even when a composed Blitz tree
     // is attached: a document/host query sees light-DOM matches, and a
