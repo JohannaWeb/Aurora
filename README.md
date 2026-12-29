@@ -1,11 +1,8 @@
 # Aurora
 
 Sustained playback demo
-[
 
 https://github.com/user-attachments/assets/22b8776d-7f95-4444-ac61-a9215a66fce6
-
-](url)
 
 **Aurora plays YouTube videos for sustained periods, with picture and sound.**
 Pass it a watch page:
