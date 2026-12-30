@@ -342,6 +342,7 @@ dependencies = [
  "stylo",
  "stylo_traits",
  "tokio",
+ "unicode-segmentation",
  "url",
  "usvg 0.47.0",
  "v8",

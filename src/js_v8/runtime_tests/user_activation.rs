@@ -31,7 +31,7 @@ fn a_press_activates_the_window_before_its_event() {
     rt.execute("document.body.click(); dispatchEvent(new MouseEvent('mousedown'))")
         .unwrap();
     assert_eq!(rt.eval_to_string(STATE).as_deref(), Ok("false,false"));
-    rt.dispatch_mouse_down(&node, 1.0, 1.0, 0);
+    rt.dispatch_mouse_down(&node, 1.0, 1.0, 0, 1);
     assert_eq!(rt.eval_to_string(STATE).as_deref(), Ok("true,true"));
     assert_eq!(
         rt.eval_to_string("seen.join('|')").as_deref(),
@@ -65,7 +65,7 @@ fn same_origin_frames_are_activated_too() {
     rt.execute("document.body.append(document.createElement('iframe'))")
         .unwrap();
     assert_eq!(rt.eval_to_string(state).as_deref(), Ok("false"));
-    rt.dispatch_mouse_down(&node, 1.0, 1.0, 0);
+    rt.dispatch_mouse_down(&node, 1.0, 1.0, 0, 1);
     // One made later starts out untouched.
     rt.execute("document.body.append(document.createElement('iframe'))")
         .unwrap();

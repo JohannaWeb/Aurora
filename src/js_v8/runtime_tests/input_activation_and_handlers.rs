@@ -77,8 +77,8 @@ fn v8_click_activation_handles_anchors_prevent_default_nested_submits_and_elemen
     // Disabled button child never submits; enabled button child submits via press/release.
     runtime.dispatch_click(&dis_span, 1.0, 1.0);
     assert_eq!(runtime.take_pending_navigation(), None);
-    runtime.dispatch_mouse_down(&sub_span, 5.0, 5.0, 0);
-    runtime.dispatch_mouse_up_and_click(&sub_span, Some(&find("sub")), 5.0, 5.0, 0);
+    runtime.dispatch_mouse_down(&sub_span, 5.0, 5.0, 0, 1);
+    runtime.dispatch_mouse_up_and_click(&sub_span, Some(&find("sub")), 5.0, 5.0, 0, 1);
     assert_eq!(
         runtime.take_pending_navigation().as_deref(),
         Some("https://www.youtube.com/search?q=hi")
@@ -205,7 +205,7 @@ fn v8_inline_handlers_handle_event_phases_textarea_and_web_animations() {
     runtime.dispatch_click(&blocked_link, 1.0, 1.0);
     assert_eq!(runtime.take_pending_navigation(), None);
 
-    // Clicking & typing in <textarea> edits .value without breaking defaultValue, and submits cleanly.
+    // Clicking & typing in <textarea> (its caret starts out in front) edits .value without breaking defaultValue, and submits cleanly.
     runtime.dispatch_click(&ta, 1.0, 1.0);
     runtime.dispatch_key(&KeyInput {
         key: "!".into(),
@@ -216,12 +216,12 @@ fn v8_inline_handlers_handle_event_phases_textarea_and_web_animations() {
         runtime.eval_to_string(
             "(() => { const t = document.getElementById('ta'); return [t.value, t.defaultValue].join('|'); })()"
         ).unwrap(),
-        "hi!|hi"
+        "!hi|hi"
     );
     runtime.dispatch_click(&sub, 1.0, 1.0);
     assert_eq!(
         runtime.take_pending_navigation().as_deref(),
-        Some("https://example.com/post?msg=hi%21")
+        Some("https://example.com/post?msg=%21hi")
     );
 
     // Web Animations API constructors + ShadowRoot `.Y()` compatibility.

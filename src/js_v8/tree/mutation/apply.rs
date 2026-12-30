@@ -77,6 +77,30 @@ pub(crate) fn apply_dom_mutation(
     registry: &Rc<NodeRegistry>,
     mutation: DomMutation<'_>,
 ) -> DomMutationResult {
+    let textarea = textarea_of(&mutation);
+    let result = apply(registry, mutation);
+    if let Some(textarea) = textarea {
+        crate::js_v8::editing::changed_in_markup(registry, &textarea);
+    }
+    result
+}
+
+/// The `<textarea>` whose text the mutation changes.
+fn textarea_of(mutation: &DomMutation<'_>) -> Option<NodePtr> {
+    let parent = match mutation {
+        DomMutation::AppendChild { parent, .. }
+        | DomMutation::PrependChild { parent, .. }
+        | DomMutation::InsertBefore { parent, .. }
+        | DomMutation::RemoveChild { parent, .. }
+        | DomMutation::ReplaceChild { parent, .. } => (*parent).clone(),
+        DomMutation::ReplaceChildren { node, .. } => (*node).clone(),
+        DomMutation::SetTextContent { node, .. } => node.parent()?,
+        _ => return None,
+    };
+    parent.is_tag("textarea").then_some(parent)
+}
+
+fn apply(registry: &Rc<NodeRegistry>, mutation: DomMutation<'_>) -> DomMutationResult {
     if let Some(rejected) = rejected_insertion(registry, &mutation) {
         return rejected;
     }

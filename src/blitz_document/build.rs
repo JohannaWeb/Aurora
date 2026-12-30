@@ -79,6 +79,8 @@ impl BlitzDocument {
                 video_image_handles: HashMap::new(),
                 pending_gpu_video_frames: HashMap::new(),
                 latest_video_frames: HashMap::new(),
+                shown_fields: BTreeMap::new(),
+                field_drag: None,
             }
         })
         .and_then(|mut doc| if doc.resolve_inner() { Some(doc) } else { None })
@@ -148,6 +150,8 @@ impl BlitzDocument {
                 video_image_handles: HashMap::new(),
                 pending_gpu_video_frames: HashMap::new(),
                 latest_video_frames: HashMap::new(),
+                shown_fields: BTreeMap::new(),
+                field_drag: None,
             }
         })
         .and_then(|mut doc| if doc.resolve_inner() { Some(doc) } else { None })

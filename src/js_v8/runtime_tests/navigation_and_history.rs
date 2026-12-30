@@ -57,8 +57,8 @@ fn v8_location_and_history_are_native_interfaces() {
     );
     assert_eq!(runtime.take_pending_navigation(), None);
 
-    runtime.dispatch_mouse_down(&frag, 4.0, 4.0, 0);
-    runtime.dispatch_mouse_up_and_click(&frag, Some(&frag), 4.0, 4.0, 0);
+    runtime.dispatch_mouse_down(&frag, 4.0, 4.0, 0, 1);
+    runtime.dispatch_mouse_up_and_click(&frag, Some(&frag), 4.0, 4.0, 0, 1);
     assert_eq!(runtime.take_pending_navigation(), None);
     assert_eq!(
         runtime.eval_to_string("location.href").unwrap(),
@@ -121,8 +121,8 @@ fn v8_session_history_traverses_same_document_entries() {
         log.push('fragment ' + where() + ' ' + history.length);
         "#,
     );
-    runtime.dispatch_mouse_down(&frag, 4.0, 4.0, 0);
-    runtime.dispatch_mouse_up_and_click(&frag, Some(&frag), 4.0, 4.0, 0);
+    runtime.dispatch_mouse_down(&frag, 4.0, 4.0, 0, 1);
+    runtime.dispatch_mouse_up_and_click(&frag, Some(&frag), 4.0, 4.0, 0, 1);
     assert_eq!(runtime.take_pending_navigation(), None);
     run(
         &mut runtime,
@@ -235,8 +235,8 @@ fn v8_history_state_window_open_and_relative_anchor_clicks() {
         "https://example.com/docs/guide|/docs/guide|https://example.com/docs/guide|1 :: https://example.com/docs/intro?v=2#sec|/docs/intro|?v=2|#sec|2"
     );
 
-    runtime.dispatch_mouse_down(&rel_child, 4.0, 4.0, 0);
-    runtime.dispatch_mouse_up_and_click(&rel_child, Some(&rel_child), 4.0, 4.0, 0);
+    runtime.dispatch_mouse_down(&rel_child, 4.0, 4.0, 0, 1);
+    runtime.dispatch_mouse_up_and_click(&rel_child, Some(&rel_child), 4.0, 4.0, 0, 1);
     assert_eq!(
         runtime.take_pending_navigation().as_deref(),
         Some("https://example.com/docs/next")

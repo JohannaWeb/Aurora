@@ -133,13 +133,16 @@ pub(crate) trait InputDispatcher {
     fn dispatch_click(&mut self, node: &NodePtr, client_x: f32, client_y: f32) -> bool;
 
     /// Primary-button press on `node` at viewport coordinates: `pointerdown`,
-    /// `mousedown`, and click focus. Returns whether page script ran.
+    /// `mousedown`, and what that does: focus, and the caret in a text field.
+    /// It is the `clicks`th press in a row there. Returns whether page script
+    /// ran.
     fn dispatch_mouse_down(
         &mut self,
         node: &NodePtr,
         client_x: f32,
         client_y: f32,
         modifiers: u32,
+        clicks: u32,
     ) -> bool;
 
     /// Primary-button release on `release_node` followed by `click` and
@@ -151,7 +154,12 @@ pub(crate) trait InputDispatcher {
         client_x: f32,
         client_y: f32,
         modifiers: u32,
+        clicks: u32,
     ) -> bool;
+
+    /// The pointer moved with the button held that went down in a text field:
+    /// selects to there. Returns whether there is something new to show.
+    fn drag_selection(&mut self, client_x: f32, client_y: f32) -> bool;
 
     /// The pointer moved from over `from` to over `to` (`None`: off the
     /// page), at viewport coordinates: the over/out and enter/leave events

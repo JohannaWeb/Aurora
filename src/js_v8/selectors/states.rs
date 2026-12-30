@@ -4,7 +4,8 @@
 use style::selector_parser::NonTSPseudoClass;
 
 use crate::dom::NodePtr;
-use crate::js_v8::dom_impl::{input_value, is_input_checked, is_text_control};
+use crate::js_v8::dom_impl::is_input_checked;
+use crate::js_v8::editing::{self, is_text_control};
 use crate::js_v8::form_associated::is_actually_disabled;
 use crate::js_v8::registry::NodeRegistry;
 
@@ -24,7 +25,7 @@ pub(super) fn matches(
         NonTSPseudoClass::PlaceholderShown => {
             is_text_control(node)
                 && node.has_attribute("placeholder")
-                && input_value(registry, node).is_empty()
+                && editing::value(registry, node).is_empty()
         }
         NonTSPseudoClass::Open => {
             (node.is_tag("details") || node.is_tag("dialog")) && node.has_attribute("open")

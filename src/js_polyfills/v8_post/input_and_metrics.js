@@ -6,10 +6,10 @@
         return (target && typeof target.dispatchEvent === 'function') ? target : null;
     }
 
-    function firePointerMouseEvent(target, Ctor, type, clientX, clientY, buttons, modifiers) {
+    function firePointerMouseEvent(target, Ctor, type, clientX, clientY, buttons, modifiers, clicks) {
         var init = {
             bubbles: true, cancelable: true, composed: true, view: window,
-            detail: 1, clientX: clientX, clientY: clientY, button: 0, buttons: buttons,
+            detail: clicks || 0, clientX: clientX, clientY: clientY, button: 0, buttons: buttons,
             shiftKey: !!(modifiers & 1), ctrlKey: !!(modifiers & 2),
             altKey: !!(modifiers & 4), metaKey: !!(modifiers & 8)
         };
@@ -21,41 +21,44 @@
         return target.dispatchEvent(event);
     }
 
-    function dispatchMouseDown(target, clientX, clientY, modifiers) {
+    function dispatchMouseDown(target, clientX, clientY, modifiers, clicks) {
         var Pointer = globalThis.PointerEvent || globalThis.MouseEvent;
         firePointerMouseEvent(target, Pointer, 'pointerdown', clientX, clientY, 1, modifiers);
         // mousedown's default action moves focus to the clicked element (or
-        // its nearest focusable ancestor), or clears it.
-        if (firePointerMouseEvent(target, MouseEvent, 'mousedown', clientX, clientY, 1, modifiers)
+        // its nearest focusable ancestor), or clears it, and the caret.
+        if (firePointerMouseEvent(target, MouseEvent, 'mousedown', clientX, clientY, 1, modifiers, clicks)
             && typeof __aurora.__aurora_focus_from_click__ === 'function') {
-            __aurora.__aurora_focus_from_click__(target);
+            __aurora.__aurora_focus_from_click__(target, clientX, clientY, modifiers, clicks);
         }
     }
 
-    function dispatchMouseUpAndClick(releaseTarget, clickTarget, clientX, clientY, modifiers) {
+    function dispatchMouseUpAndClick(releaseTarget, clickTarget, clientX, clientY, modifiers, clicks) {
         var Pointer = globalThis.PointerEvent || globalThis.MouseEvent;
         if (releaseTarget) {
             firePointerMouseEvent(releaseTarget, Pointer, 'pointerup', clientX, clientY, 0, modifiers);
-            firePointerMouseEvent(releaseTarget, MouseEvent, 'mouseup', clientX, clientY, 0, modifiers);
+            firePointerMouseEvent(releaseTarget, MouseEvent, 'mouseup', clientX, clientY, 0, modifiers, clicks);
         }
         if (!clickTarget) return true;
-        var allowed = firePointerMouseEvent(clickTarget, MouseEvent, 'click', clientX, clientY, 0, modifiers);
+        var allowed = firePointerMouseEvent(clickTarget, MouseEvent, 'click', clientX, clientY, 0, modifiers, clicks);
         if (allowed && typeof __aurora.__aurora_activate__ === 'function') {
             __aurora.__aurora_activate__(clickTarget);
+        }
+        if (clicks === 2) {
+            firePointerMouseEvent(clickTarget, MouseEvent, 'dblclick', clientX, clientY, 0, modifiers, 2);
         }
         return allowed;
     }
 
-    __aurora.__aurora_dispatch_mouse_down__ = function(node, clientX, clientY, modifiers) {
+    __aurora.__aurora_dispatch_mouse_down__ = function(node, clientX, clientY, modifiers, clicks) {
         var target = elementTarget(node);
         if (!target) return;
-        dispatchMouseDown(target, clientX, clientY, modifiers || 0);
+        dispatchMouseDown(target, clientX, clientY, modifiers || 0, clicks);
     };
 
-    __aurora.__aurora_dispatch_mouse_up__ = function(releaseNode, clickNode, clientX, clientY, modifiers) {
+    __aurora.__aurora_dispatch_mouse_up__ = function(releaseNode, clickNode, clientX, clientY, modifiers, clicks) {
         var releaseTarget = elementTarget(releaseNode);
         var clickTarget = elementTarget(clickNode);
-        dispatchMouseUpAndClick(releaseTarget, clickTarget, clientX, clientY, modifiers || 0);
+        dispatchMouseUpAndClick(releaseTarget, clickTarget, clientX, clientY, modifiers || 0, clicks);
     };
 
     // A trusted primary-button click from the window (V8Runtime::dispatch_click):
@@ -65,57 +68,8 @@
     __aurora.__aurora_dispatch_click__ = function(node, clientX, clientY) {
         var target = elementTarget(node);
         if (!target) return true;
-        dispatchMouseDown(target, clientX, clientY, 0);
-        return dispatchMouseUpAndClick(target, target, clientX, clientY, 0);
-    };
-
-    // A trusted key event from the window (V8Runtime::dispatch_key), sent to
-    // the focused element or the body. A press fires keydown, then keypress for
-    // keys that produce text; if neither was cancelled and the target is a
-    // text control, the edit is applied natively and `input` fires. Returns
-    // bit 1 when the default action was prevented, bit 2 when the target is a
-    // text control (which owns the key).
-    __aurora.__aurora_dispatch_key__ = function(key, code, keyCode, text, modifiers, released) {
-        var target = document.activeElement || document.body;
-        if (!target || typeof target.dispatchEvent !== 'function') return 0;
-        var edit = __aurora.__aurora_edit_text_input__;
-        var editable = typeof edit === 'function' && edit(target, 'check', '');
-        function fire(type, charCode) {
-            var event = new KeyboardEvent(type, {
-                bubbles: true, cancelable: true, composed: true, view: window,
-                key: key, code: code, keyCode: type === 'keypress' ? charCode : keyCode,
-                charCode: type === 'keypress' ? charCode : 0,
-                which: type === 'keypress' ? charCode : keyCode,
-                shiftKey: !!(modifiers & 1), ctrlKey: !!(modifiers & 2),
-                altKey: !!(modifiers & 4), metaKey: !!(modifiers & 8)
-            });
-            __aurora.__aurora_trust_event__(event);
-            return target.dispatchEvent(event);
-        }
-        function fireInput(inputType, data) {
-            var event = new InputEvent('input', {
-                bubbles: true, cancelable: false, composed: true, inputType: inputType, data: data
-            });
-            __aurora.__aurora_trust_event__(event);
-            target.dispatchEvent(event);
-        }
-        if (released) return fire('keyup', 0) ? (editable ? 2 : 0) : (1 | (editable ? 2 : 0));
-        var allowed = fire('keydown', 0);
-        var chord = (modifiers & 2) || (modifiers & 8);
-        if (allowed && text && !chord) {
-            allowed = fire('keypress', text.charCodeAt(0));
-            var printable = text !== '\r' && text !== '\n' && text !== '\t' && text !== '\b';
-            if (allowed && editable && printable && edit(target, 'insertText', text)) {
-                fireInput('insertText', text);
-            }
-            // Enter in a text field submits its form (implicit submission).
-            if (allowed && editable && key === 'Enter' && typeof __aurora.__aurora_implicit_submit__ === 'function') {
-                __aurora.__aurora_implicit_submit__(target);
-            }
-        } else if (allowed && editable && key === 'Backspace') {
-            if (edit(target, 'deleteContentBackward', '')) fireInput('deleteContentBackward', null);
-        }
-        return (allowed ? 0 : 1) | (editable ? 2 : 0);
+        dispatchMouseDown(target, clientX, clientY, 0, 1);
+        return dispatchMouseUpAndClick(target, target, clientX, clientY, 0, 1);
     };
 
     // An image or script finished loading (`loaded` 1) or failed (0).

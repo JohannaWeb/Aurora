@@ -2,6 +2,7 @@ use super::{Dom, Scope};
 use super::{attribute, document, html_name, set_attribute};
 use crate::dom::NodePtr;
 use crate::js_v8::bindings::{Fallible, FocusOptions, HTMLOrSVGElementMembers};
+use crate::js_v8::editing;
 use crate::js_v8::node_create::{create_js_node, parent_of, v8_str};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
@@ -37,6 +38,7 @@ pub(super) fn is_focusable(node: &NodePtr) -> bool {
 }
 
 /// Constructs a trusted DOM event via `ctor_name` and dispatches it on `target`.
+/// Returns false if a listener cancelled it.
 pub(in crate::js_v8) fn dispatch_trusted_event(
     scope: Scope,
     registry: &Rc<NodeRegistry>,
@@ -44,7 +46,7 @@ pub(in crate::js_v8) fn dispatch_trusted_event(
     ctor_name: &str,
     event_type: &str,
     init: v8::Local<v8::Object>,
-) {
+) -> bool {
     let document = document(registry, target);
     let wrapper = create_js_node(scope, target.clone(), registry, &document);
     let global = scope.get_current_context().global(scope);
@@ -53,20 +55,19 @@ pub(in crate::js_v8) fn dispatch_trusted_event(
         .get(scope, ctor_key.into())
         .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
     else {
-        return;
+        return true;
     };
     let event_name = v8_str(scope, event_type);
     let Some(event) = constructor.new_instance(scope, &[event_name.into(), init.into()]) else {
-        return;
+        return true;
     };
     crate::js_v8::internals::trust_event(scope, event);
     let dispatch_key = v8_str(scope, "dispatchEvent");
-    if let Some(dispatch) = wrapper
+    wrapper
         .get(scope, dispatch_key.into())
         .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
-    {
-        let _ = dispatch.call(scope, wrapper.into(), &[event.into()]);
-    }
+        .and_then(|dispatch| dispatch.call(scope, wrapper.into(), &[event.into()]))
+        .is_none_or(|allowed| allowed.boolean_value(scope))
 }
 
 /// Fires a trusted FocusEvent at `target` through its JS EventTarget.
@@ -127,6 +128,10 @@ pub(in crate::js_v8) fn fire_event(
 /// and focus/focusin on the new one, and syncing focus to the renderer.
 pub(super) fn set_focus(scope: Scope, registry: &Rc<NodeRegistry>, new: Option<NodePtr>) {
     let old = registry.focused.borrow().clone();
+    if let Some(old) = old.filter(|old| Some(old) != new.as_ref()) {
+        editing::commit_change(scope, registry, &old);
+    }
+    let old = registry.focused.borrow().clone();
     if match (&old, &new) {
         (Some(a), Some(b)) => a == b,
         (None, None) => true,
@@ -137,6 +142,9 @@ pub(super) fn set_focus(scope: Scope, registry: &Rc<NodeRegistry>, new: Option<N
     *registry.focused.borrow_mut() = new.clone();
     if let Some(render) = registry.render_document() {
         render.borrow_mut().set_focus_node(new.as_ref());
+    }
+    if let Some(field) = new.as_ref().filter(|new| editing::is_text_control(new)) {
+        editing::show(registry, field);
     }
     if let Some(old) = &old {
         fire_focus_event(scope, registry, old, "blur", false, new.as_ref());
@@ -210,6 +218,14 @@ pub(in crate::js_v8) fn focus_from_click(
         current = parent_of(&node).or_else(|| node.shadow_host());
     }
     set_focus(scope, registry, None);
+}
+
+/// The element that keys go to when nothing has the focus.
+pub(in crate::js_v8) fn body_or_root(registry: &NodeRegistry) -> Option<NodePtr> {
+    let document = registry.document.borrow().clone()?;
+    let root = super::element_children(&document).next()?;
+    let body = super::element_children(&root).find(|child| child.is_tag("body"));
+    Some(body.unwrap_or(root))
 }
 
 impl HTMLOrSVGElementMembers for Dom {

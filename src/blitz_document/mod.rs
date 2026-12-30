@@ -12,6 +12,7 @@ mod net;
 mod paint;
 mod queries;
 mod scroll;
+mod text_fields;
 mod tree_edits;
 mod video;
 
@@ -29,6 +30,7 @@ pub use loaders::{ImageLoad, StylesheetLoad, TextLoad};
 #[cfg(test)]
 pub use mapping::MirrorMutationResult;
 pub use mapping::MirrorMutationTrace;
+pub(crate) use text_fields::{LayoutMove, ShownText};
 
 use blitz_dom::{BaseDocument, NodeId};
 
@@ -111,6 +113,10 @@ pub struct BlitzDocument {
     pending_gpu_video_frames: HashMap<NodeId, PendingGpuVideoFrame>,
     /// Most recent decoded frame per `<video>` node (used by CPU screenshot fallback).
     latest_video_frames: HashMap<NodeId, DecodedVideoFrame>,
+    /// What text fields show that were typed in, changed by script or focused.
+    shown_fields: BTreeMap<NodeId, ShownText>,
+    /// The mouse button went down on a text field and is still held.
+    field_drag: Option<text_fields::FieldDrag>,
 }
 
 /// Pseudo-element targets supported by `getComputedStyle(elt, pseudoElt)`.

@@ -184,6 +184,13 @@ interface HTMLInputElement : HTMLElement {
   [CEReactions] attribute [LegacyNullToEmptyString] DOMString value;
   [CEReactions] attribute boolean defaultChecked;
   [CEReactions] attribute boolean checked;
+
+  undefined select();
+  attribute unsigned long? selectionStart;
+  attribute unsigned long? selectionEnd;
+  attribute DOMString? selectionDirection;
+  undefined setRangeText(DOMString replacement, optional unsigned long start, optional unsigned long end, optional DOMString selectionMode = "preserve");
+  undefined setSelectionRange(unsigned long? start, unsigned long? end, optional DOMString direction);
 };
 interface HTMLButtonElement : HTMLElement {
   [CEReactions] attribute DOMString name;
@@ -200,6 +207,14 @@ interface HTMLTextAreaElement : HTMLElement {
   [CEReactions] attribute DOMString name;
   [CEReactions] attribute DOMString defaultValue;
   [CEReactions] attribute [LegacyNullToEmptyString] DOMString value;
+  readonly attribute unsigned long textLength;
+
+  undefined select();
+  attribute unsigned long selectionStart;
+  attribute unsigned long selectionEnd;
+  attribute DOMString selectionDirection;
+  undefined setRangeText(DOMString replacement, optional unsigned long start, optional unsigned long end, optional DOMString selectionMode = "preserve");
+  undefined setSelectionRange(unsigned long? start, unsigned long? end, optional DOMString direction);
 };
 interface HTMLOutputElement : HTMLElement {};
 interface HTMLProgressElement : HTMLElement {};

@@ -85,6 +85,9 @@ pub(super) fn apply_attribute_edit(
     if !result.render_synced {
         schedule_sync_failure(registry);
     }
+    if matches!(name, "value" | "type") {
+        crate::js_v8::editing::changed_in_markup(registry, node);
+    }
     result.changed = true;
     result
 }

@@ -121,6 +121,7 @@ impl BlitzDocument {
             .is_some()
         };
         if resolved {
+            self.update_shown_fields();
             self.layout_generation += 1;
             self.needs_resolve = false;
             self.healthy = true;

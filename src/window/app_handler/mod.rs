@@ -1,9 +1,12 @@
 mod address_bar;
+mod clicks;
 mod keyboard;
 mod navigation;
 mod pointer;
 #[cfg(test)]
 mod tests;
+
+pub(super) use clicks::Clicks;
 
 use super::app::AuroraApp;
 use std::sync::Arc;

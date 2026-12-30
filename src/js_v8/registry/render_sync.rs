@@ -22,6 +22,7 @@ impl NodeRegistry {
             }
         }
         *self.render_document.borrow_mut() = render_document;
+        crate::js_v8::editing::show_all(self);
     }
 
     pub(in crate::js_v8) fn schedule_snapshot_rebuild_reason(&self, reason: SnapshotRebuildReason) {

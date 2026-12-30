@@ -25,6 +25,7 @@ pub(crate) mod js_v8;
 pub(crate) mod logging;
 pub(crate) mod media;
 pub(crate) mod runner;
+pub(crate) mod text_edit;
 pub(crate) mod window;
 
 /// Run the `aurora` CLI binary using the library-compiled engine.

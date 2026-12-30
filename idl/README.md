@@ -101,7 +101,8 @@ wrapper as `document.createElement('img')`.
 `HTMLScriptElement`'s `src`, `type`, `async`,
 `defer` and `crossOrigin` (reflected); `HTMLInputElement`'s `value` and `defaultValue` (the value is separate from
 the `value` attribute once set or typed into, and is not sanitized per type
-yet);
+yet); the text selection of
+`HTMLInputElement` and `HTMLTextAreaElement`;
 the `ParentNode`, `NonDocumentTypeChildNode` and `InnerHTML` mixins; and all
 of `CharacterData` (`data`, `length`,
 `substringData`, `appendData`, `insertData`, `deleteData`, `replaceData`).

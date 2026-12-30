@@ -1,12 +1,11 @@
-use super::controls::{
-    input_type, input_value, is_input_checked, is_text_control, set_input_checked,
-};
+use super::controls::{input_type, is_input_checked, set_input_checked};
 use super::focus::fire_simple_event;
 use super::focus::{is_focusable, set_focus};
 use super::hyperlink::document_base_url;
 use super::{Scope, descendant_elements};
 use super::{attribute, document, html_name};
 use crate::dom::NodePtr;
+use crate::js_v8::editing::{self, is_text_control};
 use crate::js_v8::node_create::{create_js_node, parent_of, v8_str};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::{location, selectors, tree::mutation};
@@ -87,9 +86,9 @@ fn form_entries(
                 }
                 "checkbox" | "radio" => is_input_checked(registry, &control)
                     .then(|| attribute(&control, "value").unwrap_or_else(|| "on".into())),
-                _ => Some(input_value(registry, &control)),
+                _ => Some(editing::value(registry, &control)),
             },
-            "textarea" => Some(input_value(registry, &control)),
+            "textarea" => Some(editing::value(registry, &control)),
             "select" => {
                 let mut options = Vec::new();
                 descendant_elements(&control, &mut options);

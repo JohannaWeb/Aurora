@@ -1,4 +1,5 @@
 use crate::js_v8::dom_impl;
+use crate::js_v8::editing;
 use crate::js_v8::node_create::node_from_js;
 use crate::js_v8::registry::NodeRegistry;
 
@@ -6,35 +7,8 @@ pub(super) fn install_hooks(scope: &mut v8::PinScope<'_, '_>) {
     use crate::js_v8::internals::set_fn;
     set_fn(scope, "__aurora_focus_from_click__", focus_from_click);
     // Native hooks the v8_post.js UI-event glue calls.
-    set_fn(scope, "__aurora_edit_text_input__", edit_text_input);
     set_fn(scope, "__aurora_navigate__", navigate);
-    set_fn(scope, "__aurora_implicit_submit__", implicit_submit);
     set_fn(scope, "__aurora_activate__", activate);
-}
-
-/// `__aurora_edit_text_input__(element, operation, data)`: a keyboard edit
-/// of a focused text control (v8_post.js `__aurora_dispatch_key__`).
-/// `operation` "check" only reports whether the element is a text control.
-fn edit_text_input(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut rv: v8::ReturnValue,
-) {
-    let Some(registry) = scope.get_current_context().get_slot::<NodeRegistry>() else {
-        return;
-    };
-    let Some(target) = node_from_js(scope, args.get(0), &registry) else {
-        rv.set(v8::Boolean::new(scope, false).into());
-        return;
-    };
-    let operation = args.get(1).to_rust_string_lossy(scope);
-    let data = args.get(2).to_rust_string_lossy(scope);
-    let result = if operation == "check" {
-        dom_impl::is_text_control(&target)
-    } else {
-        dom_impl::edit_text_input(&registry, &target, &operation, &data)
-    };
-    rv.set(v8::Boolean::new(scope, result).into());
 }
 
 /// `__aurora_navigate__(url)`: navigation requested by script (location,
@@ -52,21 +26,6 @@ fn navigate(
     rv.set(v8::Boolean::new(scope, ok).into());
 }
 
-/// `__aurora_implicit_submit__(field)`: Enter in a text field (v8_post.js
-/// `__aurora_dispatch_key__`).
-fn implicit_submit(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    _: v8::ReturnValue,
-) {
-    let Some(registry) = scope.get_current_context().get_slot::<NodeRegistry>() else {
-        return;
-    };
-    if let Some(field) = node_from_js(scope, args.get(0), &registry) {
-        dom_impl::implicit_submission(scope, &registry, &field);
-    }
-}
-
 /// `__aurora_activate__(element)`: a click's activation behaviour after the
 /// click was not cancelled (v8_post.js `__aurora_dispatch_click__`).
 fn activate(
@@ -82,8 +41,9 @@ fn activate(
     }
 }
 
-/// `__aurora_focus_from_click__(element)`: the focus part of a click's
-/// mousedown default action (v8_post.js `__aurora_dispatch_click__`).
+/// `__aurora_focus_from_click__(element, clientX, clientY, modifiers, clicks)`:
+/// what a mousedown does if the page lets it (v8_post.js
+/// `__aurora_dispatch_mouse_down__`): it moves the focus and the caret.
 fn focus_from_click(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
@@ -94,5 +54,9 @@ fn focus_from_click(
     };
     if let Some(target) = node_from_js(scope, args.get(0), &registry) {
         dom_impl::focus_from_click(scope, &registry, &target);
+        let number = |index| args.get(index).number_value(scope).unwrap_or(0.0);
+        let point = (number(1) as f32, number(2) as f32);
+        let (shift, clicks) = (number(3) as u32 & 1 != 0, number(4) as u32);
+        editing::press(scope, &registry, point, clicks, shift);
     }
 }

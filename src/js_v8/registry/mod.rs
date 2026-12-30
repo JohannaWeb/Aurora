@@ -69,9 +69,8 @@ pub(super) struct NodeRegistry {
     pub(in crate::js_v8) ready_state: std::cell::Cell<&'static str>,
     /// `document.currentScript`: the script element being run, if any.
     pub(in crate::js_v8) current_script: RefCell<Option<NodePtr>>,
-    /// Current values of `<input>` elements whose value was set or edited
-    /// (HTML's "dirty value"), by node id; others show their `value` attribute.
-    pub(super) input_values: RefCell<BTreeMap<u32, String>>,
+    /// The page's text fields: their values, selections and events.
+    pub(super) editing: super::editing::State,
     /// Dirty checkedness of `<input type=checkbox|radio>` elements by node id;
     /// others fall back to their `checked` attribute.
     pub(super) input_checked: RefCell<BTreeMap<u32, bool>>,
@@ -203,7 +202,7 @@ impl NodeRegistry {
             system_focus: std::cell::Cell::new(false),
             ready_state: std::cell::Cell::new("loading"),
             current_script: RefCell::new(None),
-            input_values: RefCell::new(BTreeMap::new()),
+            editing: Default::default(),
             input_checked: RefCell::new(BTreeMap::new()),
             scroll: std::cell::Cell::new((0.0, 0.0)),
             scroll_requested: std::cell::Cell::new(false),

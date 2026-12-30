@@ -3,70 +3,10 @@ use super::{Dom, Scope};
 use super::{attribute, descendant_elements, document, set_attribute, set_boolean_attribute};
 use crate::dom::NodePtr;
 use crate::js_v8::bindings::{Fallible, HTMLInputElementMembers, HTMLTextAreaElementMembers};
+use crate::js_v8::editing::{self, selection};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
 use std::rc::Rc;
-
-// --- Text input --------------------------------------------------------------
-// <https://html.spec.whatwg.org/multipage/input.html#concept-fe-value>: an
-// input's value starts as its `value` attribute and becomes independent once
-// set or edited (the dirty value flag). Values are not sanitized per type yet.
-
-/// `<input>` types whose value is edited as text, plus `<textarea>`.
-pub(in crate::js_v8) fn is_text_control(node: &NodePtr) -> bool {
-    if !node.is_tag("input") {
-        return node.is_tag("textarea");
-    }
-    let kind = node.attribute("type").unwrap_or_default();
-    matches!(
-        kind.to_ascii_lowercase().as_str(),
-        "" | "text" | "search" | "email" | "url" | "tel" | "password" | "number"
-    )
-}
-
-pub(in crate::js_v8) fn input_value(registry: &NodeRegistry, node: &NodePtr) -> String {
-    let id = registry.register(node.clone());
-    if let Some(value) = registry.input_values.borrow().get(&id) {
-        return value.clone();
-    }
-    if node.is_tag("textarea") {
-        return mutation::collect_text(node);
-    }
-    attribute(node, "value").unwrap_or_default()
-}
-
-/// Sets the input's value (marking it dirty) and shows it in the rendering.
-fn set_input_value(registry: &NodeRegistry, node: &NodePtr, value: String) {
-    let id = registry.register(node.clone());
-    if let Some(render) = registry.render_document() {
-        render.borrow_mut().show_text_input_value(node, &value);
-    }
-    registry.input_values.borrow_mut().insert(id, value);
-    registry.mark_layout_dirty(node);
-}
-
-/// One editing operation from the keyboard on a focused text control:
-/// `insertText` appends `data`, `deleteContentBackward` drops the last
-/// character. Returns whether the value changed. There is no caret yet, so
-/// edits happen at the end.
-pub(in crate::js_v8) fn edit_text_input(
-    registry: &NodeRegistry,
-    node: &NodePtr,
-    operation: &str,
-    data: &str,
-) -> bool {
-    if !is_text_control(node) {
-        return false;
-    }
-    let mut value = input_value(registry, node);
-    match operation {
-        "insertText" if !data.is_empty() => value.push_str(data),
-        "deleteContentBackward" if value.pop().is_some() => {}
-        _ => return false,
-    }
-    set_input_value(registry, node, value);
-    true
-}
 
 /// Current checked state of a checkbox/radio `<input>`, falling back to the
 /// `checked` attribute while clean.
@@ -155,8 +95,101 @@ pub(super) fn set_input_checked(registry: &Rc<NodeRegistry>, node: &NodePtr, che
     registry.mark_layout_dirty(node);
 }
 
+/// The members that `<input>` and `<textarea>` share for the selected text.
+/// `$get` and `$set` convert the values, which are never null in a textarea.
+macro_rules! text_selection {
+    ($number:ty, $string:ty, $get:expr, $set:expr) => {
+        fn select(scope: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<()> {
+            selection::select_all(scope, registry, this);
+            Ok(())
+        }
+
+        fn selection_start(
+            _: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+        ) -> Fallible<$number> {
+            Ok($get(selection::start(registry, this)))
+        }
+
+        fn set_selection_start(
+            scope: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+            value: $number,
+        ) -> Fallible<()> {
+            selection::set_start(scope, registry, this, $set(value))
+        }
+
+        fn selection_end(
+            _: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+        ) -> Fallible<$number> {
+            Ok($get(selection::end(registry, this)))
+        }
+
+        fn set_selection_end(
+            scope: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+            value: $number,
+        ) -> Fallible<()> {
+            selection::set_end(scope, registry, this, $set(value))
+        }
+
+        fn selection_direction(
+            _: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+        ) -> Fallible<$string> {
+            Ok($get(selection::direction_name(registry, this)))
+        }
+
+        fn set_selection_direction(
+            scope: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+            value: $string,
+        ) -> Fallible<()> {
+            selection::set_direction(scope, registry, this, $set(value))
+        }
+
+        fn set_range_text(
+            scope: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+            replacement: String,
+            start: Option<u32>,
+            end: Option<u32>,
+            mode: String,
+        ) -> Fallible<()> {
+            let range = (start, end);
+            selection::set_range_text(scope, registry, this, &replacement, range, &mode)
+        }
+
+        fn set_selection_range(
+            scope: Scope,
+            registry: &Rc<NodeRegistry>,
+            this: &NodePtr,
+            start: Option<u32>,
+            end: Option<u32>,
+            direction: Option<String>,
+        ) -> Fallible<()> {
+            selection::set_range(scope, registry, this, (start, end), direction)
+        }
+    };
+}
+
 impl HTMLInputElementMembers for Dom {
     reflect_string!(name, set_name, "name");
+
+    text_selection!(
+        Option<u32>,
+        Option<String>,
+        std::convert::identity,
+        std::convert::identity
+    );
 
     /// <https://html.spec.whatwg.org/multipage/input.html#attr-input-type>
     fn r#type(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
@@ -195,7 +228,7 @@ impl HTMLInputElementMembers for Dom {
 
     /// <https://html.spec.whatwg.org/multipage/input.html#dom-input-value>
     fn value(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        Ok(input_value(registry, this))
+        Ok(editing::value(registry, this))
     }
 
     fn set_value(
@@ -204,7 +237,7 @@ impl HTMLInputElementMembers for Dom {
         this: &NodePtr,
         value: String,
     ) -> Fallible<()> {
-        set_input_value(registry, this, value);
+        editing::set_value(registry, this, value);
         Ok(())
     }
 
@@ -239,6 +272,11 @@ impl HTMLInputElementMembers for Dom {
 
 impl HTMLTextAreaElementMembers for Dom {
     reflect_string!(name, set_name, "name");
+    text_selection!(u32, String, Option::unwrap_or_default, Some);
+
+    fn text_length(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<u32> {
+        Ok(editing::value(registry, this).encode_utf16().count() as u32)
+    }
 
     fn default_value(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
         Ok(mutation::collect_text(this))
@@ -259,7 +297,7 @@ impl HTMLTextAreaElementMembers for Dom {
     }
 
     fn value(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        Ok(input_value(registry, this))
+        Ok(editing::value(registry, this))
     }
 
     fn set_value(
@@ -268,7 +306,7 @@ impl HTMLTextAreaElementMembers for Dom {
         this: &NodePtr,
         value: String,
     ) -> Fallible<()> {
-        set_input_value(registry, this, value);
+        editing::set_value(registry, this, value);
         Ok(())
     }
 }

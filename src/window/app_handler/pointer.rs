@@ -88,7 +88,21 @@ impl AuroraApp {
         }
     }
 
+    /// Selects text up to the pointer while the button is held that went
+    /// down in a text field of the page.
+    fn drag_selection(&mut self) {
+        let (client_x, client_y, _, _) = self.content_coords();
+        let pressed = self.pressed_page_target.is_some();
+        if pressed
+            && let Some(runtime) = self.input_mut().runtime.as_mut()
+            && runtime.drag_selection(client_x, client_y)
+        {
+            self.request_redraw();
+        }
+    }
+
     pub(super) fn update_hover_and_cursor(&mut self) {
+        self.drag_selection();
         let is_over_page = self.is_over_page();
         let pointer = (!is_over_page).then_some((self.mouse_x as f32, self.mouse_y as f32));
         if self.chrome.point_at(pointer) {
@@ -129,6 +143,8 @@ impl AuroraApp {
     }
 
     pub(super) fn handle_mouse_press(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        let now = std::time::Instant::now();
+        self.clicks.press(now, self.mouse_x, self.mouse_y);
         // Any click next to the address panel closes it.
         if !self.is_over_page() {
             self.pressed_page_target = None;
@@ -218,8 +234,9 @@ impl AuroraApp {
             .map(|n| (self.active, n.clone(), client_x, client_y));
         if let Some(node) = press_node {
             let modifiers = self.current_modifiers();
+            let clicks = self.clicks.count();
             if let Some(runtime) = self.input_mut().runtime.as_mut() {
-                runtime.dispatch_mouse_down(&node, client_x, client_y, modifiers);
+                runtime.dispatch_mouse_down(&node, client_x, client_y, modifiers, clicks);
                 self.request_redraw();
             }
             self.follow_pending_navigation();
@@ -271,6 +288,7 @@ impl AuroraApp {
 
         if let Some(release) = release_node {
             let modifiers = self.current_modifiers();
+            let clicks = self.clicks.count();
             if let Some(runtime) = self.input_mut().runtime.as_mut() {
                 runtime.dispatch_mouse_up_and_click(
                     &release,
@@ -278,6 +296,7 @@ impl AuroraApp {
                     client_x,
                     client_y,
                     modifiers,
+                    clicks,
                 );
                 self.sync_fullscreen();
                 self.request_redraw();
