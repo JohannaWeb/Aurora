@@ -105,6 +105,45 @@ macro_rules! reflect_enumerated {
     };
 }
 
+/// A length in characters, -1 without the attribute.
+macro_rules! reflect_length {
+    ($get:ident, $set:ident, $attr:literal) => {
+        fn $get(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<i32> {
+            Ok(super::reflect::non_negative(this, $attr).unwrap_or(-1))
+        }
+
+        fn $set(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr, value: i32) -> Fallible<()> {
+            super::reflect::set_length(registry, this, $attr, value)
+        }
+    };
+}
+
+/// A size in characters or lines, which is at least 1.
+macro_rules! reflect_size {
+    ($get:ident, $set:ident, $attr:literal, $default:literal) => {
+        fn $get(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<u32> {
+            let size = super::reflect::non_negative(this, $attr).filter(|size| *size > 0);
+            Ok(size.map_or($default, i32::unsigned_abs))
+        }
+
+        fn $set(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr, value: u32) -> Fallible<()> {
+            let is_valid = (1..=i32::MAX as u32).contains(&value);
+            let value = if is_valid { value } else { $default };
+            super::set_attribute(registry, this, $attr, &value.to_string());
+            Ok(())
+        }
+    };
+}
+
+/// The form that a control belongs to.
+macro_rules! form_member {
+    () => {
+        fn form(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<NodePtr>> {
+            Ok(super::forms::form_owner(this))
+        }
+    };
+}
+
 mod activation;
 mod attr;
 mod attributes;
@@ -117,6 +156,7 @@ mod document_state;
 mod document_tree;
 mod element;
 mod focus;
+mod forms;
 mod global_attributes;
 mod hyperlink;
 mod image;
@@ -138,9 +178,7 @@ use crate::js_v8::node_create::{child_nodes_of, node_type};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
 
-pub(super) use activation::{
-    activate, form_owner, implicit_submission, request_navigation, scroll_to_document_fragment,
-};
+pub(super) use activation::{activate, request_navigation, scroll_to_document_fragment};
 pub(in crate::js_v8) use attributes::set as set_element_attribute;
 pub(super) use controls::is_input_checked;
 pub(super) use document::descendant_elements;
@@ -149,6 +187,7 @@ pub(super) use focus::removing as focus_removing;
 pub(super) use focus::{
     body_or_root, dispatch_trusted_event, fire_event, fire_system_focus, focus_from_click,
 };
+pub(super) use forms::{form_owner, implicit_submission};
 
 pub(super) struct Dom;
 

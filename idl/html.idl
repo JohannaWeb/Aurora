@@ -174,11 +174,44 @@ interface HTMLTableSectionElement : HTMLElement {};
 interface HTMLTableRowElement : HTMLElement {};
 interface HTMLTableCellElement : HTMLElement {};
 interface HTMLFormElement : HTMLElement {
+  [CEReactions] attribute DOMString acceptCharset;
+  [CEReactions] attribute USVString action;
+  [CEReactions] attribute DOMString autocomplete;
+  [CEReactions] attribute DOMString enctype;
+  [CEReactions] attribute DOMString encoding;
+  [CEReactions] attribute DOMString method;
   [CEReactions] attribute DOMString name;
+  [CEReactions] attribute boolean noValidate;
+  [CEReactions] attribute DOMString target;
+  readonly attribute HTMLCollection elements;
+  readonly attribute unsigned long length;
+  undefined submit();
+  undefined requestSubmit(optional HTMLElement? submitter = null);
+  [CEReactions] undefined reset();
 };
-interface HTMLLabelElement : HTMLElement {};
+interface HTMLLabelElement : HTMLElement {
+  readonly attribute HTMLFormElement? form;
+  [CEReactions] attribute DOMString htmlFor;
+  readonly attribute HTMLElement? control;
+};
 interface HTMLInputElement : HTMLElement {
   [CEReactions] attribute DOMString name;
+  [CEReactions] attribute DOMString autocomplete;
+  [CEReactions] attribute DOMString placeholder;
+  [CEReactions] attribute boolean disabled;
+  [CEReactions] attribute boolean readOnly;
+  [CEReactions] attribute boolean required;
+  [CEReactions] attribute long maxLength;
+  [CEReactions] attribute long minLength;
+  readonly attribute HTMLFormElement? form;
+  [CEReactions] attribute DOMString accept;
+  [CEReactions] attribute DOMString alt;
+  [CEReactions] attribute DOMString max;
+  [CEReactions] attribute DOMString min;
+  [CEReactions] attribute DOMString pattern;
+  [CEReactions] attribute DOMString step;
+  [CEReactions] attribute boolean multiple;
+  [CEReactions] attribute unsigned long size;
   [CEReactions] attribute DOMString type;
   [CEReactions] attribute DOMString defaultValue;
   [CEReactions] attribute [LegacyNullToEmptyString] DOMString value;
@@ -193,17 +226,40 @@ interface HTMLInputElement : HTMLElement {
   undefined setSelectionRange(unsigned long? start, unsigned long? end, optional DOMString direction);
 };
 interface HTMLButtonElement : HTMLElement {
+  [CEReactions] attribute boolean disabled;
+  readonly attribute HTMLFormElement? form;
   [CEReactions] attribute DOMString name;
   [CEReactions] attribute DOMString type;
   [CEReactions] attribute DOMString value;
 };
 interface HTMLSelectElement : HTMLElement {
+  [CEReactions] attribute DOMString autocomplete;
+  [CEReactions] attribute boolean disabled;
+  readonly attribute HTMLFormElement? form;
+  [CEReactions] attribute boolean multiple;
+  [CEReactions] attribute boolean required;
   [CEReactions] attribute DOMString name;
 };
 interface HTMLDataListElement : HTMLElement {};
-interface HTMLOptGroupElement : HTMLElement {};
-interface HTMLOptionElement : HTMLElement {};
+interface HTMLOptGroupElement : HTMLElement {
+  [CEReactions] attribute boolean disabled;
+  [CEReactions] attribute DOMString label;
+};
+interface HTMLOptionElement : HTMLElement {
+  [CEReactions] attribute boolean disabled;
+};
 interface HTMLTextAreaElement : HTMLElement {
+  [CEReactions] attribute DOMString autocomplete;
+  [CEReactions] attribute DOMString placeholder;
+  [CEReactions] attribute boolean disabled;
+  [CEReactions] attribute boolean readOnly;
+  [CEReactions] attribute boolean required;
+  [CEReactions] attribute long maxLength;
+  [CEReactions] attribute long minLength;
+  readonly attribute HTMLFormElement? form;
+  [CEReactions] attribute DOMString wrap;
+  [CEReactions] attribute unsigned long cols;
+  [CEReactions] attribute unsigned long rows;
   [CEReactions] attribute DOMString name;
   [CEReactions] attribute DOMString defaultValue;
   [CEReactions] attribute [LegacyNullToEmptyString] DOMString value;
@@ -219,7 +275,11 @@ interface HTMLTextAreaElement : HTMLElement {
 interface HTMLOutputElement : HTMLElement {};
 interface HTMLProgressElement : HTMLElement {};
 interface HTMLMeterElement : HTMLElement {};
-interface HTMLFieldSetElement : HTMLElement {};
+interface HTMLFieldSetElement : HTMLElement {
+  [CEReactions] attribute boolean disabled;
+  readonly attribute HTMLFormElement? form;
+  [CEReactions] attribute DOMString name;
+};
 interface HTMLLegendElement : HTMLElement {};
 interface HTMLDetailsElement : HTMLElement {};
 interface HTMLDialogElement : HTMLElement {};

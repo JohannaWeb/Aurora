@@ -12,7 +12,7 @@ use super::dataset::get_dataset;
 use super::document_transfer::{adopt_node, import_node};
 use super::geometry::{get_bounding_client_rect, get_client_rects};
 use super::identity::v8_str;
-use super::internals::{attach_internals, form_reset};
+use super::internals::attach_internals;
 use super::shadow::{attach_shadow, get_root_mode, get_shadow_root};
 use super::slots::{assigned_elements, assigned_nodes, get_assigned_slot};
 use crate::js_v8::dom_implementation::get_implementation;
@@ -118,7 +118,6 @@ pub(in crate::js_v8) fn install_prototype_members(
             )
         }
         "HTMLImageElement" => (vec![], vec![("decode", in_own_window(decode), 0)]),
-        "HTMLFormElement" => (vec![], vec![("reset", in_own_window(form_reset), 0)]),
         "HTMLIFrameElement" => (
             vec![
                 ("contentWindow", in_own_window(get_content_window), None),

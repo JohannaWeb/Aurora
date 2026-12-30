@@ -136,6 +136,15 @@ pub(in crate::js_v8) fn set_value(registry: &NodeRegistry, node: &NodePtr, value
     registry.mark_layout_dirty(node);
 }
 
+/// The field has the value from its markup again.
+pub(in crate::js_v8) fn reset(registry: &NodeRegistry, node: &NodePtr) {
+    let id = registry.register(node.clone());
+    if registry.editing.fields.borrow_mut().remove(&id).is_some() && is_text_control(node) {
+        show(registry, node);
+        registry.mark_layout_dirty(node);
+    }
+}
+
 /// The markup that a field's value comes from changed: an attribute of an
 /// `<input>`, or the text in a `<textarea>`.
 pub(in crate::js_v8) fn changed_in_markup(registry: &NodeRegistry, node: &NodePtr) {

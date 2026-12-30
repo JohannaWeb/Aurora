@@ -1,4 +1,4 @@
-use super::activation::form_owner;
+use super::forms::form_owner;
 use super::{Dom, Scope};
 use super::{attribute, descendant_elements, document, set_attribute, set_boolean_attribute};
 use crate::dom::NodePtr;
@@ -95,6 +95,19 @@ pub(super) fn set_input_checked(registry: &Rc<NodeRegistry>, node: &NodePtr, che
     registry.mark_layout_dirty(node);
 }
 
+/// Back to what the markup says about a checkbox or radio.
+pub(super) fn show_default_checked(registry: &Rc<NodeRegistry>, node: &NodePtr) {
+    let id = registry.register(node.clone());
+    if registry.input_checked.borrow_mut().remove(&id).is_none() {
+        return;
+    }
+    if let Some(render) = registry.render_document() {
+        let checked = attribute(node, "checked").is_some();
+        render.borrow_mut().show_checkbox_checked(node, checked);
+    }
+    registry.mark_layout_dirty(node);
+}
+
 /// The members that `<input>` and `<textarea>` share for the selected text.
 /// `$get` and `$set` convert the values, which are never null in a textarea.
 macro_rules! text_selection {
@@ -183,8 +196,31 @@ macro_rules! text_selection {
     };
 }
 
+/// The other members that both have.
+macro_rules! text_control {
+    () => {
+        reflect_string!(name, set_name, "name");
+        reflect_string!(autocomplete, set_autocomplete, "autocomplete");
+        reflect_string!(placeholder, set_placeholder, "placeholder");
+        reflect_bool!(disabled, set_disabled, "disabled");
+        reflect_bool!(read_only, set_read_only, "readonly");
+        reflect_bool!(required, set_required, "required");
+        reflect_length!(max_length, set_max_length, "maxlength");
+        reflect_length!(min_length, set_min_length, "minlength");
+        form_member!();
+    };
+}
+
 impl HTMLInputElementMembers for Dom {
-    reflect_string!(name, set_name, "name");
+    text_control!();
+    reflect_string!(accept, set_accept, "accept");
+    reflect_string!(alt, set_alt, "alt");
+    reflect_string!(max, set_max, "max");
+    reflect_string!(min, set_min, "min");
+    reflect_string!(pattern, set_pattern, "pattern");
+    reflect_string!(step, set_step, "step");
+    reflect_bool!(multiple, set_multiple, "multiple");
+    reflect_size!(size, set_size, "size", 20);
 
     text_selection!(
         Option<u32>,
@@ -273,7 +309,10 @@ impl HTMLInputElementMembers for Dom {
 }
 
 impl HTMLTextAreaElementMembers for Dom {
-    reflect_string!(name, set_name, "name");
+    text_control!();
+    reflect_string!(wrap, set_wrap, "wrap");
+    reflect_size!(cols, set_cols, "cols", 20);
+    reflect_size!(rows, set_rows, "rows", 2);
     text_selection!(u32, String, Option::unwrap_or_default, Some);
 
     fn text_length(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<u32> {

@@ -14,7 +14,7 @@ pub(super) mod selection;
 
 pub(super) use data_transfer::install;
 pub(super) use events::commit_change;
-pub(super) use field::{changed_in_markup, set_value, show, show_all, value};
+pub(super) use field::{changed_in_markup, reset, set_value, show, show_all, value};
 pub(super) use keys::dispatch_key;
 pub(super) use pointer::{drag, press};
 

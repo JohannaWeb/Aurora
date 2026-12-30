@@ -1,4 +1,3 @@
-use crate::js_v8::custom_elements::CeReactionsGuard;
 use crate::js_v8::dom_exception::throw_dom_exception as throw_named_error;
 use crate::js_v8::form_associated;
 use crate::js_v8::templates::{self, TemplateKind};
@@ -149,33 +148,6 @@ fn get_internals_will_validate(
     };
     let disabled = form_associated::is_actually_disabled(&node_data.node);
     retval.set(v8::Boolean::new(scope, !disabled).into());
-}
-
-/// `form.reset()` — fires `formResetCallback` on every form-associated custom
-/// element this form owns.
-///
-/// Aurora has no built-in form controls, so resetting their values is not part
-/// of this; the custom-element half is. The method lands on every element
-/// because node methods are installed on one shared template, so it checks the
-/// tag itself and does nothing for a non-`<form>` — the same shape as calling
-/// `reset()` on a `<div>` in a real browser, where the method simply is not
-/// there to do anything.
-pub(super) fn form_reset(
-    scope: &mut v8::PinScope<'_, '_>,
-    args: v8::FunctionCallbackArguments,
-    mut _retval: v8::ReturnValue,
-) {
-    let Some(node_data) = this_node(scope, &args) else {
-        return;
-    };
-    let is_form = node_data.node.is_tag("form");
-    if !is_form {
-        return;
-    }
-    // Reset is a `[CEReactions]` operation: the callbacks it enqueues must run
-    // before it returns to script.
-    let _guard = CeReactionsGuard::new(scope, &node_data.registry);
-    form_associated::enqueue_reset_reactions(&node_data.registry, &node_data.node);
 }
 
 /// `internals.labels` — always empty; Aurora has no `<label>` association.

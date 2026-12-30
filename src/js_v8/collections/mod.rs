@@ -32,6 +32,8 @@ pub(super) enum View {
     Applets,
     Embeds,
     Forms,
+    /// What `form.elements` has.
+    FormControls,
     Images,
     Links,
     Scripts,
@@ -42,7 +44,7 @@ pub(super) enum View {
 }
 
 impl View {
-    const ALL: [View; 15] = [
+    const ALL: [View; 16] = [
         View::Fixed,
         View::ChildNodes,
         View::ByName,
@@ -53,6 +55,7 @@ impl View {
         View::Applets,
         View::Embeds,
         View::Forms,
+        View::FormControls,
         View::Images,
         View::Links,
         View::Scripts,
@@ -87,6 +90,7 @@ impl View {
             View::Applets => Vec::new(),
             View::Embeds => collected::html_elements(root, |tag, _| tag == "embed"),
             View::Forms => collected::html_elements(root, |tag, _| tag == "form"),
+            View::FormControls => collected::listed_elements(root),
             View::Images => collected::html_elements(root, |tag, _| tag == "img"),
             View::Links => collected::links(root),
             View::Scripts => collected::html_elements(root, |tag, _| tag == "script"),

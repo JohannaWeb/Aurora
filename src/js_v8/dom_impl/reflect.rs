@@ -5,9 +5,10 @@ use std::rc::Rc;
 
 use crate::dom::NodePtr;
 use crate::js_v8::bindings::{
-    Fallible, HTMLButtonElementMembers, HTMLEmbedElementMembers, HTMLFormElementMembers,
-    HTMLIFrameElementMembers, HTMLMapElementMembers, HTMLMetaElementMembers,
-    HTMLObjectElementMembers, HTMLSelectElementMembers, HTMLSlotElementMembers,
+    Error, Fallible, HTMLButtonElementMembers, HTMLEmbedElementMembers, HTMLFieldSetElementMembers,
+    HTMLIFrameElementMembers, HTMLLabelElementMembers, HTMLMapElementMembers,
+    HTMLMetaElementMembers, HTMLObjectElementMembers, HTMLOptGroupElementMembers,
+    HTMLOptionElementMembers, HTMLSelectElementMembers, HTMLSlotElementMembers,
     HTMLSourceElementMembers,
 };
 use crate::js_v8::registry::NodeRegistry;
@@ -25,6 +26,31 @@ pub(super) fn enumerated(this: &NodePtr, name: &str, keywords: &[&str], default:
     } else {
         default.to_string()
     }
+}
+
+/// <https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-non-negative-integers>
+pub(super) fn non_negative(this: &NodePtr, name: &str) -> Option<i32> {
+    let value = attribute(this, name)?;
+    let value = value.trim_ascii_start();
+    let digits = value.strip_prefix('+').unwrap_or(value);
+    let end = digits.find(|c: char| !c.is_ascii_digit());
+    digits[..end.unwrap_or(digits.len())].parse().ok()
+}
+
+pub(super) fn set_length(
+    registry: &Rc<NodeRegistry>,
+    this: &NodePtr,
+    name: &str,
+    value: i32,
+) -> Fallible<()> {
+    if value < 0 {
+        return Err(Error::Dom {
+            name: "IndexSizeError",
+            message: format!("The value provided ({value}) is negative."),
+        });
+    }
+    set_attribute(registry, this, name, &value.to_string());
+    Ok(())
 }
 
 /// <https://html.spec.whatwg.org/multipage/urls-and-fetching.html#referrer-policy-attribute>
@@ -104,20 +130,55 @@ impl HTMLMapElementMembers for Dom {
     reflect_string!(name, set_name, "name");
 }
 
-impl HTMLFormElementMembers for Dom {
-    reflect_string!(name, set_name, "name");
-}
-
 impl HTMLSelectElementMembers for Dom {
     reflect_string!(name, set_name, "name");
+    reflect_string!(autocomplete, set_autocomplete, "autocomplete");
+    reflect_bool!(disabled, set_disabled, "disabled");
+    reflect_bool!(multiple, set_multiple, "multiple");
+    reflect_bool!(required, set_required, "required");
+    form_member!();
 }
 
 impl HTMLSlotElementMembers for Dom {
     reflect_string!(name, set_name, "name");
 }
 
+impl HTMLFieldSetElementMembers for Dom {
+    reflect_string!(name, set_name, "name");
+    reflect_bool!(disabled, set_disabled, "disabled");
+    form_member!();
+}
+
+impl HTMLOptGroupElementMembers for Dom {
+    reflect_bool!(disabled, set_disabled, "disabled");
+    reflect_string!(label, set_label, "label");
+}
+
+impl HTMLOptionElementMembers for Dom {
+    reflect_bool!(disabled, set_disabled, "disabled");
+}
+
+impl HTMLLabelElementMembers for Dom {
+    reflect_string!(html_for, set_html_for, "for");
+
+    fn control(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<NodePtr>> {
+        Ok(labeled_control(registry, this))
+    }
+
+    fn form(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<NodePtr>> {
+        let control = labeled_control(registry, this);
+        Ok(control.and_then(|control| super::forms::form_owner(&control)))
+    }
+}
+
+fn labeled_control(registry: &NodeRegistry, label: &NodePtr) -> Option<NodePtr> {
+    super::activation::find_labeled_control(&super::document(registry, label), label)
+}
+
 impl HTMLButtonElementMembers for Dom {
     reflect_string!(name, set_name, "name");
+    reflect_bool!(disabled, set_disabled, "disabled");
+    form_member!();
     reflect_string!(value, set_value, "value");
 
     /// <https://html.spec.whatwg.org/multipage/form-elements.html#attr-button-type>

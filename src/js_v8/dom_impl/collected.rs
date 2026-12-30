@@ -6,6 +6,7 @@ use crate::dom::NodePtr;
 
 pub(in crate::js_v8) use super::document::{elements_by_class_name, elements_by_tag_name};
 pub(in crate::js_v8) use super::element_children;
+pub(in crate::js_v8) use super::forms::listed_elements;
 
 /// The document's HTML elements, in tree order, whose local name and element
 /// pass `keep`.
