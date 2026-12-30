@@ -5,6 +5,7 @@ use std::time::Instant;
 use crate::dom::NodePtr;
 use crate::render::SnapshotRebuildReason;
 
+use super::super::dom_impl::is_in_disabled_control;
 use super::super::navigator::{clipboard, media_devices, user_activation};
 use super::super::node_create::create_js_node;
 use super::{V8Runtime, compile_and_run, compile_and_run_at, exception_message, v8_str};
@@ -59,6 +60,7 @@ impl crate::js_engine::InputDispatcher for V8Runtime {
         };
         let release_js =
             create_js_node(scope, release_node.clone(), &self.registry, &self.document);
+        let click_node = click_node.filter(|node| !is_in_disabled_control(node));
         let click_js: v8::Local<v8::Value> = match click_node {
             Some(node) => {
                 create_js_node(scope, node.clone(), &self.registry, &self.document).into()

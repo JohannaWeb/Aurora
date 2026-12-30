@@ -3,6 +3,7 @@ use super::{attribute, document, html_name, set_attribute};
 use crate::dom::NodePtr;
 use crate::js_v8::bindings::{Fallible, FocusOptions, HTMLOrSVGElementMembers};
 use crate::js_v8::editing;
+use crate::js_v8::form_associated::is_actually_disabled;
 use crate::js_v8::node_create::{create_js_node, parent_of, v8_str};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
@@ -17,10 +18,9 @@ fn focusable_by_default(node: &NodePtr) -> bool {
     let is = |name, expected| {
         attribute(node, name).is_some_and(|value| value.eq_ignore_ascii_case(expected))
     };
-    let disabled = node.has_attribute("disabled");
     match &*html_name(node) {
-        "input" => !disabled && !is("type", "hidden"),
-        "select" | "textarea" | "button" => !disabled,
+        "input" => !is("type", "hidden") && !is_actually_disabled(node),
+        "select" | "textarea" | "button" => !is_actually_disabled(node),
         "iframe" | "summary" => true,
         _ if node.is_link() => true,
         _ => node.has_attribute("contenteditable") && !is("contenteditable", "false"),

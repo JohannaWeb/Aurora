@@ -178,7 +178,9 @@ use crate::js_v8::node_create::{child_nodes_of, node_type};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
 
-pub(super) use activation::{activate, request_navigation, scroll_to_document_fragment};
+pub(super) use activation::{
+    activate, is_in_disabled_control, request_navigation, scroll_to_document_fragment,
+};
 pub(in crate::js_v8) use attributes::set as set_element_attribute;
 pub(super) use controls::is_input_checked;
 pub(super) use document::descendant_elements;

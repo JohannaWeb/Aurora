@@ -6,7 +6,7 @@ use super::hyperlink::document_base_url;
 use super::{Scope, descendant_elements};
 use super::{attribute, document, html_name};
 use crate::dom::NodePtr;
-use crate::js_v8::editing::is_text_control;
+use crate::js_v8::form_associated::is_actually_disabled;
 use crate::js_v8::node_create::parent_of;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::{location, selectors};
@@ -110,71 +110,98 @@ fn activate_anchor(scope: Scope, registry: &NodeRegistry, doc: &NodePtr, raw_hre
     *registry.pending_navigation.borrow_mut() = Some(resolved.into());
 }
 
-fn activate_inner(scope: Scope, registry: &Rc<NodeRegistry>, target: &NodePtr, allow_label: bool) {
-    let doc = document(registry, target);
+fn is_form_control(node: &NodePtr) -> bool {
+    matches!(
+        &*html_name(node),
+        "button" | "input" | "select" | "textarea"
+    )
+}
+
+/// Whether `target` is in a disabled form control, which the user can't click.
+/// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#enabling-and-disabling-form-controls:-the-disabled-attribute>
+pub(in crate::js_v8) fn is_in_disabled_control(target: &NodePtr) -> bool {
     let mut current = Some(target.clone());
-    while let Some(candidate) = current {
-        let tag = html_name(&candidate);
-        if matches!(&*tag, "button" | "input" | "select" | "textarea")
-            && attribute(&candidate, "disabled").is_some()
-        {
-            return;
+    while let Some(node) = current {
+        if is_form_control(&node) {
+            return is_actually_disabled(&node);
         }
-        if is_submit_button(&candidate) {
-            if let Some(form) = form_owner(&candidate) {
-                submit_form(scope, registry, &form, Some(&candidate));
-            }
-            return;
-        }
-        if is_reset_button(&candidate) {
-            if let Some(form) = form_owner(&candidate) {
-                reset_form(scope, registry, &form);
-            }
-            return;
-        }
-        if &*tag == "input" {
-            let kind = input_type(&candidate);
-            if kind == "checkbox" {
-                let next = !is_input_checked(registry, &candidate);
-                set_input_checked(registry, &candidate, next);
-                fire_simple_event(scope, registry, &candidate, "input", true);
-                fire_simple_event(scope, registry, &candidate, "change", true);
-                return;
-            }
-            if kind == "radio" {
-                if !is_input_checked(registry, &candidate) {
-                    set_input_checked(registry, &candidate, true);
-                    fire_simple_event(scope, registry, &candidate, "input", true);
-                    fire_simple_event(scope, registry, &candidate, "change", true);
-                }
-                return;
-            }
-        }
-        if allow_label && &*tag == "label" {
-            if let Some(control) = find_labeled_control(&doc, &candidate)
-                && attribute(&control, "disabled").is_none()
-            {
-                if is_focusable(&control) {
-                    set_focus(scope, registry, Some(control.clone()));
-                }
-                if !is_text_control(&control) {
-                    activate_inner(scope, registry, &control, false);
-                }
-            }
-            return;
-        }
-        if candidate.is_link()
-            && let Some(href) = attribute(&candidate, "href")
-        {
-            activate_anchor(scope, registry, &doc, &href);
-            return;
-        }
-        current = activation_parent(&candidate);
+        current = activation_parent(&node);
     }
+    false
+}
+
+/// What a click does to `node` itself, a control or a link. Returns whether it
+/// has any such behaviour.
+fn activate_element(scope: Scope, registry: &Rc<NodeRegistry>, node: &NodePtr) -> bool {
+    // A listener of the click may have disabled the control since. That stops
+    // all but checkboxes and radio buttons.
+    let kind = node.is_tag("input").then(|| input_type(node));
+    match kind.as_deref() {
+        Some("checkbox") => {
+            let next = !is_input_checked(registry, node);
+            set_input_checked(registry, node, next);
+            fire_simple_event(scope, registry, node, "input", true);
+            fire_simple_event(scope, registry, node, "change", true);
+            return true;
+        }
+        Some("radio") => {
+            if !is_input_checked(registry, node) {
+                set_input_checked(registry, node, true);
+                fire_simple_event(scope, registry, node, "input", true);
+                fire_simple_event(scope, registry, node, "change", true);
+            }
+            return true;
+        }
+        _ if is_form_control(node) && is_actually_disabled(node) => return true,
+        _ => {}
+    }
+    let submits = is_submit_button(node);
+    if submits || is_reset_button(node) {
+        match form_owner(node) {
+            Some(form) if submits => submit_form(scope, registry, &form, Some(node)),
+            Some(form) => reset_form(scope, registry, &form),
+            None => {}
+        }
+        return true;
+    }
+    match attribute(node, "href").filter(|_| node.is_link()) {
+        Some(href) => {
+            let doc = document(registry, node);
+            activate_anchor(scope, registry, &doc, &href);
+            true
+        }
+        None => false,
+    }
+}
+
+fn activate_label(scope: Scope, registry: &Rc<NodeRegistry>, label: &NodePtr) {
+    let control = find_labeled_control(&document(registry, label), label);
+    let Some(control) = control.filter(|control| !is_actually_disabled(control)) else {
+        return;
+    };
+    if is_focusable(&control) {
+        set_focus(scope, registry, Some(control.clone()));
+    }
+    activate_element(scope, registry, &control);
 }
 
 /// Default click activation behaviour after `click` was not cancelled:
 /// walks inclusive ancestors for a submit button, checkbox/radio, label, or link.
 pub(in crate::js_v8) fn activate(scope: Scope, registry: &Rc<NodeRegistry>, target: &NodePtr) {
-    activate_inner(scope, registry, target, true);
+    let mut in_control = false;
+    let mut current = Some(target.clone());
+    while let Some(node) = current {
+        if node.is_tag("label") {
+            // A control in a label is clicked for itself.
+            if !in_control {
+                activate_label(scope, registry, &node);
+            }
+            return;
+        }
+        if activate_element(scope, registry, &node) {
+            return;
+        }
+        in_control |= is_form_control(&node);
+        current = activation_parent(&node);
+    }
 }

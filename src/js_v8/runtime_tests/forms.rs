@@ -1,19 +1,25 @@
 //! Forms and what belongs to them.
 
 use super::{V8Runtime, runtime_with_render_doc};
+use crate::dom::NodePtr;
 use crate::html::Parser;
-use crate::js_engine::NavigationHost;
+use crate::js_engine::{InputDispatcher, NavigationHost};
 
 fn page(body: &str) -> V8Runtime {
+    page_and_document(body).0
+}
+
+fn page_and_document(body: &str) -> (V8Runtime, NodePtr) {
     let html = format!("<!doctype html><html><body>{body}</body></html>");
-    let mut runtime = runtime_with_render_doc(Parser::new(&html).parse_document());
+    let document = Parser::new(&html).parse_document();
+    let mut runtime = runtime_with_render_doc(document.clone());
     runtime.set_document_url("https://example.com/dir/page?old=1");
     let helpers = "globalThis.$ = (id) => document.getElementById(id); globalThis.seen = [];
         for (const type of ['submit', 'reset']) document.addEventListener(type, (e) => {
             seen.push(type + ':' + e.target.id + ':' + (e.submitter ? e.submitter.id : ''));
             if (globalThis.cancel) e.preventDefault(); }); ''";
     runtime.eval_to_string(helpers).unwrap();
-    runtime
+    (runtime, document)
 }
 
 #[track_caller]
@@ -130,4 +136,33 @@ fn controls_have_their_attributes_as_properties() {
     ] {
         check(&mut runtime, script, expected);
     }
+}
+
+#[test]
+fn a_click_reaches_the_control_it_is_on() {
+    let markup = "<form id=f action=/x>\
+        <input type=checkbox id=off disabled><fieldset disabled><button id=set><b id=in>x</b>\
+        </button></fieldset><input type=checkbox id=late onclick='this.disabled = true'>\
+        <label><input id=one><input id=two><button type=button id=plain>x</button></label>\
+        <label id=l><i id=text>x</i><input type=checkbox id=c></label></form>";
+    let (mut runtime, document) = page_and_document(markup);
+    let track = "for (const type of ['click', 'change']) document.addEventListener(
+            type, (e) => seen.push(type + ':' + e.target.id)); ''";
+    check(&mut runtime, track, "");
+    let mut click = |id: &str| {
+        let node = crate::js_v8::selectors::query::find_by_id(&document, id).unwrap();
+        runtime.dispatch_mouse_down(&node, 1.0, 1.0, 0, 1);
+        runtime.dispatch_mouse_up_and_click(&node, Some(&node), 1.0, 1.0, 0, 1);
+        let state = "seen.splice(0).join() + ' ' + document.activeElement.id";
+        runtime.eval_to_string(state).unwrap()
+    };
+    // Nothing happens to disabled controls, and no click is sent.
+    assert_eq!(click("off"), " ");
+    assert_eq!(click("in"), " ");
+    // Disabled by the click itself, it is still checked.
+    assert_eq!(click("late"), "click:late,change:late late");
+    // A label stands for its first control, not for the others in it.
+    assert_eq!(click("two"), "click:two two");
+    assert_eq!(click("plain"), "click:plain plain");
+    assert_eq!(click("text"), "click:text,change:c c");
 }

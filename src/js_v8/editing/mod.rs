@@ -22,6 +22,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::dom::NodePtr;
+use crate::js_v8::form_associated::is_actually_disabled;
 
 /// What a page keeps for editing.
 #[derive(Default)]
@@ -72,7 +73,7 @@ pub(super) fn is_text_control(node: &NodePtr) -> bool {
 
 /// Whether the user can change what is in the text field `node`.
 fn is_mutable(node: &NodePtr) -> bool {
-    !node.has_attribute("disabled") && !node.has_attribute("readonly")
+    !node.has_attribute("readonly") && !is_actually_disabled(node)
 }
 
 fn is_password(node: &NodePtr) -> bool {
