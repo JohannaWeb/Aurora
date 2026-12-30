@@ -74,7 +74,6 @@ impl NodeRegistry {
             .insert(id, v8::Global::new(scope, object));
     }
 
-    #[allow(dead_code)]
     pub(in crate::js_v8) fn node_id(&self, node: &NodePtr) -> Option<u32> {
         let key = node.address();
         self.reverse_nodes.borrow().get(&key).copied()

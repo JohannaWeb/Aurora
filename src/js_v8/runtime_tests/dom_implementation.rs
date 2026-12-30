@@ -109,3 +109,34 @@ fn nothing_runs_in_a_new_document_until_it_is_in_the_page() {
         Ok("moved,0,constructed,connected,script,true,1,,1".to_string())
     );
 }
+
+/// An element that is custom already stays so in another document.
+#[test]
+fn a_custom_element_hears_about_a_new_document() {
+    assert_eq!(
+        eval(
+            "<html><body></body></html>",
+            r#"(() => {
+                const log = [];
+                customElements.define('x-a', class extends HTMLElement {
+                    connectedCallback() { log.push('connected'); }
+                    disconnectedCallback() { log.push('disconnected'); }
+                });
+                const made = document.implementation.createHTMLDocument('');
+                const element = document.createElement('x-a');
+                made.body.append(element);
+                element.remove();
+                const host = made.createElement('div');
+                made.body.append(host);
+                host.attachShadow({ mode: 'closed' }).append(element);
+                host.remove();
+                const plain = made.createElement('x-a');
+                plain.remove();
+                made.body.innerHTML = '<x-a></x-a>';
+                made.body.textContent = '';
+                return log.join();
+            })()"#
+        ),
+        Ok("connected,disconnected,connected,disconnected".to_string())
+    );
+}

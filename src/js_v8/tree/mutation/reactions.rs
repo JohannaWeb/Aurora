@@ -1,4 +1,4 @@
-use super::tree_ops::is_connected_to;
+use super::tree_ops::document_of;
 use crate::dom::NodePtr;
 use crate::js_v8::custom_elements::{self, CeState};
 use crate::js_v8::form_associated;
@@ -13,6 +13,12 @@ enum LifecyclePhase {
     Disconnected,
 }
 
+fn is_custom(registry: &NodeRegistry, node: &NodePtr) -> bool {
+    registry
+        .node_id(node)
+        .is_some_and(|id| matches!(registry.ce_registry.element_state(id), CeState::Custom))
+}
+
 /// Native custom-element-reaction plan: for every connected custom element in a
 /// subtree, enqueue a `connectedCallback` (insertion) or `disconnectedCallback`
 /// (removal) reaction. The native counterpart to the shadow-including
@@ -20,7 +26,7 @@ enum LifecyclePhase {
 /// (`LibWeb/DOM/Node.cpp:674-714`). Gated by `AURORA_NATIVE_CE_REACTIONS`; a
 /// no-op when off.
 ///
-/// For removal, call this *before* detaching the subtree so `is_connected_to`
+/// For removal, call this *before* detaching the subtree so `document_of`
 /// still sees the elements as connected — mirroring Ladybird, which runs the
 /// removing steps before the parent link is cleared.
 fn enqueue_lifecycle_reactions(
@@ -41,7 +47,9 @@ fn enqueue_lifecycle_reactions(
     while let Some(node) = stack.pop() {
         let (children, shadow) = (node.children(), node.shadow_root());
         if let Some(tag) = node.html_name()
-            && is_connected_to(&document, &node)
+            && let Some(tree) = document_of(&node)
+            // Elements become custom only in the page, but stay so elsewhere.
+            && (tree == document || is_custom(registry, &node))
         {
             // "Try to upgrade" runs first: an element inserted before its
             // definition existed is still Undefined here, and the spec
