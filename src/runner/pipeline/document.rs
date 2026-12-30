@@ -40,10 +40,8 @@ pub(crate) fn build_document(
         boot,
     );
 
-    if let Some(runtime) = runtime.as_mut() {
-        runtime.set_render_document(blitz_doc.clone());
-        runtime.clear_dirty_bits();
-    }
+    runtime.set_render_document(blitz_doc.clone());
+    runtime.clear_dirty_bits();
 
     let missing_blitz = blitz_doc.is_none();
     let mut window_input = crate::window::WindowInput {
@@ -51,7 +49,7 @@ pub(crate) fn build_document(
         base_url,
         identity,
         viewport: Rc::new(RefCell::new(viewport)),
-        runtime,
+        runtime: Some(runtime),
         blitz_doc,
         needs_reflow: false,
         blitz_snapshot_dirty: false,

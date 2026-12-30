@@ -2,7 +2,7 @@ use super::debug::log_youtube_debug_state;
 use super::pump::{BootPump, pump_ready_work};
 use crate::blitz_document::BlitzDocument;
 use crate::identity::Identity;
-use crate::runner::scripts::{ExtractedScript, ScriptSource, extract_scripts, has_active_content};
+use crate::runner::scripts::{ExtractedScript, ScriptSource, extract_scripts};
 use std::cell::RefCell;
 use std::env;
 use std::rc::Rc;
@@ -16,17 +16,16 @@ const MAX_SCRIPT_BYTES: usize = 16 * 1024 * 1024; // 16 MB per script
 const MAX_TOTAL_SCRIPT_BYTES: usize = 32 * 1024 * 1024; // 32 MB across all scripts
 const MAX_CONCURRENT_SCRIPT_FETCHES: usize = 6;
 
+/// Runs the document's scripts, up to its `load` event. A document without any
+/// has a runtime too, as clicks, keys and frames come to life in there.
 pub(crate) fn run_scripts(
     dom: &crate::dom::NodePtr,
     base_url: Option<&str>,
     identity: &Identity,
     render_document: Option<Rc<RefCell<BlitzDocument>>>,
     boot: BootPump,
-) -> Option<Box<dyn crate::js_engine::JsRuntime>> {
+) -> Box<dyn crate::js_engine::JsRuntime> {
     let scripts = extract_scripts(dom);
-    if scripts.is_empty() && !has_active_content(dom) {
-        return None;
-    }
 
     let total = scripts.len();
     log::info!("[JS] processing {} scripts", total);
@@ -65,7 +64,7 @@ pub(crate) fn run_scripts(
     pump_ready_work(runtime.as_mut(), true, boot);
     log_youtube_debug_state(runtime.as_mut(), "after-load");
     run_env_probe_script(runtime.as_mut());
-    Some(runtime)
+    runtime
 }
 
 /// Load inline and external scripts in source order while enforcing

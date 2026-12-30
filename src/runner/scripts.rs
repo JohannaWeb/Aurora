@@ -12,14 +12,6 @@ pub(crate) struct ExtractedScript {
     pub(crate) node: NodePtr,
 }
 
-/// Embedded browsing contexts and media elements need a runtime even in a
-/// document without any scripts of its own.
-pub(crate) fn has_active_content(root: &NodePtr) -> bool {
-    let kinds = ["iframe", "video", "audio"];
-    root.subtree()
-        .any(|node| kinds.iter().any(|kind| node.is_tag(kind)))
-}
-
 /// Collect classic scripts in document tree order.
 pub(crate) fn extract_scripts(root: &NodePtr) -> Vec<ExtractedScript> {
     root.subtree()
