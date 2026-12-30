@@ -22,7 +22,7 @@ use reqwest::header::HeaderValue;
 use url::Url;
 
 #[cfg(any(feature = "v8", test))]
-pub(crate) use storage::{is_automated_run, profile_file};
+pub(crate) use storage::{is_automated_run, profile_file, write_profile_file};
 // Only the binary's main() calls this; the library build doesn't.
 #[allow(unused_imports)]
 pub(crate) use storage::persist_for_identity;

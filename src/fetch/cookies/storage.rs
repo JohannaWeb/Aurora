@@ -17,10 +17,16 @@ pub(super) fn load_file(path: &Path) -> Result<Option<CookieStore>, String> {
         .map_err(|error| error.to_string())
 }
 
-/// Saves the persistent, unexpired cookies: written to a sibling temp file
-/// (owner-only on Unix) and renamed over `path`, so a crash mid-write never
-/// leaves a truncated jar.
+/// Saves the persistent, unexpired cookies.
 pub(super) fn save_file(store: &CookieStore, path: &Path) -> Result<(), String> {
+    let mut cookies = Vec::new();
+    cookie_store::serde::json::save(store, &mut cookies).map_err(|error| error.to_string())?;
+    write_profile_file(path, &cookies)
+}
+
+/// Writes a file of a profile: to a sibling temp file (owner-only on Unix)
+/// that is renamed over `path`, so a crash mid-write never truncates it.
+pub(crate) fn write_profile_file(path: &Path, content: &[u8]) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|error| error.to_string())?;
     }
@@ -30,7 +36,7 @@ pub(super) fn save_file(store: &CookieStore, path: &Path) -> Result<(), String> 
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(&tmp).map_err(|error| error.to_string())?;
-    cookie_store::serde::json::save(store, &mut file).map_err(|error| error.to_string())?;
+    file.write_all(content).map_err(|error| error.to_string())?;
     file.flush().map_err(|error| error.to_string())?;
     fs::rename(&tmp, path).map_err(|error| error.to_string())
 }

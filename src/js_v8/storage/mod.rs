@@ -15,7 +15,6 @@ mod store;
 mod tests;
 
 use std::fs;
-use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, LazyLock};
 
@@ -68,16 +67,6 @@ fn load_file(path: &Path) -> Result<Option<OriginMap>, String> {
 }
 
 fn save_file(origins: &OriginMap, path: &Path) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|error| error.to_string())?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(&tmp).map_err(|error| error.to_string())?;
-    serde_json::to_writer(&mut file, origins).map_err(|error| error.to_string())?;
-    file.flush().map_err(|error| error.to_string())?;
-    fs::rename(&tmp, path).map_err(|error| error.to_string())
+    let origins = serde_json::to_vec(origins).map_err(|error| error.to_string())?;
+    crate::fetch::cookies::write_profile_file(path, &origins)
 }
