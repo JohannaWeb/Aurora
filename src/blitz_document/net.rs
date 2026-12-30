@@ -178,6 +178,16 @@ impl BlitzDocument {
         self.healthy && self.net_state.in_flight.load(Ordering::Acquire) > 0
     }
 
+    /// Waits until the resources being loaded are there, at most for `limit`,
+    /// and lays the document out with them.
+    pub(crate) fn wait_for_resources(&mut self, limit: std::time::Duration) {
+        let start = std::time::Instant::now();
+        while self.has_pending_resources() && start.elapsed() < limit {
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        self.ensure_resolved();
+    }
+
     /// Whether a resource fetch delivered bytes/bitmap to Blitz since the last
     /// resolve, so `perform_layout` should run to ingest and paint it.
     pub fn has_delivered_resources(&self) -> bool {

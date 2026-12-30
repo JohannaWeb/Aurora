@@ -182,11 +182,14 @@ impl AuroraApp {
         let media_deadline = self
             .has_active_media()
             .then(|| crate::clock::now() + std::time::Duration::from_millis(8));
-        let chrome_deadline = self.tab().chrome_deadline(crate::clock::now());
+        let now = crate::clock::now();
+        let chrome_deadline = self.tab().chrome_deadline(now);
+        let icon_deadline = self.icon_deadline(now);
         let next_deadline = [
             self.next_runtime_deadline(),
             media_deadline,
             chrome_deadline,
+            icon_deadline,
         ]
         .into_iter()
         .flatten()

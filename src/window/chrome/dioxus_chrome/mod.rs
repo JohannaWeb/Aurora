@@ -70,6 +70,8 @@ pub struct TabLabel {
     /// Stands in for the page's icon, on one of six colors.
     letter: String,
     hue: usize,
+    /// The page's icon, as a `data:` URL.
+    icon: Option<String>,
 }
 
 impl TabLabel {
@@ -81,6 +83,14 @@ impl TabLabel {
             title: page_title(dom).unwrap_or_else(|| url_host(url)),
             letter: letter.to_uppercase().collect(),
             hue: site.bytes().map(usize::from).sum::<usize>() % 6,
+            icon: None,
+        }
+    }
+
+    pub(in crate::window) fn with_icon(self, icon: Option<&str>) -> Self {
+        Self {
+            icon: icon.map(str::to_string),
+            ..self
         }
     }
 }

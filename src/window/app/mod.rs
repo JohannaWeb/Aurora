@@ -1,6 +1,7 @@
 mod frame;
 mod navigation;
 pub(super) mod render;
+mod site_icon;
 mod tabs;
 #[cfg(test)]
 pub(super) mod tests;
@@ -40,6 +41,7 @@ pub(super) struct Tab {
     /// Cached tab label and DOM telemetry so 30/60fps video playback
     /// does not walk thousands of DOM nodes on every frame.
     chrome_label: TabLabel,
+    icon: site_icon::SiteIcon,
     chrome_diagnostics: String,
     pub(super) chrome_dirty: bool,
     pub(super) chrome_refreshed: Option<Instant>,
@@ -60,6 +62,7 @@ impl Tab {
             pending_navigation: None,
             frame_cache: LastGoodSceneState::default(),
             chrome_label: TabLabel::default(),
+            icon: site_icon::SiteIcon::default(),
             chrome_diagnostics: String::new(),
             chrome_dirty: true,
             chrome_refreshed: None,

@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use vello::Scene;
 
 use crate::blitz_document::{BlitzDocument, PaintResult};
@@ -23,6 +25,11 @@ impl Layer {
         }
         self.scene = None;
         self.doc = BlitzDocument::try_from_html(&html, None, identity, size.0, size.1);
+        // Its images are small and part of the HTML; wait for them, or they
+        // would flicker with every change.
+        if let Some(doc) = self.doc.as_mut() {
+            doc.wait_for_resources(Duration::from_millis(100));
+        }
         self.html = html;
         self.size = size;
         self.point_at(self.pointer);

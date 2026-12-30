@@ -75,7 +75,11 @@ fn Sidebar(props: ChromeProps) -> Element {
                         class: if i == props.active_tab { "tab on" } else { "tab" },
                         id: if i == props.active_tab { "active-tab" },
                         "data-hit": "tab {i}",
-                        span { class: "letter hue-{tab.hue}", "{tab.letter}" }
+                        if let Some(icon) = &tab.icon {
+                            img { class: "site-icon", src: "{icon}" }
+                        } else {
+                            span { class: "letter hue-{tab.hue}", "{tab.letter}" }
+                        }
                         div { class: "fade", "{tab.title}" }
                         div { class: "close", "data-hit": "close {i}", Icon { shape: icons::CLOSE } }
                     }

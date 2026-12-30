@@ -21,6 +21,12 @@ impl Tab {
 }
 
 impl AuroraApp {
+    /// When to look whether a tab's icon has arrived.
+    pub(in crate::window) fn icon_deadline(&self, now: Instant) -> Option<Instant> {
+        let is_loading = self.tabs.iter().any(|tab| tab.icon.is_loading());
+        is_loading.then(|| now + Duration::from_millis(50))
+    }
+
     /// Open a new tab showing the built-in new-tab page and make it active.
     /// The address bar starts focused so a URL can be typed immediately.
     pub(in crate::window) fn open_new_tab(&mut self) {

@@ -3,7 +3,7 @@ use vello::kurbo::{Affine, RoundedRect};
 use vello::peniko::{Color, Fill};
 use vello::{Renderer, RendererOptions, Scene, wgpu};
 
-use super::AuroraApp;
+use super::{AuroraApp, Tab};
 use crate::blitz_document::PaintResult;
 use crate::media::gpu_yuv::GpuVideoCompositor;
 use crate::render::{SnapshotRebuildReason, ViewportSize};
@@ -116,14 +116,13 @@ impl AuroraApp {
                 let url = tab.input.display_url();
                 tab.chrome_label = TabLabel::new(&url, &tab.input.dom);
                 tab.chrome_diagnostics = ChromeProps::diagnostics_for_dom(&tab.input.dom);
+                (tab.icon).update(&url, &tab.input.dom, &tab.input.identity);
                 tab.chrome_dirty = false;
             }
+            tab.icon.poll();
         }
-        let labels = self
-            .tabs
-            .iter()
-            .map(|tab| tab.chrome_label.clone())
-            .collect();
+        let label = |tab: &Tab| tab.chrome_label.clone().with_icon(tab.icon.image());
+        let labels = self.tabs.iter().map(label).collect();
         let active_tab = &self.tabs[self.active];
         let url = active_tab.input.display_url();
         let mut props = ChromeProps::new(

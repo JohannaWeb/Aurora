@@ -35,7 +35,7 @@ mod tests;
 
 pub use api::{fetch_html, fetch_shared_bytes, fetch_string, fetch_string_capped};
 pub(crate) use capability::{AuthorizedTarget, authorize_http_url, authorize_url};
-pub(crate) use data_url::decode as decode_data_url;
+pub(crate) use data_url::{base64, decode as decode_data_url, encode as encode_data_url};
 pub use errors::FetchError;
 pub(crate) use initiator::Initiator;
 #[cfg(feature = "v8")]

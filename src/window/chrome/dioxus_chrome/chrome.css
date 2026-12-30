@@ -63,6 +63,7 @@ body { font-family: system-ui, sans-serif; font-size: 13px; line-height: 18px; c
     flex: none; width: 20px; height: 20px; border-radius: 6px;
     font-size: 11px; line-height: 20px; font-weight: 700; text-align: center; color: white;
 }
+.site-icon { flex: none; width: 20px; height: 20px; border-radius: 4px; object-fit: contain; }
 .hue-0 { background: rgb(232, 76, 136); }
 .hue-1 { background: rgb(176, 84, 196); }
 .hue-2 { background: rgb(240, 112, 96); }
