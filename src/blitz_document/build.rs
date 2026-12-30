@@ -1,5 +1,5 @@
 use blitz_dom::node::ShadowRootMode;
-use blitz_dom::{Attribute, BaseDocument, DocumentConfig, DocumentMutator, NodeId};
+use blitz_dom::{Attribute, BaseDocument, DocumentConfig, DocumentMutator, FontContext, NodeId};
 use blitz_html::HtmlDocument;
 use blitz_traits::shell::{ColorScheme, Viewport};
 use markup5ever::{QualName, local_name, ns};
@@ -8,14 +8,28 @@ use crate::dom::{NodeKind, NodePtr};
 use crate::identity::Identity;
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use super::BlitzDocument;
 use super::attrs::mirrored_attributes;
 use super::mapping::legacy_node_key;
 use super::net::{AuroraNetProvider, NetResourceState};
 use super::paint::catch_stylo_panic;
+
+/// The system's fonts, for one document. All documents share the font files
+/// that are loaded, which takes longer than laying out a small page. Fonts
+/// that a page brings along are only added to its own copy of the list.
+fn fonts() -> FontContext {
+    static FONTS: LazyLock<Mutex<FontContext>> = LazyLock::new(|| {
+        let mut fonts = FontContext::default();
+        fonts.source_cache.make_shared();
+        let bullets = peniko::Blob::new(Arc::new(blitz_dom::BULLET_FONT));
+        fonts.collection.register_fonts(bullets, None);
+        Mutex::new(fonts)
+    });
+    FONTS.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
 
 impl BlitzDocument {
     fn config(
@@ -26,6 +40,7 @@ impl BlitzDocument {
         net_state: Arc<NetResourceState>,
     ) -> DocumentConfig {
         DocumentConfig {
+            font_ctx: Some(fonts()),
             base_url: base_url.map(|s| s.to_string()),
             viewport: Some(Viewport::new(width, height, 1.0, ColorScheme::Light)),
             net_provider: Some(AuroraNetProvider::new(identity, base_url, net_state)),
