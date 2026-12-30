@@ -34,7 +34,7 @@ pub(in crate::js_v8) fn request_navigation(
     }
 }
 
-pub(super) fn form_owner(node: &NodePtr) -> Option<NodePtr> {
+pub(in crate::js_v8) fn form_owner(node: &NodePtr) -> Option<NodePtr> {
     let mut current = parent_of(node);
     while let Some(candidate) = current {
         if local_name(&candidate) == "form" {

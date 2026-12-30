@@ -138,7 +138,7 @@ use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
 
 pub(super) use activation::{
-    activate, implicit_submission, request_navigation, scroll_to_document_fragment,
+    activate, form_owner, implicit_submission, request_navigation, scroll_to_document_fragment,
 };
 pub(in crate::js_v8) use attributes::set as set_element_attribute;
 pub(super) use controls::{edit_text_input, input_value, is_input_checked, is_text_control};

@@ -29,6 +29,7 @@ mod history;
 mod html_all_collection;
 mod image_decode;
 mod image_load;
+mod inline_handlers;
 mod internals;
 mod link_load;
 mod location;

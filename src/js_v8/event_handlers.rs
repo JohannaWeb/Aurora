@@ -3,9 +3,11 @@
 //!
 //! Each is an accessor pair; the value lives under a V8 private key on the
 //! target, so it is invisible to script. Event dispatch reads the attribute
-//! through the property, so an assigned handler runs like a listener.
+//! through the property, so an assigned handler runs like a listener, and so
+//! does the text of a content attribute (`inline_handlers`).
 
-use super::node_create::v8_str;
+use super::inline_handlers;
+use super::node_create::{private_key, v8_str};
 use crate::js_v8::receiver::in_own_window;
 
 /// `GlobalEventHandlers` as desktop Chrome exposes it on `HTMLElement`,
@@ -117,7 +119,7 @@ const GLOBAL: &[&str] = &[
 ];
 
 /// `WindowEventHandlers` plus the window-only handlers Chrome has.
-const WINDOW: &[&str] = &[
+pub(super) const WINDOW: &[&str] = &[
     "onafterprint",
     "onappinstalled",
     "onbeforeinstallprompt",
@@ -222,24 +224,29 @@ fn accessor_templates<'s>(
     (getter, setter)
 }
 
-fn handler_key<'s>(
-    scope: &mut v8::PinScope<'s, '_>,
-    args: &v8::FunctionCallbackArguments,
-) -> v8::Local<'s, v8::Private> {
-    let name = args.data().to_rust_string_lossy(scope);
-    super::node_create::private_key(scope, &format!("aurora.handler.{name}"))
-}
-
 fn get_handler(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    let key = handler_key(scope, &args);
-    let value = args
-        .this()
+    let name = args.data().to_rust_string_lossy(scope);
+    let target = inline_handlers::handler_target(scope, args.this(), &name);
+    let key = private_key(scope, &format!("aurora.handler.{name}"));
+    let mut value = target
         .get_private(scope, key)
         .filter(|value| value.is_object());
+    let source = inline_handlers::source(scope, target, &name);
+    // The attribute counts if it changed after the handler was set.
+    if (source.is_some() || value.is_some()) && source != seen_source(scope, target, &name) {
+        if !inline_handlers::may_run(scope, target) {
+            return retval.set_null();
+        }
+        value = source
+            .as_deref()
+            .and_then(|source| inline_handlers::compile(scope, target, &name, source))
+            .map(Into::into);
+        store(scope, target, &name, value, source);
+    }
     match value {
         Some(value) => retval.set(value),
         None => retval.set_null(),
@@ -252,12 +259,39 @@ fn set_handler(
     args: v8::FunctionCallbackArguments,
     _: v8::ReturnValue,
 ) {
-    let key = handler_key(scope, &args);
-    let value = args.get(0);
-    let value = if value.is_object() {
-        value
-    } else {
-        v8::null(scope).into()
-    };
-    args.this().set_private(scope, key, value);
+    let name = args.data().to_rust_string_lossy(scope);
+    let target = inline_handlers::handler_target(scope, args.this(), &name);
+    let value = Some(args.get(0)).filter(|value| value.is_object());
+    let source = inline_handlers::source(scope, target, &name);
+    store(scope, target, &name, value, source);
+}
+
+/// Keeps `value` as the handler, and the attribute's text it goes with.
+fn store(
+    scope: &mut v8::PinScope<'_, '_>,
+    target: v8::Local<v8::Object>,
+    name: &str,
+    value: Option<v8::Local<v8::Value>>,
+    source: Option<String>,
+) {
+    let null: v8::Local<v8::Value> = v8::null(scope).into();
+    let key = private_key(scope, &format!("aurora.handler.{name}"));
+    let value = value.map_or(null, |value| v8::Local::new(scope, value));
+    target.set_private(scope, key, value);
+    let key = private_key(scope, &format!("aurora.handler-source.{name}"));
+    let source = source.map_or(null, |source| v8_str(scope, &source).into());
+    target.set_private(scope, key, source);
+}
+
+/// The attribute's text when the handler was last set or compiled.
+fn seen_source(
+    scope: &mut v8::PinScope<'_, '_>,
+    target: v8::Local<v8::Object>,
+    name: &str,
+) -> Option<String> {
+    let key = private_key(scope, &format!("aurora.handler-source.{name}"));
+    let source = target.get_private(scope, key)?;
+    source
+        .is_string()
+        .then(|| source.to_rust_string_lossy(scope))
 }

@@ -42,29 +42,11 @@
             if (list[i].listener === listener && list[i].capture === capture) { list.splice(i, 1); return; }
         }
     };
-    // Compiled inline handler attributes (`onclick="..."`), per element.
-    var inlineHandlers = new WeakMap();
     function invokeHandlerProperty(node, event, state) {
-        var prop = 'on' + event.type;
+        // These of the body are the window's, and run there.
+        if (node === document.body && /^(blur|error|focus|load|resize|scroll)$/.test(event.type)) return;
         var handler = null;
-        try { handler = node[prop]; } catch (e) { handler = null; }
-        if (typeof handler !== 'function' && node && node.nodeType === 1 && typeof node.getAttribute === 'function') {
-            var attr = null;
-            try { attr = node.getAttribute(prop); } catch (e) { attr = null; }
-            if (typeof attr === 'string' && attr.length) {
-                var cache = inlineHandlers.get(node);
-                if (!cache) inlineHandlers.set(node, cache = Object.create(null));
-                if (!cache[prop] || cache[prop].src !== attr) {
-                    try {
-                        cache[prop] = { src: attr, fn: new Function('event', attr) };
-                    } catch (e) {
-                        __aurora.__aurora_report__(e);
-                        cache[prop] = { src: attr, fn: null };
-                    }
-                }
-                handler = cache[prop].fn;
-            }
-        }
+        try { handler = node['on' + event.type]; } catch (e) { handler = null; }
         if (typeof handler !== 'function') return;
         state.currentTarget = node;
         if (__aurora.__aurora_invoke_handler__(handler, node, event)) event.preventDefault();
