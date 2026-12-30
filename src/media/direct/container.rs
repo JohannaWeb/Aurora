@@ -24,7 +24,7 @@ const PROTOCOLS: &str = "none";
 pub(super) struct Container {
     // Dropped before the I/O context it reads from.
     input: ffmpeg::format::context::Input,
-    _io: IoContext,
+    io: IoContext,
     streams: Vec<Stream>,
     start_us: i64,
 }
@@ -41,7 +41,8 @@ impl Container {
         if !ensure_ffmpeg_init() {
             return Err("ffmpeg init failed".into());
         }
-        let io = IoContext::new(reader)?;
+        let mut io = IoContext::new(reader)?;
+        io.update_seekable();
         let mut options = ffmpeg::Dictionary::new();
         options.set("format_whitelist", FORMATS);
         options.set("protocol_whitelist", PROTOCOLS);
@@ -75,7 +76,7 @@ impl Container {
         let start_us = unsafe { (*input.as_ptr()).start_time };
         Ok(Self {
             input,
-            _io: io,
+            io,
             streams,
             // The media timeline starts at zero.
             start_us: if start_us == ffi::AV_NOPTS_VALUE {
@@ -114,6 +115,7 @@ impl Container {
 
     /// Go on reading from the last keyframe at or before `target_us`.
     pub(super) fn seek(&mut self, target_us: i64) -> Result<(), String> {
+        self.io.update_seekable();
         let target = target_us.saturating_add(self.start_us);
         self.input
             .seek(target, ..target)
@@ -253,6 +255,23 @@ impl IoContext {
                 drop(unsafe { Box::from_raw(reader.as_ptr()) });
                 Err("avio_alloc_context failed".into())
             }
+        }
+    }
+}
+
+impl IoContext {
+    /// Tell FFmpeg whether it can go anywhere in the file. It can't while the
+    /// end is unknown: it would wait for all of a stream that has none.
+    fn update_seekable(&mut self) {
+        // SAFETY: both live until `drop`, and FFmpeg, which also uses them, only
+        // does so in calls on this thread.
+        unsafe {
+            let seekable = self.reader.as_ref().length().is_some();
+            self.context.as_mut().seekable = if seekable {
+                ffi::AVIO_SEEKABLE_NORMAL
+            } else {
+                0
+            };
         }
     }
 }

@@ -14,7 +14,9 @@ const OGG: &[u8] = include_bytes!("../../../tests/media/long-audio.ogg");
 /// The `Range` header (or an empty string) of each request, by path.
 pub(super) type Requests = Arc<Mutex<Vec<(String, String)>>>;
 
-/// Serves the fixtures with range support; other paths are not found.
+/// Serves the fixtures with range support; other paths are not found. A path
+/// that starts with `/live-` gets a response without a length, which for
+/// `/live-radio.ogg` never ends.
 pub(super) fn serve() -> (String, Requests) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let origin = format!("http://{}", listener.local_addr().expect("addr"));
@@ -40,11 +42,20 @@ pub(super) fn serve() -> (String, Requests) {
                 .unwrap_or_default();
             log.lock().unwrap().push((path.clone(), range.clone()));
             let body: &[u8] = match path.as_str() {
-                "/clip.mp4" => MP4,
-                "/long.ogg" => OGG,
+                "/clip.mp4" | "/live-clip.mp4" => MP4,
+                "/long.ogg" | "/live-long.ogg" => OGG,
+                "/live-radio.ogg" => &OGG[..OGG.len() / 2],
                 "/evil.mp4" => playlist.as_bytes(),
                 _ => &[],
             };
+            if path.starts_with("/live-") {
+                let _ = write!(&stream, "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n");
+                let _ = (&stream).write_all(body);
+                if path == "/live-radio.ogg" {
+                    std::mem::forget(stream);
+                }
+                continue;
+            }
             let bounds = range.strip_prefix("bytes=").and_then(|r| r.split_once('-'));
             let (head, body) = match bounds {
                 _ if body.is_empty() => ("404 Not Found".to_string(), body),
@@ -258,4 +269,49 @@ fn loading_waits_for_play_and_stays_near_the_playhead() {
         page.eval("[v.buffered.length, v.buffered.start(0) > 70, v.buffered.end(0) > 89].join()"),
         "1,true,true"
     );
+}
+
+/// A radio station sends the response for as long as one listens.
+#[test]
+fn a_response_that_never_ends_plays() {
+    let (origin, requests) = serve();
+    let html = "<audio src='live-radio.ogg'></audio>";
+    let mut page = Page::open(&origin, html, Capabilities::all());
+    page.runtime.execute(LOG_EVENTS).unwrap();
+    page.wait_for("log.includes('canplaythrough')");
+    assert_eq!(
+        page.eval("[v.duration, v.seekable.length, v.networkState < 3].join()"),
+        "Infinity,0,true"
+    );
+    page.runtime.execute("v.play()").unwrap();
+    page.wait_for("v.currentTime > 0.5");
+    // There is no going to where the stream isn't yet.
+    page.runtime.execute("v.currentTime = 1e6").unwrap();
+    page.wait_for("!v.seeking || v.currentTime < 1000");
+    page.runtime.execute("v.currentTime = 0").unwrap();
+    page.wait_for("!v.seeking && v.currentTime > 0.5 && v.currentTime < 10");
+    assert_eq!(
+        page.eval("[v.error, log.includes('ended')].join()"),
+        ",false"
+    );
+    assert_eq!(requests.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn a_response_without_a_length_plays_to_its_end() {
+    let (origin, requests) = serve();
+    for (path, end) in [("live-clip.mp4", "6.0"), ("live-long.ogg", "90.0")] {
+        let html = format!("<video src='{path}'></video>");
+        let mut page = Page::open(&origin, &html, Capabilities::all());
+        page.runtime.execute(LOG_EVENTS).unwrap();
+        page.runtime.execute("v.play()").unwrap();
+        page.wait_for("v.currentTime > 0.5");
+        page.wait_for("Number.isFinite(v.duration) || (v.currentTime = 1e6, false)");
+        page.runtime
+            .execute("log.length = 0; v.currentTime = v.duration - 3; v.play()")
+            .unwrap();
+        page.wait_for("log.at(-1) === 'ended'");
+        assert_eq!(page.eval("v.duration.toFixed(1)"), end, "{path}");
+    }
+    assert_eq!(requests.lock().unwrap().len(), 2);
 }

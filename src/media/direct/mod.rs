@@ -127,6 +127,15 @@ impl DirectSource {
     }
 }
 
+/// The time in `ranges` (in seconds) that is closest to `time`.
+pub(crate) fn nearest_time(ranges: &[(f64, f64)], time: f64) -> Option<f64> {
+    let distance = |it: &f64| (it - time).abs();
+    ranges
+        .iter()
+        .map(|&(start, end)| time.clamp(start, end))
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+}
+
 impl Drop for DirectSource {
     fn drop(&mut self) {
         let _playhead = self.shared.playhead.lock();

@@ -1,5 +1,6 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 use tokio::task::AbortHandle;
@@ -74,22 +75,41 @@ impl StreamingRequest {
 
     fn drain_events(&mut self) {
         while let Ok(event) = self.receiver.try_recv() {
-            match event {
-                StreamEvent::Headers(head) => self.head = Some(head),
-                StreamEvent::Chunk(bytes, permit) => {
-                    if !bytes.is_empty() {
-                        self.buffered_chunks.push_back(QueuedChunk {
-                            bytes,
-                            _permit: permit,
-                        });
-                    }
-                }
-                StreamEvent::Done => self.finished = true,
-                StreamEvent::Error(err) => {
-                    self.error = Some(err);
-                    self.finished = true;
+            self.take_in(event);
+        }
+    }
+
+    fn take_in(&mut self, event: StreamEvent) {
+        match event {
+            StreamEvent::Headers(head) => self.head = Some(head),
+            StreamEvent::Chunk(bytes, permit) => {
+                if !bytes.is_empty() {
+                    self.buffered_chunks.push_back(QueuedChunk {
+                        bytes,
+                        _permit: permit,
+                    });
                 }
             }
+            StreamEvent::Done => self.finished = true,
+            StreamEvent::Error(err) => {
+                self.error = Some(err);
+                self.finished = true;
+            }
+        }
+    }
+
+    /// Blocks this thread until there is something new, or for `limit`. Not for
+    /// threads that other work waits on.
+    pub(crate) fn wait(&mut self, limit: Duration) {
+        let event =
+            RUNTIME.block_on(async { tokio::time::timeout(limit, self.receiver.recv()).await });
+        match event {
+            Ok(Some(event)) => self.take_in(event),
+            // The request is gone without a word.
+            Ok(None) if !self.finished => {
+                self.take_in(StreamEvent::Error("the request was dropped".into()));
+            }
+            Ok(None) | Err(_) => {}
         }
     }
 

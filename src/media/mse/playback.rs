@@ -1,6 +1,6 @@
 use super::{AudioSeek, Hold, MediaTickUpdate, MseMediaPlayer, ReadyState};
 use crate::media::coded_frame::secs_to_us;
-use crate::media::direct::DirectSource;
+use crate::media::direct::{DirectSource, nearest_time};
 use crate::media::video_frame::DecodedVideoFrame;
 use std::time::{Duration, Instant};
 
@@ -43,6 +43,9 @@ impl MseMediaPlayer {
         };
         if self.duration.is_finite() && self.duration > 0.0 {
             t = t.min(self.duration);
+        } else if self.direct.is_some() {
+            // A stream without an end only has what is buffered.
+            t = nearest_time(&self.direct_buffered(), t).unwrap_or(t);
         }
         self.current_time = t;
         self.ended = false;

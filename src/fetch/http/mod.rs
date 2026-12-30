@@ -140,7 +140,7 @@ pub struct ResponseHead {
 }
 
 impl ResponseHead {
-    fn with_body(self, body: Vec<u8>) -> HttpResponse {
+    pub(crate) fn with_body(self, body: Vec<u8>) -> HttpResponse {
         HttpResponse {
             status: self.status,
             status_text: self.status_text,
