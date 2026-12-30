@@ -228,6 +228,13 @@ pub(in crate::js_v8) fn body_or_root(registry: &NodeRegistry) -> Option<NodePtr>
     Some(body.unwrap_or(root))
 }
 
+/// Moves the focus to the element if it can have it.
+pub(super) fn focus_element(scope: Scope, registry: &Rc<NodeRegistry>, element: &NodePtr) {
+    if is_focusable(element) && mutation::is_connected_to(&document(registry, element), element) {
+        set_focus(scope, registry, Some(element.clone()));
+    }
+}
+
 impl HTMLOrSVGElementMembers for Dom {
     /// <https://html.spec.whatwg.org/multipage/interaction.html#dom-tabindex>:
     /// the attribute's value, else 0 for elements focusable by default, -1
@@ -255,9 +262,7 @@ impl HTMLOrSVGElementMembers for Dom {
         this: &NodePtr,
         _options: FocusOptions,
     ) -> Fallible<()> {
-        if is_focusable(this) && mutation::is_connected_to(&document(registry, this), this) {
-            set_focus(scope, registry, Some(this.clone()));
-        }
+        focus_element(scope, registry, this);
         Ok(())
     }
 

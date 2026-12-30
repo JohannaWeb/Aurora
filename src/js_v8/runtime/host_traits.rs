@@ -5,7 +5,7 @@ use std::time::Instant;
 use crate::dom::NodePtr;
 use crate::render::SnapshotRebuildReason;
 
-use super::super::navigator::{media_devices, user_activation};
+use super::super::navigator::{clipboard, media_devices, user_activation};
 use super::super::node_create::create_js_node;
 use super::{V8Runtime, compile_and_run, compile_and_run_at, exception_message, v8_str};
 
@@ -150,6 +150,7 @@ impl crate::js_engine::NavigationHost for V8Runtime {
             let _entered = self.entered();
             v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
             media_devices::expose_if_secure(scope);
+            clipboard::expose_if_secure(scope);
         }
     }
 }

@@ -3,7 +3,7 @@
 use super::{V8Runtime, runtime_with_render_doc};
 use crate::dom::NodePtr;
 use crate::html::Parser;
-use crate::js_engine::{InputDispatcher, KeyInput};
+use crate::js_engine::{InputDispatcher, KeyInput, NavigationHost};
 
 /// A page whose fields log the events they get into `seen`.
 struct Page {
@@ -219,5 +219,111 @@ fn script_reads_and_changes_the_selection() {
         result,
         "a😀bc[]|none|a[😀]bc|backward|1|3|a[😀]bc|a[XYZ]bc|-[]XYZbc|-XYZbc[]|-X[]YZbc|IndexSizeError|TypeError\
          |TypeError||InvalidStateError|none|\"[x\\ny]\"|3|none|onetwo"
+    );
+}
+
+#[test]
+fn text_is_copied_cut_and_pasted() {
+    let mut page = Page::new(
+        "<input id=a value='Hello world'><input id=p type=password value=secret><textarea id=t></textarea>",
+    );
+    page.eval("$('a').focus(); $('a').setSelectionRange(0, 5); ''");
+    page.press(&["ctrl+c", "End", "ctrl+v"]);
+    assert_eq!(page.field("a"), "Hello worldHello[]");
+    page.press(&["ctrl+shift+ArrowLeft", "ctrl+x"]);
+    assert_eq!(page.field("a"), "Hello []");
+    assert_eq!(crate::clipboard::read_text().as_deref(), Some("worldHello"));
+    assert_eq!(
+        page.eval("seen.splice(0).filter((x) => x.startsWith('input')).join(' ')"),
+        "input:insertFromPaste:Hello input:deleteByCut"
+    );
+    page.press(&["ctrl+z"]);
+    assert_eq!(page.field("a"), "Hello [worldHello]");
+
+    page.eval("$('p').select(); ''");
+    page.press(&["ctrl+c", "ctrl+x"]);
+    assert_eq!(page.field("p"), "[secret]");
+    assert_eq!(crate::clipboard::read_text().as_deref(), Some("worldHello"));
+
+    // Lines stay lines only where there is room for them.
+    crate::clipboard::write_text("one\r\ntwo\n".into());
+    page.eval("$('t').focus(); ''");
+    page.press(&["shift+Insert"]);
+    assert_eq!(
+        page.eval("JSON.stringify($('t').value)"),
+        "\"one\\ntwo\\n\""
+    );
+    page.eval("$('a').select(); ''");
+    page.press(&["ctrl+v"]);
+    assert_eq!(page.field("a"), "one two[]");
+}
+
+#[test]
+fn the_page_can_take_part_in_copying_and_pasting() {
+    let mut page = Page::new("<p>text</p><input id=a value=abc>");
+    page.eval(
+        "document.addEventListener('copy', (e) => {
+            seen.push([e.target.localName, e.clipboardData.types.length, e.isTrusted].join());
+            if (e.target.localName !== 'body') return;
+            e.clipboardData.setData('text/plain', 'from the page');
+            e.preventDefault();
+         });
+         document.addEventListener('paste', (e) => {
+            const data = e.clipboardData;
+            data.setData('text', 'changed');
+            seen.push([data.types.join('+'), data.getData('Text'), data.items[0].kind, data.files.length].join());
+            data.items[0].getAsString((text) => seen.push('item ' + text));
+            if ($('a').value === 'abc') e.preventDefault();
+         }); ''",
+    );
+    page.press(&["ctrl+c"]);
+    assert_eq!(
+        crate::clipboard::read_text().as_deref(),
+        Some("from the page")
+    );
+    page.eval("$('a').focus(); ''");
+    page.press(&["ctrl+c", "ctrl+v"]);
+    assert_eq!(page.field("a"), "[]abc");
+    assert_eq!(
+        page.eval("seen.join(' ')"),
+        "body,0,true input,0,true text/plain,from the page,string,0 item from the page"
+    );
+    let made = "(() => { const d = new DataTransfer(); d.setData('text', 1); d.setData('URL', 'u');
+        const all = [...d.types].join(); d.clearData('text'); let error = '';
+        try { Object.getOwnPropertyDescriptor(DataTransfer.prototype, 'types').get.call({}); }
+        catch (e) { error = e.name; }
+        return [all, d.types.length, d.getData('text'), String(d), error].join('|'); })()";
+    assert_eq!(
+        page.eval(made),
+        "text/plain,text/uri-list|1||[object DataTransfer]|TypeError"
+    );
+}
+
+#[test]
+fn pages_copy_only_after_the_user_pressed_something() {
+    let mut page = Page::new("<button id=b>Copy</button><textarea id=t>all of it</textarea>");
+    page.runtime.set_document_url("https://example.com/");
+    crate::clipboard::write_text("before".into());
+    page.eval(
+        "globalThis.copy = () => { $('t').select(); return document.execCommand('copy'); };
+         globalThis.write = () => navigator.clipboard.writeText('by script')
+            .then(() => seen.push('written'), (e) => seen.push(e.name));
+         seen.push(copy(), document.queryCommandSupported('copy'), document.queryCommandSupported('paste'));
+         write(); ''",
+    );
+    assert_eq!(
+        page.eval("seen.splice(0).join(' ')"),
+        "false true false NotAllowedError"
+    );
+    assert_eq!(crate::clipboard::read_text().as_deref(), Some("before"));
+
+    page.mouse_down("b", (1.0, 1.0), false, 1);
+    assert_eq!(page.eval("String(copy())"), "true");
+    assert_eq!(crate::clipboard::read_text().as_deref(), Some("all of it"));
+    page.eval("write(); navigator.clipboard.readText().catch((e) => seen.push(e.name)); ''");
+    assert_eq!(crate::clipboard::read_text().as_deref(), Some("by script"));
+    assert_eq!(
+        page.eval("[seen.join(' '), document.execCommand('insertText', false, 'new'), $('t').value].join('|')"),
+        "written NotAllowedError|true|new"
     );
 }

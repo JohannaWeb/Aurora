@@ -32,17 +32,14 @@ pub(in crate::js_v8) fn dispatch_key(
         allowed = fire(scope, registry, key, "keypress", character);
     }
     // The handlers may have moved the focus.
-    if allowed
-        && let Some(field) = focused_field(registry)
-        && let Some(action) = Action::of(key)
-    {
-        perform(scope, registry, &field, action);
+    if allowed && let Some(action) = Action::of(key) {
+        perform(scope, registry, action);
     }
     outcome(registry, allowed)
 }
 
 /// The text field that has the focus.
-fn focused_field(registry: &NodeRegistry) -> Option<NodePtr> {
+pub(super) fn focused_field(registry: &NodeRegistry) -> Option<NodePtr> {
     let focused = registry.focused.borrow().clone();
     focused.filter(is_text_control)
 }

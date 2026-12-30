@@ -10,6 +10,7 @@ pub mod api;
 pub use api::{Browser, BrowserBuilder, Capabilities, Error, FileAccess, Page};
 
 pub(crate) mod blitz_document;
+pub(crate) mod clipboard;
 pub(crate) mod clock;
 pub mod render;
 

@@ -5,7 +5,6 @@
         writeln: function writeln() {},
         open: function open() { return document; },
         close: function close() {},
-        execCommand: function execCommand(commandId) { return false; },
         getSelection: function getSelection() { return null; }
     });
 
@@ -130,9 +129,3 @@
         (isDocumentEvent ? document : globalThis).dispatchEvent(event);
     };
     globalThis.getSelection = function() { return null; };
-
-    // Navigator members not yet on the native Navigator.prototype.
-    navigator.clipboard = {
-        writeText: function() { return Promise.resolve(); },
-        readText: function() { return Promise.resolve(''); }
-    };

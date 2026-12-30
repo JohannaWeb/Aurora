@@ -3,10 +3,11 @@
 //! the interface object, its prototype's attributes and `window.navigator`.
 //!
 //! Members the spec defines elsewhere and Aurora still builds in script
-//! (`mediaSession`, `clipboard`, `serviceWorker`)
+//! (`mediaSession`, `serviceWorker`)
 //! stay own properties of the instance until they move here too.
 
 mod beacon;
+pub(super) mod clipboard;
 mod connection;
 pub(super) mod interface;
 mod media_capabilities;
@@ -175,6 +176,7 @@ pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s
         true,
     );
     media_devices::expose_if_secure(scope);
+    clipboard::expose_if_secure(scope);
 }
 
 fn frozen_languages<'s>(scope: &mut v8::PinScope<'s, '_>) -> v8::Local<'s, v8::Array> {

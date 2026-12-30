@@ -1,9 +1,10 @@
 //! `navigator.permissions`, a `Permissions`, and `PermissionStatus`
 //! <https://w3c.github.io/permissions/#permissions-interface>.
 //!
-//! Aurora has none of the features that need a permission and never asks the
-//! user for one, so every permission it knows is `denied`, and `change` never
-//! fires. A feature that arrives has to report its own state here.
+//! Aurora never asks the user for a permission and lacks most features that
+//! need one, so the permissions it knows are `denied`, except to write to the
+//! clipboard, which a press of the user's allows. `change` never fires. A
+//! feature that arrives has to report its own state here.
 
 use crate::js_v8::receiver::in_own_window;
 use std::rc::Rc;
@@ -195,7 +196,8 @@ fn state_get<'s>(
     args: v8::FunctionCallbackArguments<'s>,
     mut rv: v8::ReturnValue,
 ) {
-    if status_name(scope, &args).is_some() {
-        rv.set(v8_str(scope, "denied").into());
+    if let Some(name) = status_name(scope, &args) {
+        let granted = name.to_rust_string_lossy(scope) == "clipboard-write";
+        rv.set(v8_str(scope, if granted { "granted" } else { "denied" }).into());
     }
 }

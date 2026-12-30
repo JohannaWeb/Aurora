@@ -3,6 +3,7 @@ use std::rc::Rc;
 use crate::dom::{NodePtr, qualified_name};
 use crate::js_v8::bindings::{DocumentMembers, Error, Fallible};
 use crate::js_v8::collections::{Collection, View};
+use crate::js_v8::editing::commands;
 use crate::js_v8::location;
 use crate::js_v8::node_create::{child_nodes_of, node_type};
 use crate::js_v8::registry::NodeRegistry;
@@ -233,6 +234,35 @@ impl DocumentMembers for Dom {
     /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-forms>
     fn forms(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Collection> {
         Ok(Collection::live(View::Forms, this))
+    }
+
+    fn exec_command(
+        scope: Scope,
+        registry: &Rc<NodeRegistry>,
+        _: &NodePtr,
+        name: String,
+        _show_ui: bool,
+        value: String,
+    ) -> Fallible<bool> {
+        Ok(commands::exec(scope, registry, &name, &value))
+    }
+
+    fn query_command_enabled(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        _: &NodePtr,
+        name: String,
+    ) -> Fallible<bool> {
+        Ok(commands::is_enabled(registry, &name))
+    }
+
+    fn query_command_supported(
+        _: Scope,
+        _: &Rc<NodeRegistry>,
+        _: &NodePtr,
+        name: String,
+    ) -> Fallible<bool> {
+        Ok(commands::is_supported(&name))
     }
 
     /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-scripts>

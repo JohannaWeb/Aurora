@@ -39,6 +39,13 @@ pub(in crate::js_v8) fn notify(registry: &NodeRegistry) {
     }
 }
 
+/// Whether the user pressed something in the window of `registry` just now,
+/// which some things take that pages could abuse.
+pub(in crate::js_v8) fn is_transient(registry: &NodeRegistry) -> bool {
+    let last = registry.last_activation.get();
+    last.is_some_and(|last| last.elapsed() < TRANSIENT)
+}
+
 /// Install `UserActivation` and return its instance.
 pub(super) fn install<'s>(
     scope: &mut v8::PinScope<'s, '_>,

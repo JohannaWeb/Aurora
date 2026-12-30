@@ -10,6 +10,7 @@ pub fn open(input: WindowInput) -> Result<(), String> {
 
     // A window is interactive; replayed pages keep running in real time.
     crate::clock::follow_real_time();
+    crate::clipboard::use_system();
     let event_loop =
         EventLoop::new().map_err(|error| format!("failed to create event loop: {error}"))?;
     let mut app = AuroraApp::with_profile(input);

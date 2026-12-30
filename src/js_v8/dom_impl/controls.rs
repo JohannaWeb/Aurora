@@ -101,6 +101,8 @@ macro_rules! text_selection {
     ($number:ty, $string:ty, $get:expr, $set:expr) => {
         fn select(scope: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<()> {
             selection::select_all(scope, registry, this);
+            // As in Chrome, and as pages expect that copy what they select.
+            super::focus::focus_element(scope, registry, this);
             Ok(())
         }
 

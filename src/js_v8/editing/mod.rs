@@ -2,6 +2,9 @@
 //! what script sees and changes of it.
 
 mod actions;
+mod clipboard;
+pub(super) mod commands;
+mod data_transfer;
 mod events;
 mod field;
 mod history;
@@ -9,6 +12,7 @@ mod keys;
 mod pointer;
 pub(super) mod selection;
 
+pub(super) use data_transfer::install;
 pub(super) use events::commit_change;
 pub(super) use field::{changed_in_markup, set_value, show, show_all, value};
 pub(super) use keys::dispatch_key;

@@ -21,11 +21,11 @@ fn check(cases: &[(&str, &str)]) {
 }
 
 #[test]
-fn aurora_grants_no_permission() {
+fn aurora_grants_only_writing_to_the_clipboard() {
     check(&[(
-        "Promise.all(['geolocation', 'notifications', 'camera', 'clipboard-read', 'push', 'midi'].map(
+        "Promise.all(['geolocation', 'notifications', 'camera', 'clipboard-read', 'clipboard-write', 'push', 'midi'].map(
             name => navigator.permissions.query({ name }).then(p => p.name + ':' + p.state)))",
-        "geolocation:denied,notifications:denied,camera:denied,clipboard-read:denied,push:denied,midi:denied",
+        "geolocation:denied,notifications:denied,camera:denied,clipboard-read:denied,clipboard-write:granted,push:denied,midi:denied",
     )]);
 }
 

@@ -85,6 +85,9 @@ interface Document : Node {
   NodeList getElementsByName(DOMString elementName);
   attribute DOMString domain;
   attribute USVString cookie;
+  boolean execCommand(DOMString commandId, optional boolean showUI = false, optional DOMString value = "");
+  boolean queryCommandEnabled(DOMString commandId);
+  boolean queryCommandSupported(DOMString commandId);
 };
 
 // HTML: every document Aurora creates is an HTML document.

@@ -75,7 +75,7 @@ pub(super) fn illegal_invocation(scope: &mut v8::PinScope<'_, '_>) {
 }
 
 /// Define a configurable, writable operation `name` on `prototype`.
-pub(super) fn operation<'s>(
+pub(in crate::js_v8) fn operation<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     prototype: v8::Local<'s, v8::Object>,
     name: &str,
