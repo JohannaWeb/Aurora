@@ -1,7 +1,14 @@
 use super::BlitzDocument;
 
-/// Elements that scroll, found by their `id`.
+/// Elements and how they scroll, found by their `id`.
 impl BlitzDocument {
+    pub(crate) fn element_rect(&self, id: &str) -> Option<vello::kurbo::Rect> {
+        let id = self.inner.get_element_by_id(id)?;
+        let rect = self.inner.get_client_bounding_rect(id)?;
+        let size = (rect.width, rect.height);
+        Some(vello::kurbo::Rect::from_origin_size((rect.x, rect.y), size))
+    }
+
     /// How far down the element is scrolled.
     pub(crate) fn element_scroll(&self, id: &str) -> f64 {
         let node = self.inner.get_element_by_id(id);

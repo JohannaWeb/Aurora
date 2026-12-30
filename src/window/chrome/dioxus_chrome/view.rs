@@ -125,7 +125,7 @@ fn Sidebar(props: ChromeProps) -> Element {
             div { class: "foot",
                 span { class: "identity", "{props.identity_initials}" }
                 span { class: "counters", "{props.diagnostics}" }
-                span { "{props.version}" }
+                span { class: "version", "{props.version}" }
             }
         }
     }
@@ -143,7 +143,7 @@ fn AddressPanel(props: ChromeProps) -> Element {
     let is_elsewhere = !props.address.host.is_empty() && typed.text() != here;
     rsx! {
         div { class: "stage",
-            div { class: "panel", "data-hit": "address-panel",
+            div { class: "panel", id: "panel", "data-hit": "address-panel",
                 div { class: "typing",
                     Icon { shape: icons::SEARCH }
                     input { id: TYPED, placeholder: "Enter an address" }
@@ -160,12 +160,13 @@ fn AddressPanel(props: ChromeProps) -> Element {
 }
 
 fn document(view: fn(ChromeProps) -> Element, props: ChromeProps, css: &str) -> String {
+    let class = if props.glass { "glass" } else { "" };
     let mut vdom = VirtualDom::new_with_props(view, props);
     vdom.rebuild_in_place();
     let body = dioxus_ssr::render(&vdom);
     format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>{CSS}{css}</style></head>\
-         <body>{body}</body></html>"
+         <body class=\"{class}\">{body}</body></html>"
     )
 }
 
@@ -178,7 +179,7 @@ pub(super) fn sidebar_html(props: ChromeProps, insets: Insets) -> String {
         bottom,
     } = insets;
     let css = format!(
-        "body {{ background: var(--sky); }}\n.sidebar {{ width: {left}px; }}\n\
+        "body {{ background: var(--behind); }}\n.sidebar {{ width: {left}px; }}\n\
          .card {{ left: {left}px; top: {top}px; right: {right}px; bottom: {bottom}px; }}\n"
     );
     document(Sidebar, props, &css)

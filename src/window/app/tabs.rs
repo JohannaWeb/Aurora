@@ -22,9 +22,10 @@ impl Tab {
 }
 
 impl AuroraApp {
-    /// When to look whether a tab's icon has arrived.
-    pub(in crate::window) fn icon_deadline(&self, now: Instant) -> Option<Instant> {
-        let is_loading = self.tabs.iter().any(|tab| tab.icon.is_loading());
+    /// When to look whether a tab's icon or the wallpaper has arrived.
+    pub(in crate::window) fn picture_deadline(&self, now: Instant) -> Option<Instant> {
+        let is_loading =
+            self.glass.is_loading() || self.tabs.iter().any(|tab| tab.icon.is_loading());
         is_loading.then(|| now + Duration::from_millis(50))
     }
 

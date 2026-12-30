@@ -5,7 +5,11 @@ use super::view::{TYPED, address_panel_html, sidebar_html};
 use super::{ChromeHit, ChromeProps};
 use crate::blitz_document::BlitzDocument;
 use crate::identity::Identity;
+use crate::window::glass::Glass;
 use crate::window::insets::Insets;
+
+/// As in the style sheet.
+const PANEL_RADIUS: f64 = 16.0;
 
 /// Paints the browser's interface and knows what the pointer is on in it.
 #[derive(Default)]
@@ -53,7 +57,11 @@ impl ChromeRenderer {
     }
 
     /// What belongs in front of the page.
-    pub(in crate::window) fn paint_over_page(&mut self, scene: &mut Scene) {
+    pub(in crate::window) fn paint_over_page(&mut self, scene: &mut Scene, glass: &Glass) {
+        let panel = (self.address_panel.doc()).and_then(|doc| doc.element_rect("panel"));
+        if let Some(panel) = panel {
+            glass.paint(scene, &panel.to_rounded_rect(PANEL_RADIUS));
+        }
         self.address_panel.paint(scene);
     }
 

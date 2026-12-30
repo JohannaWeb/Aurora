@@ -64,6 +64,10 @@ impl winit::application::ApplicationHandler for AuroraApp {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => self.handle_resize(size.width, size.height),
+            WindowEvent::Moved(_) => {
+                self.place_glass();
+                self.request_redraw();
+            }
             WindowEvent::Focused(focused) => {
                 // The next frame passes it to the page.
                 self.window_focused = focused;
@@ -150,6 +154,7 @@ impl AuroraApp {
         if let Some(surface) = self.surface.as_mut() {
             self.context.resize_surface(surface, width, height);
         }
+        self.place_glass();
         self.reflow(width, height);
         self.request_redraw();
     }
@@ -187,12 +192,12 @@ impl AuroraApp {
             .then(|| crate::clock::now() + std::time::Duration::from_millis(8));
         let now = crate::clock::now();
         let chrome_deadline = self.tab().chrome_deadline(now);
-        let icon_deadline = self.icon_deadline(now);
+        let picture_deadline = self.picture_deadline(now);
         let next_deadline = [
             self.next_runtime_deadline(),
             media_deadline,
             chrome_deadline,
-            icon_deadline,
+            picture_deadline,
         ]
         .into_iter()
         .flatten()

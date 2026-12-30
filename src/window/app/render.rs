@@ -1,5 +1,5 @@
 use std::time::{Duration, Instant};
-use vello::kurbo::{Affine, RoundedRect};
+use vello::kurbo::{Affine, Rect, RoundedRect};
 use vello::peniko::{Color, Fill};
 use vello::{Renderer, RendererOptions, Scene, wgpu};
 
@@ -24,6 +24,11 @@ impl AuroraApp {
 
         let mut scene = Scene::new();
         if !self.fullscreen {
+            if self.glass.poll() {
+                self.place_glass();
+            }
+            let window = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
+            self.glass.paint(&mut scene, &window);
             let props = self.chrome_props();
             let identity = self.input().identity.clone();
             let insets = self.insets();
@@ -32,7 +37,7 @@ impl AuroraApp {
         }
         paint_content_layer(self, &mut scene, width, height);
         if !self.fullscreen {
-            self.chrome.paint_over_page(&mut scene);
+            self.chrome.paint_over_page(&mut scene, &self.glass);
         }
 
         let (pending_video, active_video_ids) = self
@@ -102,6 +107,30 @@ impl AuroraApp {
         device_handle.queue.present(surface_texture);
     }
 
+    /// Lines the wallpaper up with the desktop's. Wayland doesn't tell where a
+    /// window is; the wallpaper fills the window then.
+    pub(in crate::window) fn place_glass(&mut self) {
+        let Some(window) = &self.window else { return };
+        let rect = |x: i32, y: i32, size: winit::dpi::PhysicalSize<u32>| {
+            let origin = (f64::from(x), f64::from(y));
+            let size = (f64::from(size.width), f64::from(size.height));
+            Rect::from_origin_size(origin, size)
+        };
+        let size = window.inner_size();
+        let position = window.inner_position().ok();
+        let (window, screen) = match (position, window.current_monitor()) {
+            (Some(at), Some(screen)) => {
+                let origin = screen.position();
+                (
+                    rect(at.x, at.y, size),
+                    rect(origin.x, origin.y, screen.size()),
+                )
+            }
+            _ => (rect(0, 0, size), rect(0, 0, size)),
+        };
+        self.glass.put(window, screen);
+    }
+
     /// Chrome props for the live window: every tab's label plus the active
     /// tab's URL, telemetry, and identity. Refreshes DOM-walked labels and
     /// node counters only for tabs marked `chrome_dirty`, and not every frame.
@@ -147,6 +176,7 @@ impl AuroraApp {
         );
         props.url_edit = self.url_edit.clone();
         (props.essentials, props.active_essential) = self.essential_labels();
+        props.glass = self.glass.is_there();
         props.new_tab = active_tab.input.is_new_tab();
         (props.can_go_back, props.can_go_forward) = active_tab.can_traverse();
         props

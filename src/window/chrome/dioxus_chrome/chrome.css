@@ -3,7 +3,11 @@
     --dim: rgba(255, 238, 246, .78);
     --glass: rgba(255, 255, 255, .13);
     --glass-hover: rgba(255, 255, 255, .2);
-    --glass-on: rgba(255, 255, 255, .3);
+    --glass-on: rgba(255, 255, 255, .28);
+    /* Light that catches on the edge of a piece of glass. */
+    --edge: inset 0 0 0 1px rgba(255, 255, 255, .1), inset 0 1px 0 rgba(255, 255, 255, .22);
+    --edge-on: inset 0 0 0 1px rgba(255, 255, 255, .16), inset 0 1px 0 rgba(255, 255, 255, .4),
+        0 2px 10px rgba(70, 12, 46, .2);
     --sky:
         radial-gradient(30% 30% at 2% 0%, rgba(222, 104, 156, .8), transparent),
         radial-gradient(40% 46% at 56% 0%, rgba(240, 156, 208, .75), transparent),
@@ -13,6 +17,13 @@
         radial-gradient(40% 40% at 30% 100%, rgba(214, 108, 160, .8), transparent),
         radial-gradient(36% 40% at 100% 100%, rgba(140, 64, 124, .8), transparent),
         rgb(184, 84, 134);
+}
+/* Without a wallpaper, the interface brings a picture of its own. */
+body { --behind: var(--sky); --panel: rgb(150, 62, 108); --empty: rgba(255, 255, 255, .1); }
+body.glass {
+    --behind: linear-gradient(rgba(78, 12, 50, .36), rgba(78, 12, 50, .36));
+    --panel: rgba(92, 18, 62, .52);
+    --empty: rgba(255, 255, 255, .2);
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body { width: 100%; height: 100%; overflow: hidden; }
@@ -27,9 +38,9 @@ body { font-family: system-ui, sans-serif; font-size: 13px; line-height: 18px; c
 
 .card {
     position: absolute; border-radius: 10px; background: white;
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 4px 18px rgba(70, 12, 46, .38);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .14), 0 4px 18px rgba(70, 12, 46, .34);
 }
-.card.empty { background: rgba(255, 255, 255, .1); }
+.card.empty { background: var(--empty); box-shadow: 0 0 0 1px rgba(255, 255, 255, .14); }
 
 .sidebar {
     position: absolute; left: 0; top: 0; bottom: 0; padding: 8px;
@@ -43,21 +54,21 @@ body { font-family: system-ui, sans-serif; font-size: 13px; line-height: 18px; c
 
 .address {
     display: flex; align-items: center; gap: 10px; flex: none;
-    height: 40px; margin-top: 8px; padding: 0 12px;
-    border-radius: 10px; background: var(--glass);
+    height: 42px; margin-top: 8px; padding: 0 13px;
+    border-radius: 12px; background: var(--glass); box-shadow: var(--edge);
 }
 .address:hover { background: var(--glass-hover); }
 
 .essentials {
-    display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; flex: none; margin-top: 12px;
+    display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; flex: none; margin-top: 8px;
 }
 .tile {
     position: relative; display: flex; align-items: center; justify-content: center;
-    height: 46px; border-radius: 10px; background: var(--glass);
+    height: 50px; border-radius: 12px; background: var(--glass); box-shadow: var(--edge);
 }
 .tile:hover { background: var(--glass-hover); }
-.tile.on { background: var(--glass-on); box-shadow: 0 1px 4px rgba(70, 12, 46, .18); }
-.unpin { position: absolute; top: 2px; right: 2px; display: none; padding: 2px; border-radius: 5px; }
+.tile.on { background: var(--glass-on); box-shadow: var(--edge-on); }
+.unpin { position: absolute; top: 3px; right: 3px; display: none; padding: 2px; border-radius: 5px; }
 .unpin .icon, .unpin svg { width: 12px; height: 12px; }
 .tile:hover .unpin { display: block; }
 
@@ -67,11 +78,11 @@ body { font-family: system-ui, sans-serif; font-size: 13px; line-height: 18px; c
 }
 .tab {
     display: flex; align-items: center; gap: 10px;
-    height: 38px; margin-bottom: 4px; padding: 0 8px 0 10px; border-radius: 10px;
+    height: 40px; margin-bottom: 4px; padding: 0 8px 0 11px; border-radius: 12px;
 }
 .tab:hover { background: var(--glass); }
-.tab.on { background: var(--glass-on); box-shadow: 0 1px 4px rgba(70, 12, 46, .18); }
-.tab.new { color: var(--dim); padding-left: 12px; }
+.tab.on { background: var(--glass-on); box-shadow: var(--edge-on); }
+.tab.new { color: var(--dim); padding-left: 13px; gap: 12px; }
 .letter {
     flex: none; width: 20px; height: 20px; border-radius: 6px;
     font-size: 11px; line-height: 20px; font-weight: 700; text-align: center; color: white;
@@ -97,12 +108,17 @@ body { font-family: system-ui, sans-serif; font-size: 13px; line-height: 18px; c
     flex: none; width: 24px; height: 24px; border-radius: 12px; background: var(--glass-on);
     font-size: 10px; line-height: 24px; font-weight: 700; text-align: center; color: var(--ink);
 }
+/* About the page, for who looks for it. */
 .counters { flex: 1; white-space: nowrap; }
+.counters, .version { opacity: 0; }
+.foot:hover .counters, .foot:hover .version { opacity: 1; }
 
 .stage { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; justify-content: center; }
 .panel {
     width: 640px; max-width: 90%; height: max-content; margin-top: 18vh; border-radius: 16px; overflow: hidden;
-    background: rgb(150, 62, 108); box-shadow: 0 0 0 1px rgba(255, 255, 255, .2), 0 18px 60px rgba(50, 6, 32, .55);
+    background: var(--panel);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .16), inset 0 1px 0 rgba(255, 255, 255, .34),
+        0 18px 60px rgba(50, 6, 32, .5);
 }
 .typing { display: flex; align-items: center; gap: 2px; height: 60px; padding: 0 20px; font-size: 18px; line-height: 26px; white-space: nowrap; }
 .typing .icon { margin-right: 12px; }

@@ -16,6 +16,7 @@ use winit::window::Window;
 
 use self::render::LastGoodSceneState;
 use super::chrome::{ChromeRenderer, TabLabel};
+use super::glass::Glass;
 use super::input::WindowInput;
 use super::insets::Insets;
 use crate::media::gpu_yuv::GpuVideoCompositor;
@@ -96,6 +97,7 @@ pub(super) struct AuroraApp {
     pub(super) mouse_y: f64,
     pub(super) modifiers: winit::keyboard::ModifiersState,
     pub(super) chrome: ChromeRenderer,
+    pub(super) glass: Glass,
     /// `Some(buffer)` while the address bar has keyboard focus. Window-level
     /// rather than per-tab: switching tabs drops an in-progress edit, like
     /// mainstream browsers.
@@ -131,6 +133,7 @@ impl AuroraApp {
             mouse_y: 0.0,
             modifiers: winit::keyboard::ModifiersState::default(),
             chrome: ChromeRenderer::default(),
+            glass: Glass::default(),
             url_edit: None,
             selecting_address: false,
             pressed_page_target: None,
@@ -141,11 +144,12 @@ impl AuroraApp {
         }
     }
 
-    /// With the essentials of the user's profile.
+    /// With the essentials of the user's profile, on the user's desktop.
     pub(super) fn with_profile(input: WindowInput) -> Self {
         let essentials = essentials::Essentials::of_profile(&input.identity.did);
         Self {
             essentials,
+            glass: Glass::of_desktop(),
             ..Self::new(input)
         }
     }
