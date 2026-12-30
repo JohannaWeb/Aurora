@@ -14,18 +14,8 @@ cargo run --release -- "https://www.youtube.com/watch?v=9Y8OA70vmeY"
 
 <img width="1433" height="1036" alt="image" src="https://github.com/user-attachments/assets/ff5218d5-b881-4b92-8c7e-5395e9e9bad1" />
 
+<img width="2559" height="1409" alt="image" src="https://github.com/user-attachments/assets/bf14994b-b4ac-42a7-8bab-ce2da6341734" />
 
-Youtube results page:
-<img width="2048" height="1126" alt="image" src="https://github.com/user-attachments/assets/7c85966b-87c6-4b53-bc73-7eb273e23530" />
-<img width="2556" height="1404" alt="image" src="https://github.com/user-attachments/assets/35eb31b3-a4c8-4f09-a0c7-d58f096c4ce9" />
-<img width="1442" height="1030" alt="image" src="https://github.com/user-attachments/assets/cb0955cf-6b8e-4073-befc-30bf13280651" />
-
-Visual parity with chrome in some pages:
-<img width="3072" height="740" alt="image" src="https://github.com/user-attachments/assets/6e4096c5-0499-4613-8009-b222cebc37cf" />
-Youtube consent:
-<img width="1431" height="1056" alt="image" src="https://github.com/user-attachments/assets/6077ef4f-95b6-44c4-b8ff-e537d2915fc1" />
-Wikipedia:
-<img width="1080" height="794" alt="image" src="https://github.com/user-attachments/assets/6cc98bcf-0cea-42de-8d1c-707923a3ef52" />
 
 Aurora is an experimental browser engine in Rust. It is a crate and a binary
 that load pages from a URL, a string or a fixture, run their JavaScript, lay
