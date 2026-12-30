@@ -15,6 +15,7 @@ cargo run --release -- "https://www.youtube.com/watch?v=9Y8OA70vmeY"
 <img width="1433" height="1036" alt="image" src="https://github.com/user-attachments/assets/ff5218d5-b881-4b92-8c7e-5395e9e9bad1" />
 
 <img width="2559" height="1409" alt="image" src="https://github.com/user-attachments/assets/bf14994b-b4ac-42a7-8bab-ce2da6341734" />
+<img width="1024" height="564" alt="image" src="https://github.com/user-attachments/assets/23da69c3-0147-4aa4-b751-e0177fd1b477" />
 
 
 Aurora is an experimental browser engine in Rust. It is a crate and a binary
