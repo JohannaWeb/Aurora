@@ -1,182 +1,167 @@
-use super::hit_test::{
-    TAB_GAP, TAB_HEIGHT, TAB_MAX_WIDTH, TAB_STRIP_LEFT, TAB_TOP, TabStrip, URLBAR_HEIGHT,
-    URLBAR_LEFT, URLBAR_RIGHT_INSET, URLBAR_TOP,
-};
+use super::address::{Connection, typed_end};
 use super::*;
-use crate::identity::{Capabilities, Identity, IdentityKind};
+use crate::identity::{Capabilities, IdentityKind};
+use crate::window::insets::Insets;
 
-const WIN_W: f64 = 1000.0;
+const SIZE: (u32, u32) = (1000, 700);
 
-#[test]
-fn hit_test_resolves_tabs_close_buttons_and_new_tab() {
-    let tab0_left = TAB_STRIP_LEFT;
-    let tab1_left = TAB_STRIP_LEFT + TAB_MAX_WIDTH + TAB_GAP;
-    let y = TAB_TOP + TAB_HEIGHT / 2.0;
-
-    assert_eq!(
-        chrome_hit_test(tab0_left + 10.0, y, 2, WIN_W),
-        Some(ChromeHit::ActivateTab(0))
-    );
-    assert_eq!(
-        chrome_hit_test(tab1_left + 10.0, y, 2, WIN_W),
-        Some(ChromeHit::ActivateTab(1))
-    );
-    assert_eq!(
-        chrome_hit_test(tab0_left + TAB_MAX_WIDTH - 5.0, y, 2, WIN_W),
-        Some(ChromeHit::CloseTab(0))
-    );
-    assert_eq!(
-        chrome_hit_test(tab1_left + TAB_MAX_WIDTH + TAB_GAP + 8.0, y, 2, WIN_W),
-        Some(ChromeHit::NewTab)
-    );
-    // In the gap between tabs: nothing.
-    assert_eq!(
-        chrome_hit_test(tab0_left + TAB_MAX_WIDTH + 2.0, y, 2, WIN_W),
-        None
-    );
-    // Outside the tab band vertically: nothing.
-    assert_eq!(
-        chrome_hit_test(tab0_left + 10.0, TAB_TOP + TAB_HEIGHT + 5.0, 2, WIN_W),
-        None
-    );
-    // Left of the strip (brand area): nothing.
-    assert_eq!(chrome_hit_test(50.0, y, 2, WIN_W), None);
-}
-
-#[test]
-fn hit_test_resolves_url_bar() {
-    let y = URLBAR_TOP + URLBAR_HEIGHT / 2.0;
-
-    assert_eq!(
-        chrome_hit_test(URLBAR_LEFT + 40.0, y, 1, WIN_W),
-        Some(ChromeHit::UrlBar)
-    );
-    assert_eq!(chrome_hit_test(20.0, y, 1, WIN_W), Some(ChromeHit::Back));
-    assert_eq!(chrome_hit_test(44.0, y, 1, WIN_W), Some(ChromeHit::Forward));
-    assert_eq!(chrome_hit_test(68.0, y, 1, WIN_W), Some(ChromeHit::Reload));
-    // Left of the bar (nav gap): nothing.
-    assert_eq!(chrome_hit_test(URLBAR_LEFT - 10.0, y, 1, WIN_W), None);
-    // Right of the bar, inside the diagnostics inset: nothing.
-    assert_eq!(
-        chrome_hit_test(WIN_W - URLBAR_RIGHT_INSET + 10.0, y, 1, WIN_W),
-        None
-    );
-    // Row 1 above the bar is not the bar.
-    assert_ne!(
-        chrome_hit_test(URLBAR_LEFT + 40.0, TAB_TOP + 2.0, 1, WIN_W),
-        Some(ChromeHit::UrlBar)
-    );
-}
-
-#[test]
-fn edit_display_appends_caret_and_keeps_the_tail_visible() {
-    assert_eq!(edit_display("example.com", 12), "example.com|");
-    assert_eq!(edit_display("example.com", 11), "…ample.com|");
-    assert_eq!(edit_display("", 0), "…|");
-}
-
-#[test]
-fn chrome_html_renders_every_tab_with_positioned_slots() {
-    let identity = Identity::new(
+fn identity() -> Identity {
+    Identity::new(
         "did:aurora:test",
         "Aurora Test",
         IdentityKind::Agent,
-        Capabilities::sandboxed().unrestricted_local_files(true),
-    );
-    let dom =
-        crate::html::Parser::new("<html><head><title>Alpha</title></head><body></body></html>")
-            .parse_document();
-    let props = ChromeProps::from_tabs(
-        "https://example.com/",
-        &dom,
-        &identity,
-        vec!["Alpha".into(), "Beta".into()],
-        1,
-    );
-    let html = chrome_html(props, WIN_W as u32);
-
-    assert!(html.contains("tab tab-off slot-0"));
-    assert!(html.contains("tab tab-on slot-1"));
-    assert!(html.contains("Alpha"));
-    assert!(html.contains("Beta"));
-    assert!(html.contains(".slot-1 { left: 356px; width: 200px; }"));
-    assert!(html.contains("tab-new"));
-    // Idle address bar shows the page URL.
-    assert!(html.contains("urlbar urlbar-off"));
-    assert!(html.contains("example.com"));
-}
-
-#[test]
-fn chrome_html_renders_the_edit_buffer_when_the_bar_is_focused() {
-    let identity = Identity::new(
-        "did:aurora:test",
-        "Aurora Test",
-        IdentityKind::Agent,
-        Capabilities::sandboxed().unrestricted_local_files(true),
-    );
-    let dom = crate::html::Parser::new("<html><body></body></html>").parse_document();
-    let mut props = ChromeProps::from_render_state("https://example.com/", &dom, &identity);
-    props.url_edit = Some("wikipedia.o".to_string());
-
-    let html = chrome_html(props, WIN_W as u32);
-
-    assert!(html.contains("urlbar urlbar-on"));
-    assert!(html.contains("url url-edit"));
-    assert!(html.contains("wikipedia.o|"), "buffer + caret is rendered");
-    assert!(
-        !html.contains("example.com/"),
-        "page URL is replaced while editing"
-    );
-}
-
-#[test]
-fn tab_label_prefers_title_and_falls_back_to_host() {
-    let titled = crate::html::Parser::new(
-        "<html><head><title>  Page Title  </title></head><body></body></html>",
+        Capabilities::sandboxed(),
     )
-    .parse_document();
-    assert_eq!(tab_label("https://example.com/x", &titled), "Page Title");
+}
 
-    let untitled = crate::html::Parser::new("<html><body>hi</body></html>").parse_document();
-    assert_eq!(tab_label("https://example.com/x", &untitled), "example.com");
+fn label(title: &str) -> TabLabel {
+    let dom = crate::html::Parser::new(&format!("<title>{title}</title>")).parse_document();
+    TabLabel::new("https://www.example.com/", &dom)
+}
+
+fn props(tab_count: usize, active_tab: usize) -> ChromeProps {
+    let tabs = (0..tab_count).map(|i| label(&format!("Tab {i}"))).collect();
+    let url = "https://www.example.com/a/page?q=1";
+    ChromeProps::new(
+        url,
+        "1 nodes · 1 text".into(),
+        &identity(),
+        tabs,
+        active_tab,
+    )
+}
+
+fn shown(props: ChromeProps) -> ChromeRenderer {
+    let mut chrome = ChromeRenderer::default();
+    chrome.show(props, Insets::BROWSER, SIZE, &identity());
+    chrome
+}
+
+/// Everything that the pointer meets from top to bottom at `x`.
+fn hits_down(chrome: &mut ChromeRenderer, x: f32) -> Vec<ChromeHit> {
+    let mut hits: Vec<_> = (0..SIZE.1)
+        .filter_map(|y| chrome.hit_test(x, y as f32 + 0.5))
+        .collect();
+    hits.dedup();
+    hits
 }
 
 #[test]
-fn text_is_cut_to_the_cells_it_has() {
-    assert_eq!(truncate("Aurora", 6), "Aurora");
-    assert_eq!(truncate("Aurora", 5), "Auro…");
-    assert_eq!(truncate("GitHub - Johanna", 8), "GitHub…");
-    assert_eq!(truncate("日本語", 5), "日本…");
-    assert_eq!(truncate("Aurora", 2), "Au");
-    assert_eq!(truncate("Aurora", 0), "");
-}
-
-/// Every tab and the button for a new one stay in the window, however many
-/// there are.
-#[test]
-fn tabs_share_the_room_there_is() {
-    let y = TAB_TOP + TAB_HEIGHT / 2.0;
-    let count = 30;
-    let strip = TabStrip::new(count, WIN_W);
-    for i in 0..count {
-        let last_pixel = strip.tab_left(i) + strip.tab_width() - 1.0;
-        assert_eq!(
-            chrome_hit_test(last_pixel, y, count, WIN_W),
-            Some(ChromeHit::ActivateTab(i))
-        );
-    }
-    let plus = strip.new_tab_left() + 8.0;
-    assert!(plus < WIN_W - 60.0);
+fn the_pointer_finds_what_the_sidebar_shows() {
+    let mut chrome = shown(props(3, 1));
     assert_eq!(
-        chrome_hit_test(plus, y, count, WIN_W),
-        Some(ChromeHit::NewTab)
+        hits_down(&mut chrome, 100.0),
+        [
+            ChromeHit::Address,
+            ChromeHit::ActivateTab(0),
+            ChromeHit::ActivateTab(1),
+            ChromeHit::ActivateTab(2),
+            ChromeHit::NewTab,
+        ]
+    );
+    // Only the active tab and the one under the pointer can be closed.
+    let right = Insets::BROWSER.left - 26.0;
+    let closable: Vec<_> = hits_down(&mut chrome, right)
+        .into_iter()
+        .filter(|hit| matches!(hit, ChromeHit::CloseTab(_)))
+        .collect();
+    assert_eq!(closable, [ChromeHit::CloseTab(1)]);
+    assert_eq!(chrome.hit_test(Insets::BROWSER.left + 50.0, 300.0), None);
+}
+
+#[test]
+fn buttons_that_would_do_nothing_are_off() {
+    let across = |chrome: &mut ChromeRenderer| {
+        let hits = (0..248).filter_map(|x| chrome.hit_test(x as f32, 24.0));
+        let mut hits: Vec<_> = hits.collect();
+        hits.dedup();
+        hits
+    };
+    let mut state = props(1, 0);
+    assert_eq!(across(&mut shown(state.clone())), [ChromeHit::Reload]);
+    state.can_go_back = true;
+    state.can_go_forward = true;
+    assert_eq!(
+        across(&mut shown(state)),
+        [ChromeHit::Back, ChromeHit::Forward, ChromeHit::Reload]
     );
 }
 
 #[test]
-fn the_badge_says_how_the_page_got_here() {
-    assert_eq!(connection_label("https://a.com/"), Some("TLS"));
-    assert_eq!(connection_label("http://a.com/"), Some("HTTP"));
-    assert_eq!(connection_label("file:///a.html"), Some("FILE"));
-    assert_eq!(connection_label("about:blank"), None);
+fn a_long_list_of_tabs_scrolls_to_the_active_one() {
+    let mut chrome = shown(props(40, 0));
+    let last = ChromeHit::ActivateTab(39);
+    assert!(!hits_down(&mut chrome, 100.0).contains(&last));
+    chrome.show(props(40, 39), Insets::BROWSER, SIZE, &identity());
+    assert!(hits_down(&mut chrome, 100.0).contains(&last));
+
+    // The list stays where it is when something else changes.
+    assert!(chrome.scroll_tabs(-400.0));
+    let before = hits_down(&mut chrome, 100.0);
+    assert!(!before.contains(&last));
+    let mut changed = props(40, 39);
+    changed.can_go_back = true;
+    chrome.show(changed, Insets::BROWSER, SIZE, &identity());
+    assert_eq!(hits_down(&mut chrome, 100.0), before);
+    assert!(chrome.scroll_tabs(-9000.0));
+    assert!(!chrome.scroll_tabs(-10.0));
+}
+
+#[test]
+fn the_address_panel_is_over_the_page_while_typing() {
+    let mut state = props(1, 0);
+    let mut chrome = shown(state.clone());
+    let middle = (SIZE.0 as f32 / 2.0, 150.0);
+    assert_eq!(chrome.hit_test(middle.0, middle.1), None);
+    state.url_edit = Some("wikipedia.o".into());
+    chrome.show(state.clone(), Insets::BROWSER, SIZE, &identity());
+    let hit = chrome.hit_test(middle.0, middle.1);
+    assert_eq!(hit, Some(ChromeHit::AddressPanel));
+    // What is next to it stays within reach.
+    assert_eq!(chrome.hit_test(100.0, 60.0), Some(ChromeHit::Address));
+    state.url_edit = None;
+    chrome.show(state, Insets::BROWSER, SIZE, &identity());
+    assert_eq!(chrome.hit_test(middle.0, middle.1), None);
+}
+
+#[test]
+fn addresses_put_the_host_first() {
+    // The page of a new tab has no address that is of use to anyone.
+    assert_eq!(Address::new("aurora://local").host, "");
+    let parts = |url: &str| {
+        let address = Address::new(url);
+        (address.connection, address.host, address.rest)
+    };
+    let expected = |connection, host: &str, rest: &str| (connection, host.into(), rest.into());
+    assert_eq!(
+        parts("https://www.a.com/b?c=1"),
+        expected(Connection::Encrypted, "a.com", "/b?c=1")
+    );
+    assert_eq!(
+        parts("http://user:secret@a.com:8080/"),
+        expected(Connection::Open, "a.com:8080", "")
+    );
+    assert_eq!(
+        parts("file:///home/me/page.html"),
+        expected(Connection::File, "page.html", "")
+    );
+    assert_eq!(parts("about:blank"), expected(Connection::Internal, "", ""));
+}
+
+#[test]
+fn typing_stays_visible_at_the_end() {
+    assert_eq!(typed_end("example.com", 11), "example.com");
+    assert_eq!(typed_end("example.com", 4), "….com");
+}
+
+#[test]
+fn tab_labels_prefer_the_title_and_fall_back_to_the_host() {
+    let titled = label("  Page Title  ");
+    assert_eq!(
+        (titled.title.as_str(), titled.letter.as_str()),
+        ("Page Title", "E")
+    );
+    let untitled = crate::html::Parser::new("<body>hi</body>").parse_document();
+    let label = TabLabel::new("https://example.com/x", &untitled);
+    assert_eq!(label.title, "example.com");
 }

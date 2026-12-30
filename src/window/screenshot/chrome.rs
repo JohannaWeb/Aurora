@@ -1,33 +1,38 @@
-//! Screenshot chrome rendering.
-//!
-//! The chrome is authored once as a Dioxus component (see
-//! `window::chrome::dioxus_chrome`) and drawn by Blitz here as in the window.
+//! The browser's interface in screenshots, drawn by Blitz as in the window.
 
-use super::{ScreenshotImage, blit_rgba};
-use crate::blitz_document::BlitzDocument;
-use crate::identity::Identity;
-use crate::window::chrome::{CHROME_HEIGHT, ChromeProps, chrome_html};
+use super::ScreenshotImage;
+use crate::window::chrome::{ChromeProps, ChromeRenderer, TabLabel};
+use crate::window::input::WindowInput;
+use crate::window::insets::Insets;
 use anyrender::ImageRenderer;
 use anyrender_vello::VelloImageRenderer;
 
 pub(super) fn render_browser_chrome(
     img: &mut ScreenshotImage,
-    width: u32,
-    url: &str,
-    dom: &crate::dom::NodePtr,
-    identity: &Identity,
+    size: (u32, u32),
+    input: &WindowInput,
 ) {
-    let html = chrome_html(ChromeProps::from_render_state(url, dom, identity), width);
-    let Some(mut doc) = BlitzDocument::try_from_html(&html, None, identity, width, CHROME_HEIGHT)
-    else {
+    let url = input.display_url();
+    let props = ChromeProps::new(
+        &url,
+        ChromeProps::diagnostics_for_dom(&input.dom),
+        &input.identity,
+        vec![TabLabel::new(&url, &input.dom)],
+        0,
+    );
+    let mut chrome = ChromeRenderer::default();
+    chrome.show(props, Insets::BROWSER, size, &input.identity);
+    let Some(doc) = chrome.document_behind_page() else {
         return;
     };
     let mut pixels = Vec::new();
-    VelloImageRenderer::new(width, CHROME_HEIGHT).render_to_vec(
+    VelloImageRenderer::new(size.0, size.1).render_to_vec(
         |painter| {
-            let _paint_result = doc.paint_with(painter, width, CHROME_HEIGHT);
+            let _paint_result = doc.paint_with(painter, size.0, size.1);
         },
         &mut pixels,
     );
-    blit_rgba(&pixels, width, CHROME_HEIGHT, img, 0, 0);
+    if let Some(painted) = ScreenshotImage::from_raw(size.0, size.1, pixels) {
+        *img = painted;
+    }
 }

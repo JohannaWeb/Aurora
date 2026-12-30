@@ -1,5 +1,5 @@
 use crate::window::app::AuroraApp;
-use crate::window::chrome::{ChromeHit, chrome_hit_test};
+use crate::window::chrome::ChromeHit;
 
 impl AuroraApp {
     fn current_modifiers(&self) -> u32 {
@@ -10,12 +10,20 @@ impl AuroraApp {
     }
 
     fn content_coords(&self) -> (f32, f32, f32, f32) {
-        let chrome_h = self.chrome_height() as f64;
-        let client_x = self.mouse_x as f32;
-        let client_y = (self.mouse_y - chrome_h) as f32;
-        let content_x = client_x;
-        let content_y = (self.mouse_y - chrome_h + self.tab().scroll_y) as f32;
-        (client_x, client_y, content_x, content_y)
+        let insets = self.insets();
+        let client_x = self.mouse_x as f32 - insets.left;
+        let client_y = self.mouse_y as f32 - insets.top;
+        let content_y = client_y + self.tab().scroll_y as f32;
+        (client_x, client_y, client_x, content_y)
+    }
+
+    /// Whether the pointer is on the page and nothing covers it there.
+    pub(super) fn is_over_page(&mut self) -> bool {
+        let (x, y, _, _) = self.content_coords();
+        let page = self.page_size();
+        (0.0..page.width).contains(&x)
+            && (0.0..page.height).contains(&y)
+            && self.chrome_hit_at_cursor() != Some(ChromeHit::AddressPanel)
     }
 
     pub(super) fn sync_blitz_scroll(&self) {
@@ -50,13 +58,11 @@ impl AuroraApp {
         }
     }
 
-    fn chrome_hit_at_cursor(&self) -> Option<ChromeHit> {
-        let width = self
-            .surface
-            .as_ref()
-            .map(|s| s.config.width as f64)
-            .unwrap_or_else(|| self.input().viewport.borrow().width as f64);
-        chrome_hit_test(self.mouse_x, self.mouse_y, self.tabs.len(), width)
+    fn chrome_hit_at_cursor(&mut self) -> Option<ChromeHit> {
+        if self.fullscreen {
+            return None;
+        }
+        (self.chrome).hit_test(self.mouse_x as f32, self.mouse_y as f32)
     }
 
     /// Sends the page the pointer's move onto `target` (`None`: off the page).
@@ -83,11 +89,18 @@ impl AuroraApp {
     }
 
     pub(super) fn update_hover_and_cursor(&mut self) {
-        if self.mouse_y < self.chrome_height() as f64 {
+        let is_over_page = self.is_over_page();
+        let pointer = (!is_over_page).then_some((self.mouse_x as f32, self.mouse_y as f32));
+        if self.chrome.point_at(pointer) {
+            self.request_redraw();
+        }
+        if !is_over_page {
             self.move_page_pointer(None);
             self.clear_page_hover();
             let icon = match self.chrome_hit_at_cursor() {
-                Some(ChromeHit::UrlBar) => winit::window::CursorIcon::Text,
+                Some(ChromeHit::Address | ChromeHit::AddressPanel) => {
+                    winit::window::CursorIcon::Text
+                }
                 Some(_) => winit::window::CursorIcon::Pointer,
                 None => winit::window::CursorIcon::Default,
             };
@@ -116,16 +129,17 @@ impl AuroraApp {
     }
 
     pub(super) fn handle_mouse_press(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
-        // Clicks in the chrome band go to the tab strip or address bar, not
-        // the page. Any click that isn't on the bar drops bar focus.
-        if self.mouse_y < self.chrome_height() as f64 {
+        // Any click next to the address panel closes it.
+        if !self.is_over_page() {
             self.pressed_page_target = None;
             let hit = self.chrome_hit_at_cursor();
-            if !matches!(hit, Some(ChromeHit::UrlBar)) && self.url_edit.take().is_some() {
+            if !matches!(hit, Some(ChromeHit::Address | ChromeHit::AddressPanel))
+                && self.url_edit.take().is_some()
+            {
                 self.request_redraw();
             }
             match hit {
-                Some(ChromeHit::UrlBar) => {
+                Some(ChromeHit::Address) => {
                     if self.url_edit.is_none() {
                         self.url_edit = Some(String::new());
                     }
@@ -160,7 +174,7 @@ impl AuroraApp {
                         self.load(&url, 0.0);
                     }
                 }
-                None => {}
+                Some(ChromeHit::AddressPanel) | None => {}
             }
             return;
         }
@@ -169,7 +183,6 @@ impl AuroraApp {
 
     /// The primary button went down over the page.
     pub(super) fn press_page(&mut self) {
-        // A click into the page drops address-bar focus.
         if self.url_edit.take().is_some() {
             self.request_redraw();
         }
@@ -213,7 +226,7 @@ impl AuroraApp {
         let Some((tab_idx, press_node, press_x, press_y)) = pressed else {
             return;
         };
-        if tab_idx != self.active || self.mouse_y < self.chrome_height() as f64 {
+        if tab_idx != self.active || !self.is_over_page() {
             return;
         }
 

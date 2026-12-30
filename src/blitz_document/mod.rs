@@ -11,6 +11,7 @@ mod mapping;
 mod net;
 mod paint;
 mod queries;
+mod scroll;
 mod tree_edits;
 mod video;
 

@@ -22,6 +22,18 @@ impl BlitzDocument {
         }
     }
 
+    /// The attribute `name` of the innermost element at that point that has it.
+    pub(crate) fn attribute_at(&self, x: f32, y: f32, name: &str) -> Option<String> {
+        let name = markup5ever::LocalName::from(name);
+        let mut node = self.inner.get_node(self.inner.hit(x, y)?.node_id)?;
+        loop {
+            if let Some(value) = node.data.attr(name.clone()) {
+                return Some(value.to_string());
+            }
+            node = self.inner.get_node(node.flat_parent()?)?;
+        }
+    }
+
     pub fn hit_test_dom_node(&self, x: f32, y: f32) -> Option<NodePtr> {
         let mut node_id = self.inner.hit(x, y)?.node_id;
         loop {

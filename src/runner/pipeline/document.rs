@@ -16,16 +16,13 @@ pub(crate) fn build_document(
     base_url: Option<String>,
     identity: Identity,
     viewport: ViewportSize,
-    chrome_height: f32,
+    insets: crate::window::Insets,
     boot: BootPump,
 ) -> crate::window::WindowInput {
     // `Parser::parse_document` links parent back-pointers once per document.
     let dom = Parser::new(html).parse_document();
 
-    let content_viewport = ViewportSize {
-        width: viewport.width,
-        height: (viewport.height - chrome_height).max(1.0),
-    };
+    let content_viewport = insets.page_size(viewport);
     let content_w = content_viewport.width as u32;
     let content_h = content_viewport.height as u32;
 

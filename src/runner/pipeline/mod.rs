@@ -21,14 +21,19 @@ pub(crate) use scripts::fetch_script;
 pub(crate) fn run_browser(cli: CliOptions, identity: Identity) -> Result<(), String> {
     let html = load_html(cli.input_url.as_deref(), &identity)?;
     let viewport = viewport_size();
-    let content_w = viewport.width as u32;
-    let content_h = (viewport.height - crate::window::BROWSER_CHROME_HEIGHT).max(1.0) as u32;
+    let insets = if will_open_window() {
+        crate::window::Insets::BROWSER
+    } else {
+        crate::window::Insets::NONE
+    };
+    let content = insets.page_size(viewport);
+    let (content_w, content_h) = (content.width as u32, content.height as u32);
     let window_input = build_document(
         &html,
         cli.input_url.clone(),
         identity,
         viewport,
-        crate::window::BROWSER_CHROME_HEIGHT,
+        insets,
         if will_open_window() {
             BootPump::Drain
         } else {

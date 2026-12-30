@@ -51,9 +51,8 @@ impl AuroraApp {
         }
         match received {
             Some(Ok(html)) => {
-                let chrome_height = self.chrome_height();
-                self.input_mut()
-                    .commit_html(&pending.url, &html, chrome_height);
+                let insets = self.insets();
+                self.input_mut().commit_html(&pending.url, &html, insets);
                 let (before, after) = self.tab().history.around();
                 if let Some(runtime) = self.input_mut().runtime.as_mut() {
                     runtime.set_session_history_around(before, after);
@@ -61,6 +60,7 @@ impl AuroraApp {
                 let tab = self.tab_mut();
                 tab.scroll_y = pending.scroll_y;
                 tab.chrome_dirty = true;
+                tab.chrome_refreshed = None;
                 tab.cached_content_key = None;
                 if let Some(doc) = self.input().blitz_doc.as_ref() {
                     doc.borrow_mut().set_scroll_y(pending.scroll_y);

@@ -1,5 +1,24 @@
 use super::{AuroraApp, Tab};
 use crate::window::input::WindowInput;
+use std::time::{Duration, Instant};
+
+impl Tab {
+    /// When to refresh what the browser shows about the page, if it changed.
+    pub(in crate::window) fn chrome_deadline(&self, now: Instant) -> Option<Instant> {
+        const INTERVAL: Duration = Duration::from_millis(500);
+        self.chrome_dirty
+            .then(|| self.chrome_refreshed.map_or(now, |at| at + INTERVAL))
+    }
+
+    /// Whether there is somewhere to go back and forward to.
+    pub(super) fn can_traverse(&self) -> (bool, bool) {
+        if let Some(runtime) = &self.input.runtime {
+            return runtime.can_traverse_history();
+        }
+        let (before, after) = self.history.around();
+        (before > 0, after > 0)
+    }
+}
 
 impl AuroraApp {
     /// Open a new tab showing the built-in new-tab page and make it active.
@@ -9,6 +28,7 @@ impl AuroraApp {
         let input = WindowInput::blank(
             self.input().identity.clone(),
             viewport,
+            self.insets(),
             self.home_url.as_deref(),
         );
         self.tabs.push(Tab::new(input));
@@ -75,9 +95,8 @@ impl AuroraApp {
     }
 
     pub(in crate::window) fn reflow(&mut self, width: u32, height: u32) {
-        let chrome_height = self.chrome_height();
+        let insets = self.insets();
         self.tab_mut().chrome_dirty = true;
-        self.input_mut()
-            .reflow_with_chrome(width, height, chrome_height);
+        self.input_mut().reflow_within(width, height, insets);
     }
 }

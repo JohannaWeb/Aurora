@@ -130,7 +130,7 @@ impl AuroraApp {
         event_loop: &winit::event_loop::ActiveEventLoop,
         key: Key,
     ) {
-        let chrome_h = self.chrome_height();
+        let page_step = (self.page_size().height - 40.0).max(20.0);
         let no_mods = !self.modifiers.control_key()
             && !self.modifiers.alt_key()
             && !self.modifiers.super_key();
@@ -183,14 +183,10 @@ impl AuroraApp {
                 self.scroll_by(-30.0);
             }
             Key::Named(NamedKey::PageDown) => {
-                let viewport = *self.input().viewport.borrow();
-                let page = (viewport.height - chrome_h - 40.0).max(20.0);
-                self.scroll_by(page);
+                self.scroll_by(page_step);
             }
             Key::Named(NamedKey::PageUp) => {
-                let viewport = *self.input().viewport.borrow();
-                let page = (viewport.height - chrome_h - 40.0).max(20.0);
-                self.scroll_by(-page);
+                self.scroll_by(-page_step);
             }
             Key::Named(NamedKey::Space) => {
                 if (self.fullscreen || self.has_active_media())
@@ -198,9 +194,7 @@ impl AuroraApp {
                 {
                     return;
                 }
-                let viewport = *self.input().viewport.borrow();
-                let page = (viewport.height - chrome_h - 40.0).max(20.0);
-                self.scroll_by(page);
+                self.scroll_by(page_step);
             }
             _ => {}
         }

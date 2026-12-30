@@ -3,10 +3,11 @@ use crate::render::ViewportSize;
 
 impl WindowInput {
     pub(crate) fn reflow(&mut self, width: u32, height: u32) {
-        self.reflow_with_chrome(width, height, crate::window::BROWSER_CHROME_HEIGHT);
+        self.reflow_within(width, height, crate::window::Insets::BROWSER);
     }
 
-    pub(crate) fn reflow_with_chrome(&mut self, width: u32, height: u32, chrome_height: f32) {
+    /// Lays the page out for a window of that size with `insets` around it.
+    pub(crate) fn reflow_within(&mut self, width: u32, height: u32, insets: crate::window::Insets) {
         if width == 0 || height == 0 {
             return;
         }
@@ -15,10 +16,7 @@ impl WindowInput {
             width: width as f32,
             height: height as f32,
         };
-        let content_viewport = ViewportSize {
-            width: viewport.width,
-            height: (viewport.height - chrome_height).max(1.0),
-        };
+        let content_viewport = insets.page_size(viewport);
 
         *self.viewport.borrow_mut() = viewport;
 

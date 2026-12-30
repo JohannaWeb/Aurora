@@ -1,12 +1,12 @@
 mod chrome;
 
-use super::BROWSER_CHROME_HEIGHT;
 use super::input::WindowInput;
+use super::insets::Insets;
 use crate::blitz_document::PaintResult;
-use crate::render::SnapshotRebuildReason;
+use crate::render::{SnapshotRebuildReason, ViewportSize};
 use anyrender::ImageRenderer;
 use anyrender_vello::VelloImageRenderer;
-use image::{ImageBuffer, Rgba};
+use image::{ImageBuffer, Pixel, Rgba};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Instant;
 
@@ -42,26 +42,18 @@ pub(super) fn render_to_file(mut input: WindowInput, path: &str) -> Result<(), S
         *pixel = Rgba([255, 255, 255, 255]);
     }
 
-    let chrome_offset = BROWSER_CHROME_HEIGHT.round() as i32;
+    chrome::render_browser_chrome(&mut img, (width, height), &input);
     let rendered_with_blitz = input
         .blitz_doc
         .as_ref()
         .map(|blitz_doc| {
             blitz_doc.borrow_mut().set_scroll_y(scroll_y);
-            render_blitz_content(blitz_doc, width, height, &mut img, chrome_offset)
+            render_blitz_content(blitz_doc, width, height, &mut img)
         })
         .unwrap_or(false);
     if !rendered_with_blitz {
         eprintln!("The page could not be painted; saving the screenshot without it");
     }
-    chrome::render_browser_chrome(
-        &mut img,
-        width,
-        &input.display_url(),
-        &input.dom,
-        &input.identity,
-    );
-
     img.save(path)
         .map_err(|e| format!("failed to save screenshot to {path}: {e}"))?;
     eprintln!("Screenshot saved to {}", path);
@@ -73,12 +65,15 @@ fn render_blitz_content(
     width: u32,
     height: u32,
     img: &mut ScreenshotImage,
-    chrome_offset: i32,
 ) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
-        let content_height = height
-            .saturating_sub(BROWSER_CHROME_HEIGHT.round() as u32)
-            .max(1);
+        let insets = Insets::BROWSER;
+        let page = insets.page_size(ViewportSize {
+            width: width as f32,
+            height: height as f32,
+        });
+        let (width, content_height) = (page.width as u32, page.height as u32);
+        let place = (insets.left as i32, insets.top as i32);
         blitz_doc
             .borrow_mut()
             .materialize_video_frames_to_cpu_rgba();
@@ -95,7 +90,7 @@ fn render_blitz_content(
         );
         match paint_result {
             PaintResult::PaintedCurrentFrame => {
-                blit_rgba(&content, width, content_height, img, 0, chrome_offset);
+                blit_rounded(&content, width, content_height, img, place);
                 true
             }
             PaintResult::PreservedLastGoodFrame
@@ -112,33 +107,29 @@ fn render_blitz_content(
     .unwrap_or(false)
 }
 
-fn blit_rgba(
-    src: &[u8],
-    src_width: u32,
-    src_height: u32,
-    dst: &mut ScreenshotImage,
-    dst_x: i32,
-    dst_y: i32,
-) {
-    for y in 0..src_height {
-        for x in 0..src_width {
-            let target_x = dst_x + x as i32;
-            let target_y = dst_y + y as i32;
-            if target_x < 0
-                || target_y < 0
-                || target_x >= dst.width() as i32
-                || target_y >= dst.height() as i32
-            {
-                continue;
-            }
-            let idx = ((y * src_width + x) * 4) as usize;
-            if idx + 3 < src.len() {
-                dst.put_pixel(
-                    target_x as u32,
-                    target_y as u32,
-                    Rgba([src[idx], src[idx + 1], src[idx + 2], src[idx + 3]]),
-                );
-            }
+/// Draws `src` at `place` onto `dst`, with corners as round as the page's.
+fn blit_rounded(src: &[u8], width: u32, height: u32, dst: &mut ScreenshotImage, place: (i32, i32)) {
+    let radius = super::app::render::PAGE_RADIUS as f32;
+    // How far a pixel's center is into a corner, along one side.
+    let into_corner = |position: u32, length: u32| {
+        let center = position as f32 + 0.5;
+        (radius - center)
+            .max(center - (length as f32 - radius))
+            .max(0.0)
+    };
+    for (index, pixel) in src.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = (index as u32 % width, index as u32 / width);
+        let from_center = into_corner(x, width).hypot(into_corner(y, height));
+        let coverage = (radius + 0.5 - from_center).clamp(0.0, 1.0);
+        let (Ok(to_x), Ok(to_y)) = (
+            u32::try_from(place.0 + x as i32),
+            u32::try_from(place.1 + y as i32),
+        ) else {
+            continue;
+        };
+        if let Some(under) = dst.get_pixel_mut_checked(to_x, to_y) {
+            let alpha = (f32::from(pixel[3]) * coverage).round() as u8;
+            under.blend(&Rgba([pixel[0], pixel[1], pixel[2], alpha]));
         }
     }
 }

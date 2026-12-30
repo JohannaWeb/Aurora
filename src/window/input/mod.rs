@@ -38,30 +38,35 @@ pub struct WindowInput {
 }
 
 impl WindowInput {
+    /// Whether this is the page that [`Self::blank`] makes.
+    pub(crate) fn is_new_tab(&self) -> bool {
+        self.base_url.is_none() && self.runtime.is_none()
+    }
+
     /// Build the input for a freshly opened tab: a small built-in new-tab page
     /// with no JS runtime. When `home_url` is known it is rendered as a plain
     /// link, so the existing click-to-navigate path takes it from there.
     pub(crate) fn blank(
         identity: Identity,
         viewport: ViewportSize,
+        insets: crate::window::Insets,
         home_url: Option<&str>,
     ) -> Self {
         let home_link = home_url
             .map(|url| format!("<p><a href=\"{url}\">{url}</a></p>"))
             .unwrap_or_default();
+        // It has no background, so the window's shows.
         let html = format!(
             "<html><head><title>New Tab</title><style>\
-             body {{ font-family: monospace; background: rgb(255,249,251); \
-                     color: rgb(105,54,76); padding: 48px; }}\
-             h1 {{ font-size: 24px; }} a {{ color: rgb(198,87,133); }}\
+             body {{ margin: 0; padding-top: 34vh; text-align: center; \
+                     font-family: system-ui, sans-serif; color: rgb(255,240,246); }}\
+             h1 {{ margin: 0 0 12px; font-size: 44px; letter-spacing: -1px; }}\
+             a {{ color: rgb(255,214,230); font-size: 15px; }}\
              </style></head>\
-             <body><h1>Aurora</h1><p>New tab.</p>{home_link}</body></html>"
+             <body><h1>Aurora</h1>{home_link}</body></html>"
         );
         let dom = crate::html::Parser::new(&html).parse_document();
-        let content_viewport = ViewportSize {
-            width: viewport.width,
-            height: (viewport.height - crate::window::BROWSER_CHROME_HEIGHT).max(1.0),
-        };
+        let content_viewport = insets.page_size(viewport);
         let blitz_doc = BlitzDocument::try_from_dom(
             &dom,
             None,

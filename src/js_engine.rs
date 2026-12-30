@@ -193,6 +193,10 @@ pub(crate) trait NavigationHost {
     /// document's it still has (a new entry drops them).
     fn session_history_position(&mut self) -> Option<(String, usize)>;
 
+    /// Whether the tab's session history has entries before and after the
+    /// current one, the document's own included.
+    fn can_traverse_history(&self) -> (bool, bool);
+
     /// Tell the document how many of the tab's session history entries are
     /// before and after its own (for `history.length`).
     fn set_session_history_around(&mut self, before: usize, after: usize);

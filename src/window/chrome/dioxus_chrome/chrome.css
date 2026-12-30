@@ -1,0 +1,98 @@
+:root {
+    --ink: rgb(255, 246, 250);
+    --dim: rgba(255, 238, 246, .78);
+    --glass: rgba(255, 255, 255, .13);
+    --glass-hover: rgba(255, 255, 255, .2);
+    --glass-on: rgba(255, 255, 255, .3);
+    --sky:
+        radial-gradient(30% 30% at 2% 0%, rgba(222, 104, 156, .8), transparent),
+        radial-gradient(40% 46% at 56% 0%, rgba(240, 156, 208, .75), transparent),
+        radial-gradient(34% 40% at 96% 18%, rgba(255, 176, 190, .7), transparent),
+        radial-gradient(42% 46% at 4% 58%, rgba(146, 60, 112, .8), transparent),
+        radial-gradient(46% 44% at 62% 66%, rgba(255, 146, 178, .55), transparent),
+        radial-gradient(40% 40% at 30% 100%, rgba(214, 108, 160, .8), transparent),
+        radial-gradient(36% 40% at 100% 100%, rgba(140, 64, 124, .8), transparent),
+        rgb(184, 84, 134);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; }
+body { font-family: system-ui, sans-serif; font-size: 13px; line-height: 18px; color: var(--ink); }
+.icon, .icon svg { display: block; width: 16px; height: 16px; flex: none; }
+.dim { color: var(--dim); }
+/* Text that is too long fades out. */
+.fade {
+    flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap;
+    mask-image: linear-gradient(to right, black calc(100% - 24px), transparent);
+}
+
+.card {
+    position: absolute; border-radius: 10px; background: white;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .16), 0 4px 18px rgba(70, 12, 46, .38);
+}
+.card.empty { background: rgba(255, 255, 255, .1); }
+
+.sidebar {
+    position: absolute; left: 0; top: 0; bottom: 0; padding: 8px;
+    display: flex; flex-direction: column;
+}
+.buttons { display: flex; align-items: center; height: 32px; flex: none; padding-left: 6px; }
+.brand { flex: 1; font-size: 14px; font-weight: 700; letter-spacing: .2px; }
+.button { padding: 8px; border-radius: 8px; }
+.button:hover { background: var(--glass-hover); }
+.button.off { opacity: .4; background: transparent; }
+
+.address {
+    display: flex; align-items: center; gap: 10px; flex: none;
+    height: 40px; margin-top: 8px; padding: 0 12px;
+    border-radius: 10px; background: var(--glass);
+}
+.address:hover { background: var(--glass-hover); }
+
+.tabs {
+    flex: 1 1 0; min-height: 0; margin-top: 12px;
+    overflow-x: hidden; overflow-y: scroll; scrollbar-width: none;
+}
+.tab {
+    display: flex; align-items: center; gap: 10px;
+    height: 38px; margin-bottom: 4px; padding: 0 8px 0 10px; border-radius: 10px;
+}
+.tab:hover { background: var(--glass); }
+.tab.on { background: var(--glass-on); box-shadow: 0 1px 4px rgba(70, 12, 46, .18); }
+.tab.new { color: var(--dim); padding-left: 12px; }
+.letter {
+    flex: none; width: 20px; height: 20px; border-radius: 6px;
+    font-size: 11px; line-height: 20px; font-weight: 700; text-align: center; color: white;
+}
+.hue-0 { background: rgb(232, 76, 136); }
+.hue-1 { background: rgb(176, 84, 196); }
+.hue-2 { background: rgb(240, 112, 96); }
+.hue-3 { background: rgb(112, 96, 208); }
+.hue-4 { background: rgb(208, 72, 88); }
+.hue-5 { background: rgb(64, 132, 188); }
+.close { flex: none; display: none; padding: 4px; border-radius: 6px; }
+.close .icon, .close svg { width: 14px; height: 14px; }
+.tab:hover .close, .tab.on .close { display: block; }
+.close:hover { background: var(--glass-hover); }
+
+.foot {
+    display: flex; align-items: center; gap: 8px; flex: none;
+    height: 32px; margin-top: 8px; padding: 0 4px; font-size: 11px; color: var(--dim);
+}
+.identity {
+    flex: none; width: 24px; height: 24px; border-radius: 12px; background: var(--glass-on);
+    font-size: 10px; line-height: 24px; font-weight: 700; text-align: center; color: var(--ink);
+}
+.counters { flex: 1; white-space: nowrap; }
+
+.stage { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; justify-content: center; }
+.panel {
+    width: 640px; max-width: 90%; height: max-content; margin-top: 18vh; border-radius: 16px; overflow: hidden;
+    background: rgb(150, 62, 108); box-shadow: 0 0 0 1px rgba(255, 255, 255, .2), 0 18px 60px rgba(50, 6, 32, .55);
+}
+.typing { display: flex; align-items: center; gap: 2px; height: 60px; padding: 0 20px; font-size: 18px; line-height: 26px; white-space: nowrap; }
+.typing .icon { margin-right: 12px; }
+.caret { flex: none; width: 2px; height: 22px; background: var(--ink); }
+.here {
+    display: flex; gap: 12px; padding: 12px 20px 14px;
+    border-top: 1px solid rgba(255, 255, 255, .14);
+}

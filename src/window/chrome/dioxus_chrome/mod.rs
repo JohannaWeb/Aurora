@@ -1,23 +1,26 @@
-//! Browser chrome authored as a Dioxus component and rendered to HTML.
+//! The browser's own interface: a sidebar, and a panel to type addresses in.
 //!
-//! This is the single source of truth for the chrome's structure and styling.
-//! `chrome_html()` runs the component through `dioxus-ssr` to produce an HTML
-//! document, which Blitz lays out and paints: into the window's scene, or into
-//! an image for a screenshot.
+//! Dioxus components produce HTML, which Blitz lays out and paints like a
+//! page: into the window's scene, or into an image for a screenshot. What the
+//! pointer is on comes from that layout too.
 
+mod address;
 mod hit_test;
+mod icons;
+mod layer;
 mod render;
 #[cfg(test)]
 mod tests;
+mod view;
 
 use dioxus::prelude::*;
 
-use super::display::chrome_display_url;
+use self::address::Address;
 use crate::dom::{NodeKind, NodePtr};
 use crate::identity::Identity;
 
-pub(in crate::window) use hit_test::{ChromeHit, chrome_hit_test};
-pub use render::{CHROME_HEIGHT, ChromeRenderer, chrome_html};
+pub(in crate::window) use hit_test::ChromeHit;
+pub(in crate::window) use render::ChromeRenderer;
 
 /// Live node counts harvested from the real DOM.
 /// This is what the chrome's "telemetry" fields report — nothing is faked.
@@ -60,52 +63,25 @@ fn page_title(root: &NodePtr) -> Option<String> {
         .find(|text| !text.is_empty())
 }
 
-/// Label for a page's tab: its `<title>`, else its URL host. The strip shows
-/// as much of it as there is room for.
-pub(in crate::window) fn tab_label(url: &str, dom: &NodePtr) -> String {
-    const MAX_CHARS: usize = 100;
-    let label = page_title(dom).unwrap_or_else(|| url_host(url));
-    label.chars().take(MAX_CHARS).collect()
+/// How the sidebar shows a tab.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TabLabel {
+    title: String,
+    /// Stands in for the page's icon, on one of six colors.
+    letter: String,
+    hue: usize,
 }
 
-/// How many cells of a monospace font `c` takes: letters of Chinese, Japanese
-/// and Korean and emoji are twice as wide as others.
-fn cells(c: char) -> usize {
-    if c >= '\u{2e80}' { 2 } else { 1 }
-}
-
-/// The longest start of `chars` that takes at most `max` cells.
-fn fitting(chars: impl Iterator<Item = char>, max: usize) -> Vec<char> {
-    let mut used = 0;
-    chars
-        .take_while(|c| {
-            used += cells(*c);
-            used <= max
-        })
-        .collect()
-}
-
-/// `text`, or its start and an ellipsis if it takes more than `max` cells.
-fn truncate(text: &str, max: usize) -> String {
-    if text.chars().map(cells).sum::<usize>() <= max {
-        return text.to_string();
-    }
-    // With room for so little, an ellipsis would say less than a letter.
-    if max < 3 {
-        return fitting(text.chars(), max).into_iter().collect();
-    }
-    let mut start: String = fitting(text.chars(), max - 1).into_iter().collect();
-    start.truncate(start.trim_end().len());
-    start + "…"
-}
-
-/// What the badge in the address bar says about how the page got here.
-fn connection_label(url: &str) -> Option<&'static str> {
-    match url.split_once(':')?.0 {
-        "https" => Some("TLS"),
-        "http" => Some("HTTP"),
-        "file" => Some("FILE"),
-        _ => None,
+impl TabLabel {
+    /// For the page at `url`: its `<title>`, else its host.
+    pub(in crate::window) fn new(url: &str, dom: &NodePtr) -> Self {
+        let site = Address::new(url).host;
+        let letter = site.chars().find(|c| c.is_alphanumeric()).unwrap_or('A');
+        Self {
+            title: page_title(dom).unwrap_or_else(|| url_host(url)),
+            letter: letter.to_uppercase().collect(),
+            hue: site.bytes().map(usize::from).sum::<usize>() % 6,
+        }
     }
 }
 
@@ -120,50 +96,37 @@ fn url_host(url: &str) -> String {
         .to_string()
 }
 
-/// Data model for the chrome. Pulled out of the old hand-coded painters so the
-/// chrome's content is now data-driven rather than baked into draw calls.
+/// What the interface shows.
 #[derive(Props, Clone, PartialEq)]
 pub struct ChromeProps {
-    pub url: String,
-    pub connection: Option<&'static str>,
-    pub version: String,
-    pub tabs: Vec<String>,
-    pub active_tab: usize,
-    pub diagnostics: String,
-    pub identity_initials: String,
-    /// `Some(buffer)` while the address bar has keyboard focus; the buffer is
-    /// what the user has typed so far and is rendered in place of `url`.
+    address: Address,
+    /// The page is the one that Aurora shows in a new tab.
+    pub new_tab: bool,
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
+    version: &'static str,
+    tabs: Vec<TabLabel>,
+    active_tab: usize,
+    diagnostics: String,
+    identity_initials: String,
+    /// What has been typed so far, while an address is being typed.
     pub url_edit: Option<String>,
 }
 
 impl ChromeProps {
-    /// Build single-tab props from the real render state (the screenshot path,
-    /// which has no tab strip state). Node counts come from walking the live
-    /// DOM and the identity chip from the active `Identity`.
-    pub fn from_render_state(url: &str, dom: &NodePtr, identity: &Identity) -> Self {
-        Self::from_tabs(url, dom, identity, vec![tab_label(url, dom)], 0)
-    }
-
-    /// Format the live DOM telemetry diagnostics string (expensive on large DOMs;
-    /// callers in the render loop should cache this across unchanged frames).
-    pub fn diagnostics_for_dom(dom: &NodePtr) -> String {
-        let t = dom_telemetry(dom);
-        format!("{} nodes · {} text", t.total, t.text)
-    }
-
-    /// Build props for a live window using pre-computed diagnostics and tab labels
-    /// so steady-state video frames do not walk the full DOM on every repaint.
-    pub fn from_cached_tabs(
+    pub fn new(
         url: &str,
         diagnostics: String,
         identity: &Identity,
-        tabs: Vec<String>,
+        tabs: Vec<TabLabel>,
         active_tab: usize,
     ) -> Self {
         ChromeProps {
-            url: chrome_display_url(url),
-            connection: connection_label(url),
-            version: env!("CARGO_PKG_VERSION").to_string(),
+            address: Address::new(url),
+            new_tab: false,
+            can_go_back: false,
+            can_go_forward: false,
+            version: env!("CARGO_PKG_VERSION"),
             tabs,
             active_tab,
             diagnostics,
@@ -172,35 +135,12 @@ impl ChromeProps {
         }
     }
 
-    /// Build props for a live window with a full tab strip. `dom` is the active
-    /// tab's document (telemetry reports the page being shown); `tabs` are the
-    /// pre-computed labels for every open tab.
-    pub fn from_tabs(
-        url: &str,
-        dom: &NodePtr,
-        identity: &Identity,
-        tabs: Vec<String>,
-        active_tab: usize,
-    ) -> Self {
-        Self::from_cached_tabs(
-            url,
-            Self::diagnostics_for_dom(dom),
-            identity,
-            tabs,
-            active_tab,
-        )
+    /// Counts the nodes of a page. That walks all of them, so callers keep the
+    /// result while nothing changes.
+    pub fn diagnostics_for_dom(dom: &NodePtr) -> String {
+        let t = dom_telemetry(dom);
+        format!("{} nodes · {} text", t.total, t.text)
     }
-}
-
-/// Editing view of the address-bar buffer in `max` cells: its end plus a caret,
-/// so that the place where typing happens stays visible in the bar.
-fn edit_display(buffer: &str, max: usize) -> String {
-    if buffer.chars().map(cells).sum::<usize>() < max {
-        return format!("{buffer}|");
-    }
-    let tail = fitting(buffer.chars().rev(), max.saturating_sub(2));
-    let tail: String = tail.into_iter().rev().collect();
-    format!("…{tail}|")
 }
 
 /// Up-to-two-letter initials from a display name (word initials, else prefix).

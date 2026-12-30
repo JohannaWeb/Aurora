@@ -77,6 +77,9 @@ impl winit::application::ApplicationHandler for AuroraApp {
             WindowEvent::CursorLeft { .. } => {
                 self.move_page_pointer(None);
                 self.clear_page_hover();
+                if self.chrome.point_at(None) {
+                    self.request_redraw();
+                }
                 self.set_cursor_icon(winit::window::CursorIcon::Default);
             }
             WindowEvent::MouseInput {
@@ -102,7 +105,11 @@ impl winit::application::ApplicationHandler for AuroraApp {
                     winit::event::MouseScrollDelta::LineDelta(_, dy) => dy * 30.0,
                     winit::event::MouseScrollDelta::PixelDelta(pos) => pos.y as f32,
                 };
-                self.scroll_by(-scroll_amount);
+                if self.is_over_page() {
+                    self.scroll_by(-scroll_amount);
+                } else if self.chrome.scroll_tabs(f64::from(-scroll_amount)) {
+                    self.request_redraw();
+                }
             }
             _ => {}
         }
@@ -145,8 +152,7 @@ impl AuroraApp {
     }
 
     fn scroll_by(&mut self, amount: f32) {
-        let viewport = *self.input().viewport.borrow();
-        let content_height = (viewport.height - self.chrome_height()).max(1.0);
+        let content_height = self.page_size().height;
         let doc_height = self
             .input()
             .blitz_doc
@@ -176,10 +182,15 @@ impl AuroraApp {
         let media_deadline = self
             .has_active_media()
             .then(|| crate::clock::now() + std::time::Duration::from_millis(8));
-        let next_deadline = [self.next_runtime_deadline(), media_deadline]
-            .into_iter()
-            .flatten()
-            .min();
+        let chrome_deadline = self.tab().chrome_deadline(crate::clock::now());
+        let next_deadline = [
+            self.next_runtime_deadline(),
+            media_deadline,
+            chrome_deadline,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         if let Some(deadline) = next_deadline {
             event_loop.set_control_flow(ControlFlow::WaitUntil(crate::clock::to_real(deadline)));
         } else {

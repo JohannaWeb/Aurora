@@ -1,20 +1,22 @@
 mod frame;
 mod navigation;
-mod render;
+pub(super) mod render;
 mod tabs;
 #[cfg(test)]
 pub(super) mod tests;
 
 use std::sync::Arc;
+use std::time::Instant;
 use vello::util::{RenderContext, RenderSurface};
 use vello::{Renderer, Scene};
 use winit::window::Window;
 
 use self::render::LastGoodSceneState;
-use super::BROWSER_CHROME_HEIGHT;
-use super::chrome::ChromeRenderer;
+use super::chrome::{ChromeRenderer, TabLabel};
 use super::input::WindowInput;
+use super::insets::Insets;
 use crate::media::gpu_yuv::GpuVideoCompositor;
+use crate::render::ViewportSize;
 use crate::runner::event_loop::FrameScheduler;
 
 pub(super) struct PendingNavigation {
@@ -35,11 +37,12 @@ pub(super) struct Tab {
     pub(super) nav_generation: u64,
     pub(super) pending_navigation: Option<PendingNavigation>,
     frame_cache: LastGoodSceneState,
-    /// Cached chrome tab label and DOM telemetry so 30/60fps video playback
+    /// Cached tab label and DOM telemetry so 30/60fps video playback
     /// does not walk thousands of DOM nodes on every frame.
-    chrome_label: String,
+    chrome_label: TabLabel,
     chrome_diagnostics: String,
     pub(super) chrome_dirty: bool,
+    pub(super) chrome_refreshed: Option<Instant>,
     /// Cached Blitz content scene keyed by `(blitz_doc_ptr, width, height, scroll_y_bits, layout_gen)`
     /// so steady-state GPU video frames skip `blitz_paint::paint_scene` completely.
     cached_content_scene: Option<Scene>,
@@ -56,9 +59,10 @@ impl Tab {
             nav_generation: 0,
             pending_navigation: None,
             frame_cache: LastGoodSceneState::default(),
-            chrome_label: String::new(),
+            chrome_label: TabLabel::default(),
             chrome_diagnostics: String::new(),
             chrome_dirty: true,
+            chrome_refreshed: None,
             cached_content_scene: None,
             cached_content_key: None,
         }
@@ -119,12 +123,17 @@ impl AuroraApp {
         }
     }
 
-    pub(super) fn chrome_height(&self) -> f32 {
+    /// Room around the page.
+    pub(super) fn insets(&self) -> Insets {
         if self.fullscreen {
-            0.0
+            Insets::NONE
         } else {
-            BROWSER_CHROME_HEIGHT
+            Insets::BROWSER
         }
+    }
+
+    pub(super) fn page_size(&self) -> ViewportSize {
+        self.insets().page_size(*self.input().viewport.borrow())
     }
 
     pub(super) fn set_fullscreen(&mut self, enter: bool) {

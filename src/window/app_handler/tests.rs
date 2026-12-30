@@ -30,8 +30,9 @@ fn app_with_page(html: &str) -> AuroraApp {
 }
 
 fn move_to(app: &mut AuroraApp, x: f64, y: f64) {
-    app.mouse_x = x;
-    app.mouse_y = y + app.chrome_height() as f64;
+    let insets = app.insets();
+    app.mouse_x = x + f64::from(insets.left);
+    app.mouse_y = y + f64::from(insets.top);
     app.update_hover_and_cursor();
 }
 

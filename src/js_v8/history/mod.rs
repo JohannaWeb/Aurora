@@ -107,6 +107,14 @@ impl HistoryState {
         self.after
     }
 
+    /// Whether the tab has entries before and after the current one.
+    pub(super) fn can_traverse(&self) -> (bool, bool) {
+        (
+            self.before + self.index > 0,
+            self.index + 1 < self.entries.len() + self.after,
+        )
+    }
+
     pub(super) fn take_pending_traversal(&mut self) -> Option<i32> {
         self.pending_traversal.take()
     }

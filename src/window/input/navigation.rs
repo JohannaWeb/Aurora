@@ -25,12 +25,12 @@ impl WindowInput {
                 return;
             }
         };
-        self.commit_html(url, &html, crate::window::BROWSER_CHROME_HEIGHT);
+        self.commit_html(url, &html, crate::window::Insets::BROWSER);
     }
 
     /// Commit already-fetched HTML on the DOM/isolate thread using the shared
     /// document builder so startup and navigation follow one exact pipeline.
-    pub(crate) fn commit_html(&mut self, url: &str, html: &str, chrome_height: f32) {
+    pub(crate) fn commit_html(&mut self, url: &str, html: &str, insets: crate::window::Insets) {
         let viewport = *self.viewport.borrow();
         let identity = self.identity.clone();
         // Drop the previous V8 isolate before building the new one.
@@ -40,10 +40,10 @@ impl WindowInput {
             Some(url.to_string()),
             identity,
             viewport,
-            chrome_height,
+            insets,
             crate::runner::pipeline::BootPump::Drain,
         );
-        self.reflow_with_chrome(viewport.width as u32, viewport.height as u32, chrome_height);
+        self.reflow_within(viewport.width as u32, viewport.height as u32, insets);
         self.needs_reflow = true;
     }
 }

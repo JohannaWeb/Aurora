@@ -145,6 +145,10 @@ impl crate::js_engine::NavigationHost for V8Runtime {
         Some((url, self.registry.history.borrow().after()))
     }
 
+    fn can_traverse_history(&self) -> (bool, bool) {
+        self.registry.history.borrow().can_traverse()
+    }
+
     fn set_session_history_around(&mut self, before: usize, after: usize) {
         self.registry.history.borrow_mut().set_around(before, after);
     }

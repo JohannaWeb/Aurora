@@ -1,13 +1,16 @@
 use std::time::{Duration, Instant};
-use vello::kurbo::Affine;
+use vello::kurbo::{Affine, RoundedRect};
 use vello::peniko::{Color, Fill};
 use vello::{Renderer, RendererOptions, Scene, wgpu};
 
 use super::AuroraApp;
 use crate::blitz_document::PaintResult;
 use crate::media::gpu_yuv::GpuVideoCompositor;
-use crate::render::SnapshotRebuildReason;
-use crate::window::chrome::{ChromeProps, tab_label};
+use crate::render::{SnapshotRebuildReason, ViewportSize};
+use crate::window::chrome::{ChromeProps, TabLabel};
+
+/// How round the corners of the page are.
+pub(in crate::window) const PAGE_RADIUS: f64 = 10.0;
 
 impl AuroraApp {
     pub(in crate::window) fn render(&mut self) {
@@ -20,12 +23,16 @@ impl AuroraApp {
         };
 
         let mut scene = Scene::new();
+        if !self.fullscreen {
+            let props = self.chrome_props();
+            let identity = self.input().identity.clone();
+            let insets = self.insets();
+            self.chrome.show(props, insets, (width, height), &identity);
+            self.chrome.paint_behind_page(&mut scene);
+        }
         paint_content_layer(self, &mut scene, width, height);
         if !self.fullscreen {
-            let chrome_props = self.chrome_props();
-            let identity = self.input().identity.clone();
-            self.chrome
-                .paint(&mut scene, width, chrome_props, &identity);
+            self.chrome.paint_over_page(&mut scene);
         }
 
         let (pending_video, active_video_ids) = self
@@ -97,12 +104,17 @@ impl AuroraApp {
 
     /// Chrome props for the live window: every tab's label plus the active
     /// tab's URL, telemetry, and identity. Refreshes DOM-walked labels and
-    /// node counters only for tabs marked `chrome_dirty`.
+    /// node counters only for tabs marked `chrome_dirty`, and not every frame.
     fn chrome_props(&mut self) -> ChromeProps {
+        let now = crate::clock::now();
         for tab in &mut self.tabs {
-            if tab.chrome_dirty {
+            if tab
+                .chrome_deadline(now)
+                .is_some_and(|deadline| deadline <= now)
+            {
+                tab.chrome_refreshed = Some(now);
                 let url = tab.input.display_url();
-                tab.chrome_label = tab_label(&url, &tab.input.dom);
+                tab.chrome_label = TabLabel::new(&url, &tab.input.dom);
                 tab.chrome_diagnostics = ChromeProps::diagnostics_for_dom(&tab.input.dom);
                 tab.chrome_dirty = false;
             }
@@ -114,7 +126,7 @@ impl AuroraApp {
             .collect();
         let active_tab = &self.tabs[self.active];
         let url = active_tab.input.display_url();
-        let mut props = ChromeProps::from_cached_tabs(
+        let mut props = ChromeProps::new(
             &url,
             active_tab.chrome_diagnostics.clone(),
             &active_tab.input.identity,
@@ -122,6 +134,8 @@ impl AuroraApp {
             self.active,
         );
         props.url_edit = self.url_edit.clone();
+        props.new_tab = active_tab.input.is_new_tab();
+        (props.can_go_back, props.can_go_forward) = active_tab.can_traverse();
         props
     }
 
@@ -225,20 +239,23 @@ fn renderer_for_surface<'a>(
 }
 
 fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, height: u32) {
-    let chrome_h = app.chrome_height();
-    let content_top = chrome_h as f64;
-    let content_height = (height as f32 - chrome_h).max(1.0) as u32;
-    // The clip only needs to keep content from painting up into the chrome, so
-    // it matters vertically (top = content_top). Pulling the left/right edges a
-    // hair outside the viewport keeps the content's x=0 column off the clip's
-    // antialiased boundary, which was shaving the left edge of the page.
-    scene.push_layer(
-        Fill::NonZero,
-        vello::peniko::BlendMode::default(),
-        1.0,
-        Affine::IDENTITY,
-        &vello::kurbo::Rect::new(-2.0, content_top, width as f64 + 2.0, height as f64),
-    );
+    let insets = app.insets();
+    let page = insets.page_size(ViewportSize {
+        width: width as f32,
+        height: height as f32,
+    });
+    let (left, top) = (f64::from(insets.left), f64::from(insets.top));
+    let (right, bottom) = (left + f64::from(page.width), top + f64::from(page.height));
+    let (width, content_height) = (page.width as u32, page.height as u32);
+    let place = Affine::translate((left, top));
+    // In fullscreen, pulling the edges a hair outside the window keeps the
+    // page off the clip's antialiased boundary, which was shaving its left edge.
+    let clip = match app.fullscreen {
+        true => RoundedRect::new(left - 2.0, top - 2.0, right + 2.0, bottom + 2.0, 0.0),
+        false => RoundedRect::new(left, top, right, bottom, PAGE_RADIUS),
+    };
+    let blend = vello::peniko::BlendMode::default();
+    scene.push_layer(Fill::NonZero, blend, 1.0, Affine::IDENTITY, &clip);
     if let Some(blitz_doc) = app.input().blitz_doc.as_ref().cloned() {
         let scroll_y = app.tab().scroll_y;
         let doc_ptr = std::rc::Rc::as_ptr(&blitz_doc) as usize;
@@ -257,7 +274,7 @@ fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, heigh
             && app.tab().cached_content_key == Some(cache_key)
             && let Some(cached) = app.tab().cached_content_scene.as_ref()
         {
-            scene.append(cached, Some(Affine::translate((0.0, content_top))));
+            scene.append(cached, Some(place));
             scene.pop_layer();
             return;
         }
@@ -298,7 +315,7 @@ fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, heigh
                 );
             }
         }
-        scene.append(&content_scene, Some(Affine::translate((0.0, content_top))));
+        scene.append(&content_scene, Some(place));
     }
     scene.pop_layer();
 }
