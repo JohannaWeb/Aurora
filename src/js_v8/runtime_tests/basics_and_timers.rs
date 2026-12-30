@@ -155,6 +155,33 @@ fn v8_timers_pass_arguments_and_respect_cancellation_during_dispatch() {
     assert!(runtime.next_deadline().is_none());
 }
 
+/// The text is a script, not the body of a function: its variables are global.
+#[test]
+fn v8_timers_run_script_text() {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime
+        .execute(
+            r#"
+        const errors = [];
+        window.addEventListener('error', e => errors.push(e.error.name));
+        globalThis.ticks = 0;
+        const interval = setInterval('ticks++; var made = this === window', 0);
+        const broken = setTimeout('(', 0);
+        const object = setTimeout({ toString: () => 'ticks += 10' }, 0);
+    "#,
+        )
+        .unwrap();
+    let now = crate::clock::now();
+    assert!(runtime.tick(now));
+    assert!(runtime.tick(now + std::time::Duration::from_millis(50)));
+    assert_eq!(
+        runtime.eval_to_string(
+            "[ticks, made, errors, [interval, broken, object].every(id => id > 0)].join('|')"
+        ),
+        Ok("12|true|SyntaxError|true".to_string())
+    );
+}
+
 #[test]
 fn v8_animation_frames_are_cancellable_until_invocation() {
     let mut runtime = V8Runtime::new(blank_dom());

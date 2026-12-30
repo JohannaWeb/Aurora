@@ -22,6 +22,7 @@ fn sandbox_separates_opaque_origins_and_blocks_scripts_without_permission() {
             const script = sameOrigin.contentDocument.createElement('script');
             script.textContent = 'window.dynamicScriptRan = true';
             sameOrigin.contentDocument.body.append(script);
+            sameOrigin.contentWindow.setTimeout('window.timerScriptRan = true', 0);
 
             view !== null && opaque.contentDocument === null && inaccessible &&
                 sameOrigin.contentDocument.getElementById('inside') !== null;
@@ -33,6 +34,7 @@ fn sandbox_separates_opaque_origins_and_blocks_scripts_without_permission() {
         runtime.eval_to_string(
             r#"
             sameOrigin.contentWindow.parsedScriptRan === undefined &&
+                sameOrigin.contentWindow.timerScriptRan === undefined &&
                 sameOrigin.contentWindow.dynamicScriptRan === undefined;
         "#
         ),

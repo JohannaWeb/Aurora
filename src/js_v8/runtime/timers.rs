@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use super::super::capture::TimerEntry;
-use super::{ctx_window, v8_str};
+use super::{ctx_registry, ctx_window, v8_str};
 
 fn type_error(scope: &mut v8::PinScope<'_, '_>, message: &str) {
     let message = v8_str(scope, message);
@@ -25,6 +25,39 @@ pub(super) fn set_interval(
     add_timer(scope, args, &mut retval, true);
 }
 
+/// The function to call when a timer is due. Anything but a function is the
+/// text of a script, compiled each time it runs.
+/// <https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timer-initialisation-steps>
+fn timer_handler<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    handler: v8::Local<v8::Value>,
+) -> Option<v8::Local<'s, v8::Function>> {
+    if let Ok(function) = v8::Local::<v8::Function>::try_from(handler) {
+        return Some(v8::Local::new(scope, function));
+    }
+    let source = handler.to_string(scope)?;
+    // Compiling natively skips V8's own check for a sandboxed frame.
+    if !ctx_registry(scope)?.frame_policy.scripts_allowed {
+        return None;
+    }
+    v8::Function::builder(run_source)
+        .data(source.into())
+        .build(scope)
+}
+
+fn run_source(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    _: v8::ReturnValue,
+) {
+    // The caller reports what this throws, a syntax error included.
+    if let Ok(source) = v8::Local::<v8::String>::try_from(args.data())
+        && let Some(script) = v8::Script::compile(scope, source, None)
+    {
+        script.run(scope);
+    }
+}
+
 fn add_timer(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
@@ -34,8 +67,7 @@ fn add_timer(
     if args.length() == 0 {
         return type_error(scope, "A timer handler is required");
     }
-    let callback = args.get(0);
-    let Ok(callback) = v8::Local::<v8::Function>::try_from(callback) else {
+    let Some(callback) = timer_handler(scope, args.get(0)) else {
         return;
     };
     let Some(delay_ms) = args.get(1).int32_value(scope) else {
