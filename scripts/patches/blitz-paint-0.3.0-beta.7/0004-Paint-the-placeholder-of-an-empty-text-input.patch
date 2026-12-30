@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Wed, 30 Dec 2026 21:18:09 +0000
+Subject: [PATCH] Paint the placeholder of an empty text input
+
+In the colour of the input's text at 54 % opacity, as Firefox does. Needs the
+blitz-dom patch that lays the placeholder out, and goes when that one does.
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 8f0366c..dd2fe94 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -29,6 +29,8 @@ const FONT_EMBOLDEN_ENABLED: bool = cfg!(any(
+
+ /// The default color for text selection highlights
+ const SELECTION_COLOR: Color = Color::from_rgb8(180, 213, 255);
++/// A placeholder has the colour of the text, but fainter, so that it can be read on any background.
++const PLACEHOLDER_ALPHA: f32 = 0.54;
+
+ /// Pre-computed `Scene`s for each CustomWidget, keyed by `(document id, node id)`
+ type CustomWidgetSceneMap = HashMap<(usize, NodeId), Scene>;
+diff --git a/src/render.rs b/src/render.rs
+index cc9f9ef..0091279 100644
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -19,7 +19,7 @@ use crate::kurbo_css::NonUniformRoundedRectRadii;
+ use crate::layers::LayerManager;
+ use crate::sizing::compute_object_fit;
+ use crate::text::{DrawTextContext, TextPaintOptions};
+-use crate::{CustomWidgetSceneMap, SELECTION_COLOR};
++use crate::{CustomWidgetSceneMap, PLACEHOLDER_ALPHA, SELECTION_COLOR};
+ use anyrender::{AntiAliasing, PaintScene, Scene};
+ use blitz_dom::node::{
+     ListItemLayout, ListItemLayoutPosition, Marker, NodeData, RasterImageData, TextInputData,
+@@ -1225,16 +1225,23 @@ impl ElementCx<'_, '_> {
+                 };
+             }
+
+-            // Render text
++            // Render text, or the placeholder in a paler colour
++            let (layout, color) = match input_data.shown_placeholder() {
++                Some(placeholder) => {
++                    let color = self.style.get_inherited_text().color.as_srgb_color();
++                    (placeholder, Some(color.multiply_alpha(PLACEHOLDER_ALPHA)))
++                }
++                None => (input_data.editor.try_layout().unwrap(), None),
++            };
+             let mut draw_text_context = self.context.draw_text_context.borrow_mut();
+             crate::text::stroke_text(
+                 scene,
+-                input_data.editor.try_layout().unwrap().lines(),
++                layout.lines(),
+                 self.context.dom,
+                 transform,
+                 TextPaintOptions {
+                     scale: self.scale,
+-                    brush_override: None,
++                    brush_override: color,
+                     only_inside: None,
+                 },
+                 self.node.id,

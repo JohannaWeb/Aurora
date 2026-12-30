@@ -1,0 +1,227 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Wed, 30 Dec 2026 21:18:09 +0000
+Subject: [PATCH] Lay out the placeholder of a text input
+
+Blitz ignored the placeholder attribute. An input now has a second editor for
+it, laid out like the first, and shown_placeholder() returns its layout while
+the input is empty; blitz-paint paints it. The ::placeholder styles and
+:placeholder-shown are not there yet.
+
+Tested by a_placeholder_shows_while_the_input_is_empty. Drop this when Blitz
+shows placeholders itself.
+
+diff --git a/src/layout/construct.rs b/src/layout/construct.rs
+index b5dac1d..7488916 100644
+--- a/src/layout/construct.rs
++++ b/src/layout/construct.rs
+@@ -924,6 +924,7 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
+     } else {
+         node.attr(local_name!("value")).unwrap_or("").to_string()
+     };
++    let placeholder = node.attr(local_name!("placeholder")).map(str::to_string);
+     let is_focussed = node.is_focussed();
+     let element = &mut node.data.downcast_element_mut().unwrap();
+     if !matches!(element.special_data, SpecialElementData::TextInput(_)) {
+@@ -943,12 +944,11 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
+         unreachable!();
+     };
+
++    text_input_data.set_placeholder(placeholder.as_deref());
+     text_input_data.set_scale(doc.viewport.scale());
+     text_input_data.set_wrap_width(None);
+-    let editor = &mut text_input_data.editor;
+
+-    let styles = editor.edit_styles();
+-    styles.retain(|_| false);
++    let mut styles = parley::StyleSet::new(parley_style.font_size);
+     styles.insert(StyleProperty::FontFamily(parley_style.font_family));
+     styles.insert(StyleProperty::FontSize(parley_style.font_size));
+     styles.insert(StyleProperty::FontWidth(parley_style.font_width));
+@@ -966,13 +966,16 @@ fn create_text_editor(doc: &mut BaseDocument, input_element_id: NodeId, is_multi
+         parley_style.white_space_collapse,
+     ));
+     styles.insert(StyleProperty::Brush(parley_style.brush));
+-    editor.set_alignment(alignment);
+-    editor.set_base_direction(base_direction);
++    for editor in text_input_data.editors_mut() {
++        *editor.edit_styles() = styles.clone();
++        editor.set_alignment(alignment);
++        editor.set_base_direction(base_direction);
++    }
+
+     // A single-line input never wraps, so its text is laid out now. A textarea's is laid out once
+     // layout knows its width.
+     if !is_multiline {
+-        editor.refresh_layout(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx);
++        text_input_data.refresh_layout(&mut doc.font_ctx.lock().unwrap(), &mut doc.layout_ctx);
+     }
+ }
+
+diff --git a/src/layout/damage.rs b/src/layout/damage.rs
+index 928673c..9a0278f 100644
+--- a/src/layout/damage.rs
++++ b/src/layout/damage.rs
+@@ -520,7 +520,7 @@ impl BaseDocument {
+                 // A textarea's text is laid out again once layout knows its width.
+                 if !input.is_multiline {
+                     let mut font_ctx = font_ctx.lock().unwrap();
+-                    input.editor.refresh_layout(&mut font_ctx, layout_ctx);
++                    input.refresh_layout(&mut font_ctx, layout_ctx);
+                 }
+                 node.insert_damage(ONLY_RELAYOUT);
+             }
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index f66459c..e9f541b 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -360,7 +360,7 @@ impl LayoutPassState<'_> {
+                             .and_then(|el| el.text_input_data_mut())
+                         {
+                             input.set_wrap_width(Some(content_width));
+-                            input.editor.refresh_layout(
++                            input.refresh_layout(
+                                 &mut doc.font_ctx.lock().unwrap(),
+                                 &mut doc.layout_ctx,
+                             );
+diff --git a/src/mutator.rs b/src/mutator.rs
+index 6a83b10..85f2dcf 100644
+--- a/src/mutator.rs
++++ b/src/mutator.rs
+@@ -770,6 +770,7 @@ impl DocumentMutator<'_> {
+                 *attr,
+                 local_name!("type")
+                     | local_name!("value")
++                    | local_name!("placeholder")
+                     | local_name!("checked")
+                     | local_name!("width")
+                     | local_name!("height")
+diff --git a/src/node/element.rs b/src/node/element.rs
+index f6760cc..ac0e3b7 100644
+--- a/src/node/element.rs
++++ b/src/node/element.rs
+@@ -1073,6 +1073,26 @@ mod tests {
+         data
+     }
+
++    #[test]
++    fn a_placeholder_shows_while_the_input_is_empty() {
++        let mut font_ctx = FontContext::new();
++        let mut layout_ctx = LayoutContext::new();
++        let mut data = TextInputData::new(false);
++        data.set_placeholder(Some("Search\n"));
++        data.set_scale(2.0);
++        data.refresh_layout(&mut font_ctx, &mut layout_ctx);
++        let placeholder = data.shown_placeholder().expect("the input is empty");
++        assert_eq!(placeholder.scale(), 2.0);
++        assert_eq!(placeholder.lines().count(), 1);
++
++        data.set_text(&mut font_ctx, &mut layout_ctx, "a");
++        assert!(data.shown_placeholder().is_none());
++        data.set_text(&mut font_ctx, &mut layout_ctx, "");
++        assert!(data.shown_placeholder().is_some());
++        data.set_placeholder(Some(""));
++        assert!(data.shown_placeholder().is_none());
++    }
++
+     #[test]
+     fn short_text_does_not_scroll() {
+         let mut data = make_input(false, "hi");
+diff --git a/src/node/text.rs b/src/node/text.rs
+index 192fcfe..baba7e1 100644
+--- a/src/node/text.rs
++++ b/src/node/text.rs
+@@ -19,6 +19,8 @@ pub enum GeneratedTextInputEvent {
+ pub struct TextInputData {
+     /// A parley TextEditor instance
+     pub editor: Box<parley::PlainEditor<TextBrush>>,
++    /// Holds the `placeholder`, to be shown while the input is empty.
++    pub(crate) placeholder: Option<Box<parley::PlainEditor<TextBrush>>>,
+     wrap_width: Option<f32>,
+     /// Whether the input is a singleline or multiline input
+     pub is_multiline: bool,
+@@ -46,6 +48,7 @@ impl TextInputData {
+         let editor = Box::new(parley::PlainEditor::new(16.0));
+         Self {
+             editor,
++            placeholder: None,
+             wrap_width: None,
+             is_multiline,
+             scroll_offset: 0.0,
+@@ -53,18 +56,71 @@ impl TextInputData {
+         }
+     }
+
++    /// The editor of the text and that of the placeholder, which are laid out alike.
++    pub(crate) fn editors_mut(
++        &mut self,
++    ) -> impl Iterator<Item = &mut parley::PlainEditor<TextBrush>> {
++        std::iter::once(&mut *self.editor).chain(self.placeholder.as_deref_mut())
++    }
++
++    /// Sets the text to be shown while the input is empty. On a single line it has no line breaks.
++    pub(crate) fn set_placeholder(&mut self, placeholder: Option<&str>) {
++        let Some(text) = placeholder.filter(|text| !text.is_empty()) else {
++            self.placeholder = None;
++            return;
++        };
++        let text = if self.is_multiline {
++            text.replace("\r\n", "\n")
++        } else {
++            text.replace(['\r', '\n'], "")
++        };
++        let editor = self
++            .placeholder
++            .get_or_insert_with(|| Box::new(parley::PlainEditor::new(16.0)));
++        if *editor.raw_text() != *text {
++            editor.set_text(&text);
++        }
++    }
++
++    /// The layout of the placeholder, if that is what the input shows: nothing has been put in,
++    /// and nothing is being composed.
++    pub fn shown_placeholder(&self) -> Option<&parley::Layout<TextBrush>> {
++        let placeholder = self.placeholder.as_ref()?;
++        self.editor
++            .raw_text()
++            .is_empty()
++            .then(|| placeholder.try_layout())
++            .flatten()
++    }
++
++    /// Lays out the text and the placeholder.
++    pub(crate) fn refresh_layout(
++        &mut self,
++        font_ctx: &mut FontContext,
++        layout_ctx: &mut LayoutContext<TextBrush>,
++    ) {
++        for editor in self.editors_mut() {
++            editor.refresh_layout(font_ctx, layout_ctx);
++        }
++    }
++
+     pub(crate) fn set_scale(&mut self, scale: f32) {
+-        self.editor.set_scale(scale);
+-        if let Some(width) = self.wrap_width {
+-            self.editor.set_width(Some(width * scale));
++        let width = self.wrap_width.map(|width| width * scale);
++        for editor in self.editors_mut() {
++            editor.set_scale(scale);
++            if width.is_some() {
++                editor.set_width(width);
++            }
+         }
+     }
+
+     /// Sets the editor's wrap width in CSS pixels.
+     pub(crate) fn set_wrap_width(&mut self, width: Option<f32>) {
+         self.wrap_width = width;
+-        self.editor
+-            .set_width(width.map(|width| width * self.editor.get_scale()));
++        let width = width.map(|width| width * self.editor.get_scale());
++        for editor in self.editors_mut() {
++            editor.set_width(width);
++        }
+     }
+
+     /// Returns the CSS-pixel offset that centers a single line in the content box.
