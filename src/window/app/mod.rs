@@ -7,6 +7,7 @@ mod tabs;
 #[cfg(test)]
 pub(super) mod tests;
 
+use std::cell::LazyCell;
 use std::sync::Arc;
 use std::time::Instant;
 use vello::util::{RenderContext, RenderSurface};
@@ -85,7 +86,8 @@ pub(super) struct AuroraApp {
     essentials: essentials::Essentials,
     /// URL of the initial page, offered as a link on new-tab pages.
     home_url: Option<String>,
-    pub(super) context: RenderContext,
+    /// Loads the graphics driver, so only when there is a window to paint.
+    pub(super) context: LazyCell<RenderContext>,
     pub(super) renderers: Vec<Option<Renderer>>,
     pub(super) gpu_video: Vec<Option<GpuVideoCompositor>>,
     pub(super) surface: Option<RenderSurface<'static>>,
@@ -120,7 +122,7 @@ impl AuroraApp {
             active: 0,
             essentials: essentials::Essentials::default(),
             home_url,
-            context: RenderContext::new(),
+            context: LazyCell::new(RenderContext::new),
             renderers: Vec::new(),
             gpu_video: Vec::new(),
             surface: None,
