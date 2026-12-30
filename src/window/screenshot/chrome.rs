@@ -17,7 +17,7 @@ pub(super) fn render_browser_chrome(
     dom: &crate::dom::NodePtr,
     identity: &Identity,
 ) {
-    let html = chrome_html(ChromeProps::from_render_state(url, dom, identity));
+    let html = chrome_html(ChromeProps::from_render_state(url, dom, identity), width);
     let Some(mut doc) = BlitzDocument::try_from_html(&html, None, identity, width, CHROME_HEIGHT)
     else {
         return;

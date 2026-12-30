@@ -12,7 +12,6 @@ mod tests;
 
 use dioxus::prelude::*;
 
-use self::hit_test::TAB_LABEL_MAX_CHARS;
 use super::display::chrome_display_url;
 use crate::dom::{NodeKind, NodePtr};
 use crate::identity::Identity;
@@ -61,19 +60,53 @@ fn page_title(root: &NodePtr) -> Option<String> {
         .find(|text| !text.is_empty())
 }
 
-/// Tab-strip label for a page: its `<title>`, else its URL host.
+/// Label for a page's tab: its `<title>`, else its URL host. The strip shows
+/// as much of it as there is room for.
 pub(in crate::window) fn tab_label(url: &str, dom: &NodePtr) -> String {
-    page_title(dom)
-        .map(|s| truncate(&s, TAB_LABEL_MAX_CHARS))
-        .unwrap_or_else(|| truncate(&url_host(url), TAB_LABEL_MAX_CHARS))
+    const MAX_CHARS: usize = 100;
+    let label = page_title(dom).unwrap_or_else(|| url_host(url));
+    label.chars().take(MAX_CHARS).collect()
 }
 
-fn truncate(s: &str, max: usize) -> String {
-    let mut out: String = s.chars().take(max).collect();
-    if s.chars().count() > max {
-        out.push('…');
+/// How many cells of a monospace font `c` takes: letters of Chinese, Japanese
+/// and Korean and emoji are twice as wide as others.
+fn cells(c: char) -> usize {
+    if c >= '\u{2e80}' { 2 } else { 1 }
+}
+
+/// The longest start of `chars` that takes at most `max` cells.
+fn fitting(chars: impl Iterator<Item = char>, max: usize) -> Vec<char> {
+    let mut used = 0;
+    chars
+        .take_while(|c| {
+            used += cells(*c);
+            used <= max
+        })
+        .collect()
+}
+
+/// `text`, or its start and an ellipsis if it takes more than `max` cells.
+fn truncate(text: &str, max: usize) -> String {
+    if text.chars().map(cells).sum::<usize>() <= max {
+        return text.to_string();
     }
-    out
+    // With room for so little, an ellipsis would say less than a letter.
+    if max < 3 {
+        return fitting(text.chars(), max).into_iter().collect();
+    }
+    let mut start: String = fitting(text.chars(), max - 1).into_iter().collect();
+    start.truncate(start.trim_end().len());
+    start + "…"
+}
+
+/// What the badge in the address bar says about how the page got here.
+fn connection_label(url: &str) -> Option<&'static str> {
+    match url.split_once(':')?.0 {
+        "https" => Some("TLS"),
+        "http" => Some("HTTP"),
+        "file" => Some("FILE"),
+        _ => None,
+    }
 }
 
 /// Host portion of a URL, for a tab label when the page has no `<title>`.
@@ -92,6 +125,7 @@ fn url_host(url: &str) -> String {
 #[derive(Props, Clone, PartialEq)]
 pub struct ChromeProps {
     pub url: String,
+    pub connection: Option<&'static str>,
     pub version: String,
     pub tabs: Vec<String>,
     pub active_tab: usize,
@@ -128,6 +162,7 @@ impl ChromeProps {
     ) -> Self {
         ChromeProps {
             url: chrome_display_url(url),
+            connection: connection_label(url),
             version: env!("CARGO_PKG_VERSION").to_string(),
             tabs,
             active_tab,
@@ -157,17 +192,15 @@ impl ChromeProps {
     }
 }
 
-/// Editing view of the address-bar buffer: a trailing slice plus a caret, so
-/// the end of a long URL (where typing happens) stays visible in the bar.
-pub(super) fn edit_display(buffer: &str) -> String {
-    const MAX: usize = 90;
-    let chars: Vec<char> = buffer.chars().collect();
-    if chars.len() > MAX {
-        let tail: String = chars[chars.len() - MAX..].iter().collect();
-        format!("…{tail}|")
-    } else {
-        format!("{buffer}|")
+/// Editing view of the address-bar buffer in `max` cells: its end plus a caret,
+/// so that the place where typing happens stays visible in the bar.
+fn edit_display(buffer: &str, max: usize) -> String {
+    if buffer.chars().map(cells).sum::<usize>() < max {
+        return format!("{buffer}|");
     }
+    let tail = fitting(buffer.chars().rev(), max.saturating_sub(2));
+    let tail: String = tail.into_iter().rev().collect();
+    format!("…{tail}|")
 }
 
 /// Up-to-two-letter initials from a display name (word initials, else prefix).
