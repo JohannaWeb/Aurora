@@ -315,3 +315,17 @@ fn a_response_without_a_length_plays_to_its_end() {
     }
     assert_eq!(requests.lock().unwrap().len(), 2);
 }
+
+#[test]
+fn a_seek_into_the_last_page_of_an_ogg_file_reaches_the_end() {
+    let (origin, _) = serve();
+    let html = "<audio src='long.ogg'></audio>";
+    let mut page = Page::open(&origin, html, Capabilities::all());
+    page.runtime.execute(LOG_EVENTS).unwrap();
+    page.runtime.execute("v.play()").unwrap();
+    page.wait_for("v.currentTime > 0.5");
+    page.runtime
+        .execute("v.currentTime = v.duration - 0.5")
+        .unwrap();
+    page.wait_for("log.at(-1) === 'ended'");
+}

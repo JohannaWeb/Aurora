@@ -58,6 +58,8 @@ mod buffering {
     const BEHIND_US: i64 = 30 * US_PER_SEC;
     /// Upper bound for one file's buffers, whatever its bit rate.
     const MAX_BYTES: usize = 128 * 1024 * 1024;
+    /// How much further back to go when a seek finds nothing.
+    const SEEK_BACK_US: i64 = 5 * US_PER_SEC;
 
     enum Step {
         Read,
@@ -85,6 +87,7 @@ mod buffering {
         shared.changed.store(true, Ordering::Release);
 
         let mut at_end = false;
+        let mut sought_us = 0;
         loop {
             match shared.next_step(&buffers, at_end) {
                 Step::Stop => return Ok(()),
@@ -100,10 +103,19 @@ mod buffering {
                         buffer.remove_coded_frames_and_dependants_in_range(i64::MIN, i64::MAX);
                     }
                     container.seek(target_us)?;
+                    sought_us = target_us;
                     at_end = false;
                 }
                 Step::Read => match container.next_frame()? {
                     Some((track, frame)) => buffers[track].add_coded_frame(frame),
+                    // The times in the last page of an Ogg file count from the
+                    // page before it, so on its own it gives no frames.
+                    None if sought_us > 0
+                        && buffers.iter().all(|b| b.highest_frame_end_us().is_none()) =>
+                    {
+                        sought_us = (sought_us - SEEK_BACK_US).max(0);
+                        container.seek(sought_us)?;
+                    }
                     None => {
                         at_end = true;
                         for buffer in &buffers {
