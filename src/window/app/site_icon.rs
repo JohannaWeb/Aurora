@@ -57,15 +57,18 @@ impl SiteIcon {
         }
     }
 
-    /// Takes in the icon if it has arrived.
-    pub(super) fn poll(&mut self) {
-        let Some(loading) = &self.loading else { return };
+    /// Takes in the icon if it has arrived. Returns whether it has.
+    pub(super) fn poll(&mut self) -> bool {
+        let Some(loading) = &self.loading else {
+            return false;
+        };
         match loading.try_recv() {
-            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Empty) => return false,
             Ok(image) => self.image = image,
             Err(TryRecvError::Disconnected) => {}
         }
         self.loading = None;
+        self.image.is_some()
     }
 }
 

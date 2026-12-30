@@ -48,6 +48,19 @@ body { font-family: system-ui, sans-serif; font-size: 13px; line-height: 18px; c
 }
 .address:hover { background: var(--glass-hover); }
 
+.essentials {
+    display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; flex: none; margin-top: 12px;
+}
+.tile {
+    position: relative; display: flex; align-items: center; justify-content: center;
+    height: 46px; border-radius: 10px; background: var(--glass);
+}
+.tile:hover { background: var(--glass-hover); }
+.tile.on { background: var(--glass-on); box-shadow: 0 1px 4px rgba(70, 12, 46, .18); }
+.unpin { position: absolute; top: 2px; right: 2px; display: none; padding: 2px; border-radius: 5px; }
+.unpin .icon, .unpin svg { width: 12px; height: 12px; }
+.tile:hover .unpin { display: block; }
+
 .tabs {
     flex: 1 1 0; min-height: 0; margin-top: 12px;
     overflow-x: hidden; overflow-y: scroll; scrollbar-width: none;
@@ -70,10 +83,11 @@ body { font-family: system-ui, sans-serif; font-size: 13px; line-height: 18px; c
 .hue-3 { background: rgb(112, 96, 208); }
 .hue-4 { background: rgb(208, 72, 88); }
 .hue-5 { background: rgb(64, 132, 188); }
-.close { flex: none; display: none; padding: 4px; border-radius: 6px; }
-.close .icon, .close svg { width: 14px; height: 14px; }
-.tab:hover .close, .tab.on .close { display: block; }
-.close:hover { background: var(--glass-hover); }
+.close, .pin { flex: none; display: none; padding: 4px; border-radius: 6px; }
+.close .icon, .close svg, .pin .icon, .pin svg { width: 14px; height: 14px; }
+.tab:hover .close, .tab.on .close, .tab:hover .pin { display: block; }
+.pin { margin-right: -8px; }
+.close:hover, .pin:hover, .unpin:hover { background: var(--glass-hover); }
 
 .foot {
     display: flex; align-items: center; gap: 8px; flex: none;

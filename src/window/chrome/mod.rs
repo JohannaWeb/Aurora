@@ -3,4 +3,6 @@
 mod dioxus_chrome;
 mod display;
 
-pub(in crate::window) use dioxus_chrome::{ChromeHit, ChromeProps, ChromeRenderer, TabLabel};
+pub(in crate::window) use dioxus_chrome::{
+    ChromeHit, ChromeProps, ChromeRenderer, Pinning, TabLabel,
+};

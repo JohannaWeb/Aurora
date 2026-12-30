@@ -4,6 +4,10 @@
 pub(in crate::window) enum ChromeHit {
     ActivateTab(usize),
     CloseTab(usize),
+    /// Make a tab an essential.
+    PinTab(usize),
+    Essential(usize),
+    Unpin(usize),
     NewTab,
     Back,
     Forward,
@@ -21,6 +25,9 @@ impl ChromeHit {
             return match kind {
                 "tab" => Some(Self::ActivateTab(index)),
                 "close" => Some(Self::CloseTab(index)),
+                "pin" => Some(Self::PinTab(index)),
+                "essential" => Some(Self::Essential(index)),
+                "unpin" => Some(Self::Unpin(index)),
                 _ => None,
             };
         }

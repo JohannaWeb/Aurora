@@ -156,6 +156,20 @@ impl AuroraApp {
                     }
                     self.request_redraw();
                 }
+                Some(ChromeHit::PinTab(i)) => {
+                    self.pin_tab(i);
+                    self.request_redraw();
+                }
+                Some(ChromeHit::Unpin(i)) => {
+                    self.unpin(i);
+                    self.request_redraw();
+                }
+                Some(ChromeHit::Essential(i)) => {
+                    if let Some(url) = self.open_essential(i) {
+                        self.navigate_new(&url);
+                    }
+                    self.request_redraw();
+                }
                 Some(ChromeHit::NewTab) => {
                     self.open_new_tab();
                     self.request_redraw();

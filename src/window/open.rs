@@ -12,7 +12,7 @@ pub fn open(input: WindowInput) -> Result<(), String> {
     crate::clock::follow_real_time();
     let event_loop =
         EventLoop::new().map_err(|error| format!("failed to create event loop: {error}"))?;
-    let mut app = AuroraApp::new(input);
+    let mut app = AuroraApp::with_profile(input);
     event_loop
         .run_app(&mut app)
         .map_err(|error| format!("failed to run event loop: {error}"))

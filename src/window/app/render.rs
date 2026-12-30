@@ -7,7 +7,7 @@ use super::{AuroraApp, Tab};
 use crate::blitz_document::PaintResult;
 use crate::media::gpu_yuv::GpuVideoCompositor;
 use crate::render::{SnapshotRebuildReason, ViewportSize};
-use crate::window::chrome::{ChromeProps, TabLabel};
+use crate::window::chrome::{ChromeProps, Pinning, TabLabel};
 
 /// How round the corners of the page are.
 pub(in crate::window) const PAGE_RADIUS: f64 = 10.0;
@@ -107,7 +107,8 @@ impl AuroraApp {
     /// node counters only for tabs marked `chrome_dirty`, and not every frame.
     fn chrome_props(&mut self) -> ChromeProps {
         let now = crate::clock::now();
-        for tab in &mut self.tabs {
+        for index in 0..self.tabs.len() {
+            let tab = &mut self.tabs[index];
             if tab
                 .chrome_deadline(now)
                 .is_some_and(|deadline| deadline <= now)
@@ -119,9 +120,21 @@ impl AuroraApp {
                 (tab.icon).update(&url, &tab.input.dom, &tab.input.identity);
                 tab.chrome_dirty = false;
             }
-            tab.icon.poll();
+            if tab.icon.poll() {
+                self.keep_essential_icon(index);
+            }
         }
-        let label = |tab: &Tab| tab.chrome_label.clone().with_icon(tab.icon.image());
+        let label = |tab: &Tab| {
+            let pinning = if tab.essential.is_some() {
+                Pinning::Pinned
+            } else if (self.essentials.address_for(&tab.input.display_url())).is_some() {
+                Pinning::Possible
+            } else {
+                Pinning::Impossible
+            };
+            let label = tab.chrome_label.clone().with_icon(tab.icon.image());
+            label.with_pinning(pinning)
+        };
         let labels = self.tabs.iter().map(label).collect();
         let active_tab = &self.tabs[self.active];
         let url = active_tab.input.display_url();
@@ -133,6 +146,7 @@ impl AuroraApp {
             self.active,
         );
         props.url_edit = self.url_edit.clone();
+        (props.essentials, props.active_essential) = self.essential_labels();
         props.new_tab = active_tab.input.is_new_tab();
         (props.can_go_back, props.can_go_forward) = active_tab.can_traverse();
         props

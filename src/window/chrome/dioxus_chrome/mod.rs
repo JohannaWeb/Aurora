@@ -63,6 +63,16 @@ fn page_title(root: &NodePtr) -> Option<String> {
         .find(|text| !text.is_empty())
 }
 
+/// Whether a tab can become an essential, with a tile above the tabs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::window) enum Pinning {
+    #[default]
+    Impossible,
+    Possible,
+    /// It is one, so it isn't among the other tabs.
+    Pinned,
+}
+
 /// How the sidebar shows a tab.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TabLabel {
@@ -72,19 +82,31 @@ pub struct TabLabel {
     hue: usize,
     /// The page's icon, as a `data:` URL.
     icon: Option<String>,
+    pinning: Pinning,
 }
 
 impl TabLabel {
     /// For the page at `url`: its `<title>`, else its host.
     pub(in crate::window) fn new(url: &str, dom: &NodePtr) -> Self {
+        Self {
+            title: page_title(dom).unwrap_or_else(|| url_host(url)),
+            ..Self::for_site(url)
+        }
+    }
+
+    /// Without a title, as a tile.
+    pub(in crate::window) fn for_site(url: &str) -> Self {
         let site = Address::new(url).host;
         let letter = site.chars().find(|c| c.is_alphanumeric()).unwrap_or('A');
         Self {
-            title: page_title(dom).unwrap_or_else(|| url_host(url)),
             letter: letter.to_uppercase().collect(),
             hue: site.bytes().map(usize::from).sum::<usize>() % 6,
-            icon: None,
+            ..Self::default()
         }
+    }
+
+    pub(in crate::window) fn with_pinning(self, pinning: Pinning) -> Self {
+        Self { pinning, ..self }
     }
 
     pub(in crate::window) fn with_icon(self, icon: Option<&str>) -> Self {
@@ -117,6 +139,9 @@ pub struct ChromeProps {
     version: &'static str,
     tabs: Vec<TabLabel>,
     active_tab: usize,
+    /// The tiles above the tabs.
+    pub essentials: Vec<TabLabel>,
+    pub active_essential: Option<usize>,
     diagnostics: String,
     identity_initials: String,
     /// What has been typed so far, while an address is being typed.
@@ -139,6 +164,8 @@ impl ChromeProps {
             version: env!("CARGO_PKG_VERSION"),
             tabs,
             active_tab,
+            essentials: Vec::new(),
+            active_essential: None,
             diagnostics,
             identity_initials: identity_initials(&identity.name),
             url_edit: None,

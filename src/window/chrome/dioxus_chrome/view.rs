@@ -1,7 +1,7 @@
 use dioxus::prelude::*;
 
 use super::address::{Connection, typed_end};
-use super::{ChromeProps, icons};
+use super::{ChromeProps, Pinning, TabLabel, icons};
 use crate::window::insets::Insets;
 
 const CSS: &str = include_str!("chrome.css");
@@ -36,6 +36,26 @@ fn Button(props: ButtonProps) -> Element {
     }
 }
 
+#[derive(Props, Clone, PartialEq)]
+struct SiteIconProps {
+    site: TabLabel,
+}
+
+/// The icon of a site, or its letter.
+#[allow(non_snake_case)]
+fn SiteIcon(props: SiteIconProps) -> Element {
+    let TabLabel {
+        icon, hue, letter, ..
+    } = props.site;
+    rsx! {
+        if let Some(icon) = icon {
+            img { class: "site-icon", src: icon }
+        } else {
+            span { class: "letter hue-{hue}", {letter} }
+        }
+    }
+}
+
 // `rsx!` expands interpolated text and attributes such as "{title}" into
 // `format!` calls, which clippy flags as useless. That is the idiomatic
 // Dioxus spelling, so silence the lint here rather than rewrite the markup.
@@ -49,6 +69,8 @@ fn Sidebar(props: ChromeProps) -> Element {
         Connection::Internal => icons::SEARCH,
     };
     let is_empty = address.host.is_empty();
+    let tabs = props.tabs.iter().enumerate();
+    let tabs = tabs.filter(|(_, tab)| tab.pinning != Pinning::Pinned);
     rsx! {
         div { class: if props.new_tab { "card empty" } else { "card" } }
         div { class: "sidebar",
@@ -69,18 +91,29 @@ fn Sidebar(props: ChromeProps) -> Element {
                     }
                 }
             }
+            if !props.essentials.is_empty() {
+                div { class: "essentials",
+                    for (i, site) in props.essentials.iter().enumerate() {
+                        div {
+                            class: if props.active_essential == Some(i) { "tile on" } else { "tile" },
+                            "data-hit": "essential {i}",
+                            SiteIcon { site: site.clone() }
+                            div { class: "unpin", "data-hit": "unpin {i}", Icon { shape: icons::CLOSE } }
+                        }
+                    }
+                }
+            }
             div { class: "tabs", id: "tabs",
-                for (i, tab) in props.tabs.iter().enumerate() {
+                for (i, tab) in tabs {
                     div {
                         class: if i == props.active_tab { "tab on" } else { "tab" },
                         id: if i == props.active_tab { "active-tab" },
                         "data-hit": "tab {i}",
-                        if let Some(icon) = &tab.icon {
-                            img { class: "site-icon", src: "{icon}" }
-                        } else {
-                            span { class: "letter hue-{tab.hue}", "{tab.letter}" }
-                        }
+                        SiteIcon { site: tab.clone() }
                         div { class: "fade", "{tab.title}" }
+                        if tab.pinning == Pinning::Possible {
+                            div { class: "pin", "data-hit": "pin {i}", Icon { shape: icons::PIN } }
+                        }
                         div { class: "close", "data-hit": "close {i}", Icon { shape: icons::CLOSE } }
                     }
                 }

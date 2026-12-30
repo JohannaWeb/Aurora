@@ -70,6 +70,37 @@ fn the_pointer_finds_what_the_sidebar_shows() {
 }
 
 #[test]
+fn essentials_are_tiles_in_rows_of_three_above_the_tabs() {
+    let mut state = props(3, 1);
+    state.tabs[0].pinning = Pinning::Pinned;
+    state.tabs[2].pinning = Pinning::Possible;
+    state.essentials = vec![TabLabel::for_site("https://a.com/"); 4];
+    let mut chrome = shown(state);
+    assert_eq!(
+        hits_down(&mut chrome, 40.0)[1..],
+        [
+            ChromeHit::Essential(0),
+            ChromeHit::Essential(3),
+            ChromeHit::ActivateTab(1),
+            ChromeHit::ActivateTab(2),
+            ChromeHit::NewTab,
+        ]
+    );
+    assert!(hits_down(&mut chrome, 210.0).contains(&ChromeHit::Essential(2)));
+    // The buttons to add and remove one show up under the pointer.
+    let mut found = Vec::new();
+    for y in 0..SIZE.1 {
+        for x in [70.0, 200.0] {
+            chrome.point_at(Some((x, y as f32)));
+            found.extend(chrome.hit_test(x, y as f32));
+        }
+    }
+    assert!(found.contains(&ChromeHit::Unpin(0)));
+    assert!(found.contains(&ChromeHit::PinTab(2)));
+    assert!(!found.contains(&ChromeHit::PinTab(1)));
+}
+
+#[test]
 fn buttons_that_would_do_nothing_are_off() {
     let across = |chrome: &mut ChromeRenderer| {
         let hits = (0..248).filter_map(|x| chrome.hit_test(x as f32, 24.0));

@@ -1,3 +1,4 @@
+mod essentials;
 mod frame;
 mod navigation;
 pub(super) mod render;
@@ -42,6 +43,8 @@ pub(super) struct Tab {
     /// does not walk thousands of DOM nodes on every frame.
     chrome_label: TabLabel,
     icon: site_icon::SiteIcon,
+    /// The address of the essential that this tab belongs to.
+    essential: Option<String>,
     chrome_diagnostics: String,
     pub(super) chrome_dirty: bool,
     pub(super) chrome_refreshed: Option<Instant>,
@@ -63,6 +66,7 @@ impl Tab {
             frame_cache: LastGoodSceneState::default(),
             chrome_label: TabLabel::default(),
             icon: site_icon::SiteIcon::default(),
+            essential: None,
             chrome_diagnostics: String::new(),
             chrome_dirty: true,
             chrome_refreshed: None,
@@ -77,6 +81,7 @@ pub(super) struct AuroraApp {
     /// background tabs are effectively suspended until re-activated.
     pub(super) tabs: Vec<Tab>,
     pub(super) active: usize,
+    essentials: essentials::Essentials,
     /// URL of the initial page, offered as a link on new-tab pages.
     home_url: Option<String>,
     pub(super) context: RenderContext,
@@ -108,6 +113,7 @@ impl AuroraApp {
         Self {
             tabs: vec![Tab::new(input)],
             active: 0,
+            essentials: essentials::Essentials::default(),
             home_url,
             context: RenderContext::new(),
             renderers: Vec::new(),
@@ -123,6 +129,15 @@ impl AuroraApp {
             hovered_page_node: None,
             fullscreen: false,
             window_focused: false,
+        }
+    }
+
+    /// With the essentials of the user's profile.
+    pub(super) fn with_profile(input: WindowInput) -> Self {
+        let essentials = essentials::Essentials::of_profile(&input.identity.did);
+        Self {
+            essentials,
+            ..Self::new(input)
         }
     }
 

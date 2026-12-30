@@ -56,6 +56,8 @@ impl Layer {
         };
         if changed {
             self.scene = None;
+            // Buttons that only show under the pointer can be clicked at once.
+            doc.ensure_resolved();
         }
         changed
     }
