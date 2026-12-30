@@ -1,0 +1,346 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Wed, 30 Dec 2026 18:07:15 +0000
+Subject: [PATCH] Paint images behind inline elements
+
+Only the background color of an inline element was painted. Text with
+"color: transparent; background-clip: text" and a gradient, a common way to
+color text, was therefore invisible. An inline element with a background
+image, or one clipped to the text, now gets its background painted by the
+code for boxes, one piece for each line that has text of it.
+
+Tested by inline_background_images_are_painted_and_clip_to_text in
+tests/visual_regression.rs. Drop it when blitz-paint paints background-image
+in draw_inline_backgrounds.
+
+diff --git a/src/render.rs b/src/render.rs
+index 61504c9..cc9f9ef 100644
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -440,6 +440,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+                     TextPaintOptions {
+                         scale: self.scale,
+                         brush_override: Some(Color::BLACK),
++                        only_inside: None,
+                     },
+                     node.id,
+                     &mut self.draw_text_context.borrow_mut(),
+@@ -850,6 +851,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+             list_item: element.list_item_data.as_deref(),
+             devtools: self.dom.devtools(),
+             custom_widget_scene,
++            inline_text: None,
+         }
+     }
+ }
+@@ -904,6 +906,9 @@ struct ElementCx<'dom, 'a> {
+     devtools: &'dom DevtoolSettings,
+     #[cfg_attr(not(feature = "custom-widget"), expect(unused))]
+     custom_widget_scene: Option<&'a Scene>,
++    /// For a fragment of an inline element: the inline root whose text layout has
++    /// the element's text, and the transform of that text.
++    inline_text: Option<(&'dom Node, Affine)>,
+ }
+
+ /// Converts parley BoundingBox into peniko Rect
+@@ -1058,6 +1063,9 @@ impl ElementCx<'_, '_> {
+             let transform =
+                 self.transform * Affine::translate((pos.x * self.scale, pos.y * self.scale));
+
++            // An element's own background color is on top of an outer element's image.
++            self.draw_inline_layer_backgrounds(scene, transform);
++
+             // Render inline element backgrounds (e.g. `<span style="background: ...">`)
+             // behind the text and selection highlight.
+             crate::text::draw_inline_backgrounds(
+@@ -1089,6 +1097,7 @@ impl ElementCx<'_, '_> {
+                 TextPaintOptions {
+                     scale: self.scale,
+                     brush_override: None,
++                    only_inside: None,
+                 },
+                 self.node.id,
+                 &mut draw_text_context,
+@@ -1096,6 +1105,71 @@ impl ElementCx<'_, '_> {
+         }
+     }
+
++    /// Paints the backgrounds of this inline root's inline elements that have an
++    /// image or are clipped to the text. The fragments of an element get one
++    /// background between them, as if they were on a single line
++    /// (`box-decoration-break: slice`).
++    fn draw_inline_layer_backgrounds(&self, scene: &mut impl PaintScene, text_transform: Affine) {
++        let Some(text_layout) = &self.element.inline_layout_data else {
++            return;
++        };
++        let doc = self.context.dom;
++        let mut elements: Vec<NodeId> = Vec::new();
++        let mut last_run = None;
++        for item in text_layout.layout.lines().flat_map(|line| line.items()) {
++            let parley::PositionedLayoutItem::GlyphRun(glyph_run) = item else {
++                continue;
++            };
++            let run_id = glyph_run.style().brush.id;
++            if last_run.replace(run_id) == Some(run_id) {
++                continue;
++            }
++            // The outer elements are painted first.
++            let outer = elements.len();
++            let mut next = Some(run_id).filter(|id| *id != self.node.id);
++            while let Some(node) = next.and_then(|id| doc.get_node(id)) {
++                let has_layers = node.primary_styles().is_some_and(|styles| {
++                    styles.get_inherited_box().visibility == StyloVisibility::Visible
++                        && crate::text::has_background_layers(&styles)
++                });
++                if has_layers && !elements.contains(&node.id) {
++                    elements.insert(outer, node.id);
++                }
++                next = node.parent.filter(|id| *id != self.node.id);
++            }
++        }
++
++        for node in elements.into_iter().filter_map(|id| doc.get_node(id)) {
++            let fragments =
++                crate::text::inline_fragments(&text_layout.layout, doc, node.id, self.node.id);
++            let total: f64 = fragments.iter().map(Rect::width).sum();
++            let mut before = 0.0;
++            for fragment in &fragments {
++                let mut layout = Layout::new();
++                layout.size.width = (total / self.scale) as f32;
++                layout.size.height = (fragment.height() / self.scale) as f32;
++                let transform =
++                    text_transform * Affine::translate((fragment.x0 - before, fragment.y0));
++                let visible = Rect::new(before, 0.0, before + fragment.width(), fragment.height());
++                before += fragment.width();
++
++                let mut cx = self.context.element_cx(node, layout, transform, None);
++                cx.inline_text = Some((self.node, text_transform));
++                self.context.layer_manager.maybe_with_layer(
++                    scene,
++                    fragments.len() > 1,
++                    BlendMode::default(),
++                    1.0,
++                    transform,
++                    &visible,
++                    None,
++                    None,
++                    |scene| cx.draw_background(scene),
++                );
++            }
++        }
++    }
++
+     fn draw_text_input_text(&self, scene: &mut impl PaintScene, pos: Point) {
+         // Render the text in text inputs
+         if let Some(input_data) = self.text_input {
+@@ -1161,6 +1235,7 @@ impl ElementCx<'_, '_> {
+                 TextPaintOptions {
+                     scale: self.scale,
+                     brush_override: None,
++                    only_inside: None,
+                 },
+                 self.node.id,
+                 &mut draw_text_context,
+@@ -1220,6 +1295,7 @@ impl ElementCx<'_, '_> {
+                 TextPaintOptions {
+                     scale: self.scale,
+                     brush_override: None,
++                    only_inside: None,
+                 },
+                 self.node.id,
+                 &mut draw_text_context,
+diff --git a/src/render/background.rs b/src/render/background.rs
+index 616a7cf..573aba6 100644
+--- a/src/render/background.rs
++++ b/src/render/background.rs
+@@ -1,10 +1,11 @@
+ use super::{ALMOST_OPAQUE, ElementCx, to_image_quality, to_peniko_image};
+ use crate::color::{Color, ToColorColor};
+ use crate::gradient::to_peniko_gradient;
++use crate::text::TextPaintOptions;
+ use anyrender::{AntiAliasing, NonUniformRoundedRect, PaintScene};
+ use blitz_dom::CopyStyleGetters;
+-use blitz_dom::NodeId;
+ use blitz_dom::node::{ImageData, ImageResourceData, SpecialElementData};
++use blitz_dom::{Node, NodeId};
+ use kurbo::{self, Affine, Point, Rect, Shape, Size, Vec2};
+ use peniko::{self, BlendMode, Compose, Fill, Mix};
+ use style::{
+@@ -208,12 +209,45 @@ impl ElementCx<'_, '_> {
+             None,
+             None,
+         );
+-        self.context
+-            .draw_text_mask(scene, self.node.id, self.transform, true);
++        match self.inline_text {
++            Some((inline_root, transform)) => {
++                self.draw_inline_text_mask(scene, inline_root, transform)
++            }
++            None => self
++                .context
++                .draw_text_mask(scene, self.node.id, self.transform, true),
++        }
+         scene.pop_layer();
+         scene.pop_layer();
+     }
+
++    /// Draws the text of this inline element, a part of `inline_root`'s.
++    fn draw_inline_text_mask(
++        &self,
++        scene: &mut impl PaintScene,
++        inline_root: &Node,
++        transform: Affine,
++    ) {
++        let layout = inline_root
++            .element_data()
++            .and_then(|element| element.inline_layout_data.as_ref());
++        if let Some(layout) = layout {
++            crate::text::stroke_text(
++                scene,
++                layout.layout.lines(),
++                self.context.dom,
++                transform,
++                TextPaintOptions {
++                    scale: self.scale,
++                    brush_override: Some(Color::BLACK),
++                    only_inside: Some(self.node.id),
++                },
++                inline_root.id,
++                &mut self.context.draw_text_context.borrow_mut(),
++            );
++        }
++    }
++
+     /// The path of the given CSS box model box for this element
+     pub(super) fn box_path(&self, css_box: BoxModelBox) -> NonUniformRoundedRect {
+         match css_box {
+diff --git a/src/text/parley.rs b/src/text/parley.rs
+index 84eeeec..62fa1c9 100644
+--- a/src/text/parley.rs
++++ b/src/text/parley.rs
+@@ -5,6 +5,9 @@ use kurbo::{Affine, Rect};
+ use parley::{Affinity, Cursor, GlyphRun, Layout, Line, PositionedLayoutItem, Selection};
+ use peniko::Fill;
+ use std::sync::Arc;
++use style::computed_values::background_clip::single_value::T as BackgroundClip;
++use style::properties::ComputedValues;
++use style::values::generics::image::GenericImage;
+
+ use crate::color::{Color, ToColorColor as _};
+ use crate::text_decorations::{
+@@ -45,6 +48,10 @@ pub(crate) fn draw_inline_backgrounds<'a>(
+                 continue;
+             };
+
++            if has_background_layers(&styles) {
++                continue;
++            }
++
+             let current_color = styles.clone_color();
+             let bg_color = styles
+                 .get_background()
+@@ -75,6 +82,47 @@ pub(crate) fn draw_inline_backgrounds<'a>(
+     }
+ }
+
++/// The box of an inline element on each line that has text of it, as wide as that
++/// text and as high as the element's font.
++pub(crate) fn inline_fragments(
++    layout: &Layout<TextBrush>,
++    doc: &BaseDocument,
++    node_id: NodeId,
++    inline_root_id: NodeId,
++) -> Vec<Rect> {
++    let is_inside = |mut id: NodeId| {
++        while id != node_id {
++            match doc.get_node(id).and_then(|node| node.parent) {
++                Some(parent) if id != inline_root_id => id = parent,
++                _ => return false,
++            }
++        }
++        true
++    };
++    let fragment = |line: Line<'_, TextBrush>| {
++        let mut fragment: Option<Rect> = None;
++        let mut has_own_text = false;
++        for glyph_run in glyph_runs(&line) {
++            let id = glyph_run.style().brush.id;
++            if !is_inside(id) {
++                continue;
++            }
++            let run = glyph_run_rect(&glyph_run);
++            let mut all = fragment.map_or(run, |rect| rect.union(run));
++            // Text in another font inside the element doesn't make it higher.
++            if id == node_id && !has_own_text {
++                has_own_text = true;
++                (all.y0, all.y1) = (run.y0, run.y1);
++            } else if let Some(rect) = fragment.filter(|_| has_own_text) {
++                (all.y0, all.y1) = (rect.y0, rect.y1);
++            }
++            fragment = Some(all);
++        }
++        fragment
++    };
++    layout.lines().filter_map(fragment).collect()
++}
++
+ /// Per glyph run values recorded while walking a line, so the line can be painted in
+ /// passes (shadows beneath, then glyphs) without re-resolving styles.
+ pub(crate) struct RunRecord {
+@@ -97,6 +145,20 @@ pub(crate) struct DrawTextContext {
+ pub(crate) struct TextPaintOptions {
+     pub scale: f64,
+     pub brush_override: Option<Color>,
++    /// Paints only the text of this inline element.
++    pub only_inside: Option<NodeId>,
++}
++
++/// Whether [`ElementCx::draw_inline_layer_backgrounds`](crate::render) paints the
++/// background of an inline element, rather than [`draw_inline_backgrounds`].
++pub(crate) fn has_background_layers(styles: &ComputedValues) -> bool {
++    let background = styles.get_background();
++    background
++        .background_image
++        .0
++        .iter()
++        .any(|it| !matches!(it, GenericImage::None))
++        || background.background_clip.0.contains(&BackgroundClip::Text)
+ }
+
+ pub(crate) fn stroke_text<'a>(
+@@ -111,6 +173,7 @@ pub(crate) fn stroke_text<'a>(
+     let TextPaintOptions {
+         scale,
+         brush_override,
++        only_inside,
+     } = options;
+     let DrawTextContext {
+         stack,
+@@ -171,6 +234,15 @@ pub(crate) fn stroke_text<'a>(
+             }
+             path_scratch.reverse();
+
++            // Every run needs a record, also one that isn't painted.
++            if only_inside.is_some_and(|node_id| !path_scratch.contains(&node_id)) {
++                run_records.push(RunRecord {
++                    fill_color: Color::TRANSPARENT,
++                    shadows: None,
++                });
++                continue;
++            }
++
+             let shared = stack
+                 .iter()
+                 .zip(path_scratch.iter())
+diff --git a/src/text_decorations.rs b/src/text_decorations.rs
+index db60cb7..0d7427f 100644
+--- a/src/text_decorations.rs
++++ b/src/text_decorations.rs
+@@ -460,6 +460,7 @@ pub(crate) fn flush_line_decorations(
+     let TextPaintOptions {
+         scale,
+         brush_override,
++        ..
+     } = options;
+     let (transform, brush_override) = match shadow {
+         Some((shadow, _)) => (

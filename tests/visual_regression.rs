@@ -200,3 +200,27 @@ fn snapshot_hydrated_first_paint_smoke() {
 
     assert_html_snapshot_named("hydrated-first-paint-smoke", html, 960, 540);
 }
+
+/// An inline element has no box of its own, only text on some lines.
+#[test]
+fn inline_background_images_are_painted_and_clip_to_text() {
+    let render = |style: &str| {
+        let html = format!(
+            "<body style='margin:0;background:#fff;font:40px/60px sans-serif'><p style='margin:0'>\
+             <span style='background-image:linear-gradient(to right,#f00,#00f);{style}'>HHHHHHHH</span></p>"
+        );
+        aurora::render::headless::render_to_image(&html, 400, 60)
+    };
+    // How many pixels are more red than blue, and the other way round.
+    let count = |image: &RgbaImage| {
+        let strong = |a: u8, b: u8| a as i32 - b as i32 > 100;
+        let red = image.pixels().filter(|it| strong(it[0], it[2])).count();
+        let blue = image.pixels().filter(|it| strong(it[2], it[0])).count();
+        (red, blue)
+    };
+    let (box_red, box_blue) = count(&render("color:transparent"));
+    let (text_red, text_blue) = count(&render("color:transparent;background-clip:text"));
+    assert!(box_red > 1000 && box_blue > 1000, "{box_red} {box_blue}");
+    assert!(text_red > 200 && text_blue > 200, "{text_red} {text_blue}");
+    assert!(text_red < box_red / 2 && text_blue < box_blue / 2);
+}
