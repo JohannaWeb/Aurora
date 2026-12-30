@@ -30,8 +30,17 @@ pub(super) struct State {
     fields: RefCell<BTreeMap<u32, field::TextField>>,
     /// Events that wait in a task: the node's id and the type.
     queued: RefCell<BTreeSet<(u32, &'static str)>>,
-    /// The field in which the mouse went down and is still held.
-    dragged: RefCell<Option<NodePtr>>,
+    dragged: RefCell<Dragged>,
+}
+
+/// Where the mouse went down and is still held.
+#[derive(Clone, Default)]
+enum Dragged {
+    #[default]
+    Nothing,
+    Field(NodePtr),
+    /// In text of the page.
+    Page,
 }
 
 /// `<input>` types whose value is edited as text, plus `<textarea>`.

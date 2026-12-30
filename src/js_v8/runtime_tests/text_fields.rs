@@ -327,3 +327,44 @@ fn pages_copy_only_after_the_user_pressed_something() {
         "written NotAllowedError|true|new"
     );
 }
+
+#[test]
+fn text_of_the_page_is_selected_and_copied() {
+    let mut page = Page::new(
+        "<p id=p style='margin:0;height:20px'>Hello <b>bold</b> world</p>\
+         <p id=q style='margin:0;height:20px'>second line</p>\
+         <a id=l href=/x style='display:block;height:20px'>a link</a>\
+         <p id=n style='margin:0;height:20px;user-select:none'><span>nothing</span></p>\
+         <input id=a value=field>",
+    );
+    let copied = |page: &mut Page| {
+        crate::clipboard::write_text(String::new());
+        page.press(&["ctrl+c"]);
+        crate::clipboard::read_text().unwrap_or_default()
+    };
+    let y = 8.0;
+    page.mouse_down("p", (2.0, y), false, 1);
+    assert_eq!(copied(&mut page), "");
+    assert!(page.runtime.drag_selection(290.0, y));
+    assert_eq!(copied(&mut page), "Hello bold world");
+    assert!(page.runtime.drag_selection(290.0, y + 20.0));
+    assert_eq!(copied(&mut page), "Hello bold world\nsecond line");
+
+    page.mouse_down("q", (4.0, y + 20.0), false, 2);
+    assert_eq!(copied(&mut page), "second");
+    page.mouse_down("q", (4.0, y + 20.0), false, 3);
+    assert_eq!(copied(&mut page), "second line");
+
+    for (id, line) in [("l", 2.0), ("n", 3.0)] {
+        page.mouse_down(id, (4.0, y + 20.0 * line), false, 2);
+        assert!(!page.runtime.drag_selection(290.0, y + 20.0 * line));
+        assert_eq!(copied(&mut page), "", "{id}");
+    }
+    page.press(&["ctrl+a"]);
+    assert_eq!(
+        copied(&mut page),
+        "Hello bold world\nsecond line\na link\nnothing"
+    );
+    page.mouse_down("a", (2.0, y + 80.0), false, 1);
+    assert_eq!(copied(&mut page), "");
+}

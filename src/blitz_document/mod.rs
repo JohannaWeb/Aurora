@@ -10,6 +10,7 @@ mod interface_fields;
 mod loaders;
 mod mapping;
 mod net;
+mod page_text;
 mod paint;
 mod queries;
 mod scroll;

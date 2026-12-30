@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Wed, 30 Dec 2026 21:55:37 +0000
+Subject: [PATCH] Put a darker colour behind selected light text
+
+The light blue left white text unreadable, as on dark pages and in dark
+fields. Drop this when ::selection is painted.
+
+diff --git a/src/lib.rs b/src/lib.rs
+index dd2fe94..e2d1eef 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -29,6 +29,18 @@ const FONT_EMBOLDEN_ENABLED: bool = cfg!(any(
+
+ /// The default color for text selection highlights
+ const SELECTION_COLOR: Color = Color::from_rgb8(180, 213, 255);
++/// The same for light text, which couldn't be read on the other.
++const DARK_SELECTION_COLOR: Color = Color::from_rgb8(38, 92, 166);
++
++/// The colour behind selected text of the colour `text`.
++fn selection_color(text: Color) -> Color {
++    let [red, green, blue, _] = text.components;
++    if 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.6 {
++        DARK_SELECTION_COLOR
++    } else {
++        SELECTION_COLOR
++    }
++}
+ /// A placeholder has the colour of the text, but fainter, so that it can be read on any background.
+ const PLACEHOLDER_ALPHA: f32 = 0.54;
+
+diff --git a/src/render.rs b/src/render.rs
+index 0091279..5763987 100644
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -19,7 +19,7 @@ use crate::kurbo_css::NonUniformRoundedRectRadii;
+ use crate::layers::LayerManager;
+ use crate::sizing::compute_object_fit;
+ use crate::text::{DrawTextContext, TextPaintOptions};
+-use crate::{CustomWidgetSceneMap, PLACEHOLDER_ALPHA, SELECTION_COLOR};
++use crate::{CustomWidgetSceneMap, PLACEHOLDER_ALPHA, selection_color};
+ use anyrender::{AntiAliasing, PaintScene, Scene};
+ use blitz_dom::node::{
+     ListItemLayout, ListItemLayoutPosition, Marker, NodeData, RasterImageData, TextInputData,
+@@ -1082,6 +1082,7 @@ impl ElementCx<'_, '_> {
+                     scene,
+                     &text_layout.layout,
+                     transform,
++                    self.style.get_inherited_text().color.as_srgb_color(),
+                     sel_start,
+                     sel_end,
+                 );
+@@ -1197,11 +1198,12 @@ impl ElementCx<'_, '_> {
+
+             if self.node.is_focussed() {
+                 // Render selection/caret
++                let text_color = self.style.get_inherited_text().color.as_srgb_color();
+                 for (rect, _line_idx) in input_data.editor.selection_geometry().iter() {
+                     scene.fill(
+                         Fill::NonZero,
+                         transform,
+-                        SELECTION_COLOR,
++                        selection_color(text_color),
+                         None,
+                         &convert_rect(rect),
+                         AntiAliasing::Enabled,
+diff --git a/src/text/parley.rs b/src/text/parley.rs
+index 62fa1c9..e596533 100644
+--- a/src/text/parley.rs
++++ b/src/text/parley.rs
+@@ -15,7 +15,7 @@ use crate::text_decorations::{
+     ResolvedTextShadow, WinAscentCache, draw_line_text_shadows, flush_line_decorations,
+     resolve_decoration_entry,
+ };
+-use crate::{FONT_EMBOLDEN_ENABLED, SELECTION_COLOR};
++use crate::{FONT_EMBOLDEN_ENABLED, selection_color};
+
+ /// Draw the backgrounds of inline elements (e.g. `<span style="background: ...">`).
+ ///
+@@ -459,6 +459,7 @@ pub(crate) fn draw_text_selection(
+     scene: &mut impl PaintScene,
+     layout: &Layout<TextBrush>,
+     transform: Affine,
++    text_color: Color,
+     selection_start: usize,
+     selection_end: usize,
+ ) {
+@@ -471,7 +472,7 @@ pub(crate) fn draw_text_selection(
+         scene.fill(
+             Fill::NonZero,
+             transform,
+-            SELECTION_COLOR,
++            selection_color(text_color),
+             None,
+             &rect,
+             AntiAliasing::Enabled,

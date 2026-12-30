@@ -45,6 +45,7 @@ pub(in crate::js_v8) fn is_enabled(registry: &NodeRegistry, name: &str) -> bool 
         Some(Action::Copy | Action::Cut) => user_activation::is_transient(registry),
         Some(Action::Undo) => can_travel(registry, false),
         Some(Action::Redo) => can_travel(registry, true),
+        Some(Action::SelectAll) => true,
         _ => focused_field(registry).is_some(),
     }
 }

@@ -194,7 +194,7 @@ impl BlitzDocument {
         self.move_in_field(id, Motion::Drag(point))
     }
 
-    fn in_document(&self, (x, y): (f32, f32)) -> (f32, f32) {
+    pub(super) fn in_document(&self, (x, y): (f32, f32)) -> (f32, f32) {
         let scroll = self.inner.viewport_scroll();
         (x + scroll.x as f32, y + scroll.y as f32)
     }

@@ -21,6 +21,9 @@ pub(super) fn perform(scope: Scope, registry: &Rc<NodeRegistry>, action: Action<
         (Action::Copy, _) => clipboard::copy(scope, registry, false),
         (Action::Cut, _) => clipboard::copy(scope, registry, true),
         (Action::Paste, _) => clipboard::paste(scope, registry),
+        (Action::SelectAll, None) => registry
+            .render_document()
+            .is_some_and(|render| render.borrow_mut().select_page_text()),
         (_, None) => false,
         (Action::Insert(text), Some(node)) => {
             replace_selection(scope, registry, &node, ("insertText", Some(text)), text)

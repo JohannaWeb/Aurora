@@ -27,11 +27,13 @@ pub(super) fn copy(scope: Scope, registry: &Rc<NodeRegistry>, cut: bool) -> bool
         written.into_iter().for_each(clipboard::write_text);
         return any;
     }
-    let Some(node) = keys::focused_field(registry).filter(|node| !is_password(node)) else {
-        return false;
+    let field = keys::focused_field(registry);
+    let selected = |node| field::with(registry, node, |field| field.edit.selected().to_owned());
+    let selected = field.as_ref().map(selected).unwrap_or_default();
+    let Some(node) = field.filter(|_| !selected.is_empty()) else {
+        return !cut && copy_from_page(registry);
     };
-    let selected = field::with(registry, &node, |field| field.edit.selected().to_owned());
-    if selected.is_empty() || (cut && !is_mutable(&node)) {
+    if is_password(&node) || (cut && !is_mutable(&node)) {
         return false;
     }
     clipboard::write_text(selected);
@@ -39,6 +41,14 @@ pub(super) fn copy(scope: Scope, registry: &Rc<NodeRegistry>, cut: bool) -> bool
         actions::replace_selection(scope, registry, &node, ("deleteByCut", None), "");
     }
     true
+}
+
+fn copy_from_page(registry: &NodeRegistry) -> bool {
+    let render = registry.render_document();
+    let selected = render.and_then(|render| render.borrow().selected_page_text());
+    let any = selected.is_some();
+    selected.into_iter().for_each(clipboard::write_text);
+    any
 }
 
 /// The user wants to paste. Returns whether text came in.
