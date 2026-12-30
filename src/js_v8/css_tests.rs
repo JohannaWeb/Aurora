@@ -64,4 +64,20 @@ mod tests {
             Ok("1".to_string())
         );
     }
+
+    #[test]
+    fn rules_know_their_interface() {
+        let mut rt = V8Runtime::new(crate::dom::Node::document(Vec::new()));
+        let script = "const sheet = new CSSStyleSheet();
+            sheet.insertRule('a { color: red }');
+            const [rule] = sheet.cssRules;
+            let error = '';
+            try { new CSSStyleRule(); } catch (e) { error = e.name; }
+            [rule instanceof CSSStyleRule, rule instanceof CSSRule, String(rule), rule.selectorText,
+             error].join()";
+        assert_eq!(
+            rt.eval_to_string(script).as_deref(),
+            Ok("true,true,[object CSSStyleRule],a,TypeError")
+        );
+    }
 }

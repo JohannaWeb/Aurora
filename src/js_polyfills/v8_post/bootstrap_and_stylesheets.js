@@ -31,6 +31,7 @@
                 throw new DOMException('Index out of range', 'IndexSizeError');
             }
             var ruleObj = {
+                __proto__: CSSStyleRule.prototype,
                 cssText: rule,
                 parentStyleSheet: this,
                 parentRule: null,

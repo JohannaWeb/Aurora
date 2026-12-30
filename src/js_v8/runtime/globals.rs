@@ -38,6 +38,7 @@ pub(super) fn install_globals<'s>(
     super::super::create_event::install(scope, registry);
     super::super::dom_exception::install(scope);
     super::super::editing::install(scope);
+    super::super::css_rules::install(scope);
     super::super::text_encoding::install(scope);
     super::super::web_url::install(scope);
 
