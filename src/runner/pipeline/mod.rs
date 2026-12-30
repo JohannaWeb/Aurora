@@ -19,7 +19,7 @@ pub(crate) use pump::BootPump;
 pub(crate) use scripts::fetch_script;
 
 pub(crate) fn run_browser(cli: CliOptions, identity: Identity) -> Result<(), String> {
-    let html = load_html(cli.input_url.as_deref(), &identity)?;
+    let (url, html) = load_html(cli.input_url.as_deref(), &identity)?;
     let viewport = viewport_size();
     let insets = if will_open_window() {
         crate::window::Insets::BROWSER
@@ -30,7 +30,7 @@ pub(crate) fn run_browser(cli: CliOptions, identity: Identity) -> Result<(), Str
     let (content_w, content_h) = (content.width as u32, content.height as u32);
     let window_input = build_document(
         &html,
-        cli.input_url.clone(),
+        url,
         identity,
         viewport,
         insets,
@@ -69,12 +69,17 @@ pub(crate) fn run_browser(cli: CliOptions, identity: Identity) -> Result<(), Str
     maybe_open_window(window_input)
 }
 
-fn load_html(input_url: Option<&str>, identity: &Identity) -> Result<String, String> {
-    match input_url {
-        Some(url) => crate::fetch::fetch_html(url, identity)
-            .map_err(|error| format!("Failed to fetch {url}: {error}")),
-        None => Ok(demo_html().to_string()),
-    }
+/// The first page and its URL.
+fn load_html(
+    input_url: Option<&str>,
+    identity: &Identity,
+) -> Result<(Option<String>, String), String> {
+    let Some(url) = input_url else {
+        return Ok((None, demo_html().to_string()));
+    };
+    crate::fetch::fetch_document(url, identity)
+        .map(|page| (Some(page.url), page.html))
+        .map_err(|error| format!("Failed to fetch {url}: {error}"))
 }
 
 fn viewport_size() -> ViewportSize {

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::headers::{extract_response_head, send_with_redirects};
 use super::transport::RUNTIME;
 use super::{CredentialsMode, HttpResponse};
-use crate::fetch::{FetchError, Initiator, authorize_http_url};
+use crate::fetch::{FetchError, FetchedDocument, Initiator, authorize_http_url};
 use crate::identity::Capabilities;
 use url::Url;
 
@@ -77,7 +77,7 @@ pub fn fetch_shared_bytes_capped_with_capabilities(
     capabilities: &Capabilities,
     max_bytes: usize,
 ) -> Result<Arc<[u8]>, FetchError> {
-    fetch_ok_body(url, initiator, capabilities, max_bytes)
+    Ok(fetch_ok(url, initiator, capabilities, max_bytes)?.body)
 }
 
 /// The `Accept` header of a navigation request
@@ -87,25 +87,42 @@ pub(crate) const DOCUMENT_ACCEPT: &str =
 
 /// Fetch a document for navigation under `capabilities`, as UTF-8 text.
 pub fn fetch_document_with_capabilities(
-    url: &str,
+    url: &Url,
     capabilities: &Capabilities,
-) -> Result<String, FetchError> {
-    let bytes = fetch_ok_body(
-        url,
+) -> Result<FetchedDocument, FetchError> {
+    let response = fetch_ok(
+        url.as_str(),
         &Initiator::user(),
         capabilities,
         DEFAULT_MAX_BUFFERED_BYTES,
     )?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(FetchedDocument {
+        url: document_url(url, response.final_url.as_deref()),
+        html: String::from_utf8_lossy(&response.body).into_owned(),
+    })
 }
 
-/// The body of a successful GET of `url`, at most `max_bytes` long.
-fn fetch_ok_body(
+/// Where redirects from `requested` led. A redirect that names no fragment
+/// keeps the one that was asked for
+/// (<https://fetch.spec.whatwg.org/#concept-response-location-url>).
+fn document_url(requested: &Url, last: Option<&str>) -> String {
+    // A replay doesn't say.
+    let Some(mut url) = last.and_then(|last| Url::parse(last).ok()) else {
+        return requested.to_string();
+    };
+    if url.fragment().is_none() {
+        url.set_fragment(requested.fragment());
+    }
+    url.into()
+}
+
+/// The response to a successful GET of `url`, at most `max_bytes` long.
+fn fetch_ok(
     url: &str,
     initiator: &Initiator,
     capabilities: &Capabilities,
     max_bytes: usize,
-) -> Result<Arc<[u8]>, FetchError> {
+) -> Result<HttpResponse, FetchError> {
     let response = fetch_response_capped_with_capabilities(
         url,
         "GET",
@@ -128,7 +145,7 @@ fn fetch_ok_body(
             response.body.len()
         )));
     }
-    Ok(response.body)
+    Ok(response)
 }
 
 /// Fetch a URL and return the body as shared immutable bytes, enforcing

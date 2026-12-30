@@ -15,15 +15,16 @@ impl AuroraApp {
         });
         let url_owned = url.to_string();
         if crate::fetch::replay::start_time_ms().is_some() {
-            let result = crate::fetch::fetch_html(&url_owned, &identity).map_err(|e| e.to_string());
+            let result =
+                crate::fetch::fetch_document(&url_owned, &identity).map_err(|e| e.to_string());
             let _ = tx.send(result);
             self.poll_pending_navigation();
         } else {
             let _ = std::thread::Builder::new()
                 .name("aurora-nav-fetch".to_string())
                 .spawn(move || {
-                    let result =
-                        crate::fetch::fetch_html(&url_owned, &identity).map_err(|e| e.to_string());
+                    let result = crate::fetch::fetch_document(&url_owned, &identity)
+                        .map_err(|e| e.to_string());
                     let _ = tx.send(result);
                 });
         }
@@ -50,9 +51,11 @@ impl AuroraApp {
             return false;
         }
         match received {
-            Some(Ok(html)) => {
+            Some(Ok(page)) => {
                 let insets = self.insets();
-                self.input_mut().commit_html(&pending.url, &html, insets);
+                self.input_mut().commit_html(&page.url, &page.html, insets);
+                let history = &mut self.tab_mut().history;
+                history.save_current(Some(page.url), pending.scroll_y);
                 let (before, after) = self.tab().history.around();
                 if let Some(runtime) = self.input_mut().runtime.as_mut() {
                     runtime.set_session_history_around(before, after);

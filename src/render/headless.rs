@@ -21,8 +21,9 @@ pub fn try_render_url_to_image_with_capabilities(
 ) -> Result<RgbaImage, Error> {
     let expected_bytes = validate_render_dimensions(width, height)?;
     let identity = Identity::from_capabilities(capabilities.clone());
-    let html = crate::fetch::fetch_html(url, &identity).map_err(Error::from_fetch)?;
-    try_render_to_image_with_base(&html, Some(url), &identity, width, height, expected_bytes)
+    let page = crate::fetch::fetch_document(url, &identity).map_err(Error::from_fetch)?;
+    let (html, url) = (&page.html, Some(page.url.as_str()));
+    try_render_to_image_with_base(html, url, &identity, width, height, expected_bytes)
 }
 
 /// Fetch a URL and render it to an RGBA image under an explicit capability policy.
@@ -103,9 +104,9 @@ pub fn try_render_fixture_to_image(
         message: format!("invalid fixture path: {}", canonical.display()),
         source: None,
     })?;
-    let html =
-        crate::fetch::fetch_html(fixture_url.as_str(), &identity).map_err(Error::from_fetch)?;
-    try_render_to_image_with_base(&html, None, &identity, width, height, expected_bytes)
+    let page =
+        crate::fetch::fetch_document(fixture_url.as_str(), &identity).map_err(Error::from_fetch)?;
+    try_render_to_image_with_base(&page.html, None, &identity, width, height, expected_bytes)
 }
 
 /// Render an HTML fixture file to an RGBA image with workspace access scoped

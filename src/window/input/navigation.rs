@@ -26,14 +26,14 @@ impl WindowInput {
     #[allow(dead_code)]
     pub fn navigate_to(&mut self, url: &str) {
         println!("Navigating to URL: {}", url);
-        let html = match crate::fetch::fetch_html(url, &self.identity) {
-            Ok(h) => h,
+        let page = match crate::fetch::fetch_document(url, &self.identity) {
+            Ok(page) => page,
             Err(e) => {
                 eprintln!("Failed to navigate to {}: {}", url, e);
                 return;
             }
         };
-        self.commit_html(url, &html, crate::window::Insets::BROWSER);
+        self.commit_html(&page.url, &page.html, crate::window::Insets::BROWSER);
     }
 
     /// Commit already-fetched HTML on the DOM/isolate thread using the shared

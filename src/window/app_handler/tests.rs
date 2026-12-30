@@ -1,4 +1,5 @@
 use crate::dom::NodePtr;
+use crate::fetch::FetchedDocument;
 use crate::js_engine::KeyInput;
 use crate::window::app::tests::test_input;
 use crate::window::app::{AuroraApp, PendingNavigation};
@@ -25,7 +26,11 @@ fn app_with_page(html: &str) -> AuroraApp {
         scroll_y: 0.0,
         receiver,
     });
-    sender.send(Ok(html.to_string())).unwrap();
+    let page = FetchedDocument {
+        url: "https://page.test/".to_string(),
+        html: html.to_string(),
+    };
+    sender.send(Ok(page)).unwrap();
     assert!(app.poll_pending_navigation());
     app
 }

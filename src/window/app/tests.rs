@@ -1,6 +1,7 @@
 use super::render::LastGoodSceneState;
 use super::{AuroraApp, PendingNavigation};
 use crate::blitz_document::PaintResult;
+use crate::fetch::FetchedDocument;
 use crate::identity::{Capabilities, Identity, IdentityKind};
 use crate::render::{SnapshotRebuildReason, ViewportSize};
 use crate::text_edit::TextEdit;
@@ -225,6 +226,57 @@ fn recoverable_content_paint_failure_preserves_scene_and_schedules_recovery() {
     );
 }
 
+fn fetched(url: &str, html: &str) -> FetchedDocument {
+    FetchedDocument {
+        url: url.to_string(),
+        html: html.to_string(),
+    }
+}
+
+/// Answers one request with `answer`. Returns the server's origin.
+fn serve_once(answer: String) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.read(&mut [0; 4096]);
+        let _ = stream.write_all(answer.as_bytes());
+    });
+    origin
+}
+
+#[test]
+fn a_page_belongs_to_the_site_that_a_redirect_led_to() {
+    let html = "<title>There</title>";
+    let length = html.len();
+    let there = serve_once(format!(
+        "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{html}"
+    ));
+    let here = serve_once(format!(
+        "HTTP/1.1 302 Found\r\nlocation: {there}/page\r\n\
+         content-length: 0\r\nconnection: close\r\n\r\n"
+    ));
+
+    let mut app = AuroraApp::new(test_input());
+    app.tab_mut().history.push(&here);
+    app.begin_navigation(&format!("{here}/#part"), 0.0);
+    let start = std::time::Instant::now();
+    while !app.poll_pending_navigation() {
+        assert!(start.elapsed().as_secs() < 10, "no page");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let page = format!("{there}/page#part");
+    assert_eq!(app.input().base_url.as_ref(), Some(&page));
+    assert_eq!(app.input().display_url(), page);
+    let runtime = app.input_mut().runtime.as_mut().unwrap();
+    assert_eq!(runtime.document_url(), Some(page.clone()));
+    // Coming back to it doesn't go through the redirect again.
+    app.tab_mut().history.push("https://next.test/");
+    let entry = app.tab_mut().history.traverse(-1).cloned();
+    assert_eq!(entry.map(|entry| entry.url), Some(page));
+}
+
 #[test]
 fn async_navigation_discards_stale_response_and_preserves_document_on_failure() {
     let mut app = AuroraApp::new(test_input());
@@ -254,7 +306,10 @@ fn async_navigation_discards_stale_response_and_preserves_document_on_failure() 
         receiver: rx_stale,
     });
     tx_stale
-        .send(Ok("<html><body>stale</body></html>".to_string()))
+        .send(Ok(fetched(
+            "https://stale.test/",
+            "<html><body>stale</body></html>",
+        )))
         .unwrap();
     assert!(!app.poll_pending_navigation());
     assert_eq!(app.input().base_url, original_url);
@@ -269,9 +324,10 @@ fn async_navigation_discards_stale_response_and_preserves_document_on_failure() 
         receiver: rx_ok,
     });
     tx_ok
-        .send(Ok(
-            "<html><head><title>Fresh</title></head><body>ok</body></html>".to_string(),
-        ))
+        .send(Ok(fetched(
+            "https://fresh.test/page",
+            "<html><head><title>Fresh</title></head><body>ok</body></html>",
+        )))
         .unwrap();
     assert!(app.poll_pending_navigation());
     assert_eq!(
@@ -291,5 +347,5 @@ fn async_navigation_discards_stale_response_and_preserves_document_on_failure() 
         receiver: rx_live,
     });
     assert!(app.close_tab(1));
-    assert!(tx_live.send(Ok("<html></html>".to_string())).is_err());
+    assert!(tx_live.send(Ok(fetched("https://slow.test/", ""))).is_err());
 }

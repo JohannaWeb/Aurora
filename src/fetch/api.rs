@@ -5,14 +5,26 @@ use std::sync::Arc;
 use super::capability::{AuthorizedTarget, authorize_url};
 use super::{FetchError, Initiator};
 
+/// A document to navigate to, and where it came from.
+#[derive(Debug)]
+pub struct FetchedDocument {
+    /// The document's own URL, which gives it its origin: where redirects led,
+    /// not what was asked for.
+    pub url: String,
+    pub html: String,
+}
+
 /// Fetch a document to navigate to: like [`fetch_string`], but an HTTP
 /// request is a navigation request, with its `Accept` header.
-pub fn fetch_html(url: &str, identity: &Identity) -> Result<String, FetchError> {
+pub fn fetch_document(url: &str, identity: &Identity) -> Result<FetchedDocument, FetchError> {
     match authorize_url(url, &identity.capabilities)? {
         AuthorizedTarget::Http(parsed) => {
-            super::http::fetch_document_with_capabilities(parsed.as_str(), &identity.capabilities)
+            super::http::fetch_document_with_capabilities(&parsed, &identity.capabilities)
         }
-        _ => fetch_string(url, &Initiator::user(), identity),
+        _ => Ok(FetchedDocument {
+            url: url.to_string(),
+            html: fetch_string(url, &Initiator::user(), identity)?,
+        }),
     }
 }
 

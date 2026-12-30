@@ -19,6 +19,7 @@ use super::chrome::{ChromeRenderer, TabLabel};
 use super::glass::Glass;
 use super::input::WindowInput;
 use super::insets::Insets;
+use crate::fetch::FetchedDocument;
 use crate::media::gpu_yuv::GpuVideoCompositor;
 use crate::render::ViewportSize;
 use crate::runner::event_loop::FrameScheduler;
@@ -28,7 +29,7 @@ pub(super) struct PendingNavigation {
     pub(super) generation: u64,
     pub(super) url: String,
     pub(super) scroll_y: f64,
-    pub(super) receiver: std::sync::mpsc::Receiver<Result<String, String>>,
+    pub(super) receiver: std::sync::mpsc::Receiver<Result<FetchedDocument, String>>,
 }
 
 /// One browser tab: its page state plus per-tab view state. Each tab owns its
