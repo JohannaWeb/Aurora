@@ -18,6 +18,7 @@ use dioxus::prelude::*;
 use self::address::Address;
 use crate::dom::{NodeKind, NodePtr};
 use crate::identity::Identity;
+use crate::text_edit::TextEdit;
 
 pub(in crate::window) use hit_test::ChromeHit;
 pub(in crate::window) use render::ChromeRenderer;
@@ -144,8 +145,8 @@ pub struct ChromeProps {
     pub active_essential: Option<usize>,
     diagnostics: String,
     identity_initials: String,
-    /// What has been typed so far, while an address is being typed.
-    pub url_edit: Option<String>,
+    /// What is in the panel, while an address is being typed.
+    pub url_edit: Option<TextEdit>,
 }
 
 impl ChromeProps {

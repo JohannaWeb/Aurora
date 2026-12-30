@@ -1,4 +1,4 @@
-use super::address::{Connection, typed_end};
+use super::address::Connection;
 use super::*;
 use crate::identity::{Capabilities, IdentityKind};
 use crate::window::insets::Insets;
@@ -144,7 +144,7 @@ fn the_address_panel_is_over_the_page_while_typing() {
     let mut chrome = shown(state.clone());
     let middle = (SIZE.0 as f32 / 2.0, 150.0);
     assert_eq!(chrome.hit_test(middle.0, middle.1), None);
-    state.url_edit = Some("wikipedia.o".into());
+    state.url_edit = Some(TextEdit::new("wikipedia.o"));
     chrome.show(state.clone(), Insets::BROWSER, SIZE, &identity());
     let hit = chrome.hit_test(middle.0, middle.1);
     assert_eq!(hit, Some(ChromeHit::AddressPanel));
@@ -180,9 +180,17 @@ fn addresses_put_the_host_first() {
 }
 
 #[test]
-fn typing_stays_visible_at_the_end() {
-    assert_eq!(typed_end("example.com", 11), "example.com");
-    assert_eq!(typed_end("example.com", 4), "….com");
+fn the_mouse_selects_in_the_address_panel() {
+    let mut state = props(1, 0);
+    state.url_edit = Some(TextEdit::new("example.com/path"));
+    let mut chrome = shown(state);
+    let y = 18.0 * SIZE.1 as f32 / 100.0 + 30.0;
+    let far_left = (SIZE.0 as f32 / 2.0, y);
+    let (anchor, focus) = chrome.press_address(far_left, 1, false).unwrap();
+    assert_eq!(anchor, focus);
+    let (from, to) = chrome.drag_address((0.0, y)).unwrap();
+    assert_eq!((from, to), (anchor, 0));
+    assert_eq!(chrome.press_address(far_left, 3, false), Some((0, 16)));
 }
 
 #[test]

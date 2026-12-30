@@ -1,7 +1,7 @@
 use vello::Scene;
 
 use super::layer::Layer;
-use super::view::{address_panel_html, sidebar_html};
+use super::view::{TYPED, address_panel_html, sidebar_html};
 use super::{ChromeHit, ChromeProps};
 use crate::blitz_document::BlitzDocument;
 use crate::identity::Identity;
@@ -26,9 +26,12 @@ impl ChromeRenderer {
         size: (u32, u32),
         identity: &Identity,
     ) {
-        if props.url_edit.is_some() {
+        if let Some(typed) = props.url_edit.clone() {
             let html = address_panel_html(props.clone(), insets);
             self.address_panel.show(html, size, identity);
+            if let Some(doc) = self.address_panel.doc() {
+                doc.edit_element(TYPED, &typed);
+            }
         } else {
             self.address_panel.hide();
         }
@@ -70,6 +73,23 @@ impl ChromeRenderer {
     /// the interface looks.
     pub(in crate::window) fn point_at(&mut self, pointer: Option<(f32, f32)>) -> bool {
         self.sidebar.point_at(pointer)
+    }
+
+    /// The button went down on the address that is being typed, for the
+    /// `clicks`th time in a row. Returns the ends of the selection.
+    pub(in crate::window) fn press_address(
+        &mut self,
+        point: (f32, f32),
+        clicks: u32,
+        extend: bool,
+    ) -> Option<(usize, usize)> {
+        let doc = self.address_panel.doc()?;
+        doc.press_element(TYPED, point, clicks, extend)
+    }
+
+    /// Selects up to the pointer, wherever that is.
+    pub(in crate::window) fn drag_address(&mut self, point: (f32, f32)) -> Option<(usize, usize)> {
+        self.address_panel.doc()?.drag_in_element(TYPED, point)
     }
 
     /// Scrolls the list of tabs. Returns whether it moved.

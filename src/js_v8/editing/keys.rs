@@ -8,8 +8,9 @@ use crate::js_engine::{KeyInput, KeyOutcome};
 use crate::js_v8::dom_impl::{body_or_root, dispatch_trusted_event};
 use crate::js_v8::node_create::v8_str;
 use crate::js_v8::registry::NodeRegistry;
+use crate::text_edit::{Action, is_chord, typed};
 
-use super::actions::{Action, is_chord, perform, typed};
+use super::actions::perform;
 use super::events::{Scope, init};
 use super::is_text_control;
 

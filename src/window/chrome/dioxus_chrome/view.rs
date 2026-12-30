@@ -1,6 +1,6 @@
 use dioxus::prelude::*;
 
-use super::address::{Connection, typed_end};
+use super::address::Connection;
 use super::{ChromeProps, Pinning, TabLabel, icons};
 use crate::window::insets::Insets;
 
@@ -131,27 +131,24 @@ fn Sidebar(props: ChromeProps) -> Element {
     }
 }
 
+/// The `id` of the field that an address is typed in.
+pub(super) const TYPED: &str = "typed";
+
 /// Where an address is typed, over the page.
 #[allow(non_snake_case, clippy::useless_format)]
 fn AddressPanel(props: ChromeProps) -> Element {
-    // About as many characters as the panel is wide.
-    const MAX_CHARS: usize = 58;
-    let typed = props.url_edit.unwrap_or_default();
     let here = &props.address.full;
+    let typed = props.url_edit.unwrap_or_default();
+    // What is typed isn't part of the markup: `ChromeRenderer` puts it in.
+    let is_elsewhere = !props.address.host.is_empty() && typed.text() != here;
     rsx! {
         div { class: "stage",
             div { class: "panel", "data-hit": "address-panel",
                 div { class: "typing",
                     Icon { shape: icons::SEARCH }
-                    if typed.is_empty() {
-                        span { class: "caret" }
-                        span { class: "dim", "Enter an address" }
-                    } else {
-                        span { class: "typed", "{typed_end(&typed, MAX_CHARS)}" }
-                        span { class: "caret" }
-                    }
+                    input { id: TYPED, placeholder: "Enter an address" }
                 }
-                if !props.address.host.is_empty() {
+                if is_elsewhere {
                     div { class: "here",
                         span { class: "dim", "This page" }
                         div { class: "fade", "{here}" }

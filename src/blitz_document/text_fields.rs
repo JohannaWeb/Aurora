@@ -62,9 +62,12 @@ enum Motion {
 impl BlitzDocument {
     /// Shows a text field's value and selection from now on.
     pub(crate) fn show_text_field(&mut self, node: &NodePtr, shown: ShownText) {
-        let Some(id) = self.blitz_node_id_for_dom(node) else {
-            return;
-        };
+        if let Some(id) = self.blitz_node_id_for_dom(node) {
+            self.show_in_field(id, shown);
+        }
+    }
+
+    pub(super) fn show_in_field(&mut self, id: NodeId, shown: ShownText) {
         self.shown_fields.insert(id, shown);
         if self.update_shown_field(id) {
             self.needs_resolve = true;
@@ -128,14 +131,24 @@ impl BlitzDocument {
     pub(crate) fn press_text_field(
         &mut self,
         node: &NodePtr,
-        (x, y): (f32, f32),
+        point: (f32, f32),
+        clicks: u32,
+        extend: bool,
+    ) -> Option<Ends> {
+        let id = self.blitz_node_id_for_dom(node)?;
+        self.press_field(id, point, clicks, extend)
+    }
+
+    pub(super) fn press_field(
+        &mut self,
+        id: NodeId,
+        point: (f32, f32),
         clicks: u32,
         extend: bool,
     ) -> Option<Ends> {
         self.field_drag = None;
         self.ensure_resolved();
-        let (x, y) = self.in_document((x, y));
-        let id = self.blitz_node_id_for_dom(node)?;
+        let (x, y) = self.in_document(point);
         let hit = self.inner.hit(x, y).filter(|hit| hit.node_id == id)?;
         let field = self.inner.get_node(id)?;
         let input = field.element_data()?.text_input_data()?;
@@ -166,17 +179,17 @@ impl BlitzDocument {
 
     /// The pointer that went down on a field moved to a point of the
     /// viewport, in the field or not: selects up to there.
-    pub(crate) fn drag_in_text_field(
-        &mut self,
-        node: &NodePtr,
-        (x, y): (f32, f32),
-    ) -> Option<Ends> {
-        let drag = self.field_drag?;
+    pub(crate) fn drag_in_text_field(&mut self, node: &NodePtr, point: (f32, f32)) -> Option<Ends> {
         let id = self.blitz_node_id_for_dom(node)?;
+        self.drag_in_field(id, point)
+    }
+
+    pub(super) fn drag_in_field(&mut self, id: NodeId, point: (f32, f32)) -> Option<Ends> {
+        let drag = self.field_drag?;
         if drag.field != id {
             return None;
         }
-        let (x, y) = self.in_document((x, y));
+        let (x, y) = self.in_document(point);
         let point = (x - drag.origin.0, y - drag.origin.1);
         self.move_in_field(id, Motion::Drag(point))
     }

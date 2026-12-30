@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use crate::js_v8::navigator::user_activation;
 use crate::js_v8::registry::NodeRegistry;
-use crate::text_edit::{Step, Way};
+use crate::text_edit::{Action, Step, Way};
 
-use super::actions::{Action, perform};
+use super::actions::perform;
 use super::events::Scope;
 use super::field;
 use super::keys::focused_field;

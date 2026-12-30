@@ -3,6 +3,7 @@
 //! Positions are byte offsets that always lie between characters. The caret
 //! is the `focus`; the selection reaches from there to the `anchor`.
 
+mod action;
 mod units;
 
 #[cfg(test)]
@@ -12,6 +13,7 @@ use std::ops::Range;
 
 use unicode_segmentation::UnicodeSegmentation;
 
+pub(crate) use action::{Action, is_chord, typed};
 pub(crate) use units::{byte_offset, utf16_offset};
 
 /// How far one press of a key goes.

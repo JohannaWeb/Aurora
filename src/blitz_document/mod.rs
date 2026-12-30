@@ -6,6 +6,7 @@ mod build;
 mod computed_style;
 mod geometry;
 mod integrity;
+mod interface_fields;
 mod loaders;
 mod mapping;
 mod net;

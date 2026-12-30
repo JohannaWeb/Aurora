@@ -1,4 +1,5 @@
 use super::{AuroraApp, Tab};
+use crate::text_edit::TextEdit;
 use crate::window::input::WindowInput;
 use std::time::{Duration, Instant};
 
@@ -39,7 +40,7 @@ impl AuroraApp {
         );
         self.tabs.push(Tab::new(input));
         self.activate_tab(self.tabs.len() - 1);
-        self.url_edit = Some(String::new());
+        self.url_edit = Some(TextEdit::default());
     }
 
     /// Close a tab. Returns false when the last tab was closed, i.e. the

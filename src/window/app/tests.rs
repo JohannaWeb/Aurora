@@ -3,6 +3,7 @@ use super::{AuroraApp, PendingNavigation};
 use crate::blitz_document::PaintResult;
 use crate::identity::{Capabilities, Identity, IdentityKind};
 use crate::render::{SnapshotRebuildReason, ViewportSize};
+use crate::text_edit::TextEdit;
 use crate::window::input::WindowInput;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -135,14 +136,14 @@ fn open_new_tab_appends_and_activates() {
     // The new tab shows the built-in new-tab page, not the first tab's DOM.
     assert!(app.input().base_url.is_none());
     // ...with the address bar focused and empty, ready for typing.
-    assert_eq!(app.url_edit.as_deref(), Some(""));
+    assert_eq!(app.url_edit, Some(TextEdit::default()));
 }
 
 #[test]
 fn switching_tabs_drops_an_in_progress_url_edit() {
     let mut app = AuroraApp::new(test_input());
     app.open_new_tab();
-    app.url_edit = Some("example.co".to_string());
+    app.url_edit = Some(TextEdit::new("example.co"));
 
     app.activate_tab(0);
 

@@ -1,4 +1,5 @@
 use crate::dom::NodePtr;
+use crate::js_engine::KeyInput;
 use crate::window::app::tests::test_input;
 use crate::window::app::{AuroraApp, PendingNavigation};
 
@@ -70,4 +71,36 @@ fn a_press_and_the_hovered_element_outlive_the_turns_of_the_loop() {
     assert_eq!(events(&mut app, seen), "mousedown");
     app.handle_mouse_release();
     assert_eq!(events(&mut app, seen), "mouseup click");
+}
+
+#[test]
+fn an_address_is_edited_like_a_text_field() {
+    let mut app = app_with_page("<p>page</p>");
+    let press = |app: &mut AuroraApp, name: &str, ctrl: bool| {
+        app.handle_url_edit_key(&KeyInput {
+            key: name.into(),
+            text: (name.chars().count() == 1).then(|| name.into()),
+            ctrl,
+            ..KeyInput::default()
+        })
+    };
+    let typed = |app: &AuroraApp| app.url_edit.as_ref().unwrap().text().to_owned();
+    assert!(!press(&mut app, "a", false));
+
+    app.edit_address();
+    let edit = app.url_edit.as_ref().unwrap();
+    assert_eq!(edit.selected(), "https://page.test/");
+    assert!(press(&mut app, "c", true));
+    assert!(press(&mut app, "a", false));
+    assert_eq!(typed(&app), "a");
+    crate::clipboard::write_text("b.c\n/d\n".into());
+    assert!(press(&mut app, "v", true));
+    for key in ["Home", "ArrowRight", "x"] {
+        assert!(press(&mut app, key, false));
+    }
+    assert_eq!(typed(&app), "axb.c/d");
+    // Shortcuts of the browser are left to it.
+    assert!(!press(&mut app, "t", true));
+    assert!(press(&mut app, "Escape", false));
+    assert!(app.url_edit.is_none());
 }

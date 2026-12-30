@@ -106,7 +106,10 @@ body { font-family: system-ui, sans-serif; font-size: 13px; line-height: 18px; c
 }
 .typing { display: flex; align-items: center; gap: 2px; height: 60px; padding: 0 20px; font-size: 18px; line-height: 26px; white-space: nowrap; }
 .typing .icon { margin-right: 12px; }
-.caret { flex: none; width: 2px; height: 22px; background: var(--ink); }
+#typed {
+    flex: 1; min-width: 0; height: 26px; margin: 0; padding: 0; border: 0; outline: none;
+    background: none; color: inherit; font: inherit;
+}
 .here {
     display: flex; gap: 12px; padding: 12px 20px 14px;
     border-top: 1px solid rgba(255, 255, 255, .14);

@@ -52,14 +52,3 @@ impl Address {
         }
     }
 }
-
-/// The end of what is being typed, of at most `max` characters, so that the
-/// place where typing happens stays visible.
-pub(super) fn typed_end(buffer: &str, max: usize) -> String {
-    let count = buffer.chars().count();
-    if count <= max {
-        return buffer.to_string();
-    }
-    let end: String = buffer.chars().skip(count - max).collect();
-    format!("…{end}")
-}

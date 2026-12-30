@@ -103,6 +103,7 @@ impl AuroraApp {
 
     pub(super) fn update_hover_and_cursor(&mut self) {
         self.drag_selection();
+        self.drag_address();
         let is_over_page = self.is_over_page();
         let pointer = (!is_over_page).then_some((self.mouse_x as f32, self.mouse_y as f32));
         if self.chrome.point_at(pointer) {
@@ -157,9 +158,8 @@ impl AuroraApp {
             match hit {
                 Some(ChromeHit::Address) => {
                     if self.url_edit.is_none() {
-                        self.url_edit = Some(String::new());
+                        self.edit_address();
                     }
-                    self.request_redraw();
                 }
                 Some(ChromeHit::ActivateTab(i)) => {
                     self.activate_tab(i);
@@ -204,7 +204,8 @@ impl AuroraApp {
                         self.load(&url, 0.0);
                     }
                 }
-                Some(ChromeHit::AddressPanel) | None => {}
+                Some(ChromeHit::AddressPanel) => self.press_address(),
+                None => {}
             }
             return;
         }
@@ -244,6 +245,7 @@ impl AuroraApp {
     }
 
     pub(super) fn handle_mouse_release(&mut self) {
+        self.selecting_address = false;
         let pressed = self.pressed_page_target.take();
         let active_cleared = self
             .input()

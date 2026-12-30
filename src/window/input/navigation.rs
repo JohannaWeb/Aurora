@@ -11,6 +11,14 @@ impl WindowInput {
             .unwrap_or_else(|| "aurora://local".to_string())
     }
 
+    /// The page's address to edit; there is none in a new tab.
+    pub(in crate::window) fn address(&self) -> String {
+        if self.is_new_tab() {
+            return String::new();
+        }
+        self.display_url()
+    }
+
     /// Navigates synchronously to `url` by fetching HTML and committing it on
     /// the owning thread. Interactive window navigation uses the non-blocking
     /// fetch path in `AuroraApp::load` and calls [`Self::commit_html`] once bytes

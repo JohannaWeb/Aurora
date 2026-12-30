@@ -1,54 +1,86 @@
+use crate::clipboard;
+use crate::js_engine::KeyInput;
+use crate::text_edit::{Action, Step, TextEdit};
 use crate::window::app::AuroraApp;
-use winit::keyboard::{Key, NamedKey};
 
 impl AuroraApp {
-    /// Keys while the address bar is focused. Returns true when the key was
-    /// consumed by the editor.
-    pub(super) fn handle_url_edit_key(&mut self, key: &Key) -> bool {
-        if self.modifiers.control_key() {
+    /// Opens the panel with the page's address, selected: typing replaces it.
+    pub(super) fn edit_address(&mut self) {
+        let mut edit = TextEdit::new(self.input().address());
+        // The caret is in front, so that the host can be seen.
+        edit.select(edit.text().len(), 0);
+        self.url_edit = Some(edit);
+        self.request_redraw();
+    }
+
+    /// Keys while an address is being typed. Returns true when the key was
+    /// consumed by the editor; what is left are the browser's own shortcuts.
+    pub(super) fn handle_url_edit_key(&mut self, key: &KeyInput) -> bool {
+        let Some(edit) = self.url_edit.as_mut() else {
             return false;
+        };
+        if key.key == "Escape" {
+            self.url_edit = None;
+            return true;
         }
-        match key {
-            Key::Character(c) => {
-                if let Some(buffer) = self.url_edit.as_mut() {
-                    buffer.push_str(c);
-                }
-                true
-            }
-            Key::Named(NamedKey::Space) => {
-                if let Some(buffer) = self.url_edit.as_mut() {
-                    buffer.push(' ');
-                }
-                true
-            }
-            Key::Named(NamedKey::Backspace) => {
-                if let Some(buffer) = self.url_edit.as_mut() {
-                    buffer.pop();
-                }
-                true
-            }
-            Key::Named(NamedKey::Escape) => {
+        // Alt with an arrow goes back and forward.
+        let travels = key.alt && key.key.starts_with("Arrow");
+        let Some(action) = Action::of(key).filter(|_| !travels) else {
+            return false;
+        };
+        match action {
+            Action::Insert(text) => edit.replace(edit.range(), text),
+            Action::Enter => {
+                let typed = normalize_typed_url(edit.text());
                 self.url_edit = None;
-                true
-            }
-            Key::Named(NamedKey::Enter) => {
-                let typed = self.url_edit.take().unwrap_or_default();
-                if let Some(url) = normalize_typed_url(&typed) {
+                if let Some(url) = typed {
                     self.navigate_new(&url);
                 }
-                true
             }
-            // No caret movement yet; swallow these so they don't scroll the
-            // page out from under the user mid-edit.
-            Key::Named(
-                NamedKey::ArrowLeft
-                | NamedKey::ArrowRight
-                | NamedKey::ArrowUp
-                | NamedKey::ArrowDown
-                | NamedKey::PageUp
-                | NamedKey::PageDown,
-            ) => true,
-            _ => false,
+            Action::Delete(step, way) => edit.replace(edit.deletion(step, way), ""),
+            Action::Move { step, way, extend } => edit.step(step, way, extend),
+            Action::MoveLine { way, extend } => edit.step(Step::All, way, extend),
+            Action::SelectAll => edit.select_all(),
+            Action::Copy | Action::Cut => {
+                if !edit.range().is_empty() {
+                    clipboard::write_text(edit.selected().to_owned());
+                }
+                if action == Action::Cut {
+                    edit.replace(edit.range(), "");
+                }
+            }
+            Action::Paste => {
+                // An address that was broken into lines is still one.
+                let text = clipboard::read_text().unwrap_or_default();
+                edit.replace(edit.range(), &text.replace(['\r', '\n'], ""));
+            }
+            Action::Undo | Action::Redo => {}
+        }
+        true
+    }
+
+    /// The button went down on the panel: puts the caret there.
+    pub(super) fn press_address(&mut self) {
+        let point = (self.mouse_x as f32, self.mouse_y as f32);
+        let (clicks, extend) = (self.clicks.count(), self.modifiers.shift_key());
+        if let Some(edit) = self.url_edit.as_mut()
+            && let Some((anchor, focus)) = self.chrome.press_address(point, clicks, extend)
+        {
+            edit.select(anchor, focus);
+            self.selecting_address = true;
+            self.request_redraw();
+        }
+    }
+
+    /// The pointer moved while the button is held that went down on the panel.
+    pub(super) fn drag_address(&mut self) {
+        let point = (self.mouse_x as f32, self.mouse_y as f32);
+        if self.selecting_address
+            && let Some(edit) = self.url_edit.as_mut()
+            && let Some((anchor, focus)) = self.chrome.drag_address(point)
+        {
+            edit.select(anchor, focus);
+            self.request_redraw();
         }
     }
 }

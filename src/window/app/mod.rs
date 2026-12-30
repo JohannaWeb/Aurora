@@ -20,6 +20,7 @@ use super::insets::Insets;
 use crate::media::gpu_yuv::GpuVideoCompositor;
 use crate::render::ViewportSize;
 use crate::runner::event_loop::FrameScheduler;
+use crate::text_edit::TextEdit;
 
 pub(super) struct PendingNavigation {
     pub(super) generation: u64,
@@ -96,7 +97,9 @@ pub(super) struct AuroraApp {
     /// `Some(buffer)` while the address bar has keyboard focus. Window-level
     /// rather than per-tab: switching tabs drops an in-progress edit, like
     /// mainstream browsers.
-    pub(super) url_edit: Option<String>,
+    pub(super) url_edit: Option<TextEdit>,
+    /// The button is held that went down on what is being typed.
+    pub(super) selecting_address: bool,
     /// Active tab index, DOM node, and client coordinates where a primary press landed.
     pub(super) pressed_page_target: Option<(usize, crate::dom::NodePtr, f32, f32)>,
     /// Tells double clicks from single ones.
@@ -127,6 +130,7 @@ impl AuroraApp {
             modifiers: winit::keyboard::ModifiersState::default(),
             chrome: ChromeRenderer::default(),
             url_edit: None,
+            selecting_address: false,
             pressed_page_target: None,
             clicks: Default::default(),
             hovered_page_node: None,

@@ -13,20 +13,21 @@ impl AuroraApp {
         event: KeyEvent,
     ) {
         let released = event.state == ElementState::Released;
+        let input = key_input(&event, self.modifiers);
         if !released {
-            // A focused address bar captures typing before the page does.
-            // Ctrl-chords deliberately fall through so tab management keeps working.
-            if self.url_edit.is_some() && self.handle_url_edit_key(&event.logical_key) {
+            // While an address is typed, the page gets no keys. What the panel
+            // has no use for falls through so that tab management keeps working.
+            if self.handle_url_edit_key(&input) {
                 self.request_redraw();
                 return;
             }
             if self.handle_browser_shortcut(event_loop, &event.logical_key) {
                 return;
             }
-        } else if self.url_edit.is_some() {
+        }
+        if self.url_edit.is_some() {
             return;
         }
-        let input = key_input(&event, self.modifiers);
         let outcome = match self.input_mut().runtime.as_mut() {
             Some(runtime) => runtime.dispatch_key(&input),
             None => crate::js_engine::KeyOutcome::default(),
@@ -52,8 +53,7 @@ impl AuroraApp {
         match key {
             // Focus the address bar, following the usual browser binding.
             Key::Character(c) if ctrl && c.eq_ignore_ascii_case("l") => {
-                self.url_edit = Some(String::new());
-                self.request_redraw();
+                self.edit_address();
             }
             // Tab management, following the usual browser bindings.
             Key::Character(c) if ctrl && c.eq_ignore_ascii_case("t") => {
