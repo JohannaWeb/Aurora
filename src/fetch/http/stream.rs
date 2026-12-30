@@ -202,7 +202,9 @@ pub fn start_streaming_request_with_capabilities(
     )
 }
 
-pub(super) fn start_streaming_request_with_budget(
+/// Like [`start_streaming_request_with_capabilities`], for a body of which no
+/// more than `byte_budget` is to arrive before it is read.
+pub(crate) fn start_streaming_request_with_budget(
     url: String,
     method: String,
     body: Option<Vec<u8>>,

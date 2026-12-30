@@ -32,6 +32,8 @@ pub use buffered::{
 #[cfg(any(feature = "v8", test))]
 #[cfg(feature = "v8")]
 pub(crate) use headers::is_forbidden_request_header;
+pub(crate) use stream::start_streaming_request_with_budget;
+#[cfg(any(feature = "v8", test))]
 pub use stream::{StreamingRequest, start_streaming_request_with_capabilities};
 
 /// Fetch's credentials mode. With the default script mode a CORS request
@@ -140,7 +142,7 @@ pub struct ResponseHead {
 }
 
 impl ResponseHead {
-    pub(crate) fn with_body(self, body: Vec<u8>) -> HttpResponse {
+    fn with_body(self, body: Vec<u8>) -> HttpResponse {
         HttpResponse {
             status: self.status,
             status_text: self.status_text,

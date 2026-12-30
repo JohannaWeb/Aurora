@@ -266,7 +266,7 @@ impl IoContext {
         // SAFETY: both live until `drop`, and FFmpeg, which also uses them, only
         // does so in calls on this thread.
         unsafe {
-            let seekable = self.reader.as_ref().length().is_some();
+            let seekable = self.reader.as_ref().has_random_access();
             self.context.as_mut().seekable = if seekable {
                 ffi::AVIO_SEEKABLE_NORMAL
             } else {

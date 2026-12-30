@@ -16,7 +16,7 @@ pub(super) type Requests = Arc<Mutex<Vec<(String, String)>>>;
 
 /// Serves the fixtures with range support; other paths are not found. A path
 /// that starts with `/live-` gets a response without a length, which for
-/// `/live-radio.ogg` never ends.
+/// `/live-radio.ogg` never ends. `/cut.ogg` never gets more than 20 kB sent.
 pub(super) fn serve() -> (String, Requests) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let origin = format!("http://{}", listener.local_addr().expect("addr"));
@@ -43,7 +43,7 @@ pub(super) fn serve() -> (String, Requests) {
             log.lock().unwrap().push((path.clone(), range.clone()));
             let body: &[u8] = match path.as_str() {
                 "/clip.mp4" | "/live-clip.mp4" => MP4,
-                "/long.ogg" | "/live-long.ogg" => OGG,
+                "/long.ogg" | "/live-long.ogg" | "/cut.ogg" => OGG,
                 "/live-radio.ogg" => &OGG[..OGG.len() / 2],
                 "/evil.mp4" => playlist.as_bytes(),
                 _ => &[],
@@ -61,7 +61,11 @@ pub(super) fn serve() -> (String, Requests) {
                 _ if body.is_empty() => ("404 Not Found".to_string(), body),
                 Some((first, last)) => {
                     let first: usize = first.parse().unwrap();
-                    let end = body.len().min(last.parse::<usize>().unwrap() + 1);
+                    assert_eq!(
+                        last, "",
+                        "radio stations make up an answer to a range with an end"
+                    );
+                    let end = body.len();
                     let total = body.len();
                     let head = format!(
                         "206 Partial Content\r\ncontent-range: bytes {first}-{}/{total}",
@@ -76,7 +80,8 @@ pub(super) fn serve() -> (String, Requests) {
                 &stream,
                 "HTTP/1.1 {head}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n"
             );
-            let _ = (&stream).write_all(body);
+            let sent = if path == "/cut.ogg" { 20_000 } else { length };
+            let _ = (&stream).write_all(&body[..sent.min(length)]);
         }
     });
     (origin, requests)
@@ -148,7 +153,6 @@ fn a_file_with_its_index_at_the_end_plays_seeks_and_ends() {
     );
     assert_eq!(page.eval("v.currentSrc"), format!("{origin}/clip.mp4"));
     let ranges = requests.lock().unwrap().clone();
-    assert!(ranges.len() > 2, "read in ranges: {ranges:?}");
     assert!(ranges.iter().all(|(_, range)| range.starts_with("bytes=")));
 
     page.runtime.execute("v.play()").unwrap();
@@ -328,4 +332,22 @@ fn a_seek_into_the_last_page_of_an_ogg_file_reaches_the_end() {
         .execute("v.currentTime = v.duration - 0.5")
         .unwrap();
     page.wait_for("log.at(-1) === 'ended'");
+}
+
+#[test]
+fn loading_goes_on_after_a_lost_connection() {
+    let (origin, requests) = serve();
+    let html = "<audio src='cut.ogg'></audio>";
+    let mut page = Page::open(&origin, html, Capabilities::all());
+    page.runtime.execute(LOG_EVENTS).unwrap();
+    page.runtime.execute("v.play()").unwrap();
+    page.wait_for("v.currentTime > 0.5");
+    page.runtime.execute("v.currentTime = 80").unwrap();
+    page.wait_for("log.at(-1) === 'ended'");
+    assert_eq!(
+        page.eval("[v.error, v.duration.toFixed(1)].join()"),
+        ",90.0"
+    );
+    let ranges = requests.lock().unwrap().clone();
+    assert!(ranges.len() > 2, "{ranges:?}");
 }

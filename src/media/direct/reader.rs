@@ -1,11 +1,12 @@
-//! Random access to a media resource, read over HTTP in ranges so that a long
-//! file is only fetched as far as it is played. A response of unknown length,
-//! such as a radio station's, is read as it arrives.
+//! Random access to a media resource. Over HTTP it asks for everything from
+//! where it reads and takes in the response as it arrives, a little ahead of
+//! what is played. Going elsewhere takes another request, if the server has
+//! ranges.
 
 use super::Shared;
 use crate::fetch::http::{
-    CredentialsMode, PollHead, StreamChunk, StreamingRequest,
-    start_streaming_request_with_capabilities,
+    CredentialsMode, PollHead, ResponseHead, StreamChunk, StreamingRequest,
+    start_streaming_request_with_budget,
 };
 use crate::fetch::{AuthorizedTarget, authorize_url};
 use crate::fetch::{FetchDestination, Initiator};
@@ -13,8 +14,10 @@ use crate::identity::Capabilities;
 use std::sync::Arc;
 use std::time::Duration;
 
-const CHUNK_BYTES: u64 = if cfg!(test) { 4096 } else { 1024 * 1024 };
-/// How much of a response of unknown length to keep for going back in it.
+/// How much to receive ahead of reading, how much of what was read to keep, and
+/// how far to read on rather than to ask for another range.
+const WINDOW_BYTES: usize = if cfg!(test) { 4096 } else { 1024 * 1024 };
+/// How much to keep of a response without ranges or a length.
 const MAX_KEPT_BYTES: usize = 64 * 1024 * 1024;
 /// How often to look whether loading was cancelled.
 const CANCEL_INTERVAL: Duration = Duration::from_millis(50);
@@ -35,18 +38,27 @@ pub(crate) struct MediaAccess {
 }
 
 pub(super) struct ResourceReader {
-    /// The URL to fetch further ranges from; `None` once `chunk` is all of it.
-    ranged_url: Option<String>,
-    access: MediaAccess,
-    chunk: Arc<[u8]>,
-    chunk_start: u64,
-    /// The rest of a response of unknown length, which goes on after `arrived`.
-    body: Option<StreamingRequest>,
-    /// What there is of that response, from `chunk_start` on, instead of `chunk`.
-    arrived: Vec<u8>,
+    source: Source,
     position: u64,
     length: Option<u64>,
     shared: Arc<Shared>,
+}
+
+enum Source {
+    Whole(Arc<[u8]>),
+    Http(Box<Response>),
+}
+
+/// The part of a resource that a server is sending.
+struct Response {
+    url: String,
+    access: MediaAccess,
+    /// `None` once it was received to its end.
+    request: Option<StreamingRequest>,
+    /// What was received and kept, and where in the resource that starts.
+    received: Vec<u8>,
+    start: u64,
+    has_ranges: bool,
 }
 
 impl ResourceReader {
@@ -55,42 +67,49 @@ impl ResourceReader {
         access: &MediaAccess,
         shared: &Arc<Shared>,
     ) -> Result<Self, String> {
-        let mut reader = Self {
-            ranged_url: None,
-            access: access.clone(),
-            chunk: Arc::from([]),
-            chunk_start: 0,
-            body: None,
-            arrived: Vec::new(),
-            position: 0,
-            length: None,
-            shared: Arc::clone(shared),
-        };
-        match resource {
-            MediaResource::Bytes(bytes) => reader.set_whole(Arc::clone(bytes)),
+        let whole = |bytes: Arc<[u8]>| (Some(bytes.len() as u64), Source::Whole(bytes));
+        let (length, source) = match resource {
+            MediaResource::Bytes(bytes) => whole(Arc::clone(bytes)),
             MediaResource::Url(url) => {
                 match authorize_url(url, &access.capabilities).map_err(|e| e.to_string())? {
                     AuthorizedTarget::Http(url) => {
-                        reader.ranged_url = Some(url.into());
-                        reader.fetch_chunk()?;
+                        let mut response = Box::new(Response {
+                            url: url.into(),
+                            access: access.clone(),
+                            request: None,
+                            received: Vec::new(),
+                            start: 0,
+                            has_ranges: false,
+                        });
+                        (response.open(0, shared)?, Source::Http(response))
                     }
                     AuthorizedTarget::File(path) => {
-                        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-                        reader.set_whole(bytes.into());
+                        whole(std::fs::read(path).map_err(|e| e.to_string())?.into())
                     }
-                    AuthorizedTarget::Data => {
-                        let bytes =
-                            crate::fetch::decode_data_url(url).map_err(|e| e.to_string())?;
-                        reader.set_whole(bytes.into());
-                    }
+                    AuthorizedTarget::Data => whole(
+                        crate::fetch::decode_data_url(url)
+                            .map_err(|e| e.to_string())?
+                            .into(),
+                    ),
                 }
             }
-        }
-        Ok(reader)
+        };
+        Ok(Self {
+            source,
+            position: 0,
+            length,
+            shared: Arc::clone(shared),
+        })
     }
 
     pub(super) fn length(&self) -> Option<u64> {
         self.length
+    }
+
+    /// Whether any position can be read without everything before it.
+    pub(super) fn has_random_access(&self) -> bool {
+        self.length.is_some()
+            || matches!(&self.source, Source::Http(response) if response.has_ranges)
     }
 
     pub(super) fn position(&self) -> u64 {
@@ -103,141 +122,171 @@ impl ResourceReader {
 
     /// Read some bytes at the current position; 0 at the end.
     pub(super) fn read(&mut self, out: &mut [u8]) -> Result<usize, String> {
-        if self.available().is_empty() && self.length.is_none_or(|len| self.position < len) {
-            if self.body.is_some() {
-                self.wait_for_body()?;
-            } else {
-                self.fetch_chunk()?;
-            }
-        }
-        let available = self.available();
+        self.receive()?;
+        let (start, bytes): (u64, &[u8]) = match &self.source {
+            Source::Whole(bytes) => (0, bytes),
+            Source::Http(response) => (response.start, &response.received),
+        };
+        let available = bytes_at(bytes, start, self.position);
         let count = available.len().min(out.len());
         out[..count].copy_from_slice(&available[..count]);
         self.position += count as u64;
         Ok(count)
     }
 
-    fn available(&self) -> &[u8] {
-        self.position
-            .checked_sub(self.chunk_start)
-            .and_then(|offset| {
-                let bytes: &[u8] = if self.arrived.is_empty() {
-                    &self.chunk
-                } else {
-                    &self.arrived
-                };
-                bytes.get(usize::try_from(offset).ok()?..)
-            })
-            .unwrap_or_default()
-    }
-
-    /// Wait until the response has got to the current position, or to its end.
-    fn wait_for_body(&mut self) -> Result<(), String> {
-        if self.position < self.chunk_start {
-            return Err("the start of the stream is gone".into());
-        }
-        while self.available().is_empty()
-            && let Some(body) = self.body.as_mut()
+    /// Wait until there is something at the current position, unless that is
+    /// past the end.
+    fn receive(&mut self) -> Result<(), String> {
+        let Source::Http(response) = &mut self.source else {
+            return Ok(());
+        };
+        let mut is_retry = false;
+        while bytes_at(&response.received, response.start, self.position).is_empty()
+            && self.length.is_none_or(|length| self.position < length)
         {
-            match next_chunk(body, &self.shared)? {
-                StreamChunk::Bytes(bytes) => {
-                    if self.arrived.len() + bytes.len() > MAX_KEPT_BYTES {
-                        self.chunk_start += self.arrived.len() as u64;
-                        self.arrived.clear();
-                    }
-                    self.arrived.extend_from_slice(&bytes);
+            if !response.gets_to(self.position) {
+                let length = response.open(self.position, &self.shared)?;
+                self.length = length.or(self.length);
+                if response.request.is_none() && response.end() <= self.position {
+                    self.length = Some(response.end());
                 }
-                StreamChunk::Done => {
-                    self.body = None;
-                    self.length = Some(self.chunk_start + self.arrived.len() as u64);
+                continue;
+            }
+            match response.receive_more(self.length.is_some(), &self.shared) {
+                Ok(true) => {}
+                // It is only now clear how long the resource is.
+                Ok(false) => self.length = Some(response.end()),
+                // Servers close connections that were idle during a pause.
+                Err(_) if response.has_ranges && !is_retry && !self.shared.is_cancelled() => {
+                    is_retry = true;
+                    response.request = None;
                 }
-                StreamChunk::Error(error) => return Err(error),
+                Err(error) => return Err(error),
             }
         }
         Ok(())
     }
+}
 
-    fn set_whole(&mut self, bytes: Arc<[u8]>) {
-        self.ranged_url = None;
-        self.length = Some(bytes.len() as u64);
-        self.chunk_start = 0;
-        self.chunk = bytes;
+fn bytes_at(bytes: &[u8], start: u64, position: u64) -> &[u8] {
+    position
+        .checked_sub(start)
+        .and_then(|offset| bytes.get(usize::try_from(offset).ok()?..))
+        .unwrap_or_default()
+}
+
+impl Response {
+    fn end(&self) -> u64 {
+        self.start + self.received.len() as u64
     }
 
-    /// Fetch the range at the current position. A server may answer with the
-    /// whole resource instead.
-    fn fetch_chunk(&mut self) -> Result<(), String> {
-        let Some(url) = self.ranged_url.as_deref() else {
-            return Ok(());
-        };
-        if self.shared.is_cancelled() {
-            return Err("cancelled".into());
+    /// Whether receiving more of this response is the way to `position`.
+    fn gets_to(&self, position: u64) -> bool {
+        self.request.is_some()
+            && position >= self.start
+            && (!self.has_ranges || position <= self.end() + WINDOW_BYTES as u64)
+    }
+
+    /// Ask for the resource from `start` on. A server may send all of it
+    /// instead. Returns the length of the resource, if that is known.
+    fn open(&mut self, start: u64, shared: &Shared) -> Result<Option<u64>, String> {
+        if start > 0 && !self.has_ranges {
+            return Err("the server has no ranges to go back with".into());
         }
-        let start = self.position;
         // A recording holds one response per URL, so it needs the whole one.
-        let headers = if crate::fetch::is_recording() {
+        let is_recording = crate::fetch::is_recording();
+        let headers = if is_recording {
             Vec::new()
         } else {
-            let range = format!("bytes={start}-{}", start + CHUNK_BYTES - 1);
-            vec![("Range".to_string(), range)]
+            // Radio stations make up an answer to a range that has an end.
+            vec![("Range".to_string(), format!("bytes={start}-"))]
         };
-        let mut request = start_streaming_request_with_capabilities(
-            url.to_string(),
+        let mut request = start_streaming_request_with_budget(
+            self.url.clone(),
             "GET".to_string(),
             None,
             headers,
             Initiator::resource(Some(&self.access.document_url), FetchDestination::Video),
             CredentialsMode::Include,
             self.access.capabilities.clone(),
+            WINDOW_BYTES,
         );
-        let head = wait_for(&mut request, &self.shared, StreamingRequest::try_poll_head)?;
-        let response = match head {
-            PollHead::Complete(response) => response?,
-            PollHead::Streaming(head) => {
-                let has_length =
-                    |(name, _): &(String, String)| name.eq_ignore_ascii_case("content-length");
-                if head.status == 200 && !head.headers.iter().any(has_length) {
-                    self.ranged_url = None;
-                    self.chunk_start = 0;
-                    self.body = Some(request);
-                    return self.wait_for_body();
+        let (head, received, is_complete) =
+            match wait_for(&mut request, shared, StreamingRequest::try_poll_head)? {
+                PollHead::Streaming(head) => (head, Vec::new(), false),
+                PollHead::Complete(response) => {
+                    let (head, body) = response?.into_parts();
+                    (head, body.to_vec(), true)
                 }
-                let mut body = Vec::new();
-                loop {
-                    match next_chunk(&mut request, &self.shared)? {
-                        StreamChunk::Bytes(bytes) => body.extend_from_slice(&bytes),
-                        StreamChunk::Done => break head.with_body(body),
-                        StreamChunk::Error(error) => return Err(error),
-                    }
-                }
-            }
-        };
-        match response.status {
+            };
+        let received_length = is_complete.then_some(received.len() as u64);
+        let length = match head.status {
             206 => {
-                let range = response
-                    .headers
-                    .iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case("content-range"))
-                    .and_then(|(_, value)| parse_content_range(value))
-                    .filter(|&(first, _)| first == start)
+                let (first, total) = header(&head, "content-range")
+                    .and_then(parse_content_range)
                     .ok_or("unusable Content-Range")?;
-                self.length = range.1.or(self.length);
-                self.chunk_start = start;
-                self.chunk = response.body;
+                if first != start {
+                    return Err("unusable Content-Range".into());
+                }
+                self.has_ranges = true;
+                self.start = start;
+                total.or(received_length.map(|length| start + length))
             }
             // Past the end of a resource of unknown length.
-            416 if start > 0 => self.length = Some(start),
-            200..=299 => self.set_whole(response.body),
+            416 if start > 0 => return Ok(Some(start)),
+            200..=299 => {
+                self.has_ranges = false;
+                self.start = 0;
+                let stated = || header(&head, "content-length")?.trim().parse().ok();
+                received_length.or_else(stated)
+            }
             status => return Err(format!("HTTP {status}")),
+        };
+        self.received = received;
+        self.request = (!is_complete).then_some(request);
+        while is_recording && length.is_some() && self.receive_more(true, shared)? {}
+        Ok(length)
+    }
+
+    /// Take in the next piece. Returns whether there was one, or else the end.
+    fn receive_more(&mut self, has_length: bool, shared: &Shared) -> Result<bool, String> {
+        let Some(request) = self.request.as_mut() else {
+            return Ok(false);
+        };
+        match wait_for(request, shared, StreamingRequest::try_read_chunk)? {
+            StreamChunk::Bytes(bytes) => {
+                self.received.extend_from_slice(&bytes);
+                let limit = match (self.has_ranges, has_length) {
+                    (true, _) => 2 * WINDOW_BYTES,
+                    (false, false) => MAX_KEPT_BYTES,
+                    (false, true) => usize::MAX,
+                };
+                if self.received.len() > limit {
+                    let surplus = self.received.len() - limit / 2;
+                    // Not the piece itself, which nobody has read.
+                    let surplus = surplus.min(self.received.len() - bytes.len());
+                    self.received.drain(..surplus);
+                    self.start += surplus as u64;
+                }
+                Ok(true)
+            }
+            StreamChunk::Done => {
+                self.request = None;
+                Ok(false)
+            }
+            StreamChunk::Error(error) => Err(error),
         }
-        Ok(())
     }
 }
 
-fn next_chunk(body: &mut StreamingRequest, shared: &Shared) -> Result<StreamChunk, String> {
-    wait_for(body, shared, StreamingRequest::try_read_chunk)
+fn header<'a>(head: &'a ResponseHead, name: &str) -> Option<&'a str> {
+    let mut headers = head.headers.iter();
+    headers
+        .find(|(key, _)| key.eq_ignore_ascii_case(name))
+        .map(|(_, value)| value.as_str())
 }
 
+/// Wait on the loader thread until `next` has something.
 fn wait_for<T>(
     request: &mut StreamingRequest,
     shared: &Shared,
