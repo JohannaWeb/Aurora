@@ -102,6 +102,7 @@ interface mixin DocumentTree {
   [CEReactions] attribute DOMString title;
 
   [CEReactions, NewObject] Element createElement(DOMString localName);
+  [CEReactions, NewObject] Element createElementNS(DOMString? namespace, DOMString qualifiedName);
   [NewObject] Text createTextNode(DOMString data);
   [NewObject] Comment createComment(DOMString data);
 

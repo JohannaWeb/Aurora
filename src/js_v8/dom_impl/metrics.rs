@@ -12,7 +12,7 @@ use crate::js_v8::node_create::layout_metric;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
 
-use super::{Dom, Scope, document, local_name};
+use super::{Dom, Scope, document, html_name};
 
 /// The viewport size layout falls back to before there is a render document.
 const DEFAULT_VIEWPORT: (f32, f32) = (1200.0, 800.0);
@@ -34,9 +34,7 @@ pub(super) fn metric(registry: &Rc<NodeRegistry>, this: &NodePtr, name: &str) ->
 }
 
 fn is_unsized_custom_element(registry: &Rc<NodeRegistry>, this: &NodePtr) -> bool {
-    this.is_element()
-        && local_name(this).contains('-')
-        && mutation::is_connected_to(&document(registry, this), this)
+    html_name(this).contains('-') && mutation::is_connected_to(&document(registry, this), this)
 }
 
 fn fallback(registry: &Rc<NodeRegistry>, this: &NodePtr, name: &str) -> f64 {

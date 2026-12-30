@@ -24,7 +24,7 @@ pub(super) fn attach_internals<'s>(
     let Some(node_data) = this_node(scope, &args) else {
         return;
     };
-    let tag = node_data.node.tag_name().unwrap_or_default();
+    let tag = node_data.node.html_name().unwrap_or_default();
     let ce = &node_data.registry.ce_registry;
     if !crate::js_v8::runtime::scoped_elements::definition(
         &node_data.registry,

@@ -23,7 +23,7 @@ pub(crate) fn has_active_content(root: &NodePtr) -> bool {
 /// Collect classic scripts in document tree order.
 pub(crate) fn extract_scripts(root: &NodePtr) -> Vec<ExtractedScript> {
     root.subtree()
-        .filter(|node| node.is_tag("script"))
+        .filter(NodePtr::is_script)
         .filter_map(extracted_script)
         .collect()
 }

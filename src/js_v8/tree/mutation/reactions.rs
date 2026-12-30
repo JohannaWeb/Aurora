@@ -40,7 +40,7 @@ fn enqueue_lifecycle_reactions(
     let mut stack: Vec<NodePtr> = roots.iter().rev().cloned().collect();
     while let Some(node) = stack.pop() {
         let (children, shadow) = (node.children(), node.shadow_root());
-        if let Some(tag) = node.tag_name()
+        if let Some(tag) = node.html_name()
             && is_connected_to(&document, &node)
         {
             // "Try to upgrade" runs first: an element inserted before its
@@ -173,7 +173,7 @@ pub(super) fn enqueue_attribute_changed_reaction(
     if !registry.native_ce_reactions.get() {
         return;
     }
-    let Some(tag) = node.tag_name() else {
+    let Some(tag) = node.html_name() else {
         return;
     };
     let definition = match scoped_elements::definition(registry, node, &tag) {

@@ -226,7 +226,7 @@ fn nodes<'s>(
 /// The names a collection's elements can be found by: their `id`, and their
 /// `name` if they are HTML elements.
 fn names(node: &NodePtr) -> Vec<String> {
-    let name = node.attribute("name").filter(|_| !collected::is_svg(node));
+    let name = node.attribute("name").filter(|_| node.is_html());
     let mut names: Vec<_> = node.attribute("id").into_iter().chain(name).collect();
     names.dedup();
     names.retain(|name| !name.is_empty());

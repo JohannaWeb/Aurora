@@ -8,13 +8,13 @@ use ::selectors::bloom::{BLOOM_HASH_MASK, BloomFilter};
 use ::selectors::context::MatchingContext;
 use ::selectors::matching::ElementSelectorFlags;
 use ::selectors::{Element, OpaqueElement};
+use markup5ever::QualName;
 use precomputed_hash::PrecomputedHash;
 use style::selector_parser::{NonTSPseudoClass, PseudoElement, SelectorImpl};
 use style::values::{AtomIdent, AtomString};
 use style::{LocalName, Namespace};
 
 use crate::dom::{Attribute, AttributeExt, NodeKind, NodePtr};
-use crate::js_v8::dom_impl::collected::is_svg;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::selectors::states;
 
@@ -66,7 +66,7 @@ pub(super) struct ElementRef<'a> {
 
 impl fmt::Debug for ElementRef<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "<{}>", self.node().tag_name().unwrap_or_default())
+        write!(f, "{:?}", self.node().name())
     }
 }
 
@@ -79,8 +79,8 @@ impl ElementRef<'_> {
         self.read(|node| node.read_attributes(|it| it.iter().any(matches))) == Some(true)
     }
 
-    fn is_tag(&self, name: &str) -> bool {
-        self.read(|node| node.is_tag(name))
+    fn has_name(&self, matches: impl FnOnce(&QualName) -> bool) -> bool {
+        self.read(|node| node.read_name(matches)) == Some(true)
     }
 
     pub(super) fn node(&self) -> NodePtr {
@@ -165,19 +165,22 @@ impl Element for ElementRef<'_> {
     }
 
     fn is_html_element_in_html_document(&self) -> bool {
-        !is_svg(&self.node())
+        self.read(NodePtr::is_html)
     }
 
     fn has_local_name(&self, local_name: &markup5ever::LocalName) -> bool {
-        self.is_tag(local_name)
+        self.has_name(|name| name.local == *local_name)
     }
 
     fn has_namespace(&self, ns: &markup5ever::Namespace) -> bool {
-        *ns == namespace(&self.node())
+        self.has_name(|name| name.ns == *ns)
     }
 
     fn is_same_type(&self, other: &Self) -> bool {
-        self.node().read_tag_name(|name| other.is_tag(name)) == Some(true)
+        let Some(other) = other.read(NodePtr::name) else {
+            return false;
+        };
+        self.has_name(|name| name.local == other.local && name.ns == other.ns)
     }
 
     fn attr_matches(
@@ -206,7 +209,8 @@ impl Element for ElementRef<'_> {
             NonTSPseudoClass::Defined => {
                 let is_custom = |name: &str| name.contains('-');
                 self.read(|node| {
-                    node.is_custom_element_defined() || node.read_tag_name(is_custom) == Some(false)
+                    let name = node.html_name();
+                    node.is_custom_element_defined() || !name.is_some_and(|name| is_custom(&name))
                 })
             }
             NonTSPseudoClass::Lang(range) => self.language_matches(range),
@@ -225,11 +229,11 @@ impl Element for ElementRef<'_> {
     fn apply_selector_flags(&self, _flags: ElementSelectorFlags) {}
 
     fn is_link(&self) -> bool {
-        (self.is_tag("a") || self.is_tag("area")) && self.read(|node| node.has_attribute("href"))
+        self.read(NodePtr::is_link)
     }
 
     fn is_html_slot_element(&self) -> bool {
-        self.is_tag("slot")
+        self.read(|node| node.is_tag("slot"))
     }
 
     fn has_id(&self, id: &AtomIdent, case_sensitivity: CaseSensitivity) -> bool {
@@ -273,9 +277,11 @@ impl Element for ElementRef<'_> {
 
     fn add_element_unique_hashes(&self, filter: &mut BloomFilter) -> bool {
         let mut add = |hash: u32| filter.insert_hash(hash & BLOOM_HASH_MASK);
-        add(namespace(&self.node()).precomputed_hash());
         let node = self.node();
-        node.read_tag_name(|name| add(LocalName::from(name).precomputed_hash()));
+        node.read_name(|name| {
+            add(name.ns.precomputed_hash());
+            add(name.local.precomputed_hash());
+        });
         node.read_attributes(|attributes| {
             for attribute in attributes {
                 let value = &*attribute.value;
@@ -289,14 +295,6 @@ impl Element for ElementRef<'_> {
             }
         });
         true
-    }
-}
-
-fn namespace(node: &NodePtr) -> markup5ever::Namespace {
-    if is_svg(node) {
-        markup5ever::ns!(svg)
-    } else {
-        markup5ever::ns!(html)
     }
 }
 

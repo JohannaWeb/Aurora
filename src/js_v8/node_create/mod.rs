@@ -80,7 +80,7 @@ pub(super) fn create_js_node<'s>(
     let is_canvas = node.is_tag("canvas");
     let is_media = node.is_tag("video") || node.is_tag("audio");
     let is_custom_element =
-        node.is_element() && node.read_tag_name(|name| name.contains('-')) == Some(true);
+        node.is_element() && node.html_name().is_some_and(|name| name.contains('-'));
 
     if let Some(content) = crate::dom::edit::template_contents(&node) {
         let content_obj = create_js_node(scope, content, registry, _document);

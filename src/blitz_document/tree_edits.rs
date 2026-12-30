@@ -1,5 +1,4 @@
 use blitz_dom::node::ShadowRootMode;
-use markup5ever::ns;
 
 use crate::dom::NodePtr;
 
@@ -28,7 +27,6 @@ impl BlitzDocument {
             );
             return false;
         };
-        let parent_ns = self.node_namespace(parent_id).unwrap_or(ns!(html));
         let updated = catch_stylo_panic("appending DOM mutation into Blitz document", || {
             let child_ids = {
                 let mut maps = BlitzNodeMaps {
@@ -36,7 +34,7 @@ impl BlitzDocument {
                     blitz_to_legacy: &mut self.blitz_to_legacy,
                 };
                 let mut mutator = self.inner.mutate();
-                blitz_ids_for_dom_child(&mut mutator, child, &parent_ns, &mut maps)
+                blitz_ids_for_dom_child(&mut mutator, child, &mut maps)
             };
             if child_ids.is_empty() {
                 return false;
@@ -74,7 +72,6 @@ impl BlitzDocument {
             );
             return false;
         };
-        let parent_ns = self.node_namespace(parent_id).unwrap_or(ns!(html));
         let anchor_id = ref_child.and_then(|node| self.blitz_node_id_for_dom(node));
         let updated = catch_stylo_panic("inserting DOM mutation into Blitz document", || {
             let child_ids = {
@@ -83,7 +80,7 @@ impl BlitzDocument {
                     blitz_to_legacy: &mut self.blitz_to_legacy,
                 };
                 let mut mutator = self.inner.mutate();
-                blitz_ids_for_dom_child(&mut mutator, new_child, &parent_ns, &mut maps)
+                blitz_ids_for_dom_child(&mut mutator, new_child, &mut maps)
             };
             if child_ids.is_empty() {
                 return false;
@@ -155,10 +152,6 @@ impl BlitzDocument {
             );
             return false;
         };
-        let parent_ns = self
-            .blitz_node_id_for_dom(parent)
-            .and_then(|id| self.node_namespace(id))
-            .unwrap_or(ns!(html));
         let updated = catch_stylo_panic("replacing DOM mutation in Blitz document", || {
             let child_ids = {
                 let mut maps = BlitzNodeMaps {
@@ -166,7 +159,7 @@ impl BlitzDocument {
                     blitz_to_legacy: &mut self.blitz_to_legacy,
                 };
                 let mut mutator = self.inner.mutate();
-                blitz_ids_for_dom_child(&mut mutator, new_child, &parent_ns, &mut maps)
+                blitz_ids_for_dom_child(&mut mutator, new_child, &mut maps)
             };
             if child_ids.is_empty() {
                 return false;
@@ -230,7 +223,6 @@ impl BlitzDocument {
             self.record_mirror_failure(&op, MirrorMutationFailure::MissingMapping);
             return false;
         };
-        let parent_ns = self.node_namespace(parent_id).unwrap_or(ns!(html));
         let updated = catch_stylo_panic("replacing DOM children in Blitz document", || {
             let existing_child_ids = self
                 .inner
@@ -257,12 +249,7 @@ impl BlitzDocument {
                 let mut mutator = self.inner.mutate();
                 let mut ids = Vec::new();
                 for child in parent.children() {
-                    ids.extend(blitz_ids_for_dom_child(
-                        &mut mutator,
-                        &child,
-                        &parent_ns,
-                        &mut maps,
-                    ));
+                    ids.extend(blitz_ids_for_dom_child(&mut mutator, &child, &mut maps));
                 }
                 ids
             };

@@ -22,15 +22,6 @@
     var documentMethods = {};
 
     // Document factory and convenience shims over the native bridge.
-    documentMethods.createElementNS = function createElementNS(ns, tag) {
-        var el = document.createElement(tag);
-        var namespace = String(ns || '');
-        if (/svg/i.test(namespace)) {
-            try { el.namespaceURI = namespace; } catch (e) {}
-            try { Object.setPrototypeOf(el, SVGElement.prototype); } catch (e) {}
-        }
-        return el;
-    };
     // document.createComment is native (real Comment nodes, nodeType 8).
     documentMethods.createDocumentFragment = function createDocumentFragment() {
         var fragment = document.createElement('#document-fragment');

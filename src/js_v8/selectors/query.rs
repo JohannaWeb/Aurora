@@ -1,5 +1,7 @@
 //! Finding nodes by id, tag, class and parent.
 
+use markup5ever::QualName;
+
 use crate::dom::{AttributeList, NodePtr};
 
 pub(crate) fn find_by_id(node: &NodePtr, id: &str) -> Option<NodePtr> {
@@ -9,10 +11,10 @@ pub(crate) fn find_by_id(node: &NodePtr, id: &str) -> Option<NodePtr> {
 }
 
 pub(crate) fn collect_by_tag(node: &NodePtr, tag: &str, out: &mut Vec<NodePtr>) {
-    let matches = |name: &str| tag == "*" || name.eq_ignore_ascii_case(tag);
+    let matches = |name: &QualName| tag == "*" || (*name.local).eq_ignore_ascii_case(tag);
     out.extend(
         node.subtree()
-            .filter(|node| node.read_tag_name(matches) == Some(true)),
+            .filter(|node| node.read_name(matches) == Some(true)),
     );
 }
 

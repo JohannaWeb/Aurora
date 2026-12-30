@@ -1,5 +1,8 @@
-use crate::dom::AttributeExt;
-use crate::dom::{Node, NodePtr};
+use std::borrow::Cow;
+
+use markup5ever::ns;
+
+use crate::dom::{AttributeExt, Node, NodePtr, qualified_name};
 
 pub(crate) fn serialize_outer_html(node: &NodePtr) -> String {
     let mut buf = String::with_capacity(4096);
@@ -16,14 +19,20 @@ fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
             }
         }
         // A template's contents, or a shadow root
-        Node::Element(el) if el.tag_name == "#document-fragment" => {
+        Node::Element(el) if &*el.name.local == "#document-fragment" => {
             for child in &el.children {
                 serialize_node(child, out, false);
             }
         }
         Node::Element(el) => {
+            let is_html = el.name.ns == ns!(html);
+            let tag = match el.name.ns {
+                ns!(html) | ns!(svg) | ns!(mathml) => Cow::Borrowed(&*el.name.local),
+                _ => qualified_name(&el.name),
+            };
+            let tag = &*tag;
             out.push('<');
-            out.push_str(&el.tag_name);
+            out.push_str(tag);
             for attribute in el.attributes.iter() {
                 out.push(' ');
                 out.push_str(&attribute.qualified_name());
@@ -35,26 +44,25 @@ fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
 
             // <https://html.spec.whatwg.org/multipage/parsing.html#serialising-html-fragments>
             // writes the text in these as it is ("noscript" since scripting is on).
-            let el_is_raw = matches!(
-                el.tag_name.to_ascii_lowercase().as_str(),
-                "script" | "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript"
-            );
+            let el_is_raw = is_html
+                && matches!(
+                    tag,
+                    "script" | "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript"
+                );
 
             // <template> elements store their inert content in template_contents,
             // not children. Serialize it so Polymer component styles survive the
             // round-trip through Blitz's HTML parser.
-            if el.tag_name.eq_ignore_ascii_case("template")
-                && let Some(ref content) = el.template_contents
-            {
+            if let Some(ref content) = el.template_contents {
                 serialize_node(content, out, false);
             }
 
             for child in &el.children {
                 serialize_node(child, out, el_is_raw);
             }
-            if !is_void(&el.tag_name) {
+            if !(is_html && is_void(tag)) {
                 out.push_str("</");
-                out.push_str(&el.tag_name);
+                out.push_str(tag);
                 out.push('>');
             }
         }
@@ -106,6 +114,7 @@ fn html_escape(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::dom::Node;
+    use markup5ever::QualName;
     use std::collections::BTreeMap;
 
     #[test]
@@ -114,7 +123,7 @@ mod tests {
         let style_el = Node::element_with_attributes("style", BTreeMap::new(), vec![style_text]);
         let content_fragment = Node::document(vec![style_el]);
         let tpl = NodePtr::new(Node::Element(crate::dom::node::ElementNode {
-            tag_name: "template".into(),
+            name: QualName::new(None, ns!(html), "template".into()),
             attributes: Default::default(),
             children: vec![],
             template_contents: Some(content_fragment),

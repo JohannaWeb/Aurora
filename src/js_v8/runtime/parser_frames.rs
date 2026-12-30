@@ -27,7 +27,7 @@ pub(super) fn hold(registry: &NodeRegistry, document: &NodePtr) {
     }
     let mut steps = registry.parser_frames.borrow_mut();
     for node in document.subtree() {
-        if node.is_tag("script") {
+        if node.is_script() {
             if is_classic_script_type(node.attribute("type").as_deref()) {
                 steps.push_back(Step::Script(key(&node)));
             }

@@ -1,4 +1,4 @@
-use markup5ever::{local_name, namespace_prefix, ns};
+use markup5ever::{QualName, local_name, namespace_prefix, ns};
 
 use crate::dom::{Node, NodePtr, edit};
 
@@ -6,7 +6,6 @@ use super::BlitzDocument;
 use super::attrs::attr_qual_name_from_str;
 #[cfg(debug_assertions)]
 use super::attrs::attr_qual_name_to_string;
-use super::build::{element_qual_name_from_str, namespace_for_children};
 use super::tests_mirror::{attr, test_identity};
 
 pub(super) fn styled_document(css: &str, body_children: Vec<NodePtr>) -> NodePtr {
@@ -32,31 +31,31 @@ fn with_shadow_root(host: &NodePtr, shadow_children: Vec<NodePtr>) {
 }
 
 #[test]
-fn html_elements_stay_html_outside_foreign_content() {
-    assert_eq!(element_qual_name_from_str("a", &ns!(html)).ns, ns!(html));
-    assert_eq!(element_qual_name_from_str("div", &ns!(html)).ns, ns!(html));
-}
+fn elements_keep_their_names() {
+    let html = "<svg><foreignObject><p></p></foreignObject></svg><math><mi></mi></math>";
+    let page = crate::html::Parser::new(html).parse_document();
+    let body = page.subtree().find(|node| node.is_tag("body")).unwrap();
+    // As `document.createElement("svg")` does it
+    edit::append_child(&body, &Node::element("svg", Vec::new())).unwrap();
+    let blitz_doc = laid_out(&page);
 
-#[test]
-fn svg_and_mathml_roots_enter_foreign_namespaces() {
-    assert_eq!(element_qual_name_from_str("svg", &ns!(html)).ns, ns!(svg));
-    assert_eq!(element_qual_name_from_str("circle", &ns!(svg)).ns, ns!(svg));
-    assert_eq!(
-        element_qual_name_from_str("math", &ns!(html)).ns,
-        ns!(mathml)
-    );
-    assert_eq!(
-        element_qual_name_from_str("mi", &ns!(mathml)).ns,
-        ns!(mathml)
-    );
-}
-
-#[test]
-fn foreign_object_children_return_to_html_namespace() {
-    let foreign = element_qual_name_from_str("foreignObject", &ns!(svg));
-    let child_ns = namespace_for_children("foreignObject", &foreign.ns);
-    assert_eq!(foreign.ns, ns!(svg));
-    assert_eq!(element_qual_name_from_str("div", &child_ns).ns, ns!(html));
+    let mut names = Vec::new();
+    for node in body.subtree().skip(1) {
+        let id = blitz_doc.blitz_node_id_for_dom(&node).unwrap();
+        let shown = blitz_doc.inner.get_node(id).unwrap();
+        let name = shown.data.downcast_element().unwrap().name.clone();
+        assert_eq!(node.name().as_ref(), Some(&name));
+        names.push((name.ns, name.local.to_string()));
+    }
+    let expected = [
+        (ns!(svg), "svg"),
+        (ns!(svg), "foreignObject"),
+        (ns!(html), "p"),
+        (ns!(mathml), "math"),
+        (ns!(mathml), "mi"),
+        (ns!(html), "svg"),
+    ];
+    assert_eq!(names, expected.map(|(ns, local)| (ns, local.to_string())));
 }
 
 #[test]
@@ -211,9 +210,10 @@ fn stylesheet_load_for_removed_node_is_ignored() {
     let mut blitz_doc = laid_out(&styled_document("body{margin:0}", Vec::new()));
     let doc = &mut blitz_doc.inner;
     let root_id = doc.root_node().id;
+    let link = QualName::new(None, ns!(html), local_name!("link"));
     let link_id = {
         let mut mutator = doc.mutate();
-        let id = mutator.create_element(element_qual_name_from_str("link", &ns!(html)), Vec::new());
+        let id = mutator.create_element(link, Vec::new());
         mutator.append_children(root_id, &[id]);
         mutator.remove_and_drop_node(id);
         id

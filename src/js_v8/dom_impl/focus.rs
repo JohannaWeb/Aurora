@@ -1,5 +1,5 @@
 use super::{Dom, Scope};
-use super::{attribute, document, local_name, set_attribute};
+use super::{attribute, document, html_name, set_attribute};
 use crate::dom::NodePtr;
 use crate::js_v8::bindings::{Fallible, FocusOptions, HTMLOrSVGElementMembers};
 use crate::js_v8::node_create::{create_js_node, parent_of, v8_str};
@@ -17,11 +17,11 @@ fn focusable_by_default(node: &NodePtr) -> bool {
         attribute(node, name).is_some_and(|value| value.eq_ignore_ascii_case(expected))
     };
     let disabled = node.has_attribute("disabled");
-    match local_name(node).as_str() {
+    match &*html_name(node) {
         "input" => !disabled && !is("type", "hidden"),
         "select" | "textarea" | "button" => !disabled,
-        "a" | "area" => node.has_attribute("href"),
         "iframe" | "summary" => true,
+        _ if node.is_link() => true,
         _ => node.has_attribute("contenteditable") && !is("contenteditable", "false"),
     }
 }

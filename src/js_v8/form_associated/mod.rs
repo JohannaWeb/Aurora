@@ -209,7 +209,7 @@ pub(crate) fn sync_after_attribute_change(registry: &Rc<NodeRegistry>, node: &No
         return;
     };
     for element in node.subtree_with_shadow_trees() {
-        if let Some(tag) = element.tag_name() {
+        if let Some(tag) = element.html_name() {
             sync_form_association(registry, &document, &element, &tag);
         }
     }
@@ -222,7 +222,7 @@ pub(crate) fn enqueue_reset_reactions(registry: &Rc<NodeRegistry>, form: &NodePt
         return;
     };
     for element in document.subtree_with_shadow_trees() {
-        let Some(tag) = element.tag_name() else {
+        let Some(tag) = element.html_name() else {
             continue;
         };
         let Some(definition) =

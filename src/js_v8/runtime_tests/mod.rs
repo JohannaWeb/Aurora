@@ -25,6 +25,7 @@ mod dom_mutations_and_templates;
 mod dom_nodes_and_integrity;
 mod dom_queries_and_traversal;
 mod element_metrics;
+mod element_names;
 mod elements_svg_and_metrics;
 mod encoding_and_postmessage;
 mod event_shape;

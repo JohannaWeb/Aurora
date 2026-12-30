@@ -29,7 +29,7 @@ fn write_children<R>(node: &NodePtr, write: impl FnOnce(&mut Vec<NodePtr>) -> R)
 }
 
 fn is_fragment(node: &NodePtr) -> bool {
-    matches!(&*node.borrow(), Node::Element(el) if el.tag_name == "#document-fragment")
+    matches!(&*node.borrow(), Node::Element(el) if &*el.name.local == "#document-fragment")
 }
 
 /// Whether `ancestor` is `node`, or an ancestor of it when a shadow root and
@@ -199,8 +199,11 @@ pub(crate) fn replace_children(
 /// The contents of a `<template>`, which script-created ones get on first use.
 /// `None` for other nodes.
 pub(crate) fn template_contents(node: &NodePtr) -> Option<NodePtr> {
+    if !node.is_tag("template") {
+        return None;
+    }
     let contents = match &mut *node.borrow_mut() {
-        Node::Element(el) if el.tag_name.eq_ignore_ascii_case("template") => el
+        Node::Element(el) => el
             .template_contents
             .get_or_insert_with(|| Node::document_fragment(Vec::new()))
             .clone(),

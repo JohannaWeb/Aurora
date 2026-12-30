@@ -1,6 +1,8 @@
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::{Rc, Weak};
 
+use markup5ever::{LocalName, QualName, ns};
+
 use super::{AttrNode, Attribute, Attributes};
 
 /// A node of a page. Clones are the same node, and `==` tells whether two are.
@@ -38,8 +40,7 @@ impl NodePtr {
     }
 
     /// Whether both have the same content:
-    /// <https://dom.spec.whatwg.org/#concept-node-equals>. Elements have no
-    /// namespace here yet.
+    /// <https://dom.spec.whatwg.org/#concept-node-equals>.
     pub(crate) fn is_equal_node(&self, other: &Self) -> bool {
         let equal = |left: &[Self], right: &[Self]| {
             let mut pairs = left.iter().zip(right);
@@ -47,7 +48,7 @@ impl NodePtr {
         };
         match (&*self.borrow(), &*other.borrow()) {
             (Node::Element(left), Node::Element(right)) => {
-                left.tag_name == right.tag_name
+                left.name == right.name
                     && left.attributes == right.attributes
                     && equal(&left.children, &right.children)
             }
@@ -134,7 +135,7 @@ pub enum Node {
         children: Vec<NodePtr>,
         mode: DocumentMode,
     },
-    /// Element node with tag name, attributes, and children.
+    /// Element node with name, attributes, and children.
     Element(ElementNode),
     /// Text node containing raw string content and a parent pointer.
     Text(TextNode),
@@ -157,11 +158,11 @@ pub struct TextNode {
     pub parent: WeakNode,
 }
 
-/// HTML element node.
+/// Element node, of HTML or any other namespace.
 #[derive(Debug, Clone)]
 pub struct ElementNode {
-    /// HTML tag name, for example `div`, `p`, or `span`.
-    pub tag_name: String,
+    /// Its namespace, prefix and local name, as Blitz keeps them.
+    pub name: QualName,
     pub attributes: Attributes,
     /// Child node pointers.
     pub children: Vec<NodePtr>,
@@ -195,14 +196,24 @@ impl Node {
         Self::element("#document-fragment", children)
     }
 
-    /// Create an element node with tag name, attributes, and children.
+    /// Create an HTML element with a local name, attributes, and children.
     pub fn element_with_attributes(
-        tag_name: impl Into<String>,
+        local_name: impl Into<LocalName>,
+        attributes: impl Into<Attributes>,
+        children: Vec<NodePtr>,
+    ) -> NodePtr {
+        let name = QualName::new(None, ns!(html), local_name.into());
+        Self::element_named(name, attributes, children)
+    }
+
+    /// Create an element of any namespace.
+    pub fn element_named(
+        name: QualName,
         attributes: impl Into<Attributes>,
         children: Vec<NodePtr>,
     ) -> NodePtr {
         let node = NodePtr::new(Self::Element(ElementNode {
-            tag_name: tag_name.into(),
+            name,
             attributes: attributes.into(),
             children,
             template_contents: None,
@@ -215,9 +226,9 @@ impl Node {
         node
     }
 
-    /// Create an element node with tag name and children.
-    pub fn element(tag_name: impl Into<String>, children: Vec<NodePtr>) -> NodePtr {
-        Self::element_with_attributes(tag_name, Attributes::default(), children)
+    /// Create an HTML element with a local name and children.
+    pub fn element(local_name: impl Into<LocalName>, children: Vec<NodePtr>) -> NodePtr {
+        Self::element_with_attributes(local_name, Attributes::default(), children)
     }
 
     /// Create a text node containing a string.

@@ -149,7 +149,7 @@ impl TreeSink for AuroraTreeSink {
         for attribute in attrs {
             attributes.set(dom_attribute(attribute));
         }
-        let node = Node::element_with_attributes(name.local.to_string(), attributes, Vec::new());
+        let node = Node::element_named(name.clone(), attributes, Vec::new());
 
         HtmlHandle {
             node,

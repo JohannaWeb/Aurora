@@ -1,23 +1,21 @@
 //! The elements that the document's collections show.
 
 use super::document::descendant_elements;
-use super::{attribute, local_name};
+use super::{attribute, html_name};
 use crate::dom::NodePtr;
 
 pub(in crate::js_v8) use super::document::{elements_by_class_name, elements_by_tag_name};
-pub(in crate::js_v8) use super::element::is_svg;
 pub(in crate::js_v8) use super::element_children;
 
 /// The document's HTML elements, in tree order, whose local name and element
-/// pass `keep`. Aurora has no element namespaces yet, so an `a` or `script`
-/// inside `<svg>` counts as HTML here too.
+/// pass `keep`.
 pub(in crate::js_v8) fn html_elements(
     document: &NodePtr,
     keep: impl Fn(&str, &NodePtr) -> bool,
 ) -> Vec<NodePtr> {
     let mut all = Vec::new();
     descendant_elements(document, &mut all);
-    all.retain(|el| !is_svg(el) && keep(&local_name(el), el));
+    all.retain(|el| el.is_html() && keep(&html_name(el), el));
     all
 }
 

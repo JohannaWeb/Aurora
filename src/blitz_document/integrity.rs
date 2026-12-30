@@ -157,10 +157,9 @@ impl BlitzDocument {
                 let Some(blitz_el) = blitz_el else {
                     return problem(true, "legacy element maps to non-element Blitz node");
                 };
-                let shown = &*blitz_el.name.local;
-                if !dom_node.is_tag(shown) {
-                    let tag = dom_node.tag_name().unwrap_or_default();
-                    return Some(format!("tag mismatch: legacy=<{tag}> blitz=<{shown}>"));
+                let (name, shown) = (dom_node.name(), &blitz_el.name);
+                if name.as_ref() != Some(shown) {
+                    return Some(format!("name mismatch: legacy={name:?} blitz={shown:?}"));
                 }
                 let shown = blitz_attrs_to_map(blitz_el);
                 dom_node.read_attributes(|attributes| {
@@ -222,7 +221,9 @@ impl BlitzDocument {
                 Some(blitz_id),
                 format!(
                     "child mapping mismatch for {}: blitz={:?} expected={expected_children:?}",
-                    dom_node.tag_name().as_deref().unwrap_or("#node"),
+                    dom_node
+                        .name()
+                        .map_or("#node".into(), |name| name.local.to_string()),
                     actual_children,
                 ),
             ));

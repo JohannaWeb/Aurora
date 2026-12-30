@@ -10,7 +10,8 @@ use crate::js_v8::bindings::{
 };
 use crate::js_v8::registry::NodeRegistry;
 
-use super::attributes::{find, find_ns, remove, valid_local_name, validate_and_extract};
+use super::attributes::{find, find_ns, remove};
+use super::names::{attribute_name, valid_attribute_name};
 use super::{Dom, Scope};
 
 /// The attribute of a node that the bindings have checked to be an `Attr`.
@@ -141,7 +142,7 @@ impl DocumentAttrNodesMembers for Dom {
         _: &NodePtr,
         local_name: String,
     ) -> Fallible<NodePtr> {
-        let local_name = valid_local_name(local_name)?.to_ascii_lowercase();
+        let local_name = valid_attribute_name(local_name)?.to_ascii_lowercase();
         let attribute = crate::dom::attribute(None, None, &local_name, String::new());
         Ok(Node::attr(attribute))
     }
@@ -154,7 +155,8 @@ impl DocumentAttrNodesMembers for Dom {
         namespace: Option<String>,
         qualified_name: String,
     ) -> Fallible<NodePtr> {
-        let attribute = validate_and_extract(namespace, &qualified_name, String::new())?;
-        Ok(Node::attr(attribute))
+        let name = attribute_name(namespace, &qualified_name)?;
+        let value = String::new();
+        Ok(Node::attr(Attribute { name, value }))
     }
 }

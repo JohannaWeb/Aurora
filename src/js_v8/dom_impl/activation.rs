@@ -5,7 +5,7 @@ use super::focus::fire_simple_event;
 use super::focus::{is_focusable, set_focus};
 use super::hyperlink::document_base_url;
 use super::{Scope, descendant_elements};
-use super::{attribute, document, local_name};
+use super::{attribute, document, html_name};
 use crate::dom::NodePtr;
 use crate::js_v8::node_create::{create_js_node, parent_of, v8_str};
 use crate::js_v8::registry::NodeRegistry;
@@ -37,7 +37,7 @@ pub(in crate::js_v8) fn request_navigation(
 pub(in crate::js_v8) fn form_owner(node: &NodePtr) -> Option<NodePtr> {
     let mut current = parent_of(node);
     while let Some(candidate) = current {
-        if local_name(&candidate) == "form" {
+        if candidate.is_tag("form") {
             return Some(candidate);
         }
         current = parent_of(&candidate);
@@ -47,7 +47,7 @@ pub(in crate::js_v8) fn form_owner(node: &NodePtr) -> Option<NodePtr> {
 
 fn is_submit_button(node: &NodePtr) -> bool {
     let kind = attribute(node, "type").map(|t| t.to_ascii_lowercase());
-    match local_name(node).as_str() {
+    match &*html_name(node) {
         "button" => matches!(kind.as_deref(), None | Some("submit") | Some("")),
         "input" => matches!(kind.as_deref(), Some("submit") | Some("image")),
         _ => false,
@@ -76,7 +76,7 @@ fn form_entries(
         let kind = attribute(&control, "type")
             .unwrap_or_default()
             .to_ascii_lowercase();
-        let value = match local_name(&control).as_str() {
+        let value = match &*html_name(&control) {
             "input" => match kind.as_str() {
                 "submit" | "image" | "button" | "reset" | "file" => {
                     if submitter.is_some_and(|s| *s == control) {
@@ -93,7 +93,7 @@ fn form_entries(
             "select" => {
                 let mut options = Vec::new();
                 descendant_elements(&control, &mut options);
-                options.retain(|o| local_name(o) == "option");
+                options.retain(|o| o.is_tag("option"));
                 options
                     .iter()
                     .find(|o| attribute(o, "selected").is_some())
@@ -206,13 +206,10 @@ fn find_labeled_control(doc: &NodePtr, label: &NodePtr) -> Option<NodePtr> {
     }
     let mut descendants = Vec::new();
     descendant_elements(label, &mut descendants);
-    descendants.into_iter().find(|el| {
-        let tag = local_name(el);
-        match tag.as_str() {
-            "button" | "select" | "textarea" => true,
-            "input" => input_type(el) != "hidden",
-            _ => false,
-        }
+    descendants.into_iter().find(|el| match &*html_name(el) {
+        "button" | "select" | "textarea" => true,
+        "input" => input_type(el) != "hidden",
+        _ => false,
     })
 }
 
@@ -234,7 +231,7 @@ fn scroll_to_fragment(registry: &NodeRegistry, doc: &NodePtr, fragment: &str) {
         descendant_elements(doc, &mut descendants);
         descendants
             .into_iter()
-            .find(|el| local_name(el) == "a" && attribute(el, "name").as_deref() == Some(fragment))
+            .find(|el| el.is_tag("a") && attribute(el, "name").as_deref() == Some(fragment))
     });
     let y = target
         .and_then(|node| registry.layout_metrics(&node))
@@ -281,8 +278,8 @@ fn activate_inner(scope: Scope, registry: &Rc<NodeRegistry>, target: &NodePtr, a
     let doc = document(registry, target);
     let mut current = Some(target.clone());
     while let Some(candidate) = current {
-        let tag = local_name(&candidate);
-        if matches!(tag.as_str(), "button" | "input" | "select" | "textarea")
+        let tag = html_name(&candidate);
+        if matches!(&*tag, "button" | "input" | "select" | "textarea")
             && attribute(&candidate, "disabled").is_some()
         {
             return;
@@ -293,7 +290,7 @@ fn activate_inner(scope: Scope, registry: &Rc<NodeRegistry>, target: &NodePtr, a
             }
             return;
         }
-        if tag == "input" {
+        if &*tag == "input" {
             let kind = input_type(&candidate);
             if kind == "checkbox" {
                 let next = !is_input_checked(registry, &candidate);
@@ -311,7 +308,7 @@ fn activate_inner(scope: Scope, registry: &Rc<NodeRegistry>, target: &NodePtr, a
                 return;
             }
         }
-        if allow_label && tag == "label" {
+        if allow_label && &*tag == "label" {
             if let Some(control) = find_labeled_control(&doc, &candidate)
                 && attribute(&control, "disabled").is_none()
             {
@@ -324,7 +321,7 @@ fn activate_inner(scope: Scope, registry: &Rc<NodeRegistry>, target: &NodePtr, a
             }
             return;
         }
-        if matches!(tag.as_str(), "a" | "area")
+        if candidate.is_link()
             && let Some(href) = attribute(&candidate, "href")
         {
             activate_anchor(scope, registry, &doc, &href);

@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use crate::dom::NodePtr;
+use crate::dom::{NodePtr, qualified_name};
 use crate::js_v8::bindings::{DocumentMembers, Error, Fallible};
 use crate::js_v8::collections::{Collection, View};
 use crate::js_v8::location;
@@ -9,7 +9,6 @@ use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::selectors::{self, Selectors};
 use crate::js_v8::tree::mutation;
 
-use super::element::{is_svg, tag_name_of};
 use super::{Dom, Scope, attribute, element_children};
 
 /// <https://dom.spec.whatwg.org/#scope-match-a-selectors-string>: an
@@ -32,21 +31,18 @@ pub(in crate::js_v8) fn descendant_elements(node: &NodePtr, out: &mut Vec<NodePt
     }
 }
 
-/// <https://dom.spec.whatwg.org/#concept-getelementsbytagname>. HTML
-/// elements match case-insensitively, SVG elements exactly.
+/// <https://dom.spec.whatwg.org/#concept-getelementsbytagname>, in an HTML
+/// document.
 pub(in crate::js_v8) fn elements_by_tag_name(root: &NodePtr, name: &str) -> Vec<NodePtr> {
     let mut all = Vec::new();
     descendant_elements(root, &mut all);
     if name == "*" {
         return all;
     }
+    let html_name = name.to_ascii_lowercase();
     all.retain(|el| {
-        let tag = tag_name_of(el);
-        if is_svg(el) {
-            tag == name
-        } else {
-            tag.eq_ignore_ascii_case(name)
-        }
+        let name = if el.is_html() { &html_name } else { name };
+        el.read_name(|it| qualified_name(it) == name) == Some(true)
     });
     all
 }

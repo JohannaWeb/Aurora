@@ -210,7 +210,7 @@ pub(in crate::js_v8) fn try_upgrade_element(
     if crate::js_v8::tree::mutation::is_inert(registry, node) {
         return false;
     }
-    let Some(tag) = node.tag_name() else {
+    let Some(tag) = node.html_name() else {
         return false;
     };
     // A name that can never be customized, or one with no definition yet,
@@ -257,7 +257,7 @@ pub(in crate::js_v8) fn upgrade_element_now(
     if crate::js_v8::tree::mutation::is_inert(registry, node) {
         return false;
     }
-    let Some(tag) = node.tag_name() else {
+    let Some(tag) = node.html_name() else {
         return false;
     };
     if !is_valid_custom_element_name(&tag) {
@@ -300,7 +300,7 @@ pub(in crate::js_v8) fn enqueue_adopted_reactions(
         return;
     }
     for node in root.subtree() {
-        if let Some(tag) = node.tag_name() {
+        if let Some(tag) = node.html_name() {
             let node_id = registry.register(node.clone());
             if matches!(registry.ce_registry.element_state(node_id), CeState::Custom)
                 && let Some(definition) = scoped_elements::definition(registry, &node, &tag)

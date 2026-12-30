@@ -70,7 +70,7 @@ fn is_checked(registry: &NodeRegistry, node: &NodePtr) -> bool {
 /// `None` for elements that cannot be disabled.
 fn is_disabled(node: &NodePtr) -> Option<bool> {
     let disabled = node.has_attribute("disabled");
-    match node.tag_name()?.as_str() {
+    match &*node.html_name()? {
         "button" | "input" | "select" | "textarea" | "fieldset" => Some(is_actually_disabled(node)),
         "optgroup" => Some(disabled),
         "option" => {

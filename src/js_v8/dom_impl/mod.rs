@@ -122,6 +122,7 @@ mod hyperlink;
 mod image;
 mod media;
 mod metrics;
+mod names;
 mod namespaces;
 mod node;
 mod parent_and_markup;
@@ -143,6 +144,7 @@ pub(super) use activation::{
 pub(in crate::js_v8) use attributes::set as set_element_attribute;
 pub(super) use controls::{edit_text_input, input_value, is_input_checked, is_text_control};
 pub(super) use document::descendant_elements;
+pub(super) use element::tag_name_of;
 pub(super) use focus::removing as focus_removing;
 pub(super) use focus::{dispatch_trusted_event, fire_event, fire_system_focus, focus_from_click};
 
@@ -203,7 +205,7 @@ pub(super) fn set_boolean_attribute(
     }
 }
 
-pub(super) fn local_name(node: &NodePtr) -> String {
-    node.read_tag_name(str::to_ascii_lowercase)
-        .unwrap_or_default()
+/// The local name of an HTML element, "" for other nodes.
+pub(super) fn html_name(node: &NodePtr) -> markup5ever::LocalName {
+    node.html_name().unwrap_or_default()
 }

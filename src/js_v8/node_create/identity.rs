@@ -1,5 +1,7 @@
 use std::rc::Rc;
 
+use markup5ever::{QualName, local_name, ns};
+
 use crate::dom::{AttributeExt, NodeKind, NodePtr};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::templates;
@@ -57,12 +59,10 @@ pub(super) fn holder_node(
 pub(in crate::js_v8) fn interface_for(node: &NodePtr) -> &'static str {
     match node.kind() {
         NodeKind::Element => node
-            .read_tag_name(|name| match name {
-                "svg" | "path" | "g" | "circle" | "rect" | "line" | "polyline" | "polygon"
-                | "ellipse" | "text" | "use" | "defs" | "symbol" | "clipPath"
-                | "linearGradient" | "radialGradient" | "stop" | "mask" | "pattern" | "marker"
-                | "foreignObject" | "feGaussianBlur" | "feOffset" | "feColorMatrix" => "SVGElement",
-                name => crate::js_v8::bindings::html_interface(name),
+            .read_name(|name| match name.ns {
+                ns!(html) => crate::js_v8::bindings::html_interface(&name.local),
+                ns!(svg) => "SVGElement",
+                _ => "Element",
             })
             .unwrap_or_default(),
         NodeKind::Fragment if node.is_shadow_root() => "ShadowRoot",
@@ -86,17 +86,14 @@ pub(in crate::js_v8) fn node_type(node: &NodePtr) -> i32 {
 }
 
 pub(in crate::js_v8) fn node_name(node: &NodePtr) -> String {
-    let name = node.tag_name().unwrap_or_default();
     match node.kind() {
-        NodeKind::Fragment => name,
-        // The element's tagName: SVG names keep their case.
-        NodeKind::Element if interface_for(node) == "SVGElement" => name,
-        NodeKind::Element => name.to_uppercase(),
+        NodeKind::Fragment => "#document-fragment".to_string(),
+        NodeKind::Element => crate::js_v8::dom_impl::tag_name_of(node),
         NodeKind::Text => "#text".to_string(),
         NodeKind::Comment => "#comment".to_string(),
         NodeKind::Attr => node
             .attr()
-            .map_or(name, |it| it.qualified_name().into_owned()),
+            .map_or_else(String::new, |it| it.qualified_name().into_owned()),
         NodeKind::Document => "#document".to_string(),
     }
 }
@@ -211,20 +208,16 @@ pub(in crate::js_v8) fn child_nodes_of(node: &NodePtr) -> Vec<NodePtr> {
     node.children()
 }
 
-/// `html` parsed as the contents of `context`.
+/// `source` parsed as the contents of `context`.
 /// <https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#fragment-parsing-algorithm-steps>
-pub(in crate::js_v8) fn parsed_html_nodes(context: &NodePtr, html: &str) -> Vec<NodePtr> {
+pub(in crate::js_v8) fn parsed_html_nodes(context: &NodePtr, source: &str) -> Vec<NodePtr> {
     let host = context.shadow_host();
     let element = host.as_ref().unwrap_or(context);
-    let name = match element.read_tag_name(|name| markup5ever::LocalName::from(name)) {
-        Some(_) if element.is_fragment() => markup5ever::local_name!("template"),
+    let html = |name| QualName::new(None, ns!(html), name);
+    let name = match element.name() {
+        Some(_) if element.is_fragment() => html(local_name!("template")),
         Some(name) => name,
-        None => markup5ever::local_name!("body"),
-    };
-    let namespace = if crate::js_v8::dom_impl::collected::is_svg(element) {
-        markup5ever::ns!(svg)
-    } else {
-        markup5ever::ns!(html)
+        None => html(local_name!("body")),
     };
     let mut ancestor = Some(element.clone());
     let mut in_form = false;
@@ -232,6 +225,5 @@ pub(in crate::js_v8) fn parsed_html_nodes(context: &NodePtr, html: &str) -> Vec<
         in_form = node.is_tag("form");
         ancestor = node.parent();
     }
-    crate::html::Parser::new(html)
-        .parse_fragment(markup5ever::QualName::new(None, namespace, name), in_form)
+    crate::html::Parser::new(source).parse_fragment(name, in_form)
 }

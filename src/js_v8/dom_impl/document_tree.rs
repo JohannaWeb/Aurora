@@ -3,17 +3,13 @@
 
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::{Attributes, Node, NodePtr};
 use crate::js_v8::bindings::{DocumentTreeMembers, Fallible};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
 
-use super::element::is_svg;
-use super::{Dom, Scope, element_children, local_name};
-
-fn is_html(node: &NodePtr, name: &str) -> bool {
-    !is_svg(node) && local_name(node) == name
-}
+use super::names::element_name;
+use super::{Dom, Scope, element_children};
 
 fn document_element(this: &NodePtr) -> Option<NodePtr> {
     element_children(this).next()
@@ -21,7 +17,7 @@ fn document_element(this: &NodePtr) -> Option<NodePtr> {
 
 /// The first child of the html element that satisfies `keep`.
 fn html_child(this: &NodePtr, keep: impl Fn(&NodePtr) -> bool) -> Option<NodePtr> {
-    let html = document_element(this).filter(|html| is_html(html, "html"))?;
+    let html = document_element(this).filter(|html| html.is_tag("html"))?;
     element_children(&html).find(|child| keep(child))
 }
 
@@ -29,7 +25,7 @@ fn html_child(this: &NodePtr, keep: impl Fn(&NodePtr) -> bool) -> Option<NodePtr
 fn title_element(this: &NodePtr) -> Option<NodePtr> {
     let mut found = None;
     walk_elements(this, &mut |el| {
-        if found.is_none() && is_html(el, "title") {
+        if found.is_none() && el.is_tag("title") {
             found = Some(el.clone());
         }
     });
@@ -41,6 +37,14 @@ fn walk_elements(node: &NodePtr, visit: &mut impl FnMut(&NodePtr)) {
         visit(&child);
         walk_elements(&child, visit);
     }
+}
+
+/// What creating an element does besides making `node`.
+fn created(registry: &Rc<NodeRegistry>, node: NodePtr) -> NodePtr {
+    if node.is_script() {
+        crate::js_v8::script_load::created(registry, &node);
+    }
+    node
 }
 
 impl DocumentTreeMembers for Dom {
@@ -56,13 +60,13 @@ impl DocumentTreeMembers for Dom {
     /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-body>
     fn body(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<NodePtr>> {
         Ok(html_child(this, |child| {
-            is_html(child, "body") || is_html(child, "frameset")
+            child.is_tag("body") || child.is_tag("frameset")
         }))
     }
 
     /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-head>
     fn head(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<NodePtr>> {
-        Ok(html_child(this, |child| is_html(child, "head")))
+        Ok(html_child(this, |child| child.is_tag("head")))
     }
 
     /// <https://html.spec.whatwg.org/multipage/dom.html#document.title>: the
@@ -85,10 +89,10 @@ impl DocumentTreeMembers for Dom {
         let title = match title_element(this) {
             Some(title) => title,
             None => {
-                let Some(head) = html_child(this, |child| is_html(child, "head")) else {
+                let Some(head) = html_child(this, |child| child.is_tag("head")) else {
                     return Ok(());
                 };
-                let title = Node::element("title".to_string(), vec![]);
+                let title = Node::element("title", vec![]);
                 mutation::apply_dom_mutation(
                     registry,
                     mutation::DomMutation::AppendChild {
@@ -118,10 +122,20 @@ impl DocumentTreeMembers for Dom {
         local_name: String,
     ) -> Fallible<NodePtr> {
         let node = Node::element(local_name.to_ascii_lowercase(), vec![]);
-        if is_html(&node, "script") {
-            crate::js_v8::script_load::created(registry, &node);
-        }
-        Ok(node)
+        Ok(created(registry, node))
+    }
+
+    /// <https://dom.spec.whatwg.org/#dom-document-createelementns>
+    fn create_element_ns(
+        _: Scope,
+        registry: &Rc<NodeRegistry>,
+        _: &NodePtr,
+        namespace: Option<String>,
+        qualified_name: String,
+    ) -> Fallible<NodePtr> {
+        let name = element_name(namespace, &qualified_name)?;
+        let node = Node::element_named(name, Attributes::default(), vec![]);
+        Ok(created(registry, node))
     }
 
     fn create_text_node(

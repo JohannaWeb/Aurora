@@ -24,7 +24,7 @@ pub(crate) fn clone_node(node: &NodePtr, deep: bool) -> NodePtr {
     if let Some(attribute) = node.attr() {
         return Node::attr(attribute);
     }
-    let Some(name) = node.tag_name() else {
+    let Some(name) = node.name() else {
         let data = node.read_data(str::to_string).unwrap_or_default();
         return match node.kind() {
             NodeKind::Comment => Node::comment(data),
@@ -33,7 +33,7 @@ pub(crate) fn clone_node(node: &NodePtr, deep: bool) -> NodePtr {
     };
     let attributes = node.read_attributes(|it| Attributes::from(it));
     let attributes = attributes.unwrap_or_default();
-    let cloned = Node::element_with_attributes(name, attributes, children);
+    let cloned = Node::element_named(name, attributes, children);
     // The contents of a template are not among its children
     if let Some(contents) = node.template_contents().filter(|_| deep) {
         edit::set_template_contents(&cloned, clone_node(&contents, true));

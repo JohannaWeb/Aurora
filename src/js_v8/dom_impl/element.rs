@@ -1,35 +1,23 @@
 use std::rc::Rc;
 
-use crate::dom::{Attribute, NodePtr};
+use crate::dom::{Attribute, NodePtr, qualified_name};
 use crate::js_v8::bindings::{ElementMembers, Fallible};
 use crate::js_v8::collections::{Collection, View};
-use crate::js_v8::node_create::interface_for;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::selectors;
 use crate::js_v8::tree::mutation;
 
 use super::document::parse_selectors;
-use super::{Dom, Scope, attribute, attributes, remove_attribute, set_attribute};
+use super::{Dom, Scope, attribute, attributes, names, remove_attribute, set_attribute};
 
-const HTML_NAMESPACE: &str = "http://www.w3.org/1999/xhtml";
-const SVG_NAMESPACE: &str = "http://www.w3.org/2000/svg";
-
-/// Aurora keeps no element namespace: SVG elements are the tags
-/// `interface_for` maps to SVGElement, every other element is HTML.
-pub(in crate::js_v8) fn is_svg(this: &NodePtr) -> bool {
-    interface_for(this) == "SVGElement"
-}
-
-pub(super) fn namespace_of(this: &NodePtr) -> &'static str {
-    if is_svg(this) {
-        SVG_NAMESPACE
-    } else {
-        HTML_NAMESPACE
+/// <https://dom.spec.whatwg.org/#element-html-uppercased-qualified-name>, in
+/// an HTML document. "" for nodes that are not elements.
+pub(in crate::js_v8) fn tag_name_of(this: &NodePtr) -> String {
+    let mut name = this.read_name(|name| qualified_name(name).into_owned());
+    if let Some(name) = name.as_mut().filter(|_| this.is_html()) {
+        name.make_ascii_uppercase();
     }
-}
-
-pub(super) fn tag_name_of(this: &NodePtr) -> String {
-    this.tag_name().unwrap_or_default()
+    name.unwrap_or_default()
 }
 
 impl ElementMembers for Dom {
@@ -37,34 +25,26 @@ impl ElementMembers for Dom {
 
     /// <https://dom.spec.whatwg.org/#dom-element-namespaceuri>
     fn namespace_uri(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
-        Ok(Some(namespace_of(this).to_string()))
+        let namespace = this.read_name(|name| name.ns.to_string());
+        Ok(namespace.filter(|namespace| !namespace.is_empty()))
     }
 
-    /// Always null: Aurora keeps no prefixes.
-    fn prefix(_: Scope, _: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<Option<String>> {
-        Ok(None)
+    /// <https://dom.spec.whatwg.org/#dom-element-prefix>
+    fn prefix(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
+        Ok(this
+            .read_name(|name| name.prefix.as_ref().map(ToString::to_string))
+            .flatten())
     }
 
-    /// <https://dom.spec.whatwg.org/#dom-element-localname>: HTML names are
-    /// lowercase; SVG names keep their case (`clipPath`).
+    /// <https://dom.spec.whatwg.org/#dom-element-localname>
     fn local_name(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        let name = tag_name_of(this);
-        Ok(if is_svg(this) {
-            name
-        } else {
-            name.to_ascii_lowercase()
-        })
+        let name = this.read_name(|name| name.local.to_string());
+        Ok(name.unwrap_or_default())
     }
 
-    /// <https://dom.spec.whatwg.org/#dom-element-tagname>: uppercase for
-    /// HTML elements (in an HTML document), as-is otherwise.
+    /// <https://dom.spec.whatwg.org/#dom-element-tagname>
     fn tag_name(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
-        let name = tag_name_of(this);
-        Ok(if is_svg(this) {
-            name
-        } else {
-            name.to_ascii_uppercase()
-        })
+        Ok(tag_name_of(this))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-element-id>
@@ -135,8 +115,8 @@ impl ElementMembers for Dom {
         qualified_name: String,
         value: String,
     ) -> Fallible<()> {
-        let attribute = attributes::validate_and_extract(namespace, &qualified_name, value)?;
-        attributes::set(registry, this, attribute);
+        let name = names::attribute_name(namespace, &qualified_name)?;
+        attributes::set(registry, this, Attribute { name, value });
         Ok(())
     }
 
@@ -177,7 +157,7 @@ impl ElementMembers for Dom {
         name: String,
         force: Option<bool>,
     ) -> Fallible<bool> {
-        let name = attributes::valid_local_name(name)?;
+        let name = names::valid_attribute_name(name)?;
         let known = attributes::find(this, name.clone(), Attribute::clone);
         Ok(match (known, force) {
             (None, None | Some(true)) => {

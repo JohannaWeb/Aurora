@@ -15,7 +15,7 @@ impl Node {
                 Ok(())
             }
             Node::Element(element) => {
-                write!(f, "{indent}<{}", element.tag_name)?;
+                write!(f, "{indent}<{}", element.name.local)?;
                 for attribute in element.attributes.iter() {
                     let (name, value) = (attribute.qualified_name(), &attribute.value);
                     write!(f, " {name}=\"{value}\"")?;

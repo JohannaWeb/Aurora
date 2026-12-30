@@ -58,6 +58,14 @@ pub fn attribute(
     Attribute { name, value }
 }
 
+/// With its prefix, for example `class` or `xlink:href`.
+pub(crate) fn qualified_name(name: &QualName) -> Cow<'_, str> {
+    match &name.prefix {
+        Some(prefix) => Cow::Owned(format!("{prefix}:{}", name.local)),
+        None => Cow::Borrowed(&name.local),
+    }
+}
+
 pub trait AttributeExt {
     /// With its prefix, for example `class` or `xlink:href`.
     fn qualified_name(&self) -> Cow<'_, str>;
@@ -77,10 +85,7 @@ pub trait AttributeExt {
 
 impl AttributeExt for Attribute {
     fn qualified_name(&self) -> Cow<'_, str> {
-        match self.prefix() {
-            Some(prefix) => Cow::Owned(format!("{prefix}:{}", self.local_name())),
-            None => Cow::Borrowed(self.local_name()),
-        }
+        qualified_name(&self.name)
     }
 
     fn local_name(&self) -> &str {

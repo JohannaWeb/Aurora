@@ -10,7 +10,7 @@ fn child_tags(parent: &NodePtr) -> Vec<String> {
             .children
             .iter()
             .map(|c| match &*c.borrow() {
-                Node::Element(e) => e.tag_name.clone(),
+                Node::Element(e) => e.name.local.to_string(),
                 Node::Text(t) => format!("#text({})", t.content),
                 Node::Comment(c) => format!("#comment({})", c.content),
                 Node::Document { .. } => "#document".to_string(),

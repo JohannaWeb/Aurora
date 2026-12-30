@@ -1,8 +1,6 @@
 use super::activation::form_owner;
 use super::{Dom, Scope};
-use super::{
-    attribute, descendant_elements, document, local_name, set_attribute, set_boolean_attribute,
-};
+use super::{attribute, descendant_elements, document, set_attribute, set_boolean_attribute};
 use crate::dom::NodePtr;
 use crate::js_v8::bindings::{Fallible, HTMLInputElementMembers, HTMLTextAreaElementMembers};
 use crate::js_v8::registry::NodeRegistry;
@@ -31,7 +29,7 @@ pub(in crate::js_v8) fn input_value(registry: &NodeRegistry, node: &NodePtr) -> 
     if let Some(value) = registry.input_values.borrow().get(&id) {
         return value.clone();
     }
-    if local_name(node) == "textarea" {
+    if node.is_tag("textarea") {
         return mutation::collect_text(node);
     }
     attribute(node, "value").unwrap_or_default()
@@ -137,7 +135,7 @@ pub(super) fn set_input_checked(registry: &Rc<NodeRegistry>, node: &NodePtr, che
                 (None, None) => true,
                 _ => false,
             };
-            if local_name(&other) == "input"
+            if other.is_tag("input")
                 && input_type(&other) == "radio"
                 && attribute(&other, "name").as_deref() == Some(name.as_str())
                 && same_group

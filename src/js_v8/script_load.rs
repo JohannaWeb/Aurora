@@ -43,10 +43,6 @@ impl LoadingScript {
     }
 }
 
-fn is_script(node: &NodePtr) -> bool {
-    node.is_tag("script")
-}
-
 fn child_text(node: &NodePtr) -> String {
     node.read_children(|children| children.iter().filter_map(NodePtr::text).collect())
 }
@@ -83,12 +79,12 @@ pub(super) fn async_set(registry: &Rc<NodeRegistry>, node: &NodePtr) {
 pub(super) fn inserted(registry: &Rc<NodeRegistry>, roots: &[NodePtr]) {
     // A script's children changed: one connected empty may now have text.
     for root in roots {
-        if let Some(parent) = root.parent().filter(is_script) {
+        if let Some(parent) = root.parent().filter(NodePtr::is_script) {
             prepare(registry, &parent);
         }
     }
     for node in roots.iter().flat_map(NodePtr::subtree_with_shadow_trees) {
-        if is_script(&node) {
+        if node.is_script() {
             prepare(registry, &node);
         }
     }
@@ -96,7 +92,7 @@ pub(super) fn inserted(registry: &Rc<NodeRegistry>, roots: &[NodePtr]) {
 
 /// Call after `src` was set: a connected script that has not started starts.
 pub(super) fn src_set(registry: &Rc<NodeRegistry>, node: &NodePtr) {
-    if is_script(node) {
+    if node.is_script() {
         prepare(registry, node);
     }
 }

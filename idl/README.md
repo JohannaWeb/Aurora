@@ -68,9 +68,8 @@ operations (`appendChild`, `insertBefore`, `replaceChild`, `removeChild`,
 (`nodeType`, `nodeName`, `nodeValue`, `isConnected`,
 `ownerDocument`, `parentNode`, `parentElement`, `childNodes`, `firstChild`,
 `lastChild`, `previousSibling`, `nextSibling`, `textContent`); `Element`'s
-`namespaceURI`, `prefix`, `localName`, `tagName` (an element is SVG when
-`interface_for` maps its tag to SVGElement, otherwise HTML; SVG names keep
-their case), `id`, `className`, selector queries (`querySelector`/`All` on
+`namespaceURI`, `prefix`, `localName`, `tagName` (from the qualified name that
+every element keeps), `id`, `className`, selector queries (`querySelector`/`All` on
 ParentNode, `matches`, `webkitMatchesSelector`, `closest`; invalid selectors
 throw SyntaxError, though the parser still accepts some unknown
 pseudo-classes; matching is scoped to the node's shadow root),
@@ -113,7 +112,7 @@ duplicate names, unknown types and inheritance cycles fail the build.
 
 Constructors other than `HTMLElement` retain their placeholder behavior; the
 native `HTMLElement` entry point delegates to the existing custom element
-construction hook. Namespace storage and SVG subclass selection are deferred.
+construction hook. SVG subclass selection is deferred.
 
 ## Validation, 2026-11-16
 

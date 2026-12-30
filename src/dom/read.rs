@@ -1,5 +1,7 @@
 //! What there is to ask about a node.
 
+use markup5ever::{LocalName, QualName, local_name, ns};
+
 use super::{Attribute, AttributeList, DocumentMode, Node, NodePtr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,11 +15,16 @@ pub(crate) enum NodeKind {
     Attr,
 }
 
+/// HTML and SVG share a few elements.
+fn is_html_or_svg(name: &QualName) -> bool {
+    name.ns == ns!(html) || name.ns == ns!(svg)
+}
+
 impl NodePtr {
     pub(crate) fn kind(&self) -> NodeKind {
         match &*self.borrow() {
             Node::Document { .. } => NodeKind::Document,
-            Node::Element(el) if el.tag_name == "#document-fragment" => NodeKind::Fragment,
+            Node::Element(el) if &*el.name.local == "#document-fragment" => NodeKind::Fragment,
             Node::Element(_) => NodeKind::Element,
             Node::Text(_) => NodeKind::Text,
             Node::Comment(_) => NodeKind::Comment,
@@ -65,20 +72,46 @@ impl NodePtr {
     }
 
     /// `None` for nodes that are not elements or fragments.
-    pub(crate) fn tag_name(&self) -> Option<String> {
-        self.read_tag_name(str::to_string)
+    pub(crate) fn name(&self) -> Option<QualName> {
+        self.read_name(QualName::clone)
     }
 
     /// `None` for nodes that are not elements or fragments.
-    pub(crate) fn read_tag_name<R>(&self, read: impl FnOnce(&str) -> R) -> Option<R> {
+    pub(crate) fn read_name<R>(&self, read: impl FnOnce(&QualName) -> R) -> Option<R> {
         match &*self.borrow() {
-            Node::Element(el) => Some(read(&el.tag_name)),
+            Node::Element(el) => Some(read(&el.name)),
             _ => None,
         }
     }
 
+    /// The local name of an HTML element. Elements of other namespaces have
+    /// none, because what HTML says about a name is not about theirs.
+    pub(crate) fn html_name(&self) -> Option<LocalName> {
+        self.read_name(|name| (name.ns == ns!(html)).then(|| name.local.clone()))?
+    }
+
+    pub(crate) fn is_html(&self) -> bool {
+        self.read_name(|name| name.ns == ns!(html)) == Some(true)
+    }
+
+    /// Whether this is the HTML element `name`.
     pub(crate) fn is_tag(&self, name: &str) -> bool {
-        matches!(&*self.borrow(), Node::Element(el) if el.tag_name == name)
+        self.read_name(|it| it.ns == ns!(html) && &*it.local == name) == Some(true)
+    }
+
+    /// Whether this is a `<script>`, which SVG has too.
+    pub(crate) fn is_script(&self) -> bool {
+        let is_script =
+            |name: &QualName| name.local == local_name!("script") && is_html_or_svg(name);
+        self.read_name(is_script) == Some(true)
+    }
+
+    /// Whether this is a hyperlink with somewhere to go: an `<a>`, which SVG
+    /// has too, or an `<area>`.
+    pub(crate) fn is_link(&self) -> bool {
+        let is_anchor = |name: &QualName| name.local == local_name!("a") && is_html_or_svg(name);
+        (self.read_name(is_anchor) == Some(true) || self.is_tag("area"))
+            && self.has_attribute("href")
     }
 
     /// The value of the attribute `name`, one without a namespace.

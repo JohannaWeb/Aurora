@@ -10,7 +10,7 @@ use crate::js_v8::bindings::{
 use crate::js_v8::registry::NodeRegistry;
 
 use super::reflect::enumerated;
-use super::{Dom, Scope, attribute, local_name, set_attribute};
+use super::{Dom, Scope, attribute, html_name, set_attribute};
 
 /// The `attr` value of `this` or its nearest ancestor element that has one.
 fn inherited(this: &NodePtr, attr: &str) -> Option<String> {
@@ -78,7 +78,7 @@ impl HTMLElementGlobalAttributesMembers for Dom {
             {
                 Some("true") => true,
                 Some("false") => false,
-                _ => match local_name(this).as_str() {
+                _ => match &*html_name(this) {
                     "img" => true,
                     "a" => attribute(this, "href").is_some(),
                     _ => false,

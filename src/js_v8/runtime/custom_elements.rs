@@ -159,7 +159,7 @@ pub(super) fn ce_state_native<'s>(
         Some(node) => {
             let id = registry.register(node.clone());
             let tracked = registry.ce_registry.element_state(id);
-            let name = node.tag_name().unwrap_or_default();
+            let name = node.html_name().unwrap_or_default();
             if matches!(tracked, super::super::custom_elements::CeState::Undefined)
                 && !super::super::custom_elements::is_valid_custom_element_name(&name)
             {
