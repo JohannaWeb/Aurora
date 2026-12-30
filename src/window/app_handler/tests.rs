@@ -1,0 +1,72 @@
+use crate::dom::NodePtr;
+use crate::window::app::tests::test_input;
+use crate::window::app::{AuroraApp, PendingNavigation};
+
+const PAGE: &str = "<html><body id=body style='margin:0'>
+    <div id=box style='width:400px;height:400px'></div>
+    <script>
+        const log = [];
+        for (const type of ['mouseover', 'mouseout', 'mousemove', 'mousedown', 'mouseup', 'click'])
+            document.getElementById('box').addEventListener(type, e => {
+                log.push(type);
+                document.body.setAttribute('data-log', log.join(' '));
+            });
+    </script></body></html>";
+
+/// An app whose tab shows `html`, scripts run.
+fn app_with_page(html: &str) -> AuroraApp {
+    let mut app = AuroraApp::new(test_input());
+    let (sender, receiver) = std::sync::mpsc::channel();
+    app.tab_mut().nav_generation = 1;
+    app.tab_mut().pending_navigation = Some(PendingNavigation {
+        generation: 1,
+        url: "https://page.test/".to_string(),
+        scroll_y: 0.0,
+        receiver,
+    });
+    sender.send(Ok(html.to_string())).unwrap();
+    assert!(app.poll_pending_navigation());
+    app
+}
+
+fn move_to(app: &mut AuroraApp, x: f64, y: f64) {
+    app.mouse_x = x;
+    app.mouse_y = y + app.chrome_height() as f64;
+    app.update_hover_and_cursor();
+}
+
+fn find(node: &NodePtr, id: &str) -> Option<NodePtr> {
+    if node.attribute("id").as_deref() == Some(id) {
+        return Some(node.clone());
+    }
+    node.children().iter().find_map(|child| find(child, id))
+}
+
+/// The events since the last call.
+fn events(app: &mut AuroraApp, seen: &mut usize) -> String {
+    let body = find(&app.input().dom, "body").unwrap();
+    let log = body.attribute("data-log").unwrap_or_default();
+    let new = log[*seen..].trim().to_string();
+    *seen = log.len();
+    new
+}
+
+#[test]
+fn a_press_and_the_hovered_element_outlive_the_turns_of_the_loop() {
+    let mut app = app_with_page(PAGE);
+    let seen = &mut 0;
+
+    // The loop asks for a pending navigation after every event.
+    move_to(&mut app, 100.0, 100.0);
+    assert!(!app.follow_pending_navigation());
+    assert_eq!(events(&mut app, seen), "mouseover mousemove");
+    move_to(&mut app, 120.0, 110.0);
+    assert!(!app.follow_pending_navigation());
+    assert_eq!(events(&mut app, seen), "mousemove");
+
+    app.press_page();
+    assert!(!app.follow_pending_navigation());
+    assert_eq!(events(&mut app, seen), "mousedown");
+    app.handle_mouse_release();
+    assert_eq!(events(&mut app, seen), "mouseup click");
+}

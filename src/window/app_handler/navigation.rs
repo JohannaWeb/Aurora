@@ -10,8 +10,6 @@ impl AuroraApp {
         };
         let traversal = runtime.take_pending_traversal();
         let url = runtime.take_pending_navigation();
-        self.pressed_page_target = None;
-        self.hovered_page_node = None;
         if let Some(url) = url {
             self.navigate_new(&url);
             return true;

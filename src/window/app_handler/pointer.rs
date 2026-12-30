@@ -164,7 +164,11 @@ impl AuroraApp {
             }
             return;
         }
+        self.press_page();
+    }
 
+    /// The primary button went down over the page.
+    pub(super) fn press_page(&mut self) {
         // A click into the page drops address-bar focus.
         if self.url_edit.take().is_some() {
             self.request_redraw();

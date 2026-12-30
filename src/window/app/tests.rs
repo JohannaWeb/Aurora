@@ -32,7 +32,7 @@ fn test_identity() -> Identity {
     )
 }
 
-fn test_input() -> WindowInput {
+pub(in crate::window) fn test_input() -> WindowInput {
     let dom = crate::html::Parser::new("<html><body><p id='item'>hello</p></body></html>")
         .parse_document();
     let identity = test_identity();

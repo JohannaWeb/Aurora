@@ -2,6 +2,8 @@ mod address_bar;
 mod keyboard;
 mod navigation;
 mod pointer;
+#[cfg(test)]
+mod tests;
 
 use super::app::AuroraApp;
 use std::sync::Arc;

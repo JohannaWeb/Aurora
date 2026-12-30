@@ -3,7 +3,7 @@ mod navigation;
 mod render;
 mod tabs;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use std::sync::Arc;
 use vello::util::{RenderContext, RenderSurface};
