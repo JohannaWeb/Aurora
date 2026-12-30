@@ -279,3 +279,38 @@ fn replacing_children_forgets_the_whole_old_subtree() {
     // The host, its text, its shadow root and that one's child, for a new child
     assert_eq!(blitz_doc.blitz_to_legacy.len(), count - 4 + 1);
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_password_is_masked_before_anyone_types() {
+    let mut attributes = attr("type", "password");
+    attributes.insert("value".into(), "sécret".into());
+    let field = Node::element_with_attributes("input", attributes, Vec::new());
+    let document = document_with_body_children(vec![field.clone()]);
+    let mut blitz_doc = BlitzDocument::try_from_dom(&document, None, &test_identity(), 800, 600)
+        .expect("Blitz document should build");
+    let shown = |blitz_doc: &mut BlitzDocument| {
+        assert!(blitz_doc.resolve_inner());
+        blitz_doc.validate_mirror_integrity().unwrap();
+        let node = blitz_doc.blitz_node_id_for_dom(&field).unwrap();
+        let node = blitz_doc.inner.get_node(node).unwrap();
+        let input = node.element_data().unwrap().text_input_data().unwrap();
+        input.editor.raw_text().to_owned()
+    };
+    assert_eq!(shown(&mut blitz_doc), "••••••");
+
+    edit::set_attribute(&field, "value".into(), "other".into()).unwrap();
+    assert!(blitz_doc.sync_set_attribute(&field, "value", "other"));
+    assert_eq!(shown(&mut blitz_doc), "•••••");
+
+    // A button that shows the password changes the type.
+    edit::set_attribute(&field, "type".into(), "text".into()).unwrap();
+    assert!(blitz_doc.sync_set_attribute(&field, "type", "text"));
+    assert_eq!(shown(&mut blitz_doc), "other");
+    edit::set_attribute(&field, "type".into(), "password".into()).unwrap();
+    assert!(blitz_doc.sync_set_attribute(&field, "type", "password"));
+    assert_eq!(shown(&mut blitz_doc), "•••••");
+    edit::remove_attribute(&field, "type").unwrap();
+    assert!(blitz_doc.sync_remove_attribute(&field, "type"));
+    assert_eq!(shown(&mut blitz_doc), "other");
+}

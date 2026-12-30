@@ -1,7 +1,7 @@
 //! What is in the page's text fields and what is selected there.
 //! <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html>
 
-use crate::blitz_document::ShownText;
+use crate::blitz_document::{MASK, ShownText, masked};
 use crate::dom::NodePtr;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
@@ -187,12 +187,6 @@ pub(in crate::js_v8) fn show_all(registry: &NodeRegistry) {
             show(registry, &node);
         }
     }
-}
-
-const MASK: char = '•';
-
-fn masked(text: &str) -> String {
-    text.chars().map(|_| MASK).collect()
 }
 
 /// The offset in `text` of an offset in what the screen shows for it.

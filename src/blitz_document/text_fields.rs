@@ -19,6 +19,14 @@ pub(crate) struct ShownText {
     pub(crate) focus: usize,
 }
 
+/// What stands for each character of a password.
+pub(crate) const MASK: char = '•';
+
+/// A password as the screen shows it.
+pub(crate) fn masked(password: &str) -> String {
+    password.chars().map(|_| MASK).collect()
+}
+
 /// The pointer in a field whose text is being selected.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct FieldDrag {

@@ -1,12 +1,11 @@
 #[cfg(any(test, debug_assertions))]
-#[cfg(any(test, debug_assertions))]
-use crate::dom::{AttributeExt, AttributeList, NodeKind, NodePtr};
+use crate::dom::{AttributeList, NodeKind, NodePtr};
 #[cfg(any(test, debug_assertions))]
 use blitz_dom::NodeId;
 
 use super::BlitzDocument;
 #[cfg(any(test, debug_assertions))]
-use super::attrs::blitz_attrs_to_map;
+use super::attrs::{attr_qual_name_to_string, blitz_attrs_to_map, mirrored_attributes};
 #[cfg(any(test, debug_assertions))]
 #[cfg(any(test, debug_assertions))]
 use super::mapping::legacy_node_key;
@@ -163,9 +162,9 @@ impl BlitzDocument {
                 }
                 let shown = blitz_attrs_to_map(blitz_el);
                 dom_node.read_attributes(|attributes| {
-                    for attribute in attributes {
-                        let name = attribute.qualified_name();
-                        if shown.get(&*name) != Some(&attribute.value) {
+                    for attribute in mirrored_attributes(attributes) {
+                        let name = attr_qual_name_to_string(&attribute.name);
+                        if shown.get(&name) != Some(&attribute.value) {
                             return Some(format!("attribute mismatch for {name:?}"));
                         }
                     }

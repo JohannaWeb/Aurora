@@ -30,7 +30,7 @@ pub use loaders::{ImageLoad, StylesheetLoad, TextLoad};
 #[cfg(test)]
 pub use mapping::MirrorMutationResult;
 pub use mapping::MirrorMutationTrace;
-pub(crate) use text_fields::{LayoutMove, ShownText};
+pub(crate) use text_fields::{LayoutMove, MASK, ShownText, masked};
 
 use blitz_dom::{BaseDocument, NodeId};
 

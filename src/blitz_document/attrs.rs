@@ -1,6 +1,7 @@
-use markup5ever::{LocalName, QualName, namespace_prefix, ns};
+use blitz_dom::{DocumentMutator, NodeId};
+use markup5ever::{LocalName, QualName, local_name, namespace_prefix, ns};
 
-use crate::dom::{Attribute, AttributeExt, NodePtr};
+use crate::dom::{Attribute, AttributeExt, AttributeList, NodePtr};
 
 #[cfg(any(test, debug_assertions))]
 use std::collections::BTreeMap;
@@ -8,6 +9,7 @@ use std::collections::BTreeMap;
 use super::BlitzDocument;
 use super::mapping::{MirrorMutationFailure, MirrorOp};
 use super::paint::catch_stylo_panic;
+use super::text_fields::masked;
 
 impl BlitzDocument {
     pub fn sync_set_attribute(&mut self, node: &NodePtr, name: &str, value: &str) -> bool {
@@ -16,9 +18,14 @@ impl BlitzDocument {
             self.record_mirror_failure(&op, MirrorMutationFailure::MissingMapping);
             return false;
         };
+        let is_shown = name == "value" && is_password(node);
+        let value = if is_shown { &masked(value) } else { value };
         let updated = catch_stylo_panic("setting DOM attribute in Blitz document", || {
             let mut mutator = self.inner.mutate();
             mutator.set_attribute(node_id, attr_qual_name_from_str(name), value);
+            if name == "type" {
+                show_value_for_type(&mut mutator, node_id, node);
+            }
             true
         })
         .unwrap_or(false);
@@ -45,6 +52,9 @@ impl BlitzDocument {
         let updated = catch_stylo_panic("removing DOM attribute from Blitz document", || {
             let mut mutator = self.inner.mutate();
             mutator.clear_attribute(node_id, attr_qual_name_from_str(name));
+            if name == "type" {
+                show_value_for_type(&mut mutator, node_id, node);
+            }
             true
         })
         .unwrap_or(false);
@@ -110,13 +120,40 @@ impl BlitzDocument {
     }
 }
 
-/// The attributes as the mirror knows them, by their qualified name.
+/// The attributes as the mirror knows them, by their qualified name. Blitz
+/// shows what `value` says, so a password's is masked.
 pub(super) fn mirrored_attributes(attributes: &[Attribute]) -> Vec<Attribute> {
-    let mirrored = |attribute: &Attribute| Attribute {
-        name: attr_qual_name_from_str(&attribute.qualified_name()),
-        value: attribute.value.clone(),
+    let is_password = attributes
+        .value_of("type")
+        .is_some_and(|kind| names_password(kind));
+    let mirrored = |attribute: &Attribute| {
+        let name = attr_qual_name_from_str(&attribute.qualified_name());
+        let value = if is_password && name.local == local_name!("value") {
+            masked(&attribute.value)
+        } else {
+            attribute.value.clone()
+        };
+        Attribute { name, value }
     };
     attributes.iter().map(mirrored).collect()
+}
+
+fn names_password(kind: &str) -> bool {
+    kind.eq_ignore_ascii_case("password")
+}
+
+fn is_password(node: &NodePtr) -> bool {
+    node.attribute("type")
+        .is_some_and(|kind| names_password(&kind))
+}
+
+/// Another type can mask the value, or show it again.
+fn show_value_for_type(mutator: &mut DocumentMutator<'_>, id: NodeId, node: &NodePtr) {
+    if let Some(value) = node.attribute("value") {
+        let is_password = is_password(node);
+        let value = if is_password { masked(&value) } else { value };
+        mutator.set_attribute(id, attr_qual_name_from_str("value"), &value);
+    }
 }
 
 pub(super) fn attr_qual_name_from_str(name: &str) -> QualName {
