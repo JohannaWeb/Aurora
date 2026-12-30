@@ -176,6 +176,7 @@ impl AuroraApp {
         );
         props.url_edit = self.url_edit.clone();
         (props.essentials, props.active_essential) = self.essential_labels();
+        props.focused = self.window_focused;
         props.glass = self.glass.is_there();
         props.new_tab = active_tab.input.is_new_tab();
         (props.can_go_back, props.can_go_forward) = active_tab.can_traverse();

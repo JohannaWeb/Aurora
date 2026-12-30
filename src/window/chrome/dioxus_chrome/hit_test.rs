@@ -2,6 +2,9 @@
 /// themselves, in `data-hit`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::window) enum ChromeHit {
+    CloseWindow,
+    MinimizeWindow,
+    MaximizeWindow,
     ActivateTab(usize),
     CloseTab(usize),
     /// Make a tab an essential.
@@ -32,6 +35,9 @@ impl ChromeHit {
             };
         }
         match name {
+            "close-window" => Some(Self::CloseWindow),
+            "minimize-window" => Some(Self::MinimizeWindow),
+            "maximize-window" => Some(Self::MaximizeWindow),
             "new-tab" => Some(Self::NewTab),
             "back" => Some(Self::Back),
             "forward" => Some(Self::Forward),

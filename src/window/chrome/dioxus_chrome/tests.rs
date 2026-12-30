@@ -76,8 +76,9 @@ fn essentials_are_tiles_in_rows_of_three_above_the_tabs() {
     state.tabs[2].pinning = Pinning::Possible;
     state.essentials = vec![TabLabel::for_site("https://a.com/"); 4];
     let mut chrome = shown(state);
+    // Below a button of the window and the address.
     assert_eq!(
-        hits_down(&mut chrome, 40.0)[1..],
+        hits_down(&mut chrome, 40.0)[2..],
         [
             ChromeHit::Essential(0),
             ChromeHit::Essential(3),
@@ -108,14 +109,19 @@ fn buttons_that_would_do_nothing_are_off() {
         hits.dedup();
         hits
     };
+    let window = [
+        ChromeHit::CloseWindow,
+        ChromeHit::MinimizeWindow,
+        ChromeHit::MaximizeWindow,
+    ];
     let mut state = props(1, 0);
-    assert_eq!(across(&mut shown(state.clone())), [ChromeHit::Reload]);
+    let hits = across(&mut shown(state.clone()));
+    assert_eq!(hits, [&window[..], &[ChromeHit::Reload]].concat());
     state.can_go_back = true;
     state.can_go_forward = true;
-    assert_eq!(
-        across(&mut shown(state)),
-        [ChromeHit::Back, ChromeHit::Forward, ChromeHit::Reload]
-    );
+    let hits = across(&mut shown(state));
+    let page = [ChromeHit::Back, ChromeHit::Forward, ChromeHit::Reload];
+    assert_eq!(hits, [window, page].concat());
 }
 
 #[test]

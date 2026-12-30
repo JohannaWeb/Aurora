@@ -5,6 +5,7 @@ mod navigation;
 mod pointer;
 #[cfg(test)]
 mod tests;
+mod window_frame;
 
 pub(super) use clicks::Clicks;
 
@@ -28,7 +29,9 @@ impl winit::application::ApplicationHandler for AuroraApp {
         let initial_width = viewport.width.max(1.0) as u32;
         let initial_height = viewport.height.max(1.0) as u32;
         let window_attr = Window::default_attributes()
-            .with_title("Aurora Browser (GPU Accelerated)")
+            .with_title("Aurora")
+            .with_decorations(false)
+            .with_min_inner_size(winit::dpi::LogicalSize::new(520.0, 360.0))
             .with_inner_size(winit::dpi::LogicalSize::new(
                 viewport.width as f64,
                 viewport.height as f64,

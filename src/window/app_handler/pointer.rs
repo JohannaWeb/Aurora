@@ -104,6 +104,12 @@ impl AuroraApp {
     pub(super) fn update_hover_and_cursor(&mut self) {
         self.drag_selection();
         self.drag_address();
+        if let Some(edge) = self.window_edge() {
+            self.move_page_pointer(None);
+            self.clear_page_hover();
+            self.set_cursor_icon(edge.into());
+            return;
+        }
         let is_over_page = self.is_over_page();
         let pointer = (!is_over_page).then_some((self.mouse_x as f32, self.mouse_y as f32));
         if self.chrome.point_at(pointer) {
@@ -144,6 +150,10 @@ impl AuroraApp {
     }
 
     pub(super) fn handle_mouse_press(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        if let Some(edge) = self.window_edge() {
+            self.drag_window_edge(edge);
+            return;
+        }
         let now = std::time::Instant::now();
         self.clicks.press(now, self.mouse_x, self.mouse_y);
         // Any click next to the address panel closes it.
@@ -204,8 +214,15 @@ impl AuroraApp {
                         self.load(&url, 0.0);
                     }
                 }
+                Some(ChromeHit::CloseWindow) => event_loop.exit(),
+                Some(ChromeHit::MinimizeWindow) => {
+                    if let Some(window) = &self.window {
+                        window.set_minimized(true);
+                    }
+                }
+                Some(ChromeHit::MaximizeWindow) => self.toggle_maximized(),
                 Some(ChromeHit::AddressPanel) => self.press_address(),
-                None => {}
+                None => self.press_window_background(),
             }
             return;
         }

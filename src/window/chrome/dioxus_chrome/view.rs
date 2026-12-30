@@ -56,6 +56,13 @@ fn SiteIcon(props: SiteIconProps) -> Element {
     }
 }
 
+/// The buttons of the window: name, `data-hit` and icon.
+const LIGHTS: [(&str, &str, &str); 3] = [
+    ("close-light", "close-window", icons::CLOSE),
+    ("minimize-light", "minimize-window", icons::MINUS),
+    ("maximize-light", "maximize-window", icons::PLUS),
+];
+
 // `rsx!` expands interpolated text and attributes such as "{title}" into
 // `format!` calls, which clippy flags as useless. That is the idiomatic
 // Dioxus spelling, so silence the lint here rather than rewrite the markup.
@@ -75,7 +82,13 @@ fn Sidebar(props: ChromeProps) -> Element {
         div { class: if props.new_tab { "card empty" } else { "card" } }
         div { class: "sidebar",
             div { class: "buttons",
-                span { class: "brand", "Aurora" }
+                div { class: if props.focused { "lights" } else { "lights out" },
+                    for (name, hit, shape) in LIGHTS {
+                        div { class: "light", "data-hit": hit,
+                            div { class: "bulb {name}", Icon { shape } }
+                        }
+                    }
+                }
                 Button { hit: "back", shape: icons::BACK, enabled: props.can_go_back }
                 Button { hit: "forward", shape: icons::FORWARD, enabled: props.can_go_forward }
                 Button { hit: "reload", shape: icons::RELOAD, enabled: !props.new_tab }

@@ -135,6 +135,8 @@ pub struct ChromeProps {
     address: Address,
     /// The page is the one that Aurora shows in a new tab.
     pub new_tab: bool,
+    /// The window has the keyboard.
+    pub focused: bool,
     /// The desktop's wallpaper is painted behind the interface.
     pub glass: bool,
     pub can_go_back: bool,
@@ -162,6 +164,7 @@ impl ChromeProps {
         ChromeProps {
             address: Address::new(url),
             new_tab: false,
+            focused: true,
             glass: false,
             can_go_back: false,
             can_go_forward: false,
