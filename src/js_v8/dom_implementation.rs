@@ -1,0 +1,150 @@
+//! `document.implementation`, and the documents script makes with it.
+//!
+//! Such a document belongs to the window that made it, but is not its page:
+//! scripts, images, media, frames and custom elements in it stay inert, because
+//! they look for the page's own document (`mutation::is_outside_page`).
+//! <https://dom.spec.whatwg.org/#interface-domimplementation>
+
+use std::rc::Rc;
+
+use crate::dom::{Node, NodePtr};
+
+use super::bindings::function;
+use super::location::interface_template;
+use super::navigator::interface::expose;
+use super::node_create::{create_js_node, private_key, this_interface, v8_str};
+use super::receiver::in_own_window;
+use super::registry::NodeRegistry;
+use super::templates::throw_illegal_invocation;
+
+/// Marks a `DOMImplementation`, and keeps it on the document it belongs to.
+const IMPLEMENTATION: &str = "aurora.implementation";
+
+struct Intrinsic {
+    template: v8::Global<v8::FunctionTemplate>,
+    prototype: v8::Global<v8::Object>,
+}
+
+pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s, v8::Object>) {
+    const NAME: &str = "DOMImplementation";
+    let template = interface_template(scope, NAME);
+    let members = template.prototype_template(scope);
+    for (name, callback, length) in [
+        ("createHTMLDocument", in_own_window(create_html_document), 0),
+        ("createDocumentType", in_own_window(create_document_type), 3),
+        ("hasFeature", in_own_window(has_feature), 0),
+    ] {
+        let method = function(scope, callback, name, length);
+        members.set(v8_str(scope, name).into(), method.into());
+    }
+    let Some(prototype) = expose(scope, global, template, NAME) else {
+        return;
+    };
+    scope.get_current_context().set_slot(Rc::new(Intrinsic {
+        template: v8::Global::new(scope, template),
+        prototype: v8::Global::new(scope, prototype),
+    }));
+}
+
+/// <https://dom.spec.whatwg.org/#dom-document-implementation>: the same object
+/// every time, one per document.
+pub(super) fn get_implementation(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    if this_interface(scope, &args, "Document").is_none() {
+        return;
+    }
+    let key = private_key(scope, IMPLEMENTATION);
+    if let Some(existing) = args
+        .this()
+        .get_private(scope, key)
+        .filter(|value| value.is_object())
+    {
+        return retval.set(existing);
+    }
+    let Some(intrinsic) = scope.get_current_context().get_slot::<Intrinsic>() else {
+        return;
+    };
+    let template = v8::Local::new(scope, &intrinsic.template);
+    let prototype = v8::Local::new(scope, &intrinsic.prototype);
+    let Some(object) = template.instance_template(scope).new_instance(scope) else {
+        return;
+    };
+    let _ = object.set_prototype(scope, prototype.into());
+    let marker = v8::Boolean::new(scope, true);
+    object.set_private(scope, key, marker.into());
+    args.this().set_private(scope, key, object.into());
+    retval.set(object.into());
+}
+
+/// The window's registry, after checking that `this` is a `DOMImplementation`.
+fn this_implementation(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: &v8::FunctionCallbackArguments,
+) -> Option<Rc<NodeRegistry>> {
+    let key = private_key(scope, IMPLEMENTATION);
+    let is_ours = args
+        .this()
+        .get_private(scope, key)
+        .is_some_and(|value| value.is_true());
+    if !is_ours {
+        throw_illegal_invocation(scope);
+        return None;
+    }
+    scope.get_current_context().get_slot::<NodeRegistry>()
+}
+
+/// The tree of a new HTML document. It has no doctype: Aurora has no such nodes.
+fn html_document(title: Option<String>) -> NodePtr {
+    let title = title.map(|text| Node::element("title", vec![Node::text(text)]));
+    let head = Node::element("head", title.into_iter().collect());
+    let body = Node::element("body", vec![]);
+    Node::document(vec![Node::element("html", vec![head, body])])
+}
+
+/// <https://dom.spec.whatwg.org/#dom-domimplementation-createhtmldocument>
+fn create_html_document(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    let Some(registry) = this_implementation(scope, &args) else {
+        return;
+    };
+    let title = if args.get(0).is_undefined() {
+        None
+    } else {
+        // Converting the title runs script, which can throw.
+        let Some(title) = args.get(0).to_string(scope) else {
+            return;
+        };
+        Some(title.to_rust_string_lossy(scope))
+    };
+    let document = html_document(title);
+    let wrapper = create_js_node(scope, document.clone(), &registry, &document);
+    retval.set(wrapper.into());
+}
+
+/// Null: Aurora has no doctype nodes yet.
+fn create_document_type(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    if this_implementation(scope, &args).is_some() {
+        retval.set_null();
+    }
+}
+
+/// <https://dom.spec.whatwg.org/#dom-domimplementation-hasfeature>: always true.
+fn has_feature(
+    scope: &mut v8::PinScope<'_, '_>,
+    args: v8::FunctionCallbackArguments,
+    mut retval: v8::ReturnValue,
+) {
+    if this_implementation(scope, &args).is_some() {
+        retval.set_bool(true);
+    }
+}

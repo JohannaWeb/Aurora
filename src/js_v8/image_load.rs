@@ -8,6 +8,7 @@
 //! without `srcset`, and only for `src` values set while script runs.
 
 use super::registry::NodeRegistry;
+use super::tree::mutation::is_inert;
 use crate::blitz_document::ImageLoad;
 use crate::dom::NodePtr;
 use std::rc::Rc;
@@ -43,6 +44,14 @@ fn is_image(node: &NodePtr) -> bool {
 /// one for the new value.
 pub(super) fn src_changed(registry: &Rc<NodeRegistry>, node: &NodePtr) {
     if !is_image(node) {
+        return;
+    }
+    if is_inert(registry, node) {
+        // It loads once it is in the page; forget the image it had there.
+        registry
+            .images
+            .borrow_mut()
+            .remove(&registry.register(node.clone()));
         return;
     }
     let pending = image_src(node).and_then(|src| registry.load_image(&src));

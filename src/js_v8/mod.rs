@@ -19,6 +19,7 @@ mod custom_elements;
 mod determinism;
 mod dom_exception;
 mod dom_impl;
+mod dom_implementation;
 mod event_handlers;
 mod event_init;
 mod form_associated;

@@ -26,6 +26,14 @@ impl NodeRegistry {
         self.ce_registry.clear_v8_handles();
     }
 
+    /// Whether `document` is the page, and not a document that script made.
+    pub(in crate::js_v8) fn is_page(&self, document: &NodePtr) -> bool {
+        self.document
+            .borrow()
+            .as_ref()
+            .is_none_or(|page| page == document)
+    }
+
     pub(in crate::js_v8) fn register(&self, node: NodePtr) -> u32 {
         let key = node.address();
         if let Some(&existing) = self.reverse_nodes.borrow().get(&key) {

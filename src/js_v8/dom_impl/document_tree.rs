@@ -142,14 +142,17 @@ impl DocumentTreeMembers for Dom {
         Ok(Node::comment(data))
     }
 
-    /// Hit-tests the layout.
+    /// Hit-tests the layout, which only the page has.
     fn element_from_point(
         _: Scope,
         registry: &Rc<NodeRegistry>,
-        _: &NodePtr,
+        this: &NodePtr,
         x: f64,
         y: f64,
     ) -> Fallible<Option<NodePtr>> {
+        if !registry.is_page(this) {
+            return Ok(None);
+        }
         Ok(registry.hit_test(x as f32, y as f32))
     }
 }

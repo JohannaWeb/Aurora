@@ -38,31 +38,36 @@ impl DocumentStateMembers for Dom {
     }
 
     /// <https://html.spec.whatwg.org/multipage/dom.html#current-document-readiness>
-    fn ready_state(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+    fn ready_state(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        if !registry.is_page(this) {
+            return Ok("complete".into());
+        }
         Ok(registry.ready_state.get().into())
     }
 
     fn current_script(
         _: Scope,
         registry: &Rc<NodeRegistry>,
-        _: &NodePtr,
+        this: &NodePtr,
     ) -> Fallible<Option<NodePtr>> {
-        Ok(registry.current_script.borrow().clone())
+        let script = registry.current_script.borrow().clone();
+        Ok(script.filter(|_| registry.is_page(this)))
     }
 
-    /// The page is always shown.
-    fn hidden(_: Scope, _: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<bool> {
-        Ok(false)
+    /// The page is always shown, other documents never are.
+    fn hidden(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<bool> {
+        Ok(!registry.is_page(this))
     }
 
-    fn visibility_state(_: Scope, _: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
-        Ok("visible".into())
+    fn visibility_state(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        let shown = registry.is_page(this);
+        Ok(if shown { "visible" } else { "hidden" }.into())
     }
 
     /// Whether the window has the keyboard and the page, not the address
     /// bar, gets it. No window (a screenshot, headless) means no focus.
-    fn has_focus(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<bool> {
-        Ok(registry.system_focus.get())
+    fn has_focus(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<bool> {
+        Ok(registry.system_focus.get() && registry.is_page(this))
     }
 
     /// In no-quirks mode, the root element.

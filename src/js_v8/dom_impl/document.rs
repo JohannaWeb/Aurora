@@ -69,6 +69,15 @@ pub(in crate::js_v8) fn elements_by_class_name(root: &NodePtr, names: &str) -> V
     all
 }
 
+/// The page's address; a document that script made has none.
+fn document_url(registry: &NodeRegistry, document: &NodePtr) -> String {
+    if registry.is_page(document) {
+        location::url(registry).into()
+    } else {
+        "about:blank".into()
+    }
+}
+
 impl DocumentMembers for Dom {
     /// <https://html.spec.whatwg.org/multipage/interaction.html#dom-documentorshadowroot-activeelement>:
     /// the focused element while it is connected, else the body (or the
@@ -89,18 +98,21 @@ impl DocumentMembers for Dom {
     }
 
     /// <https://dom.spec.whatwg.org/#dom-document-url>
-    fn url(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
-        Ok(location::url(registry).into())
+    fn url(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(document_url(registry, this))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-document-documenturi>
-    fn document_uri(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
-        Ok(location::url(registry).into())
+    fn document_uri(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(document_url(registry, this))
     }
 
     /// <https://html.spec.whatwg.org/multipage/browsers.html#dom-document-domain>:
     /// the host, or "" for URLs without one.
-    fn domain(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+    fn domain(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        if !registry.is_page(this) {
+            return Ok(String::new());
+        }
         Ok(location::url(registry)
             .host_str()
             .unwrap_or_default()
@@ -131,8 +143,12 @@ impl DocumentMembers for Dom {
         }
     }
 
-    /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-cookie>
-    fn cookie(_: Scope, registry: &Rc<NodeRegistry>, _: &NodePtr) -> Fallible<String> {
+    /// <https://html.spec.whatwg.org/multipage/dom.html#dom-document-cookie>: a
+    /// document without a window has none.
+    fn cookie(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        if !registry.is_page(this) {
+            return Ok(String::new());
+        }
         Ok(registry
             .profile
             .cookies()
@@ -142,9 +158,12 @@ impl DocumentMembers for Dom {
     fn set_cookie(
         _: Scope,
         registry: &Rc<NodeRegistry>,
-        _: &NodePtr,
+        this: &NodePtr,
         value: String,
     ) -> Fallible<()> {
+        if !registry.is_page(this) {
+            return Ok(());
+        }
         registry
             .profile
             .cookies()

@@ -22,7 +22,7 @@ pub(in crate::js_v8) fn interface<'s>(
 
 /// Puts the interface object of a finished `template` on `global` and returns
 /// its prototype.
-pub(super) fn expose<'s>(
+pub(in crate::js_v8) fn expose<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     global: v8::Local<'s, v8::Object>,
     template: v8::Local<'s, v8::FunctionTemplate>,

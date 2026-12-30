@@ -207,7 +207,7 @@ pub(in crate::js_v8) fn try_upgrade_element(
     node: &NodePtr,
     is_connected: bool,
 ) -> bool {
-    if crate::js_v8::tree::mutation::is_in_template_contents(node) {
+    if crate::js_v8::tree::mutation::is_inert(registry, node) {
         return false;
     }
     let Some(tag) = node.tag_name() else {
@@ -254,7 +254,7 @@ pub(in crate::js_v8) fn upgrade_element_now(
     registry: &Rc<NodeRegistry>,
     node: &NodePtr,
 ) -> bool {
-    if crate::js_v8::tree::mutation::is_in_template_contents(node) {
+    if crate::js_v8::tree::mutation::is_inert(registry, node) {
         return false;
     }
     let Some(tag) = node.tag_name() else {

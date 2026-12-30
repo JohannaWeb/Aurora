@@ -8,16 +8,6 @@
         execCommand: function execCommand(commandId) { return false; },
         getSelection: function getSelection() { return null; }
     });
-    var documentImplementation = {
-        hasFeature: function() { return true; },
-        createHTMLDocument: function() { return document; },
-        createDocumentType: function() { return null; }
-    };
-    Object.defineProperty(Document.prototype, 'implementation', {
-        get: Object.getOwnPropertyDescriptor({ get implementation() { return documentImplementation; } },
-            'implementation').get,
-        enumerable: true, configurable: true
-    });
 
     // StyleSheetList and CSSStyleSheet wiring.
     (function() {

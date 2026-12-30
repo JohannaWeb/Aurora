@@ -15,7 +15,7 @@ mod tree_ops;
 
 pub(crate) use apply::apply_dom_mutation;
 pub(crate) use tree_ops::{
-    clone_node, collect_text, is_connected_to, is_in_template_contents, is_inclusive_ancestor,
+    clone_node, collect_text, document_of, is_connected_to, is_inclusive_ancestor, is_inert,
     is_template_content_link,
 };
 

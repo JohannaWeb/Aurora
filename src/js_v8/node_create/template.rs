@@ -15,6 +15,7 @@ use super::identity::v8_str;
 use super::internals::{attach_internals, form_reset};
 use super::shadow::{attach_shadow, get_root_mode, get_shadow_root};
 use super::slots::{assigned_elements, assigned_nodes, get_assigned_slot};
+use crate::js_v8::dom_implementation::get_implementation;
 use crate::js_v8::image_decode::decode;
 use crate::js_v8::media_element;
 use crate::js_v8::receiver::{Callback, in_own_window};
@@ -153,6 +154,7 @@ pub(in crate::js_v8) fn install_prototype_members(
             vec![
                 ("defaultView", in_own_window(get_default_view), None),
                 ("customElementRegistry", in_own_window(get_registry), None),
+                ("implementation", in_own_window(get_implementation), None),
             ],
             vec![
                 ("importNode", in_own_window(import_node), 1),
@@ -202,12 +204,17 @@ pub(super) fn install_readonly_accessor<'s>(
 }
 
 /// <https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-document-defaultview>:
-/// the one window of the realm.
+/// the one window of the realm, null for a document that script made.
 fn get_default_view(
     scope: &mut v8::PinScope<'_, '_>,
-    _: v8::FunctionCallbackArguments,
+    args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
+    if let Some(data) = crate::js_v8::templates::node_handle(scope, args.this())
+        && !data.registry.is_page(&data.node)
+    {
+        return retval.set_null();
+    }
     let global = scope.get_current_context().global(scope);
     retval.set(global.into());
 }

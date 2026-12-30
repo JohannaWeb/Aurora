@@ -50,7 +50,7 @@ pub(super) fn insert<'n>(
         crate::dom::edit::set_template_owner(parent, owner);
     }
     mutation::apply_dom_mutation(registry, mutation(parent, node));
-    if !mutation::is_in_template_contents(parent) {
+    if !mutation::is_inert(registry, parent) {
         if fragment_children.is_empty() {
             call_global_hook(scope, "__aurora_track_custom_element__", wrapper);
         } else {

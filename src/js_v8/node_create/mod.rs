@@ -114,7 +114,7 @@ pub(super) fn create_js_node<'s>(
     // Let the custom-elements registry track/upgrade dash-named elements.
     // Inert `<template>` contents must never be upgraded before cloning.
     if is_custom_element
-        && !mutation::is_in_template_contents(&node)
+        && !mutation::is_inert(registry, &node)
         && super::runtime::scoped_elements::is_global(registry, &node)
     {
         call_global_hook(scope, "__aurora_track_custom_element__", obj);

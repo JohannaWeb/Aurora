@@ -1,4 +1,4 @@
-//! Document.importNode and the same-document part of Document.adoptNode.
+//! Document.importNode, and Document.adoptNode between the documents of a window.
 use crate::js_v8::{dom_exception::throw_dom_exception, templates, tree::mutation};
 
 use super::{NodeData, call_global_hook, create_js_node, is_document_fragment, this_interface};
@@ -63,11 +63,11 @@ pub(super) fn adopt_node(
         throw_dom_exception(scope, "NotSupportedError", "A document cannot be adopted");
         return;
     }
-    if target.node != source.document {
+    if !std::rc::Rc::ptr_eq(&target.registry, &source.registry) {
         throw_dom_exception(
             scope,
             "NotSupportedError",
-            "Moving nodes between documents is unsupported",
+            "Moving nodes between windows is unsupported",
         );
         return;
     }

@@ -1,4 +1,5 @@
 use crate::dom::{Attributes, Node, NodeKind, NodePtr, edit};
+use crate::js_v8::registry::NodeRegistry;
 
 /// <https://dom.spec.whatwg.org/#dom-node-textcontent>, "" where that is null.
 pub(crate) fn collect_text(node: &NodePtr) -> String {
@@ -60,6 +61,31 @@ pub(crate) fn is_in_template_contents(node: &NodePtr) -> bool {
         current = parent;
     }
     false
+}
+
+/// The document `node` is in the tree of, through shadow trees, but not from the
+/// contents of a template.
+pub(crate) fn document_of(node: &NodePtr) -> Option<NodePtr> {
+    let mut current = node.clone();
+    // Bounded like `is_connected_to`.
+    for _ in 0..100_000 {
+        if current.is_document() {
+            return Some(current);
+        }
+        let parent = current.parent()?;
+        if is_template_content_link(&parent, &current) {
+            return None;
+        }
+        current = parent;
+    }
+    None
+}
+
+/// Whether `node` is somewhere nothing loads or runs: in the contents of a
+/// template, or in a document that script made (see `dom_implementation`).
+pub(crate) fn is_inert(registry: &NodeRegistry, node: &NodePtr) -> bool {
+    is_in_template_contents(node)
+        || document_of(node).is_some_and(|document| !registry.is_page(&document))
 }
 
 /// Whether `node` is reachable from `document` by walking parent pointers.

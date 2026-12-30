@@ -14,7 +14,7 @@ mod tasks;
 
 use super::node_create::{NODE_ID, private_key};
 use super::registry::NodeRegistry;
-use super::tree::mutation::{is_connected_to, is_in_template_contents};
+use super::tree::mutation::{is_connected_to, is_inert};
 use crate::dom::NodePtr;
 use crate::media::element::{Effect, MediaElement, MediaError, NetworkState, PlayerCommand};
 use crate::media::mse::MediaTickUpdate;
@@ -259,7 +259,7 @@ pub(super) fn run_pending(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<NodeRe
             None => return,
             Some(Change::Removed(id)) => await_stable_state(scope, registry, Stable::Removed(id)),
             Some(Change::Appeared(node) | Change::SrcSet(node) | Change::SourceAdded(node))
-                if is_in_template_contents(&node) => {}
+                if is_inert(registry, &node) => {}
             Some(Change::SrcSet(node)) => {
                 run_on(scope, registry, &node, |steps| steps.load(false));
             }

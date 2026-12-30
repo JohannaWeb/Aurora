@@ -30,8 +30,8 @@ impl NodeMembers for Dom {
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-isconnected>
-    fn is_connected(_: Scope, registry: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<bool> {
-        Ok(mutation::is_connected_to(&document(registry, this), this))
+    fn is_connected(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<bool> {
+        Ok(mutation::document_of(this).is_some())
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-baseuri>
@@ -40,13 +40,18 @@ impl NodeMembers for Dom {
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-ownerdocument>: null for a document.
+    /// Nodes don't remember who made them, so one outside of any document
+    /// counts as the page's.
     fn owner_document(
         _: Scope,
         registry: &Rc<NodeRegistry>,
         this: &NodePtr,
     ) -> Fallible<Option<NodePtr>> {
-        let document = document(registry, this);
-        Ok((document != *this && !this.is_document()).then_some(document))
+        if this.is_document() {
+            return Ok(None);
+        }
+        let document = mutation::document_of(this).unwrap_or_else(|| document(registry, this));
+        Ok((document != *this).then_some(document))
     }
 
     /// <https://dom.spec.whatwg.org/#dom-node-parentnode>

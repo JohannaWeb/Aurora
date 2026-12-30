@@ -20,6 +20,7 @@ mod ce_stamping_and_polymer;
 mod cross_window_receivers;
 mod css_animations;
 mod document_tree;
+mod dom_implementation;
 mod dom_mutations_and_templates;
 mod dom_nodes_and_integrity;
 mod dom_queries_and_traversal;

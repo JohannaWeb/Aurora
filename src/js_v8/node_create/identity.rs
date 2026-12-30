@@ -157,7 +157,7 @@ pub(in crate::js_v8) fn track_fragment_children(
     children: &[NodePtr],
 ) {
     for child in children {
-        if node_type(child) != 1 || mutation::is_in_template_contents(child) {
+        if node_type(child) != 1 || mutation::is_inert(registry, child) {
             continue;
         }
         let js_node = create_js_node(scope, child.clone(), registry, document);

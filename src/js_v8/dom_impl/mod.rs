@@ -150,8 +150,8 @@ pub(super) struct Dom;
 
 pub(super) type Scope<'a, 's, 'p> = &'a mut v8::PinScope<'s, 'p>;
 
-/// The document the registry serves, which every wrapped node belongs to
-/// until Aurora has more than one Document.
+/// The page's document, the one the registry serves. Script can make others,
+/// see `dom_implementation`.
 pub(super) fn document(registry: &NodeRegistry, this: &NodePtr) -> NodePtr {
     registry
         .document
