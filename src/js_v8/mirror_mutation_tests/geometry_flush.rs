@@ -80,3 +80,35 @@ fn geometry_reads_rebuild_a_stale_render_snapshot_first() {
     );
     assert_eq!(runtime.registry.take_snapshot_rebuild_reason(), None);
 }
+
+/// Reading a size lays the page out. The next frame has nothing left to do
+/// then, unless something changed after that.
+#[test]
+fn a_frame_lays_out_only_what_no_read_did_before() {
+    let html = r#"<!DOCTYPE html><body><div id="box" style="width:100px">x</div></body>"#;
+    let dom = Parser::new(html).parse_document();
+    let document = Rc::new(RefCell::new(
+        BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
+    ));
+    let mut runtime = V8Runtime::with_render_document(dom, Some(document.clone()));
+    runtime.perform_style_and_layout();
+
+    // What the script finds, whether the frame lays out, and all passes.
+    let mut frame = |script: &str| {
+        let before = document.borrow().layout_generation();
+        let seen = runtime.eval_to_string(script).unwrap();
+        let laid_out = runtime.perform_style_and_layout();
+        let passes = document.borrow().layout_generation() - before;
+        (seen, laid_out, passes)
+    };
+    let width = |script: &str| format!("box.style.width = '{script}px'; box.offsetWidth");
+    assert_eq!(frame(&width("200")), ("200".into(), false, 1));
+    assert_eq!(frame(&width("201")), ("201".into(), false, 1));
+    assert_eq!(
+        frame("box.style.width = '300px'; box.offsetWidth; box.style.width = '50px'"),
+        ("50px".into(), true, 2)
+    );
+    assert_eq!(frame("box.offsetWidth"), ("50".into(), false, 0));
+    let detached = "document.createElement('p').id = 'new'";
+    assert_eq!(frame(detached), ("new".into(), false, 0));
+}

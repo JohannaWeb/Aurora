@@ -100,11 +100,10 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
             return false;
         };
         let mut doc = doc.borrow_mut();
-        let next_animation_frame = doc.is_animating() && doc.needs_repaint();
-        if !self.registry.take_needs_reflow() && !next_animation_frame {
-            return false;
-        }
-        doc.perform_layout()
+        let was_changed = self.registry.take_needs_reflow() || doc.is_animating();
+        // Script may have read a size since, which laid the page out already,
+        // or have changed only what isn't in the document.
+        was_changed && doc.needs_repaint() && doc.perform_layout()
     }
 
     fn take_needs_reflow(&mut self) -> bool {

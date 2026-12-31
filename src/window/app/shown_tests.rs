@@ -48,6 +48,7 @@ fn only_what_is_to_be_seen_is_drawn() {
     assert!(!redraws(&mut app, ""));
     assert!(!redraws(&mut app, "document.body.offsetWidth"));
     assert!(!redraws(&mut app, "text.style.color = ''"));
+    assert!(!redraws(&mut app, "document.createElement('p').id = 'x'"));
 
     assert!(redraws(&mut app, "text.textContent = 'two'"));
     assert!(redraws(&mut app, "text.style.color = 'red'"));
