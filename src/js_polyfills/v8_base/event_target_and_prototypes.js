@@ -114,7 +114,8 @@
         while (node && path.length < 8192) {
             path.push({ node: node, target: target, atTarget: node === target, closed: closed });
             if (node === document) {
-                node = globalThis;
+                // The window doesn't hear when an element has loaded.
+                node = event.type === 'load' ? null : globalThis;
                 closed = [];
             } else if (isShadowRoot(node)) {
                 if (!state.composed && node === originalRoot) break;

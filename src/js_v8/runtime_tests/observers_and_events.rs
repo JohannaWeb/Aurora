@@ -365,3 +365,23 @@ fn event_handler_attributes_are_native_accessors() {
         Ok("true|true|true|false|function|get onclick||11|1|0|true".to_string())
     );
 }
+
+/// <https://dom.spec.whatwg.org/#interface-document>, "get the parent"
+#[test]
+fn only_its_own_load_event_reaches_the_window() {
+    let mut runtime = V8Runtime::new(Parser::new("<body><img></body>").parse_document());
+    let script = "const seen = [];
+        for (const type of ['load', 'error'])
+            addEventListener(type, e => seen.push(type + ' ' + e.composedPath().length), true);
+        const image = document.querySelector('img');
+        document.addEventListener('load', () => seen.push('document'), true);
+        image.dispatchEvent(new Event('load'));
+        image.dispatchEvent(new Event('error'));
+        document.dispatchEvent(new Event('load', { bubbles: true }));
+        window.dispatchEvent(new Event('load'));
+        seen.join(', ')";
+    assert_eq!(
+        runtime.eval_to_string(script).unwrap(),
+        "document, error 5, document, load 1"
+    );
+}
