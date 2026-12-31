@@ -208,8 +208,9 @@ fn create_dom_node(
         // tree children; an empty comment shows nothing.
         NodeKind::Comment | NodeKind::Attr => mutator.create_comment_node(&data),
         NodeKind::Doctype => mutator.create_doctype(node.doctype().unwrap_or_default()),
+        NodeKind::Fragment => mutator.create_fragment(),
         // Never among the children of a node
-        NodeKind::Document | NodeKind::Fragment => {
+        NodeKind::Document => {
             let name = QualName::new(None, ns!(html), local_name!("div"));
             mutator.create_element(name, Vec::new())
         }

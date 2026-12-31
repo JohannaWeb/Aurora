@@ -1,0 +1,19 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 10:38:04 +0000
+Subject: [PATCH] Paint nothing for fragment nodes
+
+Goes with blitz-dom's "Add fragment nodes".
+
+diff --git a/src/render.rs b/src/render.rs
+index e531ac7..455c43e 100644
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -758,6 +758,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+             NodeData::Document(_) => {}
+             NodeData::ShadowRoot(_) => {}
+             NodeData::Doctype(_) => {}
++            NodeData::Fragment => {}
+             NodeData::Comment { .. } => {} // NodeData::ProcessingInstruction { .. } => {}
+         }
+     }

@@ -153,9 +153,13 @@ impl BlitzDocument {
                     && hosted == Some(blitz_id);
                 (!is_right).then(|| format!("shadow root is not that of Blitz node {host_id:?}"))
             }
-            NodeKind::Document | NodeKind::Fragment => problem(
+            NodeKind::Fragment => problem(
+                !matches!(blitz_node.data, NodeData::Fragment),
+                "legacy fragment maps to non-fragment Blitz node",
+            ),
+            NodeKind::Document => problem(
                 !matches!(blitz_node.data, NodeData::Document(..)) && blitz_el.is_none(),
-                "legacy document maps to non-document/non-fragment Blitz node",
+                "legacy document maps to non-document Blitz node",
             ),
             NodeKind::Element => {
                 let Some(blitz_el) = blitz_el else {

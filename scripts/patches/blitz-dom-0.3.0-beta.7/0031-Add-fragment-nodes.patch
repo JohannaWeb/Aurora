@@ -1,0 +1,208 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 10:38:04 +0000
+Subject: [PATCH] Add fragment nodes
+
+The contents of a <template> were an element named "#document-fragment", which
+selectors and serializers took for a real one. They are a node type of their own
+now, for loose fragments too.
+
+A cloned template shared its contents with the original, and a dropped one left
+them behind. The clone gets its own, and they are dropped with the template.
+
+Tested by Aurora's blitz_document/tests_fragments.rs. Drop this when Blitz has
+such nodes.
+
+diff --git a/src/document.rs b/src/document.rs
+index e511909..c775dca 100644
+--- a/src/document.rs
++++ b/src/document.rs
+@@ -1322,6 +1322,10 @@ impl BaseDocument {
+             if let Some(root) = node.shadow_root_id() {
+                 self.drop_node_ignoring_parent_with(root, on_drop);
+             }
++            let contents = node.element_data().and_then(|data| data.template_contents);
++            if let Some(contents) = contents {
++                self.drop_node_ignoring_parent_with(contents, on_drop);
++            }
+             for &child in &node.children {
+                 self.drop_node_ignoring_parent_with(child, on_drop);
+             }
+@@ -1388,6 +1392,13 @@ impl BaseDocument {
+
+         let children = node.children.clone();
+
++        // The clone gets contents of its own
++        if let NodeData::Element(elem) = &mut data {
++            elem.template_contents = elem
++                .template_contents
++                .map(|contents| self.deep_clone_node(contents));
++        }
++
+         // Create new node
+         let new_node_id = self.create_node(data);
+
+diff --git a/src/layout/construct.rs b/src/layout/construct.rs
+index dbc8de0..290d5fb 100644
+--- a/src/layout/construct.rs
++++ b/src/layout/construct.rs
+@@ -1091,7 +1091,9 @@ pub(crate) fn find_inline_layout_embedded_boxes(
+             NodeData::Comment { .. } | NodeData::Doctype(_) | NodeData::Text(_) => {
+                 node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+             }
+-            NodeData::Document(_) | NodeData::ShadowRoot(_) => unreachable!(),
++            NodeData::Document(_) | NodeData::ShadowRoot(_) | NodeData::Fragment => {
++                unreachable!()
++            }
+         }
+     }
+ }
+diff --git a/src/layout/inline/build.rs b/src/layout/inline/build.rs
+index 6e662ea..7c34417 100644
+--- a/src/layout/inline/build.rs
++++ b/src/layout/inline/build.rs
+@@ -240,7 +240,9 @@ pub(crate) fn build_inline_layout_into(
+             NodeData::Comment { .. } | NodeData::Doctype(_) => {
+                 // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+             }
+-            NodeData::Document(_) | NodeData::ShadowRoot(_) => unreachable!(),
++            NodeData::Document(_) | NodeData::ShadowRoot(_) | NodeData::Fragment => {
++                unreachable!()
++            }
+         }
+     }
+ }
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index ff20758..1268ce0 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -955,6 +955,7 @@ impl PrintTree for TaffyDebugTree<'_> {
+             NodeData::Comment { .. } => "COMMENT",
+             NodeData::Doctype(_) => "DOCTYPE",
+             NodeData::ShadowRoot(_) => "SHADOW ROOT",
++            NodeData::Fragment => "FRAGMENT",
+             NodeData::AnonymousBlock(_) => "ANONYMOUS BLOCK",
+             NodeData::Element(_) => {
+                 let style = node.layout_style();
+diff --git a/src/mutator.rs b/src/mutator.rs
+index 82f77d5..593ba9d 100644
+--- a/src/mutator.rs
++++ b/src/mutator.rs
+@@ -180,6 +180,12 @@ impl DocumentMutator<'_> {
+         self.doc.create_node(NodeData::Element(Box::new(data)))
+     }
+
++    /// A `DocumentFragment`. Appending it doesn't move its children out of it, that
++    /// is up to the caller.
++    pub fn create_fragment(&mut self) -> NodeId {
++        self.doc.create_node(NodeData::Fragment)
++    }
++
+     pub fn deep_clone_node(&mut self, node_id: NodeId) -> NodeId {
+         self.doc.deep_clone_node(node_id)
+     }
+@@ -192,12 +198,7 @@ impl DocumentMutator<'_> {
+         if let Some(contents_id) = self.try_template_contents(template_id) {
+             return contents_id;
+         }
+-        let name = QualName::new(
+-            None,
+-            markup5ever::ns!(html),
+-            markup5ever::LocalName::from("#document-fragment"),
+-        );
+-        let contents_id = self.create_element(name, Vec::new());
++        let contents_id = self.create_fragment();
+         if let Some(element) = self
+             .doc
+             .get_node_mut(template_id)
+diff --git a/src/node/node.rs b/src/node/node.rs
+index df616fc..b04641f 100644
+--- a/src/node/node.rs
++++ b/src/node/node.rs
+@@ -972,6 +972,7 @@ pub enum NodeKind {
+     Comment,
+     Doctype,
+     ShadowRoot,
++    Fragment,
+ }
+
+ impl NodeKind {
+@@ -1006,6 +1007,10 @@ pub enum NodeData {
+     ShadowRoot(Box<super::ShadowRootData>),
+     /// A `DOCTYPE`, which only a document can have.
+     Doctype(Box<DoctypeData>),
++
++    /// A `DocumentFragment`, like the contents of a `<template>`. It is never in a
++    /// document, so nothing in it is styled or laid out.
++    Fragment,
+     // /// A Processing instruction.
+     // ProcessingInstruction { target: String, contents: String },
+ }
+@@ -1056,6 +1061,7 @@ impl NodeData {
+             NodeData::Comment { .. } => NodeKind::Comment,
+             NodeData::Doctype(_) => NodeKind::Doctype,
+             NodeData::ShadowRoot(_) => NodeKind::ShadowRoot,
++            NodeData::Fragment => NodeKind::Fragment,
+         }
+     }
+ }
+@@ -1271,6 +1277,7 @@ impl Node {
+             }
+             NodeData::Comment { .. } => write!(s, "COMMENT"),
+             NodeData::ShadowRoot(_) => write!(s, "SHADOW ROOT"),
++            NodeData::Fragment => write!(s, "FRAGMENT"),
+             NodeData::AnonymousBlock(_) => write!(s, "AnonymousBlock"),
+             NodeData::Element(data) => {
+                 let name = &data.name;
+@@ -1443,7 +1450,10 @@ impl Node {
+             NodeData::Text(data) => {
+                 out.push_str(&data.content);
+             }
+-            NodeData::Element(..) | NodeData::AnonymousBlock(..) | NodeData::ShadowRoot(..) => {
++            NodeData::Element(..)
++            | NodeData::AnonymousBlock(..)
++            | NodeData::ShadowRoot(..)
++            | NodeData::Fragment => {
+                 for child_id in self.children.iter() {
+                     self.with(*child_id).write_text_content(out);
+                 }
+diff --git a/src/node/serialize.rs b/src/node/serialize.rs
+index 0116efc..faab65f 100644
+--- a/src/node/serialize.rs
++++ b/src/node/serialize.rs
+@@ -184,6 +184,7 @@ impl Node {
+             NodeData::Comment { .. } => {}
+             NodeData::Doctype(_) => {}
+             NodeData::ShadowRoot(_) => {}
++            NodeData::Fragment => {}
+             NodeData::AnonymousBlock(_) => {}
+             NodeData::Text(data) => {
+                 if matches!(style, OutputStyle::Pretty) {
+diff --git a/src/stylo/dom.rs b/src/stylo/dom.rs
+index bf95dd8..bf3221f 100644
+--- a/src/stylo/dom.rs
++++ b/src/stylo/dom.rs
+@@ -363,7 +363,9 @@ impl selectors::Element for BlitzNode<'_> {
+         // Handle flags that apply to the parent.
+         let parent_flags = flags.for_parent();
+         if !parent_flags.is_empty() {
+-            if let Some(parent) = self.parent_node() {
++            // They are there to restyle siblings, and a fragment's aren't styled
++            let parent = self.parent_node();
++            if let Some(parent) = parent.filter(|it| !matches!(it.data, NodeData::Fragment)) {
+                 parent.selector_flags().insert(parent_flags);
+             }
+         }
+diff --git a/src/util.rs b/src/util.rs
+index 4c67921..21cb04a 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -118,6 +118,8 @@ pub fn walk_tree(indent: usize, node: &Node) {
+
+         NodeData::ShadowRoot(data) => println!("#shadow-root {id} {:?}", data.mode),
+
++        NodeData::Fragment => println!("#document-fragment {id}"),
++
+         NodeData::AnonymousBlock(_) => println!("{id} AnonymousBlock"),
+
+         NodeData::Element(data) => {
