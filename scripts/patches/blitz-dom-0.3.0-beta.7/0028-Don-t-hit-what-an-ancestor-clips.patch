@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: aurora-vendor <aurora-vendor@localhost>
+Date: Thu, 31 Dec 2026 19:46:10 +0000
+Subject: [PATCH] Don't hit what an ancestor clips
+
+A box could be hit where an ancestor's `overflow` cuts it off: only text was
+checked against the clip. Twitch scales the background of its player to twice
+its size and has the main area cut it off, so it took all clicks on the list
+of channels next to it.
+
+The painter's rule for which axes a node clips moves here, so that painting
+and hit testing agree.
+
+Tested by `what_is_cut_off_is_not_clicked` in Aurora. Drop it when upstream's
+hit testing follows `overflow`.
+
+diff --git a/src/node/node.rs b/src/node/node.rs
+index 7970ec4..6633e72 100644
+--- a/src/node/node.rs
++++ b/src/node/node.rs
+@@ -2,7 +2,8 @@ use crate::Document;
+ use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
+ use bitflags::bitflags;
+ use blitz_traits::events::{
+-    BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult, PointerCoords,
++    BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult,
++    Point as BlitzPoint, PointerCoords,
+ };
+ use blitz_traits::node_id::NodeId;
+ use blitz_traits::shell::ShellProvider;
+@@ -30,6 +31,7 @@ use style::servo_arc::Arc as ServoArc;
+ use style::shared_lock::SharedRwLock;
+ use style::stylesheets::UrlExtraData;
+ use style::values::computed::CSSPixelLength;
++use style::values::computed::Contain;
+ use style::values::computed::Display as StyloDisplay;
+ use style::values::computed::Rotate;
+ use style::values::generics::transform::{Scale, Translate};
+@@ -1543,6 +1545,58 @@ impl Node {
+             .any(|image| !matches!(image, GenericImage::None))
+     }
+
++    /// The axes in which this node clips what it paints inside its box. Painting and hit
++    /// testing share this: what is cut off can't be clicked.
++    pub fn clipped_axes(&self) -> BlitzPoint<bool> {
++        let neither = BlitzPoint { x: false, y: false };
++        let Some(styles) = self.primary_styles() else {
++            return neither;
++        };
++        if self.is_root_element() {
++            return neither;
++        }
++        let box_style = styles.get_box();
++        let contain_paint = box_style.slow_clone_contain().contains(Contain::PAINT) && {
++            let display = styles.clone_display();
++            let is_internal_table_box_other_than_cell = display.outside()
++                == DisplayOutside::InternalTable
++                && display.inside() != DisplayInside::TableCell;
++            !display.is_inline_flow() && !is_internal_table_box_other_than_cell
++        };
++        let clips_both_axes = self.element_data().is_some_and(|element| {
++            element.raster_image_data().is_some()
++                || element.sub_doc_data().is_some()
++                || element.text_input_data().is_some()
++        }) || contain_paint;
++        if clips_both_axes {
++            return BlitzPoint { x: true, y: true };
++        }
++        // CSS Overflow 3.3: when the root element's `overflow` is `visible`, the `<body>`'s
++        // `overflow` is propagated to the viewport and body itself behaves as `overflow:
++        // visible`. Without this, a body with `overflow-y: scroll` (YouTube) clips all in-flow
++        // content to its own box, a 0px-tall box when its only child is absolutely positioned.
++        let overflow_propagated_to_viewport = self.data.is_element_with_tag_name(&local_name!("body"))
++            && self.parent.is_some_and(|parent_id| {
++                let parent = self.with(parent_id);
++                parent.data.is_element_with_tag_name(&local_name!("html"))
++                    && parent.primary_styles().is_some_and(|root_styles| {
++                        root_styles.clone_overflow_x() == Overflow::Visible
++                            && root_styles.clone_overflow_y() == Overflow::Visible
++                    })
++            });
++        if overflow_propagated_to_viewport {
++            return neither;
++        }
++        // Any axis whose overflow is not `visible` clips, which covers scroll containers
++        // (hidden, scroll, auto) as well as `clip`. Scroll containers always clip both axes,
++        // because those values force a `visible` partner axis to compute to `auto`. So only
++        // `overflow: clip` can leave one axis clipped and the other visible.
++        BlitzPoint {
++            x: styles.clone_overflow_x() != Overflow::Visible,
++            y: styles.clone_overflow_y() != Overflow::Visible,
++        }
++    }
++
+     /// Takes an (x, y) position (relative to the *parent's* top-left corner) and returns:
+     ///    - None if the position is outside of this node's bounds
+     ///    - Some(HitResult) if the position is within the node but doesn't match any children
+@@ -1694,6 +1748,24 @@ impl Node {
+             taffy::Point { x: 0.0, y: 0.0 }
+         };
+
++        // Everything painted inside this node is clipped to its padding box on these axes, so
++        // a point outside of that can only be on the node's own border.
++        let clipped = self.clipped_axes();
++        let box_x = x - self.scroll_offset().x as f32;
++        let box_y = y - self.scroll_offset().y as f32;
++        let clips_point = (clipped.x
++            && (box_x < layout.border.left || box_x > size.width - layout.border.right))
++            || (clipped.y
++                && (box_y < layout.border.top || box_y > size.height - layout.border.bottom));
++        if clips_point {
++            return (matches_self && !pointer_events_none).then(|| HitResult {
++                node_id: self.id,
++                x: x - content_box_offset.x,
++                y: y - content_box_offset.y,
++                is_text: false,
++            });
++        }
++
+         // Positive z_index hoisted children
+         if matches_hoisted_content {
+             if let Some(hoisted) = &self.stacking_context {
+@@ -1755,16 +1827,6 @@ impl Node {
+             }
+         }
+
+-        // Line boxes are clipped to the padding box on axes where overflow is not visible.
+-        let clips_point = self.primary_styles().is_some_and(|style| {
+-            let x = x - self.scroll_offset().x as f32;
+-            let y = y - self.scroll_offset().y as f32;
+-            (style.clone_overflow_x() != Overflow::Visible
+-                && (x < layout.border.left || x > size.width - layout.border.right))
+-                || (style.clone_overflow_y() != Overflow::Visible
+-                    && (y < layout.border.top || y > size.height - layout.border.bottom))
+-        });
+-
+         // Inline children
+         if self.flags.is_inline_root() {
+             let x = x - content_box_offset.x;
+@@ -1775,9 +1837,8 @@ impl Node {
+                 let scale = layout.scale();
+                 let y = y - ild.block_offset;
+
+-                if !clips_point
+-                    && let Some((cluster, _side)) =
+-                        Cluster::from_point_exact(layout, x * scale, y * scale)
++                if let Some((cluster, _side)) =
++                    Cluster::from_point_exact(layout, x * scale, y * scale)
+                 {
+                     let node_id = cluster.style().brush.id;
+                     if let Some(text_node) = self.tree().get(node_id)

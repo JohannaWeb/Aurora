@@ -133,6 +133,40 @@ fn a_box_is_not_cut_off_by_what_does_not_contain_it() {
 }
 
 #[test]
+fn what_is_cut_off_is_not_clicked() {
+    // Twitch: the player's background is twice as big as the part that shows.
+    let row = "#row{display:flex;width:600px;height:200px} #side{width:200px} \
+               #main{width:400px;border:10px solid} #big{width:380px;height:180px}";
+    for (main, big) in [
+        ("overflow:hidden", "transform:scale(2)"),
+        ("overflow:hidden", "position:relative;left:-150px"),
+        ("overflow:auto", "margin-left:-150px"),
+        (
+            "overflow:hidden;position:relative",
+            "position:absolute;left:-150px",
+        ),
+        ("overflow-x:clip", "transform:scale(2)"),
+        ("contain:paint", "transform:scale(2)"),
+    ] {
+        let (_, blitz_doc) = page(
+            &format!("{row} #main{{{main}}} #big{{{big}}}"),
+            "<div id=row><div id=side></div><div id=main><div id=big></div></div></div>",
+        );
+        let hits =
+            [(100.0, 100.0), (205.0, 100.0), (215.0, 100.0)].map(|(x, y)| hit(&blitz_doc, x, y));
+        assert_eq!(hits, ["side", "main", "big"], "{main} and {big}");
+    }
+    // Nothing cuts it off here, or not on this side.
+    for main in ["", "overflow-y:clip"] {
+        let (_, blitz_doc) = page(
+            &format!("{row} #main{{{main}}} #big{{transform:scale(2)}}"),
+            "<div id=row><div id=side></div><div id=main><div id=big></div></div></div>",
+        );
+        assert_eq!(hit(&blitz_doc, 100.0, 100.0), "big", "{main}");
+    }
+}
+
+#[test]
 fn a_box_freed_from_a_clip_is_as_high_as_its_stacking_context() {
     let (_, mut blitz_doc) = page(
         "#app{position:relative;z-index:1;overflow:hidden;height:20px} \
