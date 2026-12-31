@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 09:57:27 +0000
+Subject: [PATCH] Place a hoisted box also when its painter is further in
+
+The offset of an out-of-flow box was the sum of the boxes between it and the
+stacking context that paints it, found by walking up the containing blocks. If
+the containing block lies outside of that stacking context the walk missed it.
+The boxes in between are now undone instead. Needed by the next patch, which
+gives boxes to such stacking contexts; Aurora's tests for both are in
+blitz_document/tests_stacking.rs.
+
+diff --git a/src/layout/paint_tree.rs b/src/layout/paint_tree.rs
+index e4a1c4b..f55aa5f 100644
+--- a/src/layout/paint_tree.rs
++++ b/src/layout/paint_tree.rs
+@@ -28,42 +28,68 @@ use taffy::{Point, Rect};
+ /// `final_layout().location`: the sum of `location - scroll_offset` of every
+ /// box strictly between the two on the child's positioning chain.
+ ///
+-/// Walks `Node::containing_block` (the out-of-flow containing block for boxes
+-/// hoisted by Taffy, otherwise `layout_parent`, which is set for every layout
+-/// child by `resolve_layout_children`, anonymous blocks included).
++/// The containing block of an out-of-flow box may also lie outside the
++/// stacking-context root that paints it. Then the boxes between those two are
++/// what the offset has to undo.
+ pub fn hoisted_child_position(tree: &NodeTree, sc_root_id: NodeId, child_id: NodeId) -> Point<f32> {
+     let child = &tree[child_id];
+-    let mut position = Point::ZERO;
+-    let mut current = child.containing_block();
+-
+-    // A fixed-position box whose containing block is the root element is
+-    // positioned against the viewport and does not scroll with it: cancel the
+-    // scroll the walk below (or the stacking-context root itself) applies.
+-    // A fixed box contained by a transformed ancestor scrolls with it.
+-    if child.position() == Position::Fixed
+-        && let Some(cb) = current.and_then(|id| tree.get(id))
+-        && cb.is_root_element()
+-    {
+-        let scroll_offset = *cb.scroll_offset();
+-        let viewport_scroll = tree.viewport_scroll();
+-        position.x += scroll_offset.x as f32 + viewport_scroll.x as f32;
+-        position.y += scroll_offset.y as f32 + viewport_scroll.y as f32;
++    let unscrolled = scroll_undone_by_fixing(tree, child);
++    let Some(containing_block) = child.containing_block() else {
++        return unscrolled;
++    };
++
++    let (mut position, found) = content_offset(tree, containing_block, sc_root_id);
++    if !found && let (painter, true) = content_offset(tree, sc_root_id, containing_block) {
++        position = Point {
++            x: -painter.x,
++            y: -painter.y,
++        };
+     }
++    position.x += unscrolled.x;
++    position.y += unscrolled.y;
++    position
++}
+
+-    while let Some(id) = current {
+-        if id == sc_root_id {
+-            break;
++/// The offset of what `inner_id` contains from what `outer_id` contains, and
++/// whether `outer_id` was found. If it wasn't, the offset is from the document.
++///
++/// Walks `Node::containing_block` (the out-of-flow containing block for boxes
++/// hoisted by Taffy, otherwise `layout_parent`, which is set for every layout
++/// child by `resolve_layout_children`, anonymous blocks included).
++fn content_offset(tree: &NodeTree, inner_id: NodeId, outer_id: NodeId) -> (Point<f32>, bool) {
++    let mut offset = Point::ZERO;
++    let mut current = Some(inner_id);
++    while let Some(node) = current.and_then(|id| tree.get(id)) {
++        if node.id == outer_id {
++            return (offset, true);
+         }
+-        let Some(node) = tree.get(id) else {
+-            break;
+-        };
+         let location = node.final_layout().location;
+         let scroll_offset = *node.scroll_offset();
+-        position.x += location.x - scroll_offset.x as f32;
+-        position.y += location.y - scroll_offset.y as f32;
++        let unscrolled = scroll_undone_by_fixing(tree, node);
++        offset.x += location.x - scroll_offset.x as f32 + unscrolled.x;
++        offset.y += location.y - scroll_offset.y as f32 + unscrolled.y;
+         current = node.containing_block();
+     }
+-    position
++    (offset, false)
++}
++
++/// A fixed-position box whose containing block is the root element is
++/// positioned against the viewport and does not scroll with it: this cancels
++/// the scroll that the boxes around it apply. A fixed box contained by a
++/// transformed ancestor scrolls with it.
++fn scroll_undone_by_fixing(tree: &NodeTree, node: &Node) -> Point<f32> {
++    if node.position() == Position::Fixed
++        && let Some(cb) = node.containing_block().and_then(|id| tree.get(id))
++        && cb.is_root_element()
++    {
++        let scroll_offset = *cb.scroll_offset();
++        let viewport_scroll = tree.viewport_scroll();
++        return Point {
++            x: scroll_offset.x as f32 + viewport_scroll.x as f32,
++            y: scroll_offset.y as f32 + viewport_scroll.y as f32,
++        };
++    }
++    Point::ZERO
+ }
+
+ /// A child with a z_index that is hoisted up to it's containing Stacking Context for paint purposes

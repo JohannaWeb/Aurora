@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 09:43:57 +0000
+Subject: [PATCH] Don't cull a node that paints boxes contained further out
+
+Such a node can be out of view while the box it paints isn't. Goes with
+blitz-dom's "Paint an out-of-flow box in the stacking context it belongs to".
+
+diff --git a/src/render.rs b/src/render.rs
+index 5763987..4bbfa0d 100644
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -22,8 +22,8 @@ use crate::text::{DrawTextContext, TextPaintOptions};
+ use crate::{CustomWidgetSceneMap, PLACEHOLDER_ALPHA, selection_color};
+ use anyrender::{AntiAliasing, PaintScene, Scene};
+ use blitz_dom::node::{
+-    ListItemLayout, ListItemLayoutPosition, Marker, NodeData, RasterImageData, TextInputData,
+-    TextNodeData,
++    ListItemLayout, ListItemLayoutPosition, Marker, NodeData, NodeFlags, RasterImageData,
++    TextInputData, TextNodeData,
+ };
+ use blitz_dom::{BaseDocument, ElementData, Node, NodeId, local_name};
+ use blitz_traits::devtools::DevtoolSettings;
+@@ -550,11 +550,12 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+         // Cull elements that fall entirely outside the current clip rectangle. In addition to
+         // the viewport, `clip_rect` is narrowed by any ancestor scrollport (see below), so this
+         // also culls elements scrolled out of view inside a clipping/scrolling container.
+-        if screen_bbox.x1 < clip_rect.x0
++        // A node that paints a box contained further out may be out of view when that box isn't.
++        let out_of_view = screen_bbox.x1 < clip_rect.x0
+             || screen_bbox.x0 > clip_rect.x1
+             || screen_bbox.y1 < clip_rect.y0
+-            || screen_bbox.y0 > clip_rect.y1
+-        {
++            || screen_bbox.y0 > clip_rect.y1;
++        if out_of_view && !node.flags.contains(NodeFlags::PAINTS_OUTER_BOXES) {
+             return;
+         }
+

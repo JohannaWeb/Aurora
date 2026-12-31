@@ -26,6 +26,8 @@ mod tests_mirror;
 mod tests_paint_net;
 #[cfg(test)]
 mod tests_requests;
+#[cfg(test)]
+mod tests_stacking;
 
 pub(crate) use animation::AnimationEvent;
 pub use loaders::{ImageLoad, StylesheetLoad, TextLoad};
