@@ -14,6 +14,13 @@ impl Node {
                 }
                 Ok(())
             }
+            Node::Fragment(fragment) => {
+                writeln!(f, "{indent}#document-fragment")?;
+                for child in &fragment.children {
+                    child.borrow().fmt_with_indent(f, depth + 1)?;
+                }
+                Ok(())
+            }
             Node::Element(element) => {
                 write!(f, "{indent}<{}", element.name.local)?;
                 for attribute in element.attributes.iter() {

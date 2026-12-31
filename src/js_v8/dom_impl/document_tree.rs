@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use crate::dom::{Attributes, Node, NodePtr};
 use crate::js_v8::bindings::{DocumentTreeMembers, Fallible};
+use crate::js_v8::node_create::track_fragment;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
 
@@ -136,6 +137,16 @@ impl DocumentTreeMembers for Dom {
         let name = element_name(namespace, &qualified_name)?;
         let node = Node::element_named(name, Attributes::default(), vec![]);
         Ok(created(registry, node))
+    }
+
+    fn create_document_fragment(
+        scope: Scope,
+        registry: &Rc<NodeRegistry>,
+        this: &NodePtr,
+    ) -> Fallible<NodePtr> {
+        let fragment = Node::document_fragment(vec![]);
+        track_fragment(scope, registry, this, &fragment);
+        Ok(fragment)
     }
 
     fn create_text_node(

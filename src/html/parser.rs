@@ -253,7 +253,7 @@ fn prune_whitespace_text(root: &NodePtr) {
     while let Some((node, in_kept)) = pending.pop() {
         let mut kinds = ["script", "style", "textarea", "title"].iter();
         let keeps_all = match node.kind() {
-            NodeKind::Element | NodeKind::Fragment => kinds.any(|kind| node.is_tag(kind)),
+            NodeKind::Element => kinds.any(|kind| node.is_tag(kind)),
             _ => in_kept,
         };
         let is_blank = |data: &str| data.trim().is_empty();

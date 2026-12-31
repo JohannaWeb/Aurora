@@ -24,7 +24,7 @@ impl NodePtr {
     pub(crate) fn kind(&self) -> NodeKind {
         match &*self.borrow() {
             Node::Document { .. } => NodeKind::Document,
-            Node::Element(el) if &*el.name.local == "#document-fragment" => NodeKind::Fragment,
+            Node::Fragment(_) => NodeKind::Fragment,
             Node::Element(_) => NodeKind::Element,
             Node::Text(_) => NodeKind::Text,
             Node::Comment(_) => NodeKind::Comment,
@@ -66,17 +66,18 @@ impl NodePtr {
     pub(crate) fn read_children<R>(&self, read: impl FnOnce(&[Self]) -> R) -> R {
         match &*self.borrow() {
             Node::Element(el) => read(&el.children),
+            Node::Fragment(fragment) => read(&fragment.children),
             Node::Document { children, .. } => read(children),
             _ => read(&[]),
         }
     }
 
-    /// `None` for nodes that are not elements or fragments.
+    /// `None` for nodes that are not elements.
     pub(crate) fn name(&self) -> Option<QualName> {
         self.read_name(QualName::clone)
     }
 
-    /// `None` for nodes that are not elements or fragments.
+    /// `None` for nodes that are not elements.
     pub(crate) fn read_name<R>(&self, read: impl FnOnce(&QualName) -> R) -> Option<R> {
         match &*self.borrow() {
             Node::Element(el) => Some(read(&el.name)),

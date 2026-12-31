@@ -62,6 +62,7 @@ impl NodePtr {
                     children: right, ..
                 },
             ) => equal(left, right),
+            (Node::Fragment(left), Node::Fragment(right)) => equal(&left.children, &right.children),
             _ => false,
         }
     }
@@ -85,11 +86,12 @@ impl WeakNode {
     }
 }
 
-/// Set `child`'s parent back-pointer to `parent` (no-op for non-element/text children).
+/// Set `child`'s parent back-pointer to `parent` (no-op for documents and attributes).
 pub(super) fn set_parent(child: &NodePtr, parent: &NodePtr) {
     super::version::tree_changed();
     match &mut *child.borrow_mut() {
         Node::Element(el) => el.parent = parent.downgrade(),
+        Node::Fragment(fragment) => fragment.owner = parent.downgrade(),
         Node::Text(text) | Node::Comment(text) => text.parent = parent.downgrade(),
         _ => {}
     }
@@ -100,15 +102,17 @@ pub(super) fn clear_parent(child: &NodePtr) {
     super::version::tree_changed();
     match &mut *child.borrow_mut() {
         Node::Element(el) => el.parent = WeakNode::default(),
+        Node::Fragment(fragment) => fragment.owner = WeakNode::default(),
         Node::Text(text) | Node::Comment(text) => text.parent = WeakNode::default(),
         _ => {}
     }
 }
 
-/// Read `node`'s stored parent, if it is an element/text/comment with a live parent pointer.
+/// Read `node`'s stored parent, if it has a live parent pointer.
 pub(super) fn parent_ptr(node: &NodePtr) -> Option<NodePtr> {
     match &*node.borrow() {
         Node::Element(el) => el.parent.upgrade(),
+        Node::Fragment(fragment) => fragment.owner.upgrade(),
         Node::Text(text) | Node::Comment(text) => text.parent.upgrade(),
         _ => None,
     }
@@ -135,6 +139,9 @@ pub enum Node {
         children: Vec<NodePtr>,
         mode: DocumentMode,
     },
+    /// A document fragment. Shadow roots and the contents of templates are
+    /// fragments too.
+    Fragment(FragmentNode),
     /// Element node with name, attributes, and children.
     Element(ElementNode),
     /// Text node containing raw string content and a parent pointer.
@@ -148,6 +155,16 @@ pub enum Node {
     Comment(TextNode),
     /// Never in a tree: an element's attributes are not its children.
     Attr(AttrNode),
+}
+
+/// A document fragment, a shadow root or the contents of a template.
+#[derive(Debug, Clone, Default)]
+pub struct FragmentNode {
+    pub children: Vec<NodePtr>,
+    /// The host of a shadow root, or the template whose contents these are.
+    pub owner: WeakNode,
+    /// The constructed stylesheets of a shadow root (`adoptedStyleSheets`).
+    pub adopted_sheets: Vec<u64>,
 }
 
 /// HTML text node.
@@ -174,8 +191,6 @@ pub struct ElementNode {
     /// only for a custom element still in the `undefined` or `failed` state.
     /// Written through by the custom-element registry on every state change.
     pub custom_element_defined: bool,
-    /// The constructed stylesheets of a shadow root (`adoptedStyleSheets`).
-    pub adopted_sheets: Vec<u64>,
     /// Back-pointer to the parent node, maintained by the mutation primitives so
     /// connectivity/ancestor queries are O(depth) instead of full-tree scans.
     pub parent: WeakNode,
@@ -195,7 +210,12 @@ impl Node {
     }
 
     pub fn document_fragment(children: Vec<NodePtr>) -> NodePtr {
-        Self::element("#document-fragment", children)
+        let node = NodePtr::new(Self::Fragment(FragmentNode {
+            children,
+            ..FragmentNode::default()
+        }));
+        link_children(&node);
+        node
     }
 
     /// Create an HTML element with a local name, attributes, and children.
@@ -221,7 +241,6 @@ impl Node {
             template_contents: None,
             shadow_root: None,
             custom_element_defined: false,
-            adopted_sheets: Vec::new(),
             parent: WeakNode::default(),
         }));
         // Link any children supplied at construction time to this new node.

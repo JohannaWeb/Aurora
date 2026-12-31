@@ -22,14 +22,7 @@
     var documentMethods = {};
 
     // Document factory and convenience shims over the native bridge.
-    // document.createComment is native (real Comment nodes, nodeType 8).
-    documentMethods.createDocumentFragment = function createDocumentFragment() {
-        var fragment = document.createElement('#document-fragment');
-        if (typeof __aurora.__aurora_track_fragment__ === 'function') {
-            try { __aurora.__aurora_track_fragment__(fragment); } catch (e) {}
-        }
-        return fragment;
-    };
+    // createComment and createDocumentFragment are native.
     documentMethods.createRange = function createRange() {
         return {
             selectNode: function() {}, selectNodeContents: function() {},

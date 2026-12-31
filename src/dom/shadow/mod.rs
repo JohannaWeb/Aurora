@@ -1,6 +1,6 @@
 //! Shadow trees in Aurora's own DOM, which script works on.
 //!
-//! A shadow root is a `#document-fragment` parented under its host element and
+//! A shadow root is a fragment parented under its host element and
 //! kept in the host's `shadow_root`, apart from its children. The renderer has
 //! real shadow roots (`BlitzDocument::sync_attach_shadow_root`) and does its own
 //! slot assignment. The one here answers `assignedNodes()` and `assignedSlot`,
@@ -40,15 +40,15 @@ impl NodePtr {
     /// The constructed stylesheets that apply to the tree of this shadow root.
     pub(crate) fn adopted_sheets(&self) -> Vec<u64> {
         match &*self.borrow() {
-            Node::Element(el) => el.adopted_sheets.clone(),
+            Node::Fragment(root) => root.adopted_sheets.clone(),
             _ => Vec::new(),
         }
     }
 
     /// Changes which those are; the renderer is to be told apart from that.
     pub(crate) fn set_adopted_sheets(&self, sheets: &[u64]) {
-        if let Node::Element(el) = &mut *self.borrow_mut() {
-            el.adopted_sheets = sheets.to_vec();
+        if let Node::Fragment(root) = &mut *self.borrow_mut() {
+            root.adopted_sheets = sheets.to_vec();
         }
     }
 

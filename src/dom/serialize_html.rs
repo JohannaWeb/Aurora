@@ -19,8 +19,8 @@ fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
             }
         }
         // A template's contents, or a shadow root
-        Node::Element(el) if &*el.name.local == "#document-fragment" => {
-            for child in &el.children {
+        Node::Fragment(fragment) => {
+            for child in &fragment.children {
                 serialize_node(child, out, false);
             }
         }
@@ -129,7 +129,6 @@ mod tests {
             template_contents: Some(content_fragment),
             shadow_root: None,
             custom_element_defined: false,
-            adopted_sheets: Vec::new(),
             parent: Default::default(),
         }));
         let doc = Node::document(vec![tpl]);

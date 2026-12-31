@@ -207,13 +207,14 @@ fn create_dom_node(
         // aligned between the legacy DOM and the mirror. Attributes are never
         // tree children; an empty comment shows nothing.
         NodeKind::Comment | NodeKind::Attr => mutator.create_comment_node(&data),
-        NodeKind::Document => {
+        // Never among the children of a node
+        NodeKind::Document | NodeKind::Fragment => {
             let name = QualName::new(None, ns!(html), local_name!("div"));
             mutator.create_element(name, Vec::new())
         }
-        NodeKind::Element | NodeKind::Fragment => {
+        NodeKind::Element => {
             let attrs: Option<Vec<Attribute>> = node.read_attributes(mirrored_attributes);
-            let name = node.name().expect("elements and fragments have a name");
+            let name = node.name().expect("elements have a name");
             let id = mutator.create_element(name, attrs.unwrap_or_default());
             maps.insert(node, id);
             append_dom_children(mutator, id, node, maps);

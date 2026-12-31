@@ -5,8 +5,8 @@ use crate::js_v8::attr_nodes;
 use crate::js_v8::bindings::{Fallible, GetRootNodeOptions, NodeMembers};
 use crate::js_v8::collections::{Collection, View};
 use crate::js_v8::node_create::{
-    call_global_hook, child_nodes_of, create_js_node, is_document_fragment, node_name, node_type,
-    parent_of, sibling_of,
+    child_nodes_of, is_document_fragment, node_name, node_type, parent_of, sibling_of,
+    track_fragment,
 };
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::{mutation, navigation};
@@ -145,8 +145,7 @@ impl NodeMembers for Dom {
     ) -> Fallible<NodePtr> {
         let clone = mutation::clone_node(this, subtree);
         if is_document_fragment(&clone) {
-            let wrapper = create_js_node(scope, clone.clone(), registry, &document(registry, this));
-            call_global_hook(scope, "__aurora_track_fragment__", wrapper);
+            track_fragment(scope, registry, &document(registry, this), &clone);
         }
         Ok(clone)
     }

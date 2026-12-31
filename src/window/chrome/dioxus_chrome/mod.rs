@@ -44,7 +44,7 @@ fn dom_telemetry(root: &NodePtr) -> DomTelemetry {
         for node in root.subtree() {
             telemetry.total += 1;
             match node.kind() {
-                NodeKind::Element | NodeKind::Fragment => telemetry.elements += 1,
+                NodeKind::Element => telemetry.elements += 1,
                 NodeKind::Text => telemetry.text += 1,
                 _ => {}
             }

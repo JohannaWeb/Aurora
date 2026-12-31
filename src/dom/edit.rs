@@ -14,6 +14,7 @@ const MAX_DEPTH: usize = 100_000;
 fn read_children<R>(node: &NodePtr, read: impl FnOnce(&[NodePtr]) -> R) -> Option<R> {
     match &*node.borrow() {
         Node::Element(el) => Some(read(&el.children)),
+        Node::Fragment(fragment) => Some(read(&fragment.children)),
         Node::Document { children, .. } => Some(read(children)),
         _ => None,
     }
@@ -23,13 +24,10 @@ fn read_children<R>(node: &NodePtr, read: impl FnOnce(&[NodePtr]) -> R) -> Optio
 fn write_children<R>(node: &NodePtr, write: impl FnOnce(&mut Vec<NodePtr>) -> R) -> Option<R> {
     match &mut *node.borrow_mut() {
         Node::Element(el) => Some(write(&mut el.children)),
+        Node::Fragment(fragment) => Some(write(&mut fragment.children)),
         Node::Document { children, .. } => Some(write(children)),
         _ => None,
     }
-}
-
-fn is_fragment(node: &NodePtr) -> bool {
-    matches!(&*node.borrow(), Node::Element(el) if &*el.name.local == "#document-fragment")
 }
 
 /// Whether `ancestor` is `node`, or an ancestor of it when a shadow root and
@@ -78,7 +76,7 @@ fn detach(node: &NodePtr) -> Option<NodePtr> {
 /// `node` out of its tree with the parent it had, or if it is a fragment, the
 /// children it had.
 fn take_nodes(node: &NodePtr) -> Vec<(NodePtr, Option<NodePtr>)> {
-    if !is_fragment(node) {
+    if !node.is_fragment() {
         return vec![(node.clone(), detach(node))];
     }
     let nodes = write_children(node, std::mem::take).unwrap_or_default();

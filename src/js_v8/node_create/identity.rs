@@ -215,8 +215,8 @@ pub(in crate::js_v8) fn parsed_html_nodes(context: &NodePtr, source: &str) -> Ve
     let element = host.as_ref().unwrap_or(context);
     let html = |name| QualName::new(None, ns!(html), name);
     let name = match element.name() {
-        Some(_) if element.is_fragment() => html(local_name!("template")),
         Some(name) => name,
+        None if element.is_fragment() => html(local_name!("template")),
         None => html(local_name!("body")),
     };
     let mut ancestor = Some(element.clone());

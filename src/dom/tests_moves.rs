@@ -2,23 +2,19 @@ use super::change::{
     ChangeSet, DocumentNodeId, DomChange, DomError, MirrorError, RenderNodeId, RenderSink,
     WrapperId,
 };
-use super::{AttributeExt, Node, NodePtr, edit, parent_ptr};
+use super::{Node, NodeKind, NodePtr, edit, parent_ptr};
 
 fn child_tags(parent: &NodePtr) -> Vec<String> {
-    match &*parent.borrow() {
-        Node::Element(el) => el
-            .children
-            .iter()
-            .map(|c| match &*c.borrow() {
-                Node::Element(e) => e.name.local.to_string(),
-                Node::Text(t) => format!("#text({})", t.content),
-                Node::Comment(c) => format!("#comment({})", c.content),
-                Node::Document { .. } => "#document".to_string(),
-                Node::Attr(a) => format!("#attr({})", a.attribute().qualified_name()),
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
+    let tag = |child: &NodePtr| {
+        let data = child.read_data(str::to_string).unwrap_or_default();
+        match child.kind() {
+            NodeKind::Element => child.read_name(|name| name.local.to_string()).unwrap(),
+            NodeKind::Text => format!("#text({data})"),
+            NodeKind::Comment => format!("#comment({data})"),
+            kind => format!("{kind:?}"),
+        }
+    };
+    parent.children().iter().map(tag).collect()
 }
 
 struct FailingSink {
@@ -71,7 +67,7 @@ fn fragment_insertion_replace_children_and_hierarchy_validation() {
     let p = Node::element("div", vec![a.clone()]);
 
     // Inserting a DocumentFragment moves its children and empties the fragment.
-    let frag = Node::element("#document-fragment", vec![b.clone(), c.clone()]);
+    let frag = Node::document_fragment(vec![b.clone(), c.clone()]);
     let cs = edit::insert_before(&p, &frag, Some(&a)).expect("fragment insert");
     assert_eq!(child_tags(&p), vec!["b", "c", "a"]);
     assert!(child_tags(&frag).is_empty());
@@ -153,4 +149,28 @@ fn attribute_text_edits_and_scoped_identity_newtypes() {
         [DomChange::TextChanged { old_value, new_value, .. }]
             if old_value == "before" && new_value == "after"
     ));
+}
+
+#[test]
+fn fragments_are_nodes_of_their_own_kind() {
+    let fragment = Node::document_fragment(vec![Node::text("a"), Node::element("b", Vec::new())]);
+    assert_eq!(fragment.kind(), NodeKind::Fragment);
+    assert_eq!(fragment.name(), None);
+    assert!(edit::set_attribute(&fragment, "id".into(), "x".into()).is_err());
+    assert_eq!(child_tags(&fragment), vec!["#text(a)", "b"]);
+    assert!(parent_ptr(&fragment.children()[0]).unwrap() == fragment);
+
+    // An element can have any name without being one
+    let element = Node::element("#document-fragment", fragment.children());
+    assert_eq!(element.kind(), NodeKind::Element);
+    assert!(!element.is_equal_node(&fragment));
+    let same = Node::document_fragment(vec![Node::text("a"), Node::element("b", Vec::new())]);
+    assert!(same.is_equal_node(&fragment));
+
+    // It knows the template it belongs to, which doesn't have it as a child
+    let template = Node::element("template", Vec::new());
+    let contents = edit::template_contents(&template).unwrap();
+    assert_eq!(contents.kind(), NodeKind::Fragment);
+    assert!(parent_ptr(&contents).unwrap() == template);
+    assert!(child_tags(&template).is_empty());
 }

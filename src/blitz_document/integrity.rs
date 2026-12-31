@@ -125,10 +125,6 @@ impl BlitzDocument {
         let problem = |is_wrong: bool, message: &str| is_wrong.then(|| message.to_string());
         let blitz_el = blitz_node.data.downcast_element();
         match dom_node.kind() {
-            NodeKind::Document => problem(
-                !matches!(blitz_node.data, NodeData::Document(..)) && blitz_el.is_none(),
-                "legacy document maps to non-document/non-fragment Blitz node",
-            ),
             NodeKind::Text => {
                 let NodeData::Text(shown) = &blitz_node.data else {
                     return problem(true, "legacy text node maps to non-text Blitz node");
@@ -152,7 +148,11 @@ impl BlitzDocument {
                     && hosted == Some(blitz_id);
                 (!is_right).then(|| format!("shadow root is not that of Blitz node {host_id:?}"))
             }
-            NodeKind::Element | NodeKind::Fragment => {
+            NodeKind::Document | NodeKind::Fragment => problem(
+                !matches!(blitz_node.data, NodeData::Document(..)) && blitz_el.is_none(),
+                "legacy document maps to non-document/non-fragment Blitz node",
+            ),
+            NodeKind::Element => {
                 let Some(blitz_el) = blitz_el else {
                     return problem(true, "legacy element maps to non-element Blitz node");
                 };

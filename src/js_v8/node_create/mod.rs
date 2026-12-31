@@ -124,6 +124,17 @@ pub(super) fn create_js_node<'s>(
     obj
 }
 
+/// Tells the custom element scripts about a fragment that was just made.
+pub(super) fn track_fragment(
+    scope: &mut v8::PinScope<'_, '_>,
+    registry: &Rc<NodeRegistry>,
+    document: &NodePtr,
+    fragment: &NodePtr,
+) {
+    let wrapper = create_js_node(scope, fragment.clone(), registry, document);
+    call_global_hook(scope, "__aurora_track_fragment__", wrapper);
+}
+
 pub(super) fn call_global_hook(
     scope: &mut v8::PinScope<'_, '_>,
     name: &str,

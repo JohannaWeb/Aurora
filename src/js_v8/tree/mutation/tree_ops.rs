@@ -24,6 +24,9 @@ pub(crate) fn clone_node(node: &NodePtr, deep: bool) -> NodePtr {
     if let Some(attribute) = node.attr() {
         return Node::attr(attribute);
     }
+    if node.is_fragment() {
+        return Node::document_fragment(children);
+    }
     let Some(name) = node.name() else {
         let data = node.read_data(str::to_string).unwrap_or_default();
         return match node.kind() {
