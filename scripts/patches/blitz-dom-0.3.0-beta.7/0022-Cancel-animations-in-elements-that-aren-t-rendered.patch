@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 16:57:40 +0000
+Subject: [PATCH] Cancel animations in elements that aren't rendered
+
+Setting display: none on an ancestor drops the styles of what is inside,
+which is then no longer styled, so its animations were never ended. An
+infinite one kept the document animating for good.
+
+diff --git a/src/animation_event_tests.rs b/src/animation_event_tests.rs
+index 2036252..46aae61 100644
+--- a/src/animation_event_tests.rs
++++ b/src/animation_event_tests.rs
+@@ -118,3 +118,37 @@ fn events_come_in_the_order_they_happened() {
+         ]
+     );
+ }
++
++#[test]
++fn hiding_an_ancestor_cancels_what_runs_in_it() {
++    let mut page = Page::new(
++        "@keyframes blink { to { opacity: 0 } }
++        @keyframes fade { to { color: red } }
++        div { animation: blink 100ms infinite, fade 10ms forwards; }",
++    );
++    page.frame(10);
++    page.frame(30);
++    assert!(page.doc.is_animating());
++
++    let root = page.doc.nodes[page.target].parent.unwrap();
++    let style = QualName::new(None, ns!(), LocalName::from("style"));
++    let mut m = page.doc.mutate();
++    m.set_attribute(root, style.clone(), "display: none");
++    drop(m);
++    // The other one has ended before.
++    assert_eq!(page.frame(40), [event(AnimationCancel, "blink", 40)]);
++    assert!(!page.doc.is_animating());
++    assert_eq!(page.frame(60), []);
++
++    page.doc.mutate().set_attribute(root, style, "");
++    page.frame(100);
++    assert_eq!(
++        page.frame(120),
++        [
++            event(AnimationStart, "blink", 0),
++            event(AnimationStart, "fade", 0),
++            event(AnimationEnd, "fade", 10)
++        ]
++    );
++    assert!(page.doc.is_animating());
++}
+diff --git a/src/stylo/animation_events.rs b/src/stylo/animation_events.rs
+index 7d7606e..0877cdb 100644
+--- a/src/stylo/animation_events.rs
++++ b/src/stylo/animation_events.rs
+@@ -178,6 +178,21 @@ impl Reporter<'_> {
+     }
+ }
+
++/// Cancel what has not finished, and forget the rest.
++/// <https://drafts.csswg.org/css-animations/#animations>
++fn cancel_all(set: &mut ElementAnimationSet) {
++    set.animations
++        .retain(|it| it.state != AnimationState::Finished);
++    set.transitions
++        .retain(|it| it.state != AnimationState::Finished);
++    for animation in &mut set.animations {
++        animation.state = AnimationState::Canceled;
++    }
++    for transition in &mut set.transitions {
++        transition.state = AnimationState::Canceled;
++    }
++}
++
+ fn node_id(key: &AnimationSetKey) -> NodeId {
+     NodeId::from_u64(key.node.id() as u64)
+ }
+@@ -230,6 +245,12 @@ impl BaseDocument {
+     pub(super) fn finish_animation_changes(&mut self, now: f64) {
+         let mut sets = self.animations.sets.write();
+         for (key, set) in sets.iter_mut() {
++            // An element inside of one with `display: none` has no styles. It isn't
++            // styled anymore either, so nothing else would end its animations.
++            let node = self.nodes.get(node_id(key));
++            if node.is_some_and(|node| node.primary_styles().is_none()) {
++                cancel_all(set);
++            }
+             Reporter {
+                 events: &mut self.animation_events,
+                 node_id: node_id(key),
