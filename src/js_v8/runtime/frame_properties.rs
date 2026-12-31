@@ -85,19 +85,60 @@ fn owner(scope: &v8::PinScope<'_, '_>, window: v8::Local<v8::Object>) -> Option<
     window.get_creation_context(scope)?.get_slot()
 }
 
-/// Window enumeration follows the document tree. A shadow tree's children
-/// have browsing contexts but are outside the document tree.
-fn ordered_frames(registry: &NodeRegistry) -> Vec<(NodePtr, Rc<Frame>)> {
-    let frames = registry.frames.borrow();
+/// The child browsing contexts of the document tree that `wanted` picks, in no
+/// particular order. A shadow tree's children have browsing contexts but are
+/// outside the document tree.
+///
+/// Scripts look for globals that don't exist all the time, so this climbs from
+/// the few frames there are and never walks the document.
+fn frames_where(registry: &NodeRegistry, wanted: impl Fn(&Frame) -> bool) -> Vec<FrameAt> {
     let document = registry.document.borrow();
-    let Some(document) = document.as_ref().filter(|_| !frames.is_empty()) else {
+    let Some(document) = document.as_ref() else {
         return Vec::new();
     };
-    let with_frame = |node: NodePtr| {
-        let frame = frames.get(&registry.node_id(&node)?)?.clone();
-        node.is_tag("iframe").then_some((node, frame))
+    let frames = registry.frames.borrow();
+    let wanted = frames.iter().filter(|(_, frame)| wanted(frame));
+    let in_document = |(&id, frame): (&u32, &Rc<Frame>)| {
+        let element = registry.lookup(id)?;
+        (element.is_tag("iframe") && is_in_tree(document, &element)).then(|| FrameAt {
+            element,
+            frame: frame.clone(),
+        })
     };
-    document.subtree().filter_map(with_frame).collect()
+    wanted.filter_map(in_document).collect()
+}
+
+struct FrameAt {
+    element: NodePtr,
+    frame: Rc<Frame>,
+}
+
+/// Window enumeration follows the document tree.
+fn in_tree_order(mut frames: Vec<FrameAt>) -> impl Iterator<Item = Rc<Frame>> {
+    // The place of a single one doesn't matter, and `sort_by_cached_key` asks
+    // for none.
+    frames.sort_by_cached_key(|it| place_in_tree(&it.element));
+    frames.into_iter().map(|it| it.frame)
+}
+
+/// Whether `node` is below `root`, not counting shadow trees and the contents
+/// of templates.
+fn is_in_tree(root: &NodePtr, node: &NodePtr) -> bool {
+    let up = |it: &NodePtr| it.parent().filter(|_| !it.is_fragment());
+    std::iter::successors(Some(node.clone()), up).any(|it| it == *root)
+}
+
+/// The indexes of the children that lead from the root to `node`. They compare
+/// as the nodes do in tree order.
+fn place_in_tree(node: &NodePtr) -> Vec<usize> {
+    let mut place = Vec::new();
+    let mut node = node.clone();
+    while let Some(parent) = node.parent() {
+        place.extend(parent.read_children(|it| it.iter().position(|it| *it == node)));
+        node = parent;
+    }
+    place.reverse();
+    place
 }
 
 fn length(
@@ -106,7 +147,7 @@ fn length(
     mut retval: v8::ReturnValue,
 ) {
     if let Some(registry) = owner(scope, args.this()) {
-        retval.set_uint32(ordered_frames(&registry).len() as u32);
+        retval.set_uint32(frames_where(&registry, |_| true).len() as u32);
     }
 }
 
@@ -117,8 +158,7 @@ fn indexed_get<'s>(
     mut retval: v8::ReturnValue<v8::Value>,
 ) -> v8::Intercepted {
     let Some(frame) = owner(scope, args.holder())
-        .and_then(|registry| ordered_frames(&registry).into_iter().nth(index as usize))
-        .map(|(_, frame)| frame)
+        .and_then(|registry| in_tree_order(frames_where(&registry, |_| true)).nth(index as usize))
     else {
         return v8::Intercepted::kNo;
     };
@@ -133,7 +173,7 @@ fn indexed_query<'s>(
     mut retval: v8::ReturnValue<v8::Integer>,
 ) -> v8::Intercepted {
     if !owner(scope, args.holder())
-        .is_some_and(|registry| (index as usize) < ordered_frames(&registry).len())
+        .is_some_and(|registry| (index as usize) < frames_where(&registry, |_| true).len())
     {
         return v8::Intercepted::kNo;
     }
@@ -152,7 +192,7 @@ fn indexed_keys<'s>(
     let Some(registry) = owner(scope, args.holder()) else {
         return;
     };
-    let count = ordered_frames(&registry).len() as u32;
+    let count = frames_where(&registry, |_| true).len() as u32;
     let keys = v8::Array::new(scope, count as i32);
     for index in 0..count {
         let value = v8::Integer::new_from_unsigned(scope, index);
@@ -217,11 +257,10 @@ fn get_named(
     let Some(registry) = owner(scope, holder).filter(|_| !name.is_empty()) else {
         return v8::Intercepted::kNo;
     };
-    for (_, frame) in ordered_frames(&registry) {
-        if frame.registry.target_name.borrow().as_deref() == Some(name) {
-            retval.set(v8::Local::new(scope, &frame.context).global(scope).into());
-            return v8::Intercepted::kYes;
-        }
+    let has_name = |frame: &Frame| frame.registry.target_name.borrow().as_deref() == Some(name);
+    if let Some(frame) = in_tree_order(frames_where(&registry, has_name)).next() {
+        retval.set(v8::Local::new(scope, &frame.context).global(scope).into());
+        return v8::Intercepted::kYes;
     }
     // Scripts look for globals that don't exist all the time.
     if !crate::dom::may_be_named(name) {
