@@ -93,7 +93,12 @@ impl DirectSource {
 
     /// Whether there is, or soon will be, something for the player to act on.
     pub(crate) fn is_active(&self) -> bool {
-        self.is_busy() || self.shared.changed.load(Ordering::Acquire)
+        self.is_busy() || self.has_news()
+    }
+
+    /// Whether there are new frames or events since the player last looked.
+    pub(crate) fn has_news(&self) -> bool {
+        self.shared.changed.load(Ordering::Acquire)
     }
 
     pub(crate) fn is_busy(&self) -> bool {

@@ -190,15 +190,11 @@ impl AuroraApp {
     }
 
     fn schedule_next_frame(&self, event_loop: &winit::event_loop::ActiveEventLoop) {
-        let media_deadline = self
-            .has_active_media()
-            .then(|| crate::clock::now() + std::time::Duration::from_millis(8));
         let now = crate::clock::now();
         let chrome_deadline = self.tab().chrome_deadline(now);
         let picture_deadline = self.picture_deadline(now);
         let next_deadline = [
             self.next_runtime_deadline(),
-            media_deadline,
             chrome_deadline,
             picture_deadline,
         ]

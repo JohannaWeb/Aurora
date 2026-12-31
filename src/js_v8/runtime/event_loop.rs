@@ -140,6 +140,10 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
         super::super::media_source::has_active_players(&self.registry)
     }
 
+    fn next_media_deadline(&self, now: Instant) -> Option<Instant> {
+        super::super::media_source::next_advance(&self.registry, now)
+    }
+
     fn advance_media(&mut self, now: Instant) -> bool {
         let _entered = self.entered();
         v8::scope_with_context!(let scope, &mut self.isolate, &self.context);

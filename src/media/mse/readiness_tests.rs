@@ -294,3 +294,31 @@ fn seeking_to_the_end_shows_the_last_frame() {
     assert_eq!((p.seeks_completed, p.state()), (1, ReadyState::EnoughData));
     assert_eq!(p.frames, [3.9]);
 }
+
+#[test]
+fn a_playing_video_needs_no_attention_until_its_next_frame() {
+    let mut p = Playback::new();
+    p.add(VIDEO_SB, r#"video/webm; codecs="vp8""#);
+    p.append(VIDEO_SB, VIDEO, 0..3);
+    p.settle();
+    p.advance(Duration::ZERO);
+    assert_eq!(p.player.next_advance(p.now), None);
+
+    p.player.play(p.now);
+    p.frames.clear();
+    let mut late = Vec::new();
+    let mut wakeups = 0;
+    while p.position() < 0.5 {
+        let wait = p.player.next_advance(p.now).unwrap() - p.now;
+        assert!(!wait.is_zero(), "at {}", p.position());
+        std::thread::sleep(wait);
+        let shown = p.frames.len();
+        p.advance(wait);
+        wakeups += 1;
+        late.extend(p.frames[shown..].iter().map(|pts| p.position() - pts));
+    }
+    assert!(p.frames.len() > 4, "{:?}", p.frames);
+    assert!(late.iter().all(|by| by.abs() < 0.005), "{late:?}");
+    // At most one every 16 ms, and one for each frame.
+    assert!(wakeups <= 34 + p.frames.len(), "{wakeups} wakeups");
+}

@@ -127,6 +127,9 @@ pub(crate) trait EventLoopScheduler {
     fn has_pending_loads(&self) -> bool;
     /// Whether any `<video>`/`<audio>` element is actively playing or decoding frames.
     fn has_active_media(&self) -> bool;
+    /// When [`Self::advance_media`] has something to do, unless something
+    /// changes before that. `None` without active media.
+    fn next_media_deadline(&self, now: Instant) -> Option<Instant>;
     /// Advance media playback clocks, upload newly decoded video frames into
     /// Blitz, and deliver `timeupdate`/`resize`/`ended` events.
     fn advance_media(&mut self, now: Instant) -> bool;

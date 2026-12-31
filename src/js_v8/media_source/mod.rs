@@ -15,7 +15,7 @@ pub(super) mod frame_callbacks;
 mod mime;
 mod source_buffer_cb;
 
-pub(super) use clock::{advance_players, has_active_players, has_pending_decodes};
+pub(super) use clock::{advance_players, has_active_players, has_pending_decodes, next_advance};
 pub(super) use mime::{MediaType, can_play_type, codec_named};
 pub(super) use source_buffer_cb::ranges_to_js;
 

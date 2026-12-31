@@ -18,6 +18,7 @@ mod readiness;
 mod readiness_tests;
 #[cfg(test)]
 mod tests;
+mod wakeups;
 
 use super::audio::AudioSink;
 use super::coded_frame::{TrackInfo, TrackType, secs_to_us, us_to_secs};

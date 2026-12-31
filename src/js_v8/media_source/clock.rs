@@ -14,6 +14,16 @@ pub(in crate::js_v8) fn has_active_players(registry: &NodeRegistry) -> bool {
         || registry.media.has_pending()
 }
 
+/// When [`advance_players`] has something to do, unless something changes
+/// before that.
+pub(in crate::js_v8) fn next_advance(registry: &NodeRegistry, now: Instant) -> Option<Instant> {
+    if registry.media.has_pending() {
+        return Some(now);
+    }
+    let players = registry.media_players.borrow();
+    players.values().filter_map(|it| it.next_advance(now)).min()
+}
+
 /// True if any background FFmpeg decoder producer is awaiting its first decoded frame.
 pub(in crate::js_v8) fn has_pending_decodes(registry: &NodeRegistry) -> bool {
     registry

@@ -180,7 +180,13 @@ pub(crate) fn pump_ready_work_with_clock(
         }
 
         let next_timer = runtime.next_deadline();
-        let next_frame = needs_frames(runtime).then_some(scheduler.next_frame());
+        // Decoders work in real time. On a standing clock, turn after turn
+        // gives them some.
+        let next_frame = if clock.is_standing() {
+            needs_frames(runtime).then_some(scheduler.next_frame())
+        } else {
+            scheduler.frame_deadline(now, runtime)
+        };
         let scheduled = [next_timer, next_frame].into_iter().flatten().min();
 
         if scheduled.is_none() && runtime.has_pending_loads() {

@@ -55,6 +55,12 @@ impl DisplayingVideoSink {
         }
     }
 
+    /// The time of the frame that comes after the displayed one, if it is
+    /// decoded already.
+    pub(crate) fn next_frame_secs(&self) -> Option<f64> {
+        self.next_frame.as_ref().map(|frame| frame.pts_secs)
+    }
+
     /// How far `current_time_secs` is past the end of the displayed frame.
     pub(crate) fn lag_secs(&self, current_time_secs: f64) -> f64 {
         self.current_frame.as_ref().map_or(0.0, |frame| {

@@ -181,6 +181,20 @@ impl FrameScheduler {
         }
     }
 
+    /// When the next frame is due: the next one of the cadence for what changes
+    /// with every frame, a later one for media that has nothing new by then.
+    pub(crate) fn frame_deadline(
+        &self,
+        now: Instant,
+        runtime: &dyn EventLoopScheduler,
+    ) -> Option<Instant> {
+        if runtime.has_animation_frame_callbacks() || runtime.is_animating() {
+            return Some(self.next_frame);
+        }
+        let media = runtime.next_media_deadline(now)?;
+        Some(media.max(self.next_frame))
+    }
+
     /// Earliest future wakeup required for timers, pending animation frames,
     /// active media, or in-flight resource loads.
     pub fn next_deadline(
@@ -190,7 +204,7 @@ impl FrameScheduler {
         pending_load_poll: Duration,
     ) -> Option<Instant> {
         let next_timer = runtime.next_deadline();
-        let next_frame = needs_frames(runtime).then_some(self.next_frame);
+        let next_frame = self.frame_deadline(now, runtime);
         let next_load = runtime.has_pending_loads().then(|| now + pending_load_poll);
         [next_timer, next_frame, next_load]
             .into_iter()

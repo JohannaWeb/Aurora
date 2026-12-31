@@ -145,6 +145,10 @@ impl EventLoopScheduler for MockRuntime {
         false
     }
 
+    fn next_media_deadline(&self, _now: Instant) -> Option<Instant> {
+        None
+    }
+
     fn advance_media(&mut self, _now: Instant) -> bool {
         false
     }
