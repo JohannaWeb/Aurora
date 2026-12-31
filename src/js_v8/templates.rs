@@ -29,14 +29,15 @@ pub(super) enum TemplateKind {
 /// What the ID in an object's internal fields refers to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum NativeTag {
-    /// A node wrapper, `classList`, `NamedNodeMap`, or `ElementInternals`
-    /// backed by a `NodeRegistry` node ID.
+    /// A node wrapper, `classList`, or `ElementInternals` backed by a
+    /// `NodeRegistry` node ID.
     Node = 1,
     /// An element's inline `.style` declaration backed by a node ID.
     Style = 2,
     /// A `getComputedStyle(el, pseudo)` declaration backed by a target ID.
     ComputedStyle = 3,
-    /// A `NodeList` or `HTMLCollection` backed by its root's node ID.
+    /// A `NodeList`, `HTMLCollection` or `NamedNodeMap` backed by its root's
+    /// node ID.
     Collection = 4,
 }
 

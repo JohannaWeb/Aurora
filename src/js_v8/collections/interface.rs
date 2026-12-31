@@ -1,14 +1,14 @@
-//! The `NodeList` and `HTMLCollection` interface objects.
+//! The `NodeList`, `HTMLCollection` and `NamedNodeMap` interface objects.
 
 use v8::MapFnTo;
 
-use super::super::node_create::v8_str;
+use super::super::node_create::{install_map_methods, v8_str};
 use super::super::registry::NodeRegistry;
 use super::super::runtime::type_error;
 use super::super::templates::{self, TemplateKind};
 use super::{FIELD_COUNT, handlers, nodes};
 
-/// Defines both interfaces on the current context's global.
+/// Defines the interfaces on the current context's global.
 pub(in crate::js_v8) fn install(scope: &mut v8::PinScope<'_, '_>, registry: &NodeRegistry) {
     let iterable = ["entries", "keys", "values", "forEach"];
     define(
@@ -23,6 +23,13 @@ pub(in crate::js_v8) fn install(scope: &mut v8::PinScope<'_, '_>, registry: &Nod
         registry,
         TemplateKind::HtmlCollection,
         "HTMLCollection",
+        &[],
+    );
+    define(
+        scope,
+        registry,
+        TemplateKind::NamedNodeMap,
+        "NamedNodeMap",
         &[],
     );
 }
@@ -44,7 +51,7 @@ fn define(
     let instance = interface.instance_template(scope);
     instance.set_internal_field_count(FIELD_COUNT);
     instance.set_indexed_property_handler(handlers::indexed());
-    if kind == TemplateKind::HtmlCollection {
+    if kind != TemplateKind::NodeList {
         instance.set_named_property_handler(handlers::named());
     }
     templates::store(scope, registry, kind, instance);
@@ -77,6 +84,9 @@ fn define(
         let method = function(scope, name, "namedItem", 1, named_item);
         let key = v8_str(scope, "namedItem");
         prototype.set(scope, key.into(), method.into());
+    }
+    if kind == TemplateKind::NamedNodeMap {
+        install_map_methods(scope, prototype);
     }
     use v8::PropertyAttribute as Attribute;
     let key = v8_str(scope, "values");

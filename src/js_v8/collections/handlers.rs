@@ -5,7 +5,7 @@ use super::super::node_create::v8_str;
 use super::super::registry::NodeRegistry;
 use super::super::runtime::type_error;
 use super::super::templates;
-use super::{names, nodes};
+use super::{View, names, nodes, view_of};
 use crate::dom::NodePtr;
 
 type Args<'s> = v8::PropertyCallbackArguments<'s>;
@@ -123,7 +123,8 @@ pub(super) fn find<'s>(
     collection: v8::Local<v8::Object>,
     name: &str,
 ) -> Option<v8::Local<'s, v8::Value>> {
-    if !crate::dom::may_be_named(name) {
+    let attributes = view_of(scope, collection)? == View::Attributes;
+    if !attributes && !crate::dom::may_be_named(name) {
         return None;
     }
     let nodes = nodes(scope, collection)?;

@@ -189,7 +189,6 @@
         configurable: true
     });
 
-    globalThis.NamedNodeMap = function NamedNodeMap() {};
     globalThis.DOMTokenList = function DOMTokenList() {};
     globalThis.MutationRecord = function MutationRecord() {};
     globalThis.Range = function Range() {};

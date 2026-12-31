@@ -18,6 +18,7 @@ use crate::js_v8::style_class::style;
 use crate::js_v8::templates::{self, TemplateKind};
 use crate::js_v8::tree::mutation;
 
+pub(super) use attributes::install_map_methods;
 pub(super) use geometry::layout_metric;
 pub(super) use identity::{NODE_ID, private_key};
 pub(super) use identity::{

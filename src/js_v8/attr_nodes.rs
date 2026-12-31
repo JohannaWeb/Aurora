@@ -34,6 +34,15 @@ pub(super) fn of_element(
     })
 }
 
+/// The nodes for all attributes of `element`, in order.
+pub(super) fn all_of_element(registry: &Rc<NodeRegistry>, element: &NodePtr) -> Vec<NodePtr> {
+    let attributes = element.read_attributes(<[_]>::to_vec).unwrap_or_default();
+    attributes
+        .iter()
+        .map(|attribute| of_element(registry, element, attribute))
+        .collect()
+}
+
 fn attach(registry: &Rc<NodeRegistry>, element: &NodePtr, node: &NodePtr) {
     edit::attach_attr(node, element);
     let id = registry.register(element.clone());

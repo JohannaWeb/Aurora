@@ -1,4 +1,4 @@
-//! `NodeList` and `HTMLCollection`.
+//! `NodeList`, `HTMLCollection` and `NamedNodeMap`.
 //! <https://dom.spec.whatwg.org/#old-style-collections>
 //!
 //! A collection's object holds what it shows and of which node. The nodes
@@ -11,10 +11,10 @@ use std::rc::Rc;
 
 use super::bindings::ToJs;
 use super::dom_impl::collected;
-use super::node_create::v8_str;
+use super::node_create::{NodeData, v8_str};
 use super::registry::NodeRegistry;
 use super::templates::{self, TemplateKind};
-use crate::dom::{NodePtr, version};
+use crate::dom::{AttributeExt, NodePtr, version};
 
 pub(super) use interface::install;
 
@@ -41,10 +41,12 @@ pub(super) enum View {
     OnWindow,
     /// The same for `document.all[name]`.
     OnAll,
+    /// The attribute nodes of an element.
+    Attributes,
 }
 
 impl View {
-    const ALL: [View; 16] = [
+    const ALL: [View; 17] = [
         View::Fixed,
         View::ChildNodes,
         View::ByName,
@@ -61,11 +63,13 @@ impl View {
         View::Scripts,
         View::OnWindow,
         View::OnAll,
+        View::Attributes,
     ];
 
     fn template(self) -> TemplateKind {
         match self {
             View::Fixed | View::ChildNodes | View::ByName => TemplateKind::NodeList,
+            View::Attributes => TemplateKind::NamedNodeMap,
             _ => TemplateKind::HtmlCollection,
         }
     }
@@ -78,8 +82,9 @@ impl View {
         ))
     }
 
-    fn nodes(self, root: &NodePtr, name: &str) -> Vec<NodePtr> {
+    fn nodes(self, registry: &Rc<NodeRegistry>, root: &NodePtr, name: &str) -> Vec<NodePtr> {
         match self {
+            View::Attributes => super::attr_nodes::all_of_element(registry, root),
             View::Fixed => Vec::new(),
             View::ChildNodes => super::node_create::child_nodes_of(root),
             View::ByName => collected::by_name(root, name),
@@ -215,11 +220,16 @@ fn nodes<'s>(
     let version = view.version() as f64;
     if field(scope, VERSION)?.number_value(scope)? == version {
         #[cfg(debug_assertions)]
-        check(scope, &registry, known, &view.nodes(&root, &name));
+        check(
+            scope,
+            &registry,
+            known,
+            &view.nodes(&registry, &root, &name),
+        );
         return Some(known);
     }
     let scope = &mut v8::ContextScope::new(scope, context);
-    let nodes = array(scope, &registry, view.nodes(&root, &name));
+    let nodes = array(scope, &registry, view.nodes(&registry, &root, &name));
     object.set_internal_field(NODES, nodes.into());
     // Asked again: wrapping a `<template>` links its contents to it.
     let version = v8::Number::new(scope, view.version() as f64);
@@ -227,9 +237,44 @@ fn nodes<'s>(
     Some(nodes)
 }
 
-/// The names a collection's elements can be found by: their `id`, and their
-/// `name` if they are HTML elements.
+/// The view that the collection `object` has.
+fn view_of(scope: &v8::PinScope<'_, '_>, object: v8::Local<v8::Object>) -> Option<View> {
+    templates::collection_root(scope, object, FIELD_COUNT)?;
+    let view: v8::Local<v8::Value> = object.get_internal_field(scope, VIEW)?.try_into().ok()?;
+    View::ALL.get(view.uint32_value(scope)? as usize).copied()
+}
+
+/// The element whose attributes `object`, of the current window, shows.
+pub(super) fn attributes_element(
+    scope: &v8::PinScope<'_, '_>,
+    object: v8::Local<v8::Object>,
+) -> Option<NodeData> {
+    let id = templates::collection_root(scope, object, FIELD_COUNT)?;
+    if view_of(scope, object)? != View::Attributes
+        || object.get_creation_context(scope)? != scope.get_current_context()
+    {
+        return None;
+    }
+    let registry = scope.get_current_context().get_slot::<NodeRegistry>()?;
+    let node = registry.lookup(id)?;
+    let document = registry.document.borrow().clone()?;
+    Some(NodeData {
+        node,
+        registry,
+        document,
+    })
+}
+
+/// The names a collection's nodes can be found by: an attribute's own, or an
+/// element's `id`, and its `name` if it is an HTML element.
 fn names(node: &NodePtr) -> Vec<String> {
+    if let Some(attribute) = node.attr() {
+        let name = attribute.qualified_name().into_owned();
+        // Of an HTML element, only names in lowercase count.
+        let hidden = name.bytes().any(|byte| byte.is_ascii_uppercase())
+            && node.attr_element().is_some_and(|element| element.is_html());
+        return if hidden { Vec::new() } else { vec![name] };
+    }
     let name = node.attribute("name").filter(|_| node.is_html());
     let mut names: Vec<_> = node.attribute("id").into_iter().chain(name).collect();
     names.dedup();

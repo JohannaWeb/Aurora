@@ -97,6 +97,32 @@ fn v8_attributes_map_and_names() {
     );
 }
 
+/// React empties an element this way before it fills it in again.
+#[test]
+fn v8_the_attributes_map_is_live() {
+    assert_eq!(
+        eval(
+            r#"(() => {
+            const d = document.getElementById('d'), map = d.attributes;
+            const out = [map === d.attributes, map instanceof NamedNodeMap, String(map), map.length];
+            d.setAttribute('title', 'new');
+            out.push(map.length, map[2].name, map.title.value, map.title === map[2], map.item(2) === map[2],
+                'title' in map, 'nope' in map, typeof map.length, Object.keys(map).join('/'));
+            d.setAttribute('length', '9');
+            out.push(map.length, map.getNamedItem('length').value);
+            d.setAttributeNS(null, 'Upper', '');
+            out.push(map.Upper, map.length);
+            let rounds = 0;
+            while (map.length && rounds < 9) { d.removeAttributeNode(map[0]); rounds++; }
+            out.push(rounds, map.length, map[0], d.hasAttributes(), d.outerHTML.startsWith('<div>'));
+            return out.map(String).join();
+        })()"#
+        ),
+        "true,true,[object NamedNodeMap],2,3,title,new,true,true,true,false,number,0/1/2,4,9,\
+         undefined,5,5,0,undefined,false,true"
+    );
+}
+
 #[test]
 fn v8_attributes_have_a_document_position() {
     assert_eq!(
