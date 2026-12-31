@@ -3,7 +3,7 @@
 //!
 //! <https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element>,
 //! for classic scripts. Parser-inserted scripts are run by the page loader
-//! instead, and innerHTML never runs scripts, so only elements made with
+//! instead, except `async` ones ([`parsed`]), and innerHTML never runs scripts, so only elements made with
 //! `createElement("script")` start here. External ones load and run later;
 //! inline ones run during the insertion that connected them (see
 //! [`run_inline`]). Not covered yet: module scripts, clones of unstarted
@@ -27,6 +27,8 @@ pub(super) struct Scripts {
     /// Started inline scripts, for the inserting call to run before it
     /// returns.
     inline: Vec<NodePtr>,
+    /// The `load` event is due once the `async` scripts of the markup ran.
+    load_event_waits: bool,
 }
 
 struct LoadingScript {
@@ -35,6 +37,8 @@ struct LoadingScript {
     load: Option<TextLoad>,
     /// Runs after the in-order scripts that started before it.
     in_order: bool,
+    /// The `load` event of the page waits for it.
+    delays_load_event: bool,
 }
 
 impl LoadingScript {
@@ -130,7 +134,38 @@ fn prepare(registry: &Rc<NodeRegistry>, node: &NodePtr) {
         node: node.clone(),
         load,
         in_order,
+        delays_load_event: false,
     });
+}
+
+/// The page loader is downloading `node`, an `async` script of the markup.
+pub(super) fn parsed(registry: &NodeRegistry, node: NodePtr, load: TextLoad) {
+    registry.scripts.borrow_mut().loading.push(LoadingScript {
+        node,
+        load: Some(load),
+        in_order: false,
+        delays_load_event: true,
+    });
+}
+
+/// Everything else that the `load` event waits for is done.
+pub(super) fn end_page_load(registry: &NodeRegistry) {
+    registry.scripts.borrow_mut().load_event_waits = true;
+}
+
+/// Whether the `load` event is still to come, after [`end_page_load`].
+pub(super) fn load_event_waits(registry: &NodeRegistry) -> bool {
+    registry.scripts.borrow().load_event_waits
+}
+
+/// Whether to fire the `load` event now. Says so once.
+pub(super) fn take_load_event(registry: &NodeRegistry) -> bool {
+    let mut scripts = registry.scripts.borrow_mut();
+    let is_due = scripts.load_event_waits && !scripts.loading.iter().any(|it| it.delays_load_event);
+    if is_due {
+        scripts.load_event_waits = false;
+    }
+    is_due
 }
 
 /// Runs the inline scripts that the last insertion started, in tree order,
@@ -159,8 +194,11 @@ pub(super) fn run_inline(scope: &mut v8::PinScope<'_, '_>, registry: &Rc<NodeReg
     }
 }
 
+/// Whether there is a script to wait for. Until the page loader is done with
+/// the others, that doesn't go for `async` ones of the markup.
 pub(super) fn has_pending(registry: &NodeRegistry) -> bool {
-    !registry.scripts.borrow().loading.is_empty()
+    let scripts = registry.scripts.borrow();
+    scripts.load_event_waits || scripts.loading.iter().any(|it| !it.delays_load_event)
 }
 
 pub(super) fn has_ready(registry: &NodeRegistry) -> bool {

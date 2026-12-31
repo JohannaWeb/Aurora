@@ -15,12 +15,9 @@ impl TextLoad {
     pub(crate) fn fetch(
         operation: impl FnOnce() -> Result<String, String> + Send + 'static,
     ) -> Self {
-        let load = Self(Default::default());
+        let load = Self::pending();
         let result = load.clone();
-        let fetch = move || {
-            let source = operation();
-            *result.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(source);
-        };
+        let fetch = move || result.finish(operation());
         // Replayed resources must not depend on thread scheduling.
         if crate::fetch::replay::start_time_ms().is_some() {
             fetch();
@@ -28,6 +25,15 @@ impl TextLoad {
             std::thread::spawn(fetch);
         }
         load
+    }
+
+    /// One that is to be [finished](Self::finish) by whoever loads it.
+    pub(crate) fn pending() -> Self {
+        Self(Default::default())
+    }
+
+    pub(crate) fn finish(&self, result: Result<String, String>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
     }
 
     pub fn is_finished(&self) -> bool {

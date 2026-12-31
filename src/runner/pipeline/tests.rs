@@ -49,7 +49,7 @@ fn find_body_attribute(node: &crate::dom::NodePtr, name: &str) -> Option<String>
     node.subtree().find_map(|node| node.attribute(name))
 }
 
-fn headless_identity() -> Identity {
+pub(super) fn headless_identity() -> Identity {
     Identity::new(
         "did:headless:test",
         "Headless",

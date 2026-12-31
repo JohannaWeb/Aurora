@@ -10,6 +10,9 @@ mod document;
 mod pump;
 #[cfg(test)]
 mod pump_tests;
+mod script_fetch;
+#[cfg(test)]
+mod script_order_tests;
 mod scripts;
 #[cfg(test)]
 mod tests;

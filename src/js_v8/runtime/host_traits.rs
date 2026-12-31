@@ -277,6 +277,19 @@ impl crate::js_engine::JsRuntime for V8Runtime {
         self.fire_lifecycle_event("load");
     }
 
+    fn run_async_script(&mut self, node: &NodePtr, load: crate::blitz_document::TextLoad) {
+        super::super::script_load::parsed(&self.registry, node.clone(), load);
+    }
+
+    fn fire_load_after_scripts(&mut self) {
+        super::super::script_load::end_page_load(&self.registry);
+        self.fire_due_load();
+    }
+
+    fn awaits_load(&self) -> bool {
+        super::super::script_load::load_event_waits(&self.registry)
+    }
+
     fn has_ready_work(&self, now: Instant) -> bool {
         use crate::js_engine::EventLoopScheduler;
         self.has_animation_frame_callbacks()

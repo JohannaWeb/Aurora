@@ -271,5 +271,12 @@ pub(crate) trait JsRuntime: EventLoopScheduler + InputDispatcher + NavigationHos
 
     fn fire_dom_content_loaded(&mut self);
     fn fire_load(&mut self);
+    /// Runs `node`, an `async` script of the page's markup, once it has loaded.
+    fn run_async_script(&mut self, node: &NodePtr, load: crate::blitz_document::TextLoad);
+    /// Fires `load` once the `async` scripts have run. That is now if there
+    /// are none left, or else from the event loop.
+    fn fire_load_after_scripts(&mut self);
+    /// Whether that is still to come.
+    fn awaits_load(&self) -> bool;
     fn has_ready_work(&self, now: Instant) -> bool;
 }

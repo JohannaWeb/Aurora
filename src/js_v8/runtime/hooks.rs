@@ -233,6 +233,15 @@ impl V8Runtime {
         !ready.is_empty()
     }
 
+    /// Fires `load` if it only waited for scripts that have run by now.
+    pub(super) fn fire_due_load(&mut self) -> bool {
+        let is_due = super::super::script_load::take_load_event(&self.registry);
+        if is_due {
+            crate::js_engine::JsRuntime::fire_load(self);
+        }
+        is_due
+    }
+
     /// Fires `resize` at `window` and `visualViewport`, and `change` at any
     /// tracked `MediaQueryList` whose result flipped, when the viewport changed.
     pub(super) fn fire_resize_event(&mut self) -> bool {

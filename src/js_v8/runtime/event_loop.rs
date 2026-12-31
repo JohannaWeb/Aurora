@@ -7,6 +7,7 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
     fn run_tasks(&mut self, now: Instant, until: Option<Instant>) -> bool {
         let delivered = self.run_history_tasks()
             | self.run_inserted_scripts()
+            | self.fire_due_load()
             | self.deliver_image_events()
             | self.deliver_link_events()
             | self.fire_resize_event()

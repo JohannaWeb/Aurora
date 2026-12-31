@@ -7,8 +7,22 @@ pub(crate) enum ScriptSource {
     External(String),
 }
 
+/// When a script runs.
+/// <https://html.spec.whatwg.org/multipage/scripting.html#prepare-the-script-element>
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScriptTiming {
+    /// In its place in the document. Those after it wait.
+    Blocking,
+    /// After all blocking ones, in document order.
+    Deferred,
+    /// Whenever it has arrived, once the blocking ones above it are done. Only
+    /// the `load` event waits for it.
+    Async,
+}
+
 pub(crate) struct ExtractedScript {
     pub(crate) source: ScriptSource,
+    pub(crate) timing: ScriptTiming,
     pub(crate) node: NodePtr,
 }
 
@@ -36,8 +50,18 @@ fn extracted_script(node: NodePtr) -> Option<ExtractedScript> {
             ScriptSource::Inline(node.read_children(texts))
         }
     };
-    let is_empty = matches!(&source, ScriptSource::Inline(content) if content.is_empty());
-    (!is_empty).then_some(ExtractedScript { source, node })
+    // Inline scripts have nothing to wait for.
+    let timing = match &source {
+        ScriptSource::Inline(content) if content.is_empty() => return None,
+        ScriptSource::External(_) if node.has_attribute("async") => ScriptTiming::Async,
+        ScriptSource::External(_) if node.has_attribute("defer") => ScriptTiming::Deferred,
+        _ => ScriptTiming::Blocking,
+    };
+    Some(ExtractedScript {
+        source,
+        timing,
+        node,
+    })
 }
 
 /// Mirrors the HTML spec's "JavaScript MIME type essence match": a missing or

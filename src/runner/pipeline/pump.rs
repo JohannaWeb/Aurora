@@ -73,7 +73,7 @@ pub(super) fn pump_ready_work(
     boot: BootPump,
 ) {
     if boot == BootPump::Drain {
-        let _ = drain_ready_work_with_clock(runtime, &mut SystemPumpClock);
+        drain_ready_work(runtime);
         return;
     }
     let explicit_boot_ms = env::var("AURORA_BOOT_REAL_MS")
@@ -93,6 +93,11 @@ pub(super) fn pump_ready_work(
         media_budget,
         &mut clock,
     );
+}
+
+/// Run the work that is due now, for a short while at most.
+pub(super) fn drain_ready_work(runtime: &mut dyn EventLoopScheduler) {
+    let _ = drain_ready_work_with_clock(runtime, &mut SystemPumpClock);
 }
 
 /// Run turns while any phase has work that is due now, never sleeping for a
