@@ -47,6 +47,17 @@ fn read_style_map(node: &NodePtr) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
+/// Sets a property, or removes it if `value` is empty. Returns whether that
+/// changed anything: if not, the attribute isn't written.
+/// <https://drafts.csswg.org/cssom/#set-a-css-declaration>
+fn set_declaration(style: &mut BTreeMap<String, String>, name: String, value: String) -> bool {
+    if value.is_empty() {
+        return style.remove(&name).is_some();
+    }
+    let old = style.insert(name, value.clone());
+    old.is_none_or(|old| old != value)
+}
+
 /// Writes `style` back as the element's style attribute. Every CSSOM setter is
 /// `[CEReactions]`: an observed `style` attribute's `attributeChangedCallback`
 /// runs before the setter returns, not later with stale old/new values.
@@ -146,13 +157,7 @@ fn set_property(
     };
 
     let mut style = read_style_map(&style_data.node);
-    let mutated = if v.is_empty() {
-        style.remove(&k).is_some()
-    } else {
-        style.insert(k, v);
-        true
-    };
-    if mutated {
+    if set_declaration(&mut style, k, v) {
         commit_style_map(scope, &style_data, &style);
     }
 }
@@ -279,13 +284,7 @@ fn named_setter(
         value.to_rust_string_lossy(scope)
     };
     let mut style = read_style_map(&style_data.node);
-    let mutated = if val.is_empty() {
-        style.remove(&css_name).is_some()
-    } else {
-        style.insert(css_name, val);
-        true
-    };
-    if mutated {
+    if set_declaration(&mut style, css_name, val) {
         commit_style_map(scope, &style_data, &style);
     }
     v8::Intercepted::kYes

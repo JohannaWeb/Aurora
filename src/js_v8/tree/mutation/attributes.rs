@@ -76,6 +76,12 @@ pub(super) fn apply_attribute_edit(
         link_load::attr_changed(registry, node);
     }
     mutation_observer::queue_attribute(registry, target_id, (None, name), old_value.as_deref());
+    result.changed = true;
+    // Scripts often write the class or style that an element already has.
+    // Observers hear of it, but nothing looks different.
+    if matches!(name, "class" | "style") && old_value.as_ref() == new_value {
+        return result;
+    }
     registry.mark_style_dirty(node);
 
     result.render_synced = match new_value {
@@ -88,7 +94,6 @@ pub(super) fn apply_attribute_edit(
     if matches!(name, "value" | "type") {
         crate::js_v8::editing::changed_in_markup(registry, node);
     }
-    result.changed = true;
     result
 }
 
