@@ -14,6 +14,7 @@ pub(super) mod frames;
 mod globals;
 mod hooks;
 mod host_traits;
+mod inbox;
 pub(super) mod message_ports;
 pub(super) mod messages;
 mod network;
@@ -46,7 +47,8 @@ fn ensure_platform() {
         if let Some(flags) = super::determinism::v8_flags() {
             v8::V8::set_flags_from_string(&flags);
         }
-        let platform = v8::new_default_platform(0, false).make_shared();
+        // Unprotected: other threads have engines too.
+        let platform = v8::new_custom_platform(0, false, true, inbox::Platform).make_shared();
         v8::V8::initialize_platform(platform);
         v8::V8::initialize();
     });
@@ -62,6 +64,9 @@ pub(crate) struct V8Runtime {
     // and `registry` drops while the isolate is alive and entered, before
     // `OwnedIsolate::drop` exits and disposes V8.
     isolate: v8::OwnedIsolate,
+    /// Has no handles, and goes after the isolate, which may post tasks until
+    /// it is disposed.
+    inbox: inbox::Registered,
 }
 
 /// RAII entry into this runtime's isolate.
@@ -226,6 +231,7 @@ impl Drop for V8Runtime {
         self.window.borrow_mut().timers.clear();
         self.window.borrow_mut().animation_frames.clear();
         self.network_tasks.borrow_mut().clear();
+        self.inbox.clear();
         self.registry.clear_v8_handles();
     }
 }

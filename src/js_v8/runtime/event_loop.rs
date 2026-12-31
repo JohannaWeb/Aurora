@@ -16,6 +16,7 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
             | self.update_resize_observations();
         let mut active = delivered;
         let _entered = self.entered();
+        active |= self.inbox.run(&mut self.isolate);
         active |= messages::deliver(&mut self.isolate, &self.context, &self.window);
         active |= message_ports::deliver(&mut self.isolate, &self.context, &self.window);
         active |= Self::run_timers(&mut self.isolate, &self.context, &self.window, now, until);
@@ -113,6 +114,9 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
+        if self.inbox.has_ready() {
+            return Some(crate::clock::now());
+        }
         let next = |window: &std::cell::RefCell<super::WindowCapture>| {
             let window = window.borrow();
             if !window.messages.is_empty() || window.port_messages.has_ready() {

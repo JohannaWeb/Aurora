@@ -13,6 +13,7 @@ pub fn open(input: WindowInput) -> Result<(), String> {
     crate::clipboard::use_system();
     let event_loop =
         EventLoop::new().map_err(|error| format!("failed to create event loop: {error}"))?;
+    crate::wake::set_window(event_loop.create_proxy());
     let mut app = AuroraApp::with_profile(input);
     event_loop
         .run_app(&mut app)

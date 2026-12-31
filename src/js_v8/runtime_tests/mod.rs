@@ -73,6 +73,7 @@ mod timer_budget;
 mod uncaught_exceptions;
 mod unhandled_rejections;
 mod user_activation;
+mod web_assembly;
 mod web_headers;
 mod web_request;
 mod web_url;

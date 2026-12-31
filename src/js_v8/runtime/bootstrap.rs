@@ -19,6 +19,7 @@ impl V8Runtime {
     ) -> Self {
         ensure_platform();
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
+        let inbox = super::inbox::Registered::new(&isolate);
         isolate.set_promise_reject_callback(super::rejections::track);
         isolate.add_message_listener(super::script_errors::on_message);
         isolate.set_capture_stack_trace_for_uncaught_exceptions(true, 20);
@@ -45,6 +46,7 @@ impl V8Runtime {
         unsafe { isolate.exit() };
         Self {
             isolate,
+            inbox,
             context,
             window,
             network_tasks,
