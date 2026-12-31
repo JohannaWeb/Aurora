@@ -4,6 +4,7 @@ use super::AuroraApp;
 use crate::render::SnapshotRebuildReason;
 
 impl AuroraApp {
+    /// Runs what is due on the page. Returns whether to draw the window again.
     pub(in crate::window) fn run_frame_tasks(&mut self) -> bool {
         let nav_committed = self.poll_pending_navigation();
         let now = crate::clock::now();
@@ -15,7 +16,6 @@ impl AuroraApp {
         // Where page script scrolled to, between frames or during this one.
         let mut scrolled_to = None;
 
-        let mut media_advanced = false;
         let tab = &mut self.tabs[self.active];
         if let Some(runtime) = tab.input.runtime.as_mut() {
             scrolled_to = runtime.take_scroll_request();
@@ -29,8 +29,9 @@ impl AuroraApp {
                 |rt| rt.perform_style_and_layout(),
                 |_| false,
             );
-            media_advanced = outcome.media_advanced
-                || (runtime.has_active_media() && runtime.advance_media(now));
+            if !outcome.media_advanced && runtime.has_active_media() {
+                runtime.advance_media(now);
+            }
             if outcome.needs_reflow {
                 runtime_dirtied_blitz = true;
                 needs_reflow = true;
@@ -50,13 +51,12 @@ impl AuroraApp {
             .blitz_doc
             .as_ref()
             .is_some_and(|doc| doc.borrow().has_delivered_resources());
-        let needs_redraw = media_advanced || scrolled_to.is_some() || blitz_delivered;
         if needs_reflow || blitz_delivered {
             self.perform_sync_reflow();
         }
         let prev_fs = self.fullscreen;
         self.sync_fullscreen();
-        needs_reflow || needs_redraw || nav_committed || self.fullscreen != prev_fs
+        nav_committed || self.fullscreen != prev_fs || self.is_outdated()
     }
 
     /// Lays the page out again now, at the window's current size.

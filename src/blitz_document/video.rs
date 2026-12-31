@@ -110,6 +110,10 @@ impl BlitzDocument {
             .collect()
     }
 
+    pub(crate) fn has_pending_gpu_video_frames(&self) -> bool {
+        !self.pending_gpu_video_frames.is_empty()
+    }
+
     /// Active video `Blob::id()` handles currently referenced by this document.
     pub(crate) fn active_video_blob_ids(&self) -> HashSet<u64> {
         self.video_image_handles

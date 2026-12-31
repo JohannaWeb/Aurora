@@ -12,18 +12,11 @@ pub(super) use clicks::Clicks;
 use super::app::AuroraApp;
 use std::sync::Arc;
 use vello::wgpu::PresentMode;
-use winit::event::{ElementState, StartCause, WindowEvent};
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::ControlFlow;
 use winit::window::Window;
 
 impl winit::application::ApplicationHandler for AuroraApp {
-    fn new_events(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, cause: StartCause) {
-        if matches!(cause, StartCause::ResumeTimeReached { .. }) {
-            self.request_redraw();
-        }
-        self.schedule_next_frame(event_loop);
-    }
-
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         let viewport = *self.input().viewport.borrow();
         let initial_width = viewport.width.max(1.0) as u32;
@@ -139,13 +132,14 @@ impl winit::application::ApplicationHandler for AuroraApp {
             .blitz_doc
             .as_ref()
             .is_some_and(|doc| doc.borrow().has_delivered_resources());
-        if (self.timer_is_due()
+        let is_due = self.timer_is_due()
             || self.has_active_media()
             || self.input().needs_reflow
             || runtime_dirty
-            || blitz_delivered)
-            && self.run_frame_tasks()
-        {
+            || blitz_delivered;
+        let now = crate::clock::now();
+        let bar_is_due = self.bar_deadline(now).is_some_and(|at| at <= now);
+        if (is_due && self.run_frame_tasks()) | self.take_pictures() | bar_is_due {
             self.request_redraw();
         }
         self.schedule_next_frame(event_loop);
@@ -191,16 +185,12 @@ impl AuroraApp {
 
     fn schedule_next_frame(&self, event_loop: &winit::event_loop::ActiveEventLoop) {
         let now = crate::clock::now();
-        let chrome_deadline = self.tab().chrome_deadline(now);
+        let bar_deadline = self.bar_deadline(now);
         let picture_deadline = self.picture_deadline(now);
-        let next_deadline = [
-            self.next_runtime_deadline(),
-            chrome_deadline,
-            picture_deadline,
-        ]
-        .into_iter()
-        .flatten()
-        .min();
+        let next_deadline = [self.next_runtime_deadline(), bar_deadline, picture_deadline]
+            .into_iter()
+            .flatten()
+            .min();
         if let Some(deadline) = next_deadline {
             event_loop.set_control_flow(ControlFlow::WaitUntil(crate::clock::to_real(deadline)));
         } else {

@@ -2,6 +2,9 @@ mod essentials;
 mod frame;
 mod navigation;
 pub(super) mod render;
+mod shown;
+#[cfg(test)]
+mod shown_tests;
 mod site_icon;
 mod tabs;
 #[cfg(test)]
@@ -55,7 +58,11 @@ pub(super) struct Tab {
     /// Cached Blitz content scene keyed by `(blitz_doc_ptr, width, height, scroll_y_bits, layout_gen)`
     /// so steady-state GPU video frames skip `blitz_paint::paint_scene` completely.
     cached_content_scene: Option<Scene>,
-    cached_content_key: Option<(usize, u32, u32, u64, u64)>,
+    cached_content_key: Option<shown::ContentKey>,
+    /// What the bar showed in the last frame.
+    shown_bar: Option<shown::BarKey>,
+    /// The document and layout that `chrome_dirty` accounts for.
+    bar_state: Option<(usize, u64)>,
 }
 
 impl Tab {
@@ -76,6 +83,8 @@ impl Tab {
             chrome_refreshed: None,
             cached_content_scene: None,
             cached_content_key: None,
+            shown_bar: None,
+            bar_state: None,
         }
     }
 }

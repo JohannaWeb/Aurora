@@ -24,9 +24,6 @@ impl AuroraApp {
 
         let mut scene = Scene::new();
         if !self.fullscreen {
-            if self.glass.poll() {
-                self.place_glass();
-            }
             let window = Rect::new(0.0, 0.0, f64::from(width), f64::from(height));
             self.glass.paint(&mut scene, &window);
             let props = self.chrome_props();
@@ -134,7 +131,7 @@ impl AuroraApp {
     /// Chrome props for the live window: every tab's label plus the active
     /// tab's URL, telemetry, and identity. Refreshes DOM-walked labels and
     /// node counters only for tabs marked `chrome_dirty`, and not every frame.
-    fn chrome_props(&mut self) -> ChromeProps {
+    pub(super) fn chrome_props(&mut self) -> ChromeProps {
         let now = crate::clock::now();
         for index in 0..self.tabs.len() {
             let tab = &mut self.tabs[index];
@@ -149,10 +146,8 @@ impl AuroraApp {
                 (tab.icon).update(&url, &tab.input.dom, &tab.input.identity);
                 tab.chrome_dirty = false;
             }
-            if tab.icon.poll() {
-                self.keep_essential_icon(index);
-            }
         }
+        self.tab_mut().shown_bar = Some(self.tab().bar_key());
         let label = |tab: &Tab| {
             let pinning = if tab.essential.is_some() {
                 Pinning::Pinned
@@ -282,7 +277,7 @@ fn renderer_for_surface<'a>(
     })
 }
 
-fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, height: u32) {
+pub(super) fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, height: u32) {
     let insets = app.insets();
     let page = insets.page_size(ViewportSize {
         width: width as f32,
@@ -302,20 +297,7 @@ fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, heigh
     scene.push_layer(Fill::NonZero, blend, 1.0, Affine::IDENTITY, &clip);
     if let Some(blitz_doc) = app.input().blitz_doc.as_ref().cloned() {
         let scroll_y = app.tab().scroll_y;
-        let doc_ptr = std::rc::Rc::as_ptr(&blitz_doc) as usize;
-        let (needs_repaint, layout_gen) = {
-            let d = blitz_doc.borrow();
-            (d.needs_repaint(), d.layout_generation())
-        };
-        let cache_key = (
-            doc_ptr,
-            width,
-            content_height,
-            scroll_y.to_bits(),
-            layout_gen,
-        );
-        if !needs_repaint
-            && app.tab().cached_content_key == Some(cache_key)
+        if app.tab().is_drawn(page)
             && let Some(cached) = app.tab().cached_content_scene.as_ref()
         {
             scene.append(cached, Some(place));
@@ -324,28 +306,20 @@ fn paint_content_layer(app: &mut AuroraApp, scene: &mut Scene, width: u32, heigh
         }
 
         let mut content_scene = Scene::new();
-        let (paint_result, post_layout_gen) = {
+        let paint_result = {
             let mut blitz_doc = blitz_doc.borrow_mut();
             blitz_doc.set_scroll_y(scroll_y);
-            let res = blitz_doc.paint_to_scene(&mut content_scene, width, content_height);
-            (res, blitz_doc.layout_generation())
+            blitz_doc.paint_to_scene(&mut content_scene, width, content_height)
         };
         match paint_result {
             PaintResult::PaintedCurrentFrame => {
-                let post_key = (
-                    doc_ptr,
-                    width,
-                    content_height,
-                    scroll_y.to_bits(),
-                    post_layout_gen,
-                );
                 app.tab_mut().frame_cache.record_successful_paint(
                     &content_scene,
                     width,
                     content_height,
                     Instant::now(),
                 );
-                app.tab_mut().cached_content_key = Some(post_key);
+                app.tab_mut().cached_content_key = app.tab().content_key(page);
                 app.tab_mut().cached_content_scene = Some(content_scene.clone());
             }
             PaintResult::PreservedLastGoodFrame => {}
