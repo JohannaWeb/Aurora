@@ -67,3 +67,37 @@ fn audio_queue_seeks_and_scales_playback_rate() {
     let clk = q.master_clock(t0).unwrap();
     assert!((clk - 1.45).abs() < 0.01, "got {clk}");
 }
+
+/// Every sample of a pure tone follows from the two before it. Where that does
+/// not hold there is a click.
+#[test]
+fn a_tone_has_no_clicks_at_any_device_rate() {
+    let tone = |at: f64| (std::f64::consts::TAU * 440.0 * at).sin() as f32;
+    for device_rate in [44_100, 48_000, 96_000] {
+        let mut q = AudioQueue {
+            playing: true,
+            ..Default::default()
+        };
+        q.push_chunks(
+            (0..50)
+                .map(|packet| DecodedAudioChunk {
+                    pts_secs: f64::from(packet) * 0.02,
+                    sample_rate: 48_000,
+                    channels: 2,
+                    samples: (0..960)
+                        .map(|i| tone(f64::from(packet * 960 + i) / 48_000.0))
+                        .flat_map(|sample| [sample, sample])
+                        .collect(),
+                })
+                .collect(),
+        );
+        let mut out = vec![0.0f32; device_rate as usize / 10 * 9 * 2];
+        for period in out.chunks_mut(512 * 2) {
+            q.render_f32(period, device_rate, 2, Instant::now());
+        }
+        let worst = (0..out.len() / 2)
+            .map(|i| (out[i * 2] - tone(i as f64 / f64::from(device_rate))).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 0.002, "off by {worst} at {device_rate} Hz");
+    }
+}

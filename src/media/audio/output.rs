@@ -180,17 +180,38 @@ impl AudioSink {
     }
 }
 
+/// The device's preferred format at the rate the decoder's output has, so that
+/// samples only have to be copied. By default `cpal` takes 44,100 Hz wherever
+/// it can, also from sound servers that run at 48,000 Hz themselves.
+#[cfg(feature = "media-ffmpeg")]
+fn output_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, String> {
+    use crate::media::decoder_producers::AUDIO_OUT_RATE;
+    use cpal::traits::DeviceTrait;
+
+    let default = device
+        .default_output_config()
+        .map_err(|e| format!("default_output_config failed: {e}"))?;
+    let same_rate = device
+        .supported_output_configs()
+        .into_iter()
+        .flatten()
+        .filter(|range| {
+            range.channels() == default.channels()
+                && range.sample_format() == default.sample_format()
+        })
+        .find_map(|range| range.try_with_sample_rate(AUDIO_OUT_RATE));
+    Ok(same_rate.unwrap_or(default))
+}
+
 #[cfg(feature = "media-ffmpeg")]
 fn open_cpal_stream(queue: Arc<Mutex<AudioQueue>>) -> Result<cpal::Stream, String> {
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+    use cpal::traits::{HostTrait, StreamTrait};
 
     let host = cpal::default_host();
     let device = host
         .default_output_device()
         .ok_or_else(|| "no default audio output device".to_string())?;
-    let supported = device
-        .default_output_config()
-        .map_err(|e| format!("default_output_config failed: {e}"))?;
+    let supported = output_config(&device)?;
     let sample_format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
 

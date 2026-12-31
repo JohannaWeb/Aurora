@@ -279,9 +279,13 @@ impl AudioQueue {
             }
 
             let frac = (self.frame_cursor - idx0 as f64) as f32;
-            let idx1 = (idx0 + 1).min(total_frames - 1);
             let (l0, r0) = read_stereo_frame(&front.samples, src_ch, idx0);
-            let (l1, r1) = read_stereo_frame(&front.samples, src_ch, idx1);
+            // What follows the last frame is in the next chunk.
+            let (l1, r1) = match self.chunks.get(1) {
+                _ if idx0 + 1 < total_frames => read_stereo_frame(&front.samples, src_ch, idx0 + 1),
+                Some(next) => read_stereo_frame(&next.samples, next.channels as usize, 0),
+                None => (l0, r0),
+            };
             let l = l0 + (l1 - l0) * frac;
             let r = r0 + (r1 - r0) * frac;
             let pts = front.pts_secs + (self.frame_cursor / front.sample_rate as f64);

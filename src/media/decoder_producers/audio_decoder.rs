@@ -1,14 +1,12 @@
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 use super::ffmpeg_raii::{OwnedCodecContext, OwnedFrame, OwnedPacket};
-use super::{ensure_ffmpeg_init, to_ff_codec_id};
+use super::{AUDIO_OUT_RATE, ensure_ffmpeg_init, to_ff_codec_id};
 use crate::media::coded_frame::{CodecConfig, CodedFrame, us_to_secs};
 use crate::media::mse::DecodedAudioChunk;
 use ffmpeg_next as ffmpeg;
 use std::ffi::c_int;
 use std::sync::Arc;
-
-const AUDIO_OUT_RATE: u32 = 48_000;
 
 /// Direct FFmpeg audio decoder confined to its owning decode worker thread.
 ///

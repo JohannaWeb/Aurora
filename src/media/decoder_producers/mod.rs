@@ -39,6 +39,10 @@ pub(crate) use video_sink::DisplayingVideoSink;
 /// Bounded decoded video frame queue size (backpressures decoder thread).
 pub(super) const VIDEO_FRAME_QUEUE_CAPACITY: usize = 6;
 
+/// The sample rate of all decoded audio.
+#[cfg(feature = "media-ffmpeg")]
+pub(crate) const AUDIO_OUT_RATE: u32 = 48_000;
+
 /// Target audio pre-buffer ahead of playback before the audio producer pauses decoding.
 #[cfg(feature = "media-ffmpeg")]
 pub(super) const AUDIO_PREBUFFER_SECS: f64 = 0.75;
