@@ -68,6 +68,7 @@ mod shady_compat;
 mod storage_url_and_document;
 mod subtle_crypto;
 mod text_fields;
+mod timer_budget;
 mod uncaught_exceptions;
 mod unhandled_rejections;
 mod user_activation;

@@ -72,7 +72,7 @@ impl MockRuntime {
 }
 
 impl EventLoopScheduler for MockRuntime {
-    fn tick(&mut self, now: Instant) -> bool {
+    fn run_tasks(&mut self, now: Instant, _until: Option<Instant>) -> bool {
         if self.busy_zero_timers {
             self.timer_at = Some(now);
             return true;

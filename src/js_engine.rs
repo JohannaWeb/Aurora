@@ -97,7 +97,15 @@ pub(crate) struct KeyOutcome {
 /// and the headless boot pump. A scheduler test double implements only this trait
 /// without needing tab, V8, input, or navigation setup.
 pub(crate) trait EventLoopScheduler {
-    fn tick(&mut self, now: Instant) -> bool;
+    /// Run what is due at `now`: queued events, messages and timers. Once
+    /// `until` has passed, the timers that are left wait for the next call, but
+    /// every window runs at least one.
+    fn run_tasks(&mut self, now: Instant, until: Option<Instant>) -> bool;
+    /// [`Self::run_tasks`], all of them.
+    #[cfg(test)]
+    fn tick(&mut self, now: Instant) -> bool {
+        self.run_tasks(now, None)
+    }
     /// Deliver any pending `MutationObserver` records to their callbacks.
     fn deliver_mutation_records(&mut self) -> bool;
     fn has_animation_frame_callbacks(&self) -> bool;

@@ -206,28 +206,30 @@ pub(crate) fn needs_frames(runtime: &dyn EventLoopScheduler) -> bool {
 
 /// Run the tasks that are due at `now`, then keep running tasks that become
 /// due (a `setTimeout(0)` chain) until none is due or [`TASK_BUDGET`] is spent.
+/// Tasks that are due when it is spent wait until after the rendering steps.
 /// Delivers `MutationObserver` records between batches, as the microtask
 /// checkpoint after each task would. On a standing virtual clock only the
-/// first batch runs, so replays keep their pacing.
+/// first batch runs, and all of it, so replays keep their pacing.
 fn run_due_tasks(runtime: &mut dyn EventLoopScheduler, now: Instant) -> bool {
-    let ran = runtime.tick(now);
-    if !ran || crate::clock::is_standing() {
-        return ran;
+    if crate::clock::is_standing() {
+        return runtime.run_tasks(now, None);
     }
-    let start = crate::clock::now();
+    let until = crate::clock::now() + TASK_BUDGET;
+    let ran = runtime.run_tasks(now, Some(until));
+    if !ran {
+        return false;
+    }
     for _ in 1..MAX_TASK_BATCHES {
         let at = crate::clock::now().max(now);
-        if at.duration_since(start) >= TASK_BUDGET
-            || !runtime.next_deadline().is_some_and(|due| due <= at)
-        {
+        if at >= until || !runtime.next_deadline().is_some_and(|due| due <= at) {
             break;
         }
         runtime.deliver_mutation_records();
-        if !runtime.tick(at) {
+        if !runtime.run_tasks(at, Some(until)) {
             break;
         }
     }
-    ran
+    true
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use super::{V8Runtime, frame_scripts, frames, messages};
 use crate::js_v8::animation_events;
 
 impl crate::js_engine::EventLoopScheduler for V8Runtime {
-    fn tick(&mut self, now: Instant) -> bool {
+    fn run_tasks(&mut self, now: Instant, until: Option<Instant>) -> bool {
         let delivered = self.run_history_tasks()
             | self.run_inserted_scripts()
             | self.deliver_image_events()
@@ -16,7 +16,7 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
         let mut active = delivered;
         let _entered = self.entered();
         active |= messages::deliver(&mut self.isolate, &self.context, &self.window);
-        active |= Self::run_timers(&mut self.isolate, &self.context, &self.window, now);
+        active |= Self::run_timers(&mut self.isolate, &self.context, &self.window, now, until);
         for frame in frames::descendants(&self.registry) {
             active |= frame_scripts::run(&mut self.isolate, &frame);
             if frames::has_pending_loads(&frame.registry) {
@@ -24,7 +24,8 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
                 active |= frames::deliver_load_events(scope, &frame.registry);
             }
             active |= messages::deliver(&mut self.isolate, &frame.context, &frame.window);
-            active |= Self::run_timers(&mut self.isolate, &frame.context, &frame.window, now);
+            active |=
+                Self::run_timers(&mut self.isolate, &frame.context, &frame.window, now, until);
         }
         if frames::has_pending_loads(&self.registry) {
             v8::scope_with_context!(let scope, &mut self.isolate, &self.context);
@@ -152,6 +153,7 @@ impl V8Runtime {
         context: &v8::Global<v8::Context>,
         window: &std::cell::RefCell<super::WindowCapture>,
         now: Instant,
+        until: Option<Instant>,
     ) -> bool {
         let ready = Self::ready_timers(window, now);
         if ready.is_empty() {
@@ -187,6 +189,10 @@ impl V8Runtime {
                     && let Some(interval) = entry.interval
                 {
                     entry.deadline = crate::clock::now().max(now) + interval;
+                }
+                // The others stay due, and run first in the next turn.
+                if until.is_some_and(|until| crate::clock::now() >= until) {
+                    break;
                 }
             }
         }
