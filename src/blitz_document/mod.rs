@@ -28,6 +28,8 @@ mod tests_paint_net;
 mod tests_requests;
 #[cfg(test)]
 mod tests_stacking;
+#[cfg(test)]
+mod tests_transforms;
 
 pub(crate) use animation::AnimationEvent;
 pub use loaders::{ImageLoad, StylesheetLoad, TextLoad};

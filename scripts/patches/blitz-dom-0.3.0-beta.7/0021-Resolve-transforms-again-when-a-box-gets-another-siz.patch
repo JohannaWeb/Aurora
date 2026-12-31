@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 09:55:15 +0000
+Subject: [PATCH] Resolve transforms again when a box gets another size
+
+A transform and the scrollable overflow were only worked out again for damaged
+boxes. A box whose size comes from its parent or the viewport needs no damage
+to get another one, so `translate(-50%)` kept half of the old size after the
+window was resized. The size they were worked out for is now remembered.
+
+Tested by Aurora's blitz_document/tests_transforms.rs. Drop this when Blitz
+does the same.
+
+diff --git a/src/document.rs b/src/document.rs
+index 41c7d09..9ec40e9 100644
+--- a/src/document.rs
++++ b/src/document.rs
+@@ -2753,6 +2753,12 @@ impl BaseDocument {
+             self.flags.insert(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
+         }
+
++        // Boxes placed against the viewport get another size with it, while
++        // the boxes around them may keep theirs.
++        if changes.contains(DeviceChanges::VIEWPORT_SIZE) {
++            self.flags.insert(DocumentFlags::RESOLVE_ALL_TRANSFORMS);
++        }
++
+         // Color-scheme changes affect values that are resolved at cascade time
+         // (`light-dark()`, system colors) without necessarily flipping any
+         // media query result, so conservatively recascade the whole tree.
+diff --git a/src/node/element.rs b/src/node/element.rs
+index ac0e3b7..3f5d324 100644
+--- a/src/node/element.rs
++++ b/src/node/element.rs
+@@ -154,6 +154,8 @@ pub struct LayoutData {
+     pub final_layout: Layout,
+     pub scroll_offset: crate::Point<f64>,
+     pub scrollable_overflow: KurboRect,
++    /// The size of the box when its transform and scrollable overflow were last resolved.
++    pub(crate) transform_resolved_for: taffy::Size<f32>,
+     /// The writing mode this node's layout algorithm ran in (the root takes it from `<body>`),
+     /// recorded by the layout pass for CSSOM geometry lookups.
+     #[cfg(feature = "writing-mode")]
+@@ -168,6 +170,7 @@ impl LayoutData {
+             final_layout: Layout::new(),
+             scroll_offset: crate::Point::ZERO,
+             scrollable_overflow: KurboRect::ZERO,
++            transform_resolved_for: taffy::Size::ZERO,
+             #[cfg(feature = "writing-mode")]
+             writing_mode: stylo_taffy::WritingMode::empty(),
+         }
+diff --git a/src/node/node.rs b/src/node/node.rs
+index c6ba91f..7970ec4 100644
+--- a/src/node/node.rs
++++ b/src/node/node.rs
+@@ -363,6 +363,16 @@ impl Node {
+         &mut self.layout_data_mut().scrollable_overflow
+     }
+
++    #[inline]
++    pub(crate) fn transform_resolved_for(&self) -> taffy::Size<f32> {
++        self.layout_data().transform_resolved_for
++    }
++
++    #[inline]
++    pub(crate) fn set_transform_resolved_for(&mut self, size: taffy::Size<f32>) {
++        self.layout_data_mut().transform_resolved_for = size;
++    }
++
+     /// Style data from stylo, if this node kind carries it (element or document
+     /// nodes). Returns `None` for text/comment nodes.
+     #[inline]
+diff --git a/src/resolve.rs b/src/resolve.rs
+index 256918e..6016cfb 100644
+--- a/src/resolve.rs
++++ b/src/resolve.rs
+@@ -207,9 +207,12 @@ impl BaseDocument {
+
+         // Anonymous boxes are never skipped: damage marking walks the DOM
+         // parent chain, which bypasses them, so a damaged descendant may be
+-        // reachable only through an undamaged anonymous box.
++        // reachable only through an undamaged anonymous box. Neither are boxes
++        // that got another size, which needs no damage of their own.
++        let size = self.nodes[node_id].final_layout().size;
+         if !resolve_all
+             && !self.nodes[node_id].is_anonymous()
++            && self.nodes[node_id].transform_resolved_for() == size
+             && !self.nodes[node_id]
+                 .damage()
+                 .map(|d| d.contains(style::selector_parser::RestyleDamage::RECALCULATE_OVERFLOW))
+@@ -229,8 +232,8 @@ impl BaseDocument {
+
+         let transform = self.nodes[node_id].set_transform(scale as f32);
+
+-        let w = self.nodes[node_id].final_layout().size.width as f64 * scale;
+-        let h = self.nodes[node_id].final_layout().size.height as f64 * scale;
++        let w = size.width as f64 * scale;
++        let h = size.height as f64 * scale;
+         let mut overflow = Rect::new(0.0, 0.0, w, h);
+
+         let layout_children = std::mem::take(self.nodes[node_id].layout_children.get_mut());
+@@ -267,6 +270,7 @@ impl BaseDocument {
+         }
+
+         *self.nodes[node_id].scrollable_overflow_mut() = overflow;
++        self.nodes[node_id].set_transform_resolved_for(size);
+         *self.nodes[node_id].layout_children.get_mut() = layout_children;
+
+         let scaled_x = self.nodes[node_id].final_layout().location.x as f64 * scale;
