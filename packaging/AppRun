@@ -1,0 +1,10 @@
+#!/bin/sh
+# Starts Aurora from the mounted AppImage.
+here=$(dirname "$(readlink -f "$0")")
+
+# Aurora writes its logs into the folder it runs in.
+state="${XDG_STATE_HOME:-$HOME/.local/state}/aurora"
+mkdir -p "$state/logs" && cd "$state" || exit 1
+find logs -name 'aurora_*.log' -mtime +14 -delete 2>/dev/null
+
+exec "$here/usr/bin/aurora" "$@"

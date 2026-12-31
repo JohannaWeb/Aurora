@@ -166,6 +166,19 @@ forward, and `F11` toggles fullscreen. Media keys control the page's player.
 Cookies and `localStorage` are kept in `~/.local/share/aurora/profiles/`. Set
 `AURORA_PROFILE=<name>` to use a separate profile.
 
+## AppImage
+
+`scripts/build_appimage.py` packs Aurora into one file that runs on other x86-64
+Linux computers without building anything:
+
+```bash
+scripts/build_appimage.py   # target/appimage/Aurora-<version>-x86_64.AppImage
+```
+
+It needs `nasm`, `meson` and `ninja`. The computer it runs on needs a Vulkan
+driver and a glibc at least as new as the one it was built with. Logs go to
+`~/.local/state/aurora/logs`.
+
 ## Screenshots
 
 ```bash

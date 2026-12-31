@@ -10,7 +10,7 @@ SCREENSHOT_DIR := $(dir $(abspath $(SCREENSHOT)))
 SCREENSHOT_FILE := $(notdir $(SCREENSHOT))
 
 .PHONY: vendor vendor-regen yt-capture yt-scorecard wpt wpt-fetch wpt-update
-.PHONY: docker-build docker-run docker-fixture docker-x11 docker-screenshot screenshot mockup-screenshot dynamic-screenshot raf-screenshot all-renders check-line-cap
+.PHONY: docker-build docker-run docker-fixture docker-x11 docker-screenshot screenshot mockup-screenshot dynamic-screenshot raf-screenshot all-renders check-line-cap appimage
 
 # Build the patched blitz-dom/blitz-paint/stylo trees that Cargo.toml's
 # [patch.crates-io] points at (scripts/patches/README.md). No-op when current.
@@ -20,6 +20,10 @@ vendor:
 # Rewrite the patch series from commits made in target/vendor-patched/<crate>/.
 vendor-regen:
 	scripts/vendor_patches.py regen
+
+# One file that runs on other Linux computers.
+appimage: vendor
+	scripts/build_appimage.py
 
 docker-build:
 	docker build -f $(DOCKERFILE) -t $(IMAGE) $(PROJECT_DIR)
