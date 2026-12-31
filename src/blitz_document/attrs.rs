@@ -103,6 +103,22 @@ impl BlitzDocument {
         updated
     }
 
+    /// Whether a custom element is defined, for `:defined` in stylesheets.
+    pub fn sync_custom_element_defined(&mut self, node: &NodePtr, defined: bool) -> bool {
+        let op = MirrorOp::for_node("sync_custom_element_defined", node);
+        let Some(node_id) = self.blitz_node_id_for_dom(node) else {
+            self.record_mirror_failure(&op, MirrorMutationFailure::MissingMapping);
+            return false;
+        };
+        let updated = catch_stylo_panic("defining a custom element in Blitz document", || {
+            let mut mutator = self.inner.mutate();
+            mutator.set_custom_element_defined(node_id, defined);
+        })
+        .is_some();
+        self.finish_mirror_mutation(&op, Some(node_id), updated);
+        updated
+    }
+
     pub fn sync_text_node(&mut self, node: &NodePtr, text: &str) -> bool {
         let op = MirrorOp::for_node("sync_text_node", node);
         let Some(node_id) = self.blitz_node_id_for_dom(node) else {

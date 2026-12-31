@@ -218,6 +218,9 @@ fn create_dom_node(
             let name = node.name().expect("elements have a name");
             let id = mutator.create_element(name, attrs.unwrap_or_default());
             maps.insert(node, id);
+            if node.is_custom_element_defined() {
+                mutator.set_custom_element_defined(id, true);
+            }
             append_dom_children(mutator, id, node, maps);
             if let Some(shadow_root) = node.shadow_root() {
                 attach_shadow_root(mutator, id, &shadow_root, ShadowRootMode::Open, maps);

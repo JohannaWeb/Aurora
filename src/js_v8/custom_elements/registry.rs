@@ -2,7 +2,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 use std::rc::Rc;
 
-use crate::dom::NodePtr;
 use crate::js_v8::form_associated::FormReaction;
 
 use super::definitions::{
@@ -203,14 +202,6 @@ impl CeRegistry {
 
     pub(crate) fn set_element_state(&self, node_id: u32, state: CeState) {
         self.element_states.borrow_mut().insert(node_id, state);
-    }
-
-    /// Set the state and mirror the `:defined` bit onto the element itself, so
-    /// the selector matcher can answer without reaching into the registry.
-    pub(crate) fn set_element_state_on(&self, node: &NodePtr, node_id: u32, state: CeState) {
-        self.set_element_state(node_id, state);
-        let defined = !matches!(state, CeState::Undefined | CeState::Failed);
-        crate::dom::edit::set_custom_element_defined(node, defined);
     }
 
     /// The definition an element was upgraded with, if any.

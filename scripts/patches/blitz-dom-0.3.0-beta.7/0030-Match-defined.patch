@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 10:35:51 +0000
+Subject: [PATCH] Match :defined
+
+It never matched, so a page that hides its components with :not(:defined) until
+their script has run never showed them. Elements whose name can't be that of a
+custom element are defined, others once the embedder says so.
+
+Tested by Aurora's mirror_mutation_tests/defined_state.rs. Drop this when Blitz
+has a state for custom elements.
+
+diff --git a/src/mutator.rs b/src/mutator.rs
+index 5f25ebf..82f77d5 100644
+--- a/src/mutator.rs
++++ b/src/mutator.rs
+@@ -626,6 +626,25 @@ impl DocumentMutator<'_> {
+         }
+     }
+
++    /// Whether the custom element `node_id` is defined, for `:defined`. Elements
++    /// whose name can't be that of a custom element always are.
++    pub fn set_custom_element_defined(&mut self, node_id: NodeId, defined: bool) {
++        let is_defined = self.doc.nodes[node_id]
++            .element_state()
++            .contains(ElementState::DEFINED);
++        if is_defined == defined {
++            return;
++        }
++        self.mutations_occurred |= self.doc.nodes[node_id].flags.is_in_document();
++        self.doc
++            .snapshot_node_and(node_id, ElementState::DEFINED, |node| {
++                if let Some(data) = node.element_data_mut() {
++                    data.element_state.set(ElementState::DEFINED, defined);
++                }
++                node.mark_ancestors_dirty();
++            });
++    }
++
+     pub fn set_style_property(&mut self, node_id: NodeId, name: &str, value: &str) {
+         let node_is_in_document = self.doc.nodes[node_id].flags.is_in_document();
+         self.doc.set_style_property(node_id, name, value);
+diff --git a/src/node/element.rs b/src/node/element.rs
+index 3f5d324..2c5f024 100644
+--- a/src/node/element.rs
++++ b/src/node/element.rs
+@@ -479,6 +479,8 @@ impl ElementData {
+         };
+         data.flush_is_focussable();
+         data.flush_link_state();
++        data.element_state
++            .set(ElementState::DEFINED, !data.has_custom_element_name());
+
+         // Mirror the `checked` attribute into the element state so that `:checked`
+         // selectors can be matched (and invalidated) from `ElementState`.
+@@ -589,6 +591,12 @@ impl ElementData {
+         }
+     }
+
++    /// Whether only a script can define this element, which it hasn't yet when the
++    /// element is created: <https://html.spec.whatwg.org/#valid-custom-element-name>.
++    pub fn has_custom_element_name(&self) -> bool {
++        self.name.ns == markup5ever::ns!(html) && self.name.local.contains('-')
++    }
++
+     pub fn flush_open_state(&mut self) {
+         let is_open = matches!(
+             self.name.local,
+diff --git a/src/stylo/dom.rs b/src/stylo/dom.rs
+index c6bb528..bf95dd8 100644
+--- a/src/stylo/dom.rs
++++ b/src/stylo/dom.rs
+@@ -293,7 +293,7 @@ impl selectors::Element for BlitzNode<'_> {
+             NonTSPseudoClass::Checked => self.element_state().contains(ElementState::CHECKED),
+             NonTSPseudoClass::Valid => false,
+             NonTSPseudoClass::Invalid => false,
+-            NonTSPseudoClass::Defined => false,
++            NonTSPseudoClass::Defined => self.element_state().contains(ElementState::DEFINED),
+             NonTSPseudoClass::Disabled => self.element_state().contains(ElementState::DISABLED),
+             NonTSPseudoClass::Enabled => self.element_state().contains(ElementState::ENABLED),
+             NonTSPseudoClass::Focus => self.element_state().contains(ElementState::FOCUS),

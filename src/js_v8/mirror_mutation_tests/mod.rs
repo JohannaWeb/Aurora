@@ -1,3 +1,4 @@
+mod defined_state;
 mod dom_and_slots;
 mod geometry_flush;
 mod hidden_subtree_layout;
