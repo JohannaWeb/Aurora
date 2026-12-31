@@ -7,6 +7,7 @@
 //! which also work in trees that aren't in the document. It goes away with this
 //! DOM, once Blitz's is the only one.
 
+use super::node::Node;
 use super::{NodeKind, NodePtr};
 
 #[cfg(test)]
@@ -34,6 +35,21 @@ impl NodePtr {
             root = root.parent()?;
         }
         root.is_shadow_root().then_some(root)
+    }
+
+    /// The constructed stylesheets that apply to the tree of this shadow root.
+    pub(crate) fn adopted_sheets(&self) -> Vec<u64> {
+        match &*self.borrow() {
+            Node::Element(el) => el.adopted_sheets.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Changes which those are; the renderer is to be told apart from that.
+    pub(crate) fn set_adopted_sheets(&self, sheets: &[u64]) {
+        if let Node::Element(el) = &mut *self.borrow_mut() {
+            el.adopted_sheets = sheets.to_vec();
+        }
     }
 
     fn is_slottable(&self) -> bool {

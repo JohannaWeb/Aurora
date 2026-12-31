@@ -64,6 +64,7 @@ impl WindowInput {
             Some(mut next_doc) => {
                 if let Some(existing) = self.blitz_doc.as_ref() {
                     next_doc.set_scroll_y(existing.borrow().viewport_scroll_y());
+                    next_doc.take_over_sheets(&existing.borrow());
                 }
                 let handle = match self.blitz_doc.as_ref() {
                     Some(existing) => {

@@ -14,6 +14,7 @@ mod page_text;
 mod paint;
 mod queries;
 mod scroll;
+mod stylesheets;
 mod text_fields;
 mod tree_edits;
 mod video;
@@ -36,6 +37,7 @@ pub use loaders::{ImageLoad, StylesheetLoad, TextLoad};
 #[cfg(test)]
 pub use mapping::MirrorMutationResult;
 pub use mapping::MirrorMutationTrace;
+pub(crate) use stylesheets::SheetKey;
 pub(crate) use text_fields::{LayoutMove, MASK, ShownText, masked};
 
 use blitz_dom::{BaseDocument, NodeId};
@@ -123,6 +125,7 @@ pub struct BlitzDocument {
     shown_fields: BTreeMap<NodeId, ShownText>,
     /// The mouse button went down on a text field and is still held.
     field_drag: Option<text_fields::FieldDrag>,
+    scripted_sheets: stylesheets::ScriptedSheets,
 }
 
 /// Pseudo-element targets supported by `getComputedStyle(elt, pseudoElt)`.

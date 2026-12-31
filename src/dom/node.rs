@@ -174,6 +174,8 @@ pub struct ElementNode {
     /// only for a custom element still in the `undefined` or `failed` state.
     /// Written through by the custom-element registry on every state change.
     pub custom_element_defined: bool,
+    /// The constructed stylesheets of a shadow root (`adoptedStyleSheets`).
+    pub adopted_sheets: Vec<u64>,
     /// Back-pointer to the parent node, maintained by the mutation primitives so
     /// connectivity/ancestor queries are O(depth) instead of full-tree scans.
     pub parent: WeakNode,
@@ -219,6 +221,7 @@ impl Node {
             template_contents: None,
             shadow_root: None,
             custom_element_defined: false,
+            adopted_sheets: Vec::new(),
             parent: WeakNode::default(),
         }));
         // Link any children supplied at construction time to this new node.

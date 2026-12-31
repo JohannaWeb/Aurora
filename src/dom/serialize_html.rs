@@ -129,6 +129,7 @@ mod tests {
             template_contents: Some(content_fragment),
             shadow_root: None,
             custom_element_defined: false,
+            adopted_sheets: Vec::new(),
             parent: Default::default(),
         }));
         let doc = Node::document(vec![tpl]);

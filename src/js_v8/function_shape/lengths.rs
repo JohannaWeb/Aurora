@@ -7,12 +7,12 @@ use crate::js_v8::node_create::v8_str;
 /// is the interface object itself, an empty interface the window.
 /// <https://webidl.spec.whatwg.org/#es-operations>
 #[rustfmt::skip]
-const LENGTHS: [(&str, &str, i32); 46] = [
+const LENGTHS: [(&str, &str, i32); 44] = [
     ("", "atob", 1), ("", "btoa", 1), ("", "fetch", 1), ("", "getComputedStyle", 1),
     ("", "open", 0), ("", "reportError", 1), ("", "structuredClone", 1),
     ("AbortController", "abort", 0), ("AbortSignal", "abort", 0), ("Animation", "", 0),
     ("BeforeUnloadEvent", "", 0), ("Blob", "", 0), ("Blob", "slice", 0),
-    ("CSSStyleSheet", "", 0), ("CSSStyleSheet", "insertRule", 1), ("Element", "animate", 1),
+    ("Element", "animate", 1),
     ("EventTarget", "addEventListener", 2), ("EventTarget", "removeEventListener", 2),
     ("File", "", 2), ("HTMLMediaElement", "addTextTrack", 1),
     ("IntersectionObserver", "", 1), ("IntersectionObserverEntry", "", 0),

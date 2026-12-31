@@ -194,20 +194,3 @@
     globalThis.Range = function Range() {};
     globalThis.Selection = function Selection() {};
     globalThis.CSSStyleDeclaration = function CSSStyleDeclaration() {};
-    globalThis.StyleSheetList = function StyleSheetList() {
-        this.length = 0;
-    };
-    StyleSheetList.prototype.item = function(index) { return this[index] || null; };
-
-    globalThis.CSSStyleSheet = function CSSStyleSheet() {
-        this.disabled = false;
-        this.href = null;
-        this.media = { mediaText: '', appendMedium: function(){}, deleteMedium: function(){} };
-        this.ownerNode = null;
-        this.parentStyleSheet = null;
-        this.title = null;
-        this.type = 'text/css';
-        this.cssRules = [];
-    };
-    CSSStyleSheet.prototype.insertRule = function(rule, index) { return index || 0; };
-    CSSStyleSheet.prototype.deleteRule = function(index) {};

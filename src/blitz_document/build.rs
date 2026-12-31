@@ -81,6 +81,7 @@ impl BlitzDocument {
                 latest_video_frames: HashMap::new(),
                 shown_fields: BTreeMap::new(),
                 field_drag: None,
+                scripted_sheets: Default::default(),
             }
         })
         .and_then(|mut doc| if doc.resolve_inner() { Some(doc) } else { None })
@@ -102,6 +103,7 @@ impl BlitzDocument {
         };
         next.set_scroll_y(self.viewport_scroll_y());
         next.layout_generation += self.layout_generation;
+        next.take_over_sheets(self);
         *self = next;
         true
     }
@@ -152,6 +154,7 @@ impl BlitzDocument {
                 latest_video_frames: HashMap::new(),
                 shown_fields: BTreeMap::new(),
                 field_drag: None,
+                scripted_sheets: Default::default(),
             }
         })
         .and_then(|mut doc| if doc.resolve_inner() { Some(doc) } else { None })
@@ -235,6 +238,8 @@ pub(super) fn attach_shadow_root(
 ) {
     let id = mutator.attach_shadow(host_id, mode);
     maps.insert(shadow_root, id);
+    let adopted = shadow_root.adopted_sheets();
+    mutator.doc.adopt_stylesheets(Some(id), &adopted);
     append_dom_children(mutator, id, shadow_root, maps);
 }
 

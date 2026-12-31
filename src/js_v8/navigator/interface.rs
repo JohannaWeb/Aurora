@@ -103,7 +103,7 @@ pub(in crate::js_v8) fn operation<'s>(
 }
 
 /// Why an operation that returns a promise fails.
-pub(super) enum Failure {
+pub(in crate::js_v8) enum Failure {
     /// With a `TypeError`; the message follows "Failed to execute …".
     Type(String),
     /// With a `DOMException` of this name and message.
@@ -114,7 +114,7 @@ pub(super) enum Failure {
 
 /// Returns a promise for what `steps` answer; it also carries their errors,
 /// as WebIDL asks. `operation` is like `'query' on 'Permissions'`.
-pub(super) fn settle<'s>(
+pub(in crate::js_v8) fn settle<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     mut rv: v8::ReturnValue,
     operation: &str,

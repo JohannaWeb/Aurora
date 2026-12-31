@@ -1,7 +1,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::blitz_document::BlitzDocument;
 use crate::dom::NodePtr;
+use crate::identity::{Capabilities, Identity};
 use crate::render::SnapshotRebuildReason;
 
 use super::NodeRegistry;
@@ -54,6 +56,21 @@ impl NodeRegistry {
         &self,
     ) -> Option<Rc<RefCell<crate::blitz_document::BlitzDocument>>> {
         self.render_document.borrow().clone()
+    }
+
+    /// The document that has the stylesheets. That of a window that isn't
+    /// drawn, such as a frame's, is there for them only and loads nothing.
+    pub(in crate::js_v8) fn style_document(&self) -> Option<Rc<RefCell<BlitzDocument>>> {
+        if let Some(document) = self.render_document() {
+            return Some(document);
+        }
+        let mut unrendered = self.unrendered_styles.borrow_mut();
+        if unrendered.is_none() {
+            let identity = Identity::from_capabilities(Capabilities::sandboxed());
+            let document = BlitzDocument::try_from_html("", None, &identity, 1, 1)?;
+            *unrendered = Some(Rc::new(RefCell::new(document)));
+        }
+        unrendered.clone()
     }
 
     /// Hit-test a viewport point against the Blitz layout, returning the

@@ -8,37 +8,6 @@
         getSelection: function getSelection() { return null; }
     });
 
-    // StyleSheetList and CSSStyleSheet wiring.
-    (function() {
-        var sheetsMap = new WeakMap();
-
-        function getOrCreateSheet(node) {
-            var sheet = sheetsMap.get(node);
-            if (!sheet) {
-                sheet = new globalThis.CSSStyleSheet();
-                sheet.ownerNode = node;
-                if (node.localName === 'link') sheet.href = node.getAttribute('href');
-                sheetsMap.set(node, sheet);
-            }
-            return sheet;
-        }
-
-        // Add .sheet property to <style> and <link> elements.
-        try {
-            Object.defineProperty(globalThis.HTMLStyleElement.prototype, 'sheet', {
-                get: function() { return getOrCreateSheet(this); },
-                configurable: true
-            });
-            Object.defineProperty(globalThis.HTMLLinkElement.prototype, 'sheet', {
-                get: function() {
-                    if (this.rel !== 'stylesheet') return null;
-                    return getOrCreateSheet(this);
-                },
-                configurable: true
-            });
-        } catch (e) {}
-    })();
-
     var documentFonts = {
         ready: Promise.resolve(),
         load: function() { return Promise.resolve([]); },

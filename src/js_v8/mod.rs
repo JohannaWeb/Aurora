@@ -12,10 +12,8 @@ mod capture;
 mod collections;
 mod create_event;
 mod crypto;
+mod css;
 mod css_namespace;
-mod css_rules;
-#[cfg(test)]
-mod css_tests;
 mod custom_elements;
 mod determinism;
 mod dom_exception;

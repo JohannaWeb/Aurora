@@ -42,6 +42,8 @@ pub(super) struct NodeRegistry {
     // `Rc<RefCell<T>>` is the genuinely shared handle (set via
     // `set_render_document` from the pipeline, which keeps its own clone).
     render_document: RefCell<Option<Rc<RefCell<crate::blitz_document::BlitzDocument>>>>,
+    /// Has the stylesheets script makes if there is no `render_document`.
+    unrendered_styles: RefCell<Option<Rc<RefCell<crate::blitz_document::BlitzDocument>>>>,
     pub(super) document: RefCell<Option<NodePtr>>,
     /// `MutationObserver` instances by observer id (callback + observer object).
     pub(super) mo_observers: RefCell<BTreeMap<u32, super::mutation_observer::MoObserver>>,
@@ -188,6 +190,7 @@ impl NodeRegistry {
             next_id: RefCell::new(1),
             dirty: RefCell::new(DirtyState::default()),
             render_document: RefCell::new(None),
+            unrendered_styles: RefCell::default(),
             document: RefCell::new(None),
             mo_observers: RefCell::new(BTreeMap::new()),
             mo_entries: RefCell::new(Vec::new()),
