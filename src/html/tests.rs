@@ -1,5 +1,5 @@
 use super::Parser;
-use crate::dom::{DocumentMode, Node, NodePtr};
+use crate::dom::{DoctypeData, DocumentMode, Node, NodePtr};
 use std::collections::BTreeMap;
 
 fn element(tag: &str, children: Vec<NodePtr>) -> NodePtr {
@@ -19,16 +19,23 @@ fn document_with_head_and_body(
     body_children: Vec<NodePtr>,
     mode: DocumentMode,
 ) -> NodePtr {
-    Node::document_with_mode(
-        vec![element(
-            "html",
-            vec![
-                element("head", head_children),
-                element("body", body_children),
-            ],
-        )],
-        mode,
-    )
+    let html = element(
+        "html",
+        vec![
+            element("head", head_children),
+            element("body", body_children),
+        ],
+    );
+    let name = "html".to_string();
+    let doctype = Node::doctype(DoctypeData {
+        name,
+        ..Default::default()
+    });
+    let children = match mode {
+        DocumentMode::Quirks => vec![html],
+        _ => vec![doctype, html],
+    };
+    Node::document_with_mode(children, mode)
 }
 
 #[track_caller]

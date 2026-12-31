@@ -207,6 +207,7 @@ fn create_dom_node(
         // aligned between the legacy DOM and the mirror. Attributes are never
         // tree children; an empty comment shows nothing.
         NodeKind::Comment | NodeKind::Attr => mutator.create_comment_node(&data),
+        NodeKind::Doctype => mutator.create_doctype(node.doctype().unwrap_or_default()),
         // Never among the children of a node
         NodeKind::Document | NodeKind::Fragment => {
             let name = QualName::new(None, ns!(html), local_name!("div"));

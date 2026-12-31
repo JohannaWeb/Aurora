@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 10:31:01 +0000
+Subject: [PATCH] Paint nothing for doctype nodes
+
+Goes with blitz-dom's "Add doctype nodes".
+
+diff --git a/src/render.rs b/src/render.rs
+index 2c406f7..e531ac7 100644
+--- a/src/render.rs
++++ b/src/render.rs
+@@ -757,7 +757,7 @@ impl<'dom, 'a> BlitzDomPainter<'dom, 'a> {
+             }
+             NodeData::Document(_) => {}
+             NodeData::ShadowRoot(_) => {}
+-            // NodeData::Doctype => {}
++            NodeData::Doctype(_) => {}
+             NodeData::Comment { .. } => {} // NodeData::ProcessingInstruction { .. } => {}
+         }
+     }

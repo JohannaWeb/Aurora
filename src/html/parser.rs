@@ -7,7 +7,7 @@ use html5ever::tree_builder::{ElementFlags, NodeOrText, QuirksMode, TreeSink};
 use html5ever::{Attribute, ParseOpts, parse_document};
 use markup5ever::ExpandedName;
 
-use crate::dom::{Attributes, DocumentMode, Node, NodeKind, NodePtr, edit};
+use crate::dom::{Attributes, DoctypeData, DocumentMode, Node, NodeKind, NodePtr, edit};
 
 pub struct Parser<'a> {
     source: &'a str,
@@ -195,10 +195,17 @@ impl TreeSink for AuroraTreeSink {
 
     fn append_doctype_to_document(
         &self,
-        _name: StrTendril,
-        _public_id: StrTendril,
-        _system_id: StrTendril,
+        name: StrTendril,
+        public_id: StrTendril,
+        system_id: StrTendril,
     ) {
+        let doctype = Node::doctype(DoctypeData {
+            name: name.to_string(),
+            public_id: public_id.to_string(),
+            system_id: system_id.to_string(),
+        });
+        let document = self.get_document();
+        let _ = edit::insert_before(&document.node, &doctype, None);
     }
 
     fn get_template_contents(&self, target: &Self::Handle) -> Self::Handle {

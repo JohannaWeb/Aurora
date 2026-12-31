@@ -97,6 +97,7 @@ interface HTMLDocument : Document {
 // Document's tree accessors and node factories, as a mixin so their
 // behaviour lives apart from the rest of Document.
 interface mixin DocumentTree {
+  readonly attribute DocumentType? doctype;
   readonly attribute Element? documentElement;
   // <https://html.spec.whatwg.org/multipage/dom.html#dom-tree-accessors>
   // (body is readonly here: Aurora does not replace the body yet).
@@ -134,7 +135,11 @@ interface mixin DocumentState {
   boolean hasFocus();
 };
 Document includes DocumentState;
-interface DocumentType : Node {};
+interface DocumentType : Node {
+  readonly attribute DOMString name;
+  readonly attribute DOMString publicId;
+  readonly attribute DOMString systemId;
+};
 interface DocumentFragment : Node {};
 interface ShadowRoot : DocumentFragment {};
 interface Element : Node {

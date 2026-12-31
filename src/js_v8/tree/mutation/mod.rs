@@ -99,13 +99,13 @@ pub(crate) enum DomMutation<'a> {
     },
 }
 
-/// The hierarchy steps of DOM "ensure pre-insertion validity" (steps 1, 2
-/// and the Document case of 4): the `HierarchyRequestError` message when
-/// inserting `node` into `parent` is invalid. The child/doctype checks of
-/// steps 3, 5 and 6 are not enforced yet.
+/// The hierarchy steps of DOM "ensure pre-insertion validity" (steps 1, 2,
+/// 4 and 5): the `HierarchyRequestError` message when inserting `node` into
+/// `parent` is invalid. What step 6 says about the number and order of a
+/// document's children is not enforced yet.
 pub(crate) fn hierarchy_error(parent: &NodePtr, node: &NodePtr) -> Option<&'static str> {
-    use crate::dom::NodeKind::{Attr, Comment, Text};
-    if matches!(parent.kind(), Text | Comment | Attr) {
+    use crate::dom::NodeKind::{Attr, Comment, Doctype, Text};
+    if matches!(parent.kind(), Text | Comment | Doctype | Attr) {
         return Some("This node type does not support children.");
     }
     if node.is_document() {
@@ -113,6 +113,12 @@ pub(crate) fn hierarchy_error(parent: &NodePtr, node: &NodePtr) -> Option<&'stat
     }
     if node.kind() == Attr {
         return Some("Nodes of type 'Attr' may not be inserted inside nodes.");
+    }
+    if node.kind() == Doctype && !parent.is_document() {
+        return Some("Nodes of type 'DocumentType' may only be inserted inside documents.");
+    }
+    if node.kind() == Text && parent.is_document() {
+        return Some("Nodes of type '#text' may not be inserted inside documents.");
     }
     if crate::dom::edit::is_host_including_ancestor(node, parent) {
         return Some("The new child element contains the parent.");

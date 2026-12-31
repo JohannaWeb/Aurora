@@ -7,14 +7,16 @@
 
 use std::rc::Rc;
 
-use crate::dom::{Node, NodePtr};
+use crate::dom::{DoctypeData, Node, NodePtr};
 
 use super::bindings::function;
+use super::dom_exception::throw_dom_exception;
 use super::location::interface_template;
 use super::navigator::interface::expose;
 use super::node_create::{create_js_node, private_key, this_interface, v8_str};
 use super::receiver::in_own_window;
 use super::registry::NodeRegistry;
+use super::runtime::type_error;
 use super::templates::throw_illegal_invocation;
 
 /// Marks a `DOMImplementation`, and keeps it on the document it belongs to.
@@ -96,12 +98,16 @@ fn this_implementation(
     scope.get_current_context().get_slot::<NodeRegistry>()
 }
 
-/// The tree of a new HTML document. It has no doctype: Aurora has no such nodes.
+/// The tree of a new HTML document.
 fn html_document(title: Option<String>) -> NodePtr {
     let title = title.map(|text| Node::element("title", vec![Node::text(text)]));
     let head = Node::element("head", title.into_iter().collect());
     let body = Node::element("body", vec![]);
-    Node::document(vec![Node::element("html", vec![head, body])])
+    let doctype = Node::doctype(DoctypeData {
+        name: "html".into(),
+        ..Default::default()
+    });
+    Node::document(vec![doctype, Node::element("html", vec![head, body])])
 }
 
 /// <https://dom.spec.whatwg.org/#dom-domimplementation-createhtmldocument>
@@ -127,15 +133,39 @@ fn create_html_document(
     retval.set(wrapper.into());
 }
 
-/// Null: Aurora has no doctype nodes yet.
+/// <https://dom.spec.whatwg.org/#dom-domimplementation-createdocumenttype>
 fn create_document_type(
     scope: &mut v8::PinScope<'_, '_>,
     args: v8::FunctionCallbackArguments,
     mut retval: v8::ReturnValue,
 ) {
-    if this_implementation(scope, &args).is_some() {
-        retval.set_null();
+    let Some(registry) = this_implementation(scope, &args) else {
+        return;
+    };
+    if args.length() < 3 {
+        return type_error(scope, "createDocumentType requires 3 arguments");
     }
+    // Converting them runs script, which can throw.
+    let mut texts = [const { String::new() }; 3];
+    for (index, text) in texts.iter_mut().enumerate() {
+        let Some(value) = args.get(index as i32).to_string(scope) else {
+            return;
+        };
+        *text = value.to_rust_string_lossy(scope);
+    }
+    let [name, public_id, system_id] = texts;
+    // <https://dom.spec.whatwg.org/#valid-doctype-name>
+    if name.contains(|c: char| c.is_ascii_whitespace() || matches!(c, '\0' | '>')) {
+        let message = format!("'{name}' is not a valid doctype name.");
+        return throw_dom_exception(scope, "InvalidCharacterError", &message);
+    }
+    let doctype = Node::doctype(DoctypeData {
+        name,
+        public_id,
+        system_id,
+    });
+    let wrapper = create_js_node(scope, doctype.clone(), &registry, &doctype);
+    retval.set(wrapper.into());
 }
 
 /// <https://dom.spec.whatwg.org/#dom-domimplementation-hasfeature>: always true.

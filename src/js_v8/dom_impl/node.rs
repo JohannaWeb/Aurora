@@ -16,7 +16,6 @@ use super::tree_helpers::{insert, normalize_children};
 use super::{Dom, Scope, document};
 
 const ATTRIBUTE_NODE: i32 = 2;
-const DOCUMENT_NODE: i32 = 9;
 
 impl NodeMembers for Dom {
     /// <https://dom.spec.whatwg.org/#dom-node-nodetype>
@@ -69,9 +68,10 @@ impl NodeMembers for Dom {
         Ok(Collection::live(View::ChildNodes, this))
     }
 
-    /// <https://dom.spec.whatwg.org/#dom-node-textcontent>: null for a document.
+    /// <https://dom.spec.whatwg.org/#dom-node-textcontent>: null for documents and doctypes.
     fn text_content(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<String>> {
-        Ok((node_type(this) != DOCUMENT_NODE).then(|| mutation::collect_text(this)))
+        let has_none = matches!(this.kind(), NodeKind::Document | NodeKind::Doctype);
+        Ok((!has_none).then(|| mutation::collect_text(this)))
     }
 
     fn set_text_content(

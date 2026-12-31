@@ -69,6 +69,7 @@ pub(in crate::js_v8) fn interface_for(node: &NodePtr) -> &'static str {
         NodeKind::Fragment => "DocumentFragment",
         NodeKind::Text => "Text",
         NodeKind::Comment => "Comment",
+        NodeKind::Doctype => "DocumentType",
         NodeKind::Attr => "Attr",
         NodeKind::Document => "HTMLDocument",
     }
@@ -81,6 +82,7 @@ pub(in crate::js_v8) fn node_type(node: &NodePtr) -> i32 {
         NodeKind::Text => 3,
         NodeKind::Comment => 8,
         NodeKind::Document => 9,
+        NodeKind::Doctype => 10,
         NodeKind::Fragment => 11,
     }
 }
@@ -91,6 +93,7 @@ pub(in crate::js_v8) fn node_name(node: &NodePtr) -> String {
         NodeKind::Element => crate::js_v8::dom_impl::tag_name_of(node),
         NodeKind::Text => "#text".to_string(),
         NodeKind::Comment => "#comment".to_string(),
+        NodeKind::Doctype => node.doctype().map_or_else(String::new, |it| it.name),
         NodeKind::Attr => node
             .attr()
             .map_or_else(String::new, |it| it.qualified_name().into_owned()),

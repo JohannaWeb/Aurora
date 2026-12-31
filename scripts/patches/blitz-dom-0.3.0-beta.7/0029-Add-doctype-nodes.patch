@@ -1,0 +1,216 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 10:31:01 +0000
+Subject: [PATCH] Add doctype nodes
+
+A document can keep its doctype as a child, for embedders whose scripts see it.
+Like comments, doctypes have no box. Blitz's own HTML parser still drops them.
+
+Tested by Aurora's runtime_tests/dom_implementation.rs. Drop this when Blitz has
+such nodes.
+
+diff --git a/src/layout/construct.rs b/src/layout/construct.rs
+index 7488916..dbc8de0 100644
+--- a/src/layout/construct.rs
++++ b/src/layout/construct.rs
+@@ -185,7 +185,7 @@ fn push_children_and_pseudos(layout_children: &mut ThinVec<NodeId>, node: &Node)
+     }
+     layout_children.extend(node.flat_children().iter().copied().filter(|child_id| {
+         let child_node = node.with(*child_id);
+-        child_node.data.kind() != NodeKind::Comment
++        !child_node.data.kind().is_never_rendered()
+     }));
+     if let Some(after) = node.after() {
+         layout_children.push(after);
+@@ -267,7 +267,7 @@ fn push_hoisted_children_and_pseudos(
+     let children = doc.nodes.take_flat_children(container_node_id);
+     for child_id in children.iter().copied() {
+         let child = &doc.nodes[child_id];
+-        if child.data.kind() == NodeKind::Comment || child.is_collapsible_whitespace_node() {
++        if child.data.kind().is_never_rendered() || child.is_collapsible_whitespace_node() {
+             continue;
+         }
+         push_hoisted_child(doc, child_id, out, wrap);
+@@ -284,7 +284,7 @@ fn push_non_whitespace_children_and_pseudos(layout_children: &mut ThinVec<NodeId
+     }
+     layout_children.extend(node.flat_children().iter().copied().filter(|child_id| {
+         let child_node = node.with(*child_id);
+-        !child_node.is_whitespace_node() && child_node.data.kind() != NodeKind::Comment
++        !child_node.is_whitespace_node() && !child_node.data.kind().is_never_rendered()
+     }));
+     if let Some(after) = node.after() {
+         layout_children.push(after);
+@@ -339,7 +339,7 @@ fn classify_flow_children(
+         // formatting context on the container, swallowing element
+         // siblings into the inline layout (zero-sizing any
+         // out-of-flow ones).
+-        if child.data.kind() == NodeKind::Comment {
++        if child.data.kind().is_never_rendered() {
+             continue;
+         }
+
+@@ -863,7 +863,7 @@ fn collect_complex_layout_children(
+         // Taffy knows how to deal with `Display::None` children.
+         //
+         // Also hide all-whitespace flexbox children as these should be ignored
+-        if child_node_kind == NodeKind::Comment
++        if child_node_kind.is_never_rendered()
+             || (child_flow == ChildFlow::FlexOrGrid && is_whitespace_node)
+         {
+             // return;
+@@ -1088,7 +1088,7 @@ pub(crate) fn find_inline_layout_embedded_boxes(
+                     }
+                 };
+             }
+-            NodeData::Comment { .. } | NodeData::Text(_) => {
++            NodeData::Comment { .. } | NodeData::Doctype(_) | NodeData::Text(_) => {
+                 node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+             }
+             NodeData::Document(_) | NodeData::ShadowRoot(_) => unreachable!(),
+diff --git a/src/layout/inline/build.rs b/src/layout/inline/build.rs
+index 6afdf05..6e662ea 100644
+--- a/src/layout/inline/build.rs
++++ b/src/layout/inline/build.rs
+@@ -237,7 +237,7 @@ pub(crate) fn build_inline_layout_into(
+                 };
+             }
+             NodeData::Text(data) => builder.push_text(node_id, &data.content),
+-            NodeData::Comment { .. } => {
++            NodeData::Comment { .. } | NodeData::Doctype(_) => {
+                 // node.remove_damage(CONSTRUCT_DESCENDENT | CONSTRUCT_FC | CONSTRUCT_BOX);
+             }
+             NodeData::Document(_) | NodeData::ShadowRoot(_) => unreachable!(),
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index e9f541b..ff20758 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -951,9 +951,9 @@ impl PrintTree for TaffyDebugTree<'_> {
+
+         match node.data {
+             NodeData::Document(_) => "DOCUMENT",
+-            // NodeData::Doctype { .. } => return "DOCTYPE",
+             NodeData::Text { .. } => node.node_debug_str().leak(),
+             NodeData::Comment { .. } => "COMMENT",
++            NodeData::Doctype(_) => "DOCTYPE",
+             NodeData::ShadowRoot(_) => "SHADOW ROOT",
+             NodeData::AnonymousBlock(_) => "ANONYMOUS BLOCK",
+             NodeData::Element(_) => {
+diff --git a/src/mutator.rs b/src/mutator.rs
+index d6390ed..5f25ebf 100644
+--- a/src/mutator.rs
++++ b/src/mutator.rs
+@@ -10,7 +10,9 @@ use std::ops::{Deref, DerefMut, Range};
+
+ use crate::layout::damage::ALL_DAMAGE;
+ use crate::net::{ResourceHandler, StylesheetHandler};
+-use crate::node::{CanvasData, NodeFlags, ShadowRootData, ShadowRootMode, SpecialElementData};
++use crate::node::{
++    CanvasData, DoctypeData, NodeFlags, ShadowRootData, ShadowRootMode, SpecialElementData,
++};
+ use crate::stylo::DeviceChanges;
+ use crate::util::ImageType;
+ use crate::{
+@@ -161,6 +163,10 @@ impl DocumentMutator<'_> {
+         })
+     }
+
++    pub fn create_doctype(&mut self, doctype: DoctypeData) -> NodeId {
++        self.doc.create_node(NodeData::Doctype(Box::new(doctype)))
++    }
++
+     pub fn create_text_node(&mut self, text: &str) -> NodeId {
+         self.doc.create_text_node(text)
+     }
+diff --git a/src/node/node.rs b/src/node/node.rs
+index 6633e72..df616fc 100644
+--- a/src/node/node.rs
++++ b/src/node/node.rs
+@@ -970,9 +970,17 @@ pub enum NodeKind {
+     AnonymousBlock,
+     Text,
+     Comment,
++    Doctype,
+     ShadowRoot,
+ }
+
++impl NodeKind {
++    /// Whether nodes of this kind have no box, whatever they are in.
++    pub(crate) fn is_never_rendered(self) -> bool {
++        matches!(self, Self::Comment | Self::Doctype)
++    }
++}
++
+ /// The different kinds of nodes in the DOM.
+ #[derive(Debug, Clone)]
+ pub enum NodeData {
+@@ -996,10 +1004,8 @@ pub enum NodeData {
+
+     /// The root of a shadow tree. Its `parent` is the host.
+     ShadowRoot(Box<super::ShadowRootData>),
+-    // /// A `DOCTYPE` with name, public id, and system id. See
+-    // /// [document type declaration on wikipedia][https://en.wikipedia.org/wiki/Document_type_declaration]
+-    // Doctype { name: String, public_id: String, system_id: String },
+-
++    /// A `DOCTYPE`, which only a document can have.
++    Doctype(Box<DoctypeData>),
+     // /// A Processing instruction.
+     // ProcessingInstruction { target: String, contents: String },
+ }
+@@ -1048,11 +1054,20 @@ impl NodeData {
+             NodeData::AnonymousBlock(_) => NodeKind::AnonymousBlock,
+             NodeData::Text(_) => NodeKind::Text,
+             NodeData::Comment { .. } => NodeKind::Comment,
++            NodeData::Doctype(_) => NodeKind::Doctype,
+             NodeData::ShadowRoot(_) => NodeKind::ShadowRoot,
+         }
+     }
+ }
+
++/// See <https://dom.spec.whatwg.org/#concept-doctype>.
++#[derive(Debug, Clone, Default, PartialEq, Eq)]
++pub struct DoctypeData {
++    pub name: String,
++    pub public_id: String,
++    pub system_id: String,
++}
++
+ #[derive(Debug, Clone)]
+ pub struct TextNodeData {
+     /// The textual content of the text node
+@@ -1244,7 +1259,7 @@ impl Node {
+
+         match &self.data {
+             NodeData::Document(_) => write!(s, "DOCUMENT"),
+-            // NodeData::Doctype { name, .. } => write!(s, "DOCTYPE {name}"),
++            NodeData::Doctype(data) => write!(s, "DOCTYPE {}", data.name),
+             NodeData::Text(data) => {
+                 let bytes = data.content.as_bytes();
+                 write!(
+diff --git a/src/node/serialize.rs b/src/node/serialize.rs
+index 1cf94bf..0116efc 100644
+--- a/src/node/serialize.rs
++++ b/src/node/serialize.rs
+@@ -182,9 +182,9 @@ impl Node {
+         match &self.data {
+             NodeData::Document(_) => {}
+             NodeData::Comment { .. } => {}
++            NodeData::Doctype(_) => {}
+             NodeData::ShadowRoot(_) => {}
+             NodeData::AnonymousBlock(_) => {}
+-            // NodeData::Doctype { name, .. } => write!(s, "DOCTYPE {name}"),
+             NodeData::Text(data) => {
+                 if matches!(style, OutputStyle::Pretty) {
+                     for _ in 0..nesting {
+diff --git a/src/util.rs b/src/util.rs
+index d295674..4c67921 100644
+--- a/src/util.rs
++++ b/src/util.rs
+@@ -114,6 +114,8 @@ pub fn walk_tree(indent: usize, node: &Node) {
+
+         NodeData::Comment { .. } => println!("<!-- COMMENT {id} -->"),
+
++        NodeData::Doctype(data) => println!("<!DOCTYPE {}> {id}", data.name),
++
+         NodeData::ShadowRoot(data) => println!("#shadow-root {id} {:?}", data.mode),
+
+         NodeData::AnonymousBlock(_) => println!("{id} AnonymousBlock"),

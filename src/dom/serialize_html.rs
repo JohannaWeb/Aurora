@@ -13,7 +13,10 @@ pub(crate) fn serialize_outer_html(node: &NodePtr) -> String {
 fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
     match &*node.borrow() {
         Node::Document { children, .. } => {
-            out.push_str("<!DOCTYPE html>\n");
+            // Documents without one are shown in the same mode
+            if !children.iter().any(|child| child.doctype().is_some()) {
+                out.push_str("<!DOCTYPE html>\n");
+            }
             for child in children {
                 serialize_node(child, out, false);
             }
@@ -77,6 +80,11 @@ fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
             out.push_str("<!--");
             out.push_str(&t.content);
             out.push_str("-->");
+        }
+        Node::Doctype(doctype) => {
+            out.push_str("<!DOCTYPE ");
+            out.push_str(&doctype.data.name);
+            out.push('>');
         }
         // Written with its element, never on its own.
         Node::Attr(_) => {}

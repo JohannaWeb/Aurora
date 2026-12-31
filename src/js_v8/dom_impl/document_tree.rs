@@ -3,8 +3,8 @@
 
 use std::rc::Rc;
 
-use crate::dom::{Attributes, Node, NodePtr};
-use crate::js_v8::bindings::{DocumentTreeMembers, Fallible};
+use crate::dom::{Attributes, Node, NodeKind, NodePtr};
+use crate::js_v8::bindings::{DocumentTreeMembers, DocumentTypeMembers, Fallible};
 use crate::js_v8::node_create::track_fragment;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::tree::mutation;
@@ -48,7 +48,27 @@ fn created(registry: &Rc<NodeRegistry>, node: NodePtr) -> NodePtr {
     node
 }
 
+impl DocumentTypeMembers for Dom {
+    fn name(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(this.doctype().unwrap_or_default().name)
+    }
+
+    fn public_id(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(this.doctype().unwrap_or_default().public_id)
+    }
+
+    fn system_id(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<String> {
+        Ok(this.doctype().unwrap_or_default().system_id)
+    }
+}
+
 impl DocumentTreeMembers for Dom {
+    /// <https://dom.spec.whatwg.org/#dom-document-doctype>
+    fn doctype(_: Scope, _: &Rc<NodeRegistry>, this: &NodePtr) -> Fallible<Option<NodePtr>> {
+        let mut children = this.children().into_iter();
+        Ok(children.find(|child| child.kind() == NodeKind::Doctype))
+    }
+
     /// <https://dom.spec.whatwg.org/#dom-document-documentelement>
     fn document_element(
         _: Scope,

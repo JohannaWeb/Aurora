@@ -3,7 +3,7 @@ use std::rc::{Rc, Weak};
 
 use markup5ever::{LocalName, QualName, ns};
 
-use super::{AttrNode, Attribute, Attributes};
+use super::{AttrNode, Attribute, Attributes, DoctypeData};
 
 /// A node of a page. Clones are the same node, and `==` tells whether two are.
 ///
@@ -55,6 +55,7 @@ impl NodePtr {
             (Node::Text(left), Node::Text(right)) | (Node::Comment(left), Node::Comment(right)) => {
                 left.content == right.content
             }
+            (Node::Doctype(left), Node::Doctype(right)) => left.data == right.data,
             (Node::Attr(left), Node::Attr(right)) => left.attribute() == right.attribute(),
             (
                 Node::Document { children: left, .. },
@@ -93,6 +94,7 @@ pub(super) fn set_parent(child: &NodePtr, parent: &NodePtr) {
         Node::Element(el) => el.parent = parent.downgrade(),
         Node::Fragment(fragment) => fragment.owner = parent.downgrade(),
         Node::Text(text) | Node::Comment(text) => text.parent = parent.downgrade(),
+        Node::Doctype(doctype) => doctype.parent = parent.downgrade(),
         _ => {}
     }
 }
@@ -104,6 +106,7 @@ pub(super) fn clear_parent(child: &NodePtr) {
         Node::Element(el) => el.parent = WeakNode::default(),
         Node::Fragment(fragment) => fragment.owner = WeakNode::default(),
         Node::Text(text) | Node::Comment(text) => text.parent = WeakNode::default(),
+        Node::Doctype(doctype) => doctype.parent = WeakNode::default(),
         _ => {}
     }
 }
@@ -114,6 +117,7 @@ pub(super) fn parent_ptr(node: &NodePtr) -> Option<NodePtr> {
         Node::Element(el) => el.parent.upgrade(),
         Node::Fragment(fragment) => fragment.owner.upgrade(),
         Node::Text(text) | Node::Comment(text) => text.parent.upgrade(),
+        Node::Doctype(doctype) => doctype.parent.upgrade(),
         _ => None,
     }
 }
@@ -153,6 +157,8 @@ pub enum Node {
     /// check `nodeType === 8`, so faking these as text nodes corrupts both
     /// their marker logic and sibling indices recorded at template-parse time.
     Comment(TextNode),
+    /// A `<!DOCTYPE>`, which only a document can have.
+    Doctype(DoctypeNode),
     /// Never in a tree: an element's attributes are not its children.
     Attr(AttrNode),
 }
@@ -165,6 +171,13 @@ pub struct FragmentNode {
     pub owner: WeakNode,
     /// The constructed stylesheets of a shadow root (`adoptedStyleSheets`).
     pub adopted_sheets: Vec<u64>,
+}
+
+#[derive(Debug, Clone)]
+pub struct DoctypeNode {
+    pub data: DoctypeData,
+    /// Back-pointer to the document.
+    pub parent: WeakNode,
 }
 
 /// HTML text node.
@@ -257,6 +270,13 @@ impl Node {
     pub fn text(value: impl Into<String>) -> NodePtr {
         NodePtr::new(Self::Text(TextNode {
             content: value.into(),
+            parent: WeakNode::default(),
+        }))
+    }
+
+    pub(crate) fn doctype(data: DoctypeData) -> NodePtr {
+        NodePtr::new(Self::Doctype(DoctypeNode {
+            data,
             parent: WeakNode::default(),
         }))
     }

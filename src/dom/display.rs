@@ -35,6 +35,7 @@ impl Node {
             }
             Node::Text(text) => writeln!(f, "{indent}\"{}\"", text.content),
             Node::Comment(text) => writeln!(f, "{indent}<!--{}-->", text.content),
+            Node::Doctype(doctype) => writeln!(f, "{indent}<!DOCTYPE {}>", doctype.data.name),
             Node::Attr(attr) => {
                 let attribute = attr.attribute();
                 writeln!(

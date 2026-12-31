@@ -140,3 +140,54 @@ fn a_custom_element_hears_about_a_new_document() {
         Ok("connected,disconnected,connected,disconnected".to_string())
     );
 }
+
+#[test]
+fn a_page_has_the_doctype_it_was_written_with() {
+    assert_eq!(
+        eval(
+            "<!-- a --><!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01//EN\" \"strict.dtd\"><body></body>",
+            r#"(() => {
+                const it = document.doctype;
+                return [it.name, it.publicId, it.systemId, it.nodeType, it.nodeName, it.nodeValue,
+                    it.textContent, it instanceof DocumentType, it === document.childNodes[1],
+                    it.parentNode === document, it.ownerDocument === document,
+                    it.nextSibling === document.documentElement, String(it),
+                    it.isEqualNode(it.cloneNode()), it.childNodes.length].join('|');
+            })()"#
+        ),
+        Ok(concat!(
+            "html|-//W3C//DTD HTML 4.01//EN|strict.dtd|10|html|||true|true|",
+            "true|true|true|[object DocumentType]|true|0"
+        )
+        .to_string())
+    );
+    let without = eval("<body></body>", "String(document.doctype)");
+    assert_eq!(without, Ok("null".to_string()));
+}
+
+#[test]
+fn doctypes_can_be_made_and_belong_in_documents_only() {
+    assert_eq!(
+        eval(
+            "<!DOCTYPE html><html><body></body></html>",
+            r#"(() => {
+                const make = (...args) => document.implementation.createDocumentType(...args);
+                const it = make('svg', 'p', 's');
+                const errors = [() => make('a b', '', ''), () => make('a>', '', ''), () => make('a', 'b'),
+                    () => document.body.append(it), () => it.appendChild(document.createElement('p')),
+                    () => document.append('text'),
+                ].map(f => { try { f(); return 'none'; } catch (e) { return e.name; } });
+                document.doctype.replaceWith(it);
+                const made = document.implementation.createHTMLDocument('').doctype;
+                const all = [document.doctype === it, document.childNodes.length, made.name, errors];
+                it.remove();
+                return [...all, document.doctype, it.parentNode].join('|');
+            })()"#
+        ),
+        Ok(concat!(
+            "true|2|html|InvalidCharacterError,InvalidCharacterError,TypeError,",
+            "HierarchyRequestError,HierarchyRequestError,HierarchyRequestError||"
+        )
+        .to_string())
+    );
+}

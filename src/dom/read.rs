@@ -2,7 +2,7 @@
 
 use markup5ever::{LocalName, QualName, local_name, ns};
 
-use super::{Attribute, AttributeList, DocumentMode, Node, NodePtr};
+use super::{Attribute, AttributeList, DoctypeData, DocumentMode, Node, NodePtr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NodeKind {
@@ -12,6 +12,7 @@ pub(crate) enum NodeKind {
     Element,
     Text,
     Comment,
+    Doctype,
     Attr,
 }
 
@@ -28,6 +29,7 @@ impl NodePtr {
             Node::Element(_) => NodeKind::Element,
             Node::Text(_) => NodeKind::Text,
             Node::Comment(_) => NodeKind::Comment,
+            Node::Doctype(_) => NodeKind::Doctype,
             Node::Attr(_) => NodeKind::Attr,
         }
     }
@@ -144,6 +146,14 @@ impl NodePtr {
     pub(crate) fn read_data<R>(&self, read: impl FnOnce(&str) -> R) -> Option<R> {
         match &*self.borrow() {
             Node::Text(text) | Node::Comment(text) => Some(read(&text.content)),
+            _ => None,
+        }
+    }
+
+    /// `None` for nodes that are not doctypes.
+    pub(crate) fn doctype(&self) -> Option<DoctypeData> {
+        match &*self.borrow() {
+            Node::Doctype(doctype) => Some(doctype.data.clone()),
             _ => None,
         }
     }

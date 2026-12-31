@@ -266,7 +266,8 @@ fn collect_node_counts(node: &blitz_dom::Node, counts: &mut NodeCounts) {
         }
         blitz_dom::NodeData::Document(..)
         | blitz_dom::NodeData::ShadowRoot(..)
-        | blitz_dom::NodeData::Comment { .. } => {
+        | blitz_dom::NodeData::Comment { .. }
+        | blitz_dom::NodeData::Doctype(_) => {
             for &child_id in node.children.iter() {
                 collect_node_counts(node.with(child_id), counts);
             }

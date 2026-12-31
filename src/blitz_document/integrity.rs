@@ -133,6 +133,11 @@ impl BlitzDocument {
                 let shown = &shown.content;
                 (*shown != text).then(|| format!("text mismatch: legacy={text:?} blitz={shown:?}"))
             }
+            NodeKind::Doctype => problem(
+                !matches!(&blitz_node.data, NodeData::Doctype(shown)
+                    if Some(&**shown) == dom_node.doctype().as_ref()),
+                "legacy doctype maps to a different Blitz node",
+            ),
             NodeKind::Comment | NodeKind::Attr => problem(
                 !matches!(blitz_node.data, NodeData::Comment { .. }),
                 "legacy comment node maps to non-comment Blitz node",
