@@ -1,12 +1,11 @@
 //! Window.postMessage and the posted message task queue.
 use std::cell::RefCell;
 
-use super::{NodeRegistry, WindowCapture, encoding, v8_str};
+use super::{NodeRegistry, WindowCapture, encoding, message_ports, v8_str};
 use crate::js_v8::{dom_exception::throw_dom_exception, internals};
 
 pub(in crate::js_v8) struct PostedMessage {
-    data: Vec<u8>,
-    buffers: Vec<v8::SharedRef<v8::BackingStore>>,
+    content: Content,
     source: v8::Global<v8::Object>,
     origin: String,
     target: TargetOrigin,
@@ -75,73 +74,150 @@ pub(super) fn post<'s>(
             },
         }
     };
-    let Some(buffers) = transfer_buffers(scope, transfer) else {
+    let Some(content) = Content::pack(scope, args.get(0), transfer, target_context) else {
         return;
     };
-    let Some(data) = encoding::serialize_with_buffers(scope, args.get(0), &buffers) else {
-        return;
-    };
-
-    // Serialization invokes getters. It may have detached a buffer as a
-    // side effect, so check the whole list again before detaching anything.
-    if buffers.iter().any(|buffer| buffer.was_detached()) {
-        throw_dom_exception(
-            scope,
-            "DataCloneError",
-            "Transfer list contains a detached buffer",
-        );
-        return;
-    }
-    let backing_stores = buffers
-        .iter()
-        .map(|buffer| buffer.get_backing_store())
-        .collect();
-    for buffer in buffers {
-        if buffer.detach(None) != Some(true) {
-            return;
-        }
-    }
     target_window
         .borrow_mut()
         .messages
         .push_back(PostedMessage {
-            data,
-            buffers: backing_stores,
+            content,
             source,
             origin,
             target,
         });
 }
 
-fn transfer_buffers<'s>(
+/// What a message brings: a copy of its data, and what was moved with it.
+pub(super) struct Content {
+    data: Vec<u8>,
+    buffers: Vec<v8::SharedRef<v8::BackingStore>>,
+    /// The ports as the receiving window has them.
+    ports: Vec<v8::Global<v8::Object>>,
+}
+
+impl Content {
+    /// Copies `data` for the window `target` and takes what the array
+    /// `transfer` lists; `None` with an exception pending.
+    pub(super) fn pack<'s>(
+        scope: &mut v8::PinScope<'s, '_>,
+        data: v8::Local<'s, v8::Value>,
+        transfer: v8::Local<'s, v8::Value>,
+        target: v8::Local<'s, v8::Context>,
+    ) -> Option<Self> {
+        let (buffers, ports) = transferables(scope, transfer)?;
+        let data = encoding::serialize_with_buffers(scope, data, &buffers)?;
+        // Serialization invokes getters. They may have detached a buffer or a
+        // port, so check the whole list again before detaching anything.
+        if buffers.iter().any(|buffer| buffer.was_detached())
+            || ports
+                .iter()
+                .any(|port| !message_ports::can_move(scope, *port))
+        {
+            let message = "Transfer list contains a detached object";
+            throw_dom_exception(scope, "DataCloneError", message);
+            return None;
+        }
+        let stores = buffers.iter().map(|buffer| buffer.get_backing_store());
+        let stores = stores.collect();
+        for buffer in buffers {
+            if buffer.detach(None) != Some(true) {
+                return None;
+            }
+        }
+        let ports = ports
+            .into_iter()
+            .map(|port| message_ports::move_to(scope, port, target))
+            .collect::<Option<_>>()?;
+        Some(Self {
+            data,
+            buffers: stores,
+            ports,
+        })
+    }
+
+    /// Fires the message at `target`, a port of the current window or, if
+    /// `undefined`, the window itself.
+    pub(super) fn deliver<'s>(
+        &self,
+        scope: &mut v8::PinScope<'s, '_>,
+        origin: &str,
+        source: v8::Local<'s, v8::Value>,
+        target: v8::Local<'s, v8::Value>,
+    ) {
+        let Some(hook) = internals::hook(scope, "__aurora_deliver_message__") else {
+            return;
+        };
+        v8::tc_scope!(let scope, scope);
+        let data = encoding::deserialize_with_buffers(scope, &self.data, &self.buffers);
+        let event_type = if data.is_some() {
+            "message"
+        } else {
+            "messageerror"
+        };
+        if scope.has_caught() {
+            scope.reset();
+        }
+        let ports: Vec<v8::Local<v8::Value>> = self
+            .ports
+            .iter()
+            .map(|port| v8::Local::new(scope, port).into())
+            .collect();
+        let args = [
+            v8_str(scope, event_type).into(),
+            data.unwrap_or_else(|| v8::null(scope).into()),
+            v8_str(scope, origin).into(),
+            source,
+            v8::Array::new_with_elements(scope, &ports).into(),
+            target,
+        ];
+        let receiver = v8::undefined(scope).into();
+        if hook.call(scope, receiver, &args).is_none() {
+            log::warn!(target: "aurora::js", "message event: {}", super::exception_message(scope, "threw"));
+        }
+    }
+}
+
+type Transferables<'s> = (
+    Vec<v8::Local<'s, v8::ArrayBuffer>>,
+    Vec<v8::Local<'s, v8::Object>>,
+);
+
+/// The buffers and the ports in the array `value`, each of which can be moved.
+fn transferables<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     value: v8::Local<'s, v8::Value>,
-) -> Option<Vec<v8::Local<'s, v8::ArrayBuffer>>> {
+) -> Option<Transferables<'s>> {
+    let (mut buffers, mut ports) = (Vec::new(), Vec::new());
     if value.is_undefined() {
-        return Some(Vec::new());
+        return Some((buffers, ports));
     }
     let Ok(values) = v8::Local::<v8::Array>::try_from(value) else {
         super::ce_interface::type_error(scope, "Expected an array of transferables");
         return None;
     };
-    let mut buffers = Vec::new();
     for index in 0..values.length() {
         let value = values.get_index(scope, index)?;
-        let Ok(buffer) = v8::Local::<v8::ArrayBuffer>::try_from(value) else {
-            throw_dom_exception(
-                scope,
-                "DataCloneError",
-                "Only ArrayBuffer transfer is supported",
-            );
+        let movable = if let Ok(buffer) = v8::Local::<v8::ArrayBuffer>::try_from(value) {
+            let fits = buffer.is_detachable() && !buffer.was_detached();
+            let fits = fits && !buffers.contains(&buffer);
+            buffers.push(buffer);
+            fits
+        } else if let Some(port) = message_ports::as_port(scope, value) {
+            let fits = message_ports::can_move(scope, port) && !ports.contains(&port);
+            ports.push(port);
+            fits
+        } else {
+            let message = "Only an ArrayBuffer or a MessagePort can be transferred";
+            throw_dom_exception(scope, "DataCloneError", message);
             return None;
         };
-        if !buffer.is_detachable() || buffer.was_detached() || buffers.contains(&buffer) {
+        if !movable {
             throw_dom_exception(scope, "DataCloneError", "Invalid or duplicate transferable");
             return None;
         }
-        buffers.push(buffer);
     }
-    Some(buffers)
+    Some((buffers, ports))
 }
 
 pub(super) fn deliver(
@@ -155,13 +231,10 @@ pub(super) fn deliver(
     }
     v8::scope_with_context!(let scope, &mut *isolate, context);
     let context = scope.get_current_context();
-    let global = context.global(scope);
     let Some(registry) = context.get_slot::<NodeRegistry>() else {
         return false;
     };
-    let Some(hook) = internals::hook(scope, "__aurora_deliver_message__") else {
-        return false;
-    };
+    let window_itself = v8::undefined(scope).into();
     for _ in 0..count {
         let Some(message) = window.borrow_mut().messages.pop_front() else {
             break;
@@ -179,27 +252,9 @@ pub(super) fn deliver(
                 message.origin == registry.origin_url().origin().ascii_serialization()
             }
         };
-        if !matches {
-            continue;
-        }
-        v8::tc_scope!(let scope, scope);
-        let data = encoding::deserialize_with_buffers(scope, &message.data, &message.buffers);
-        let event_type = if data.is_some() {
-            "message"
-        } else {
-            "messageerror"
-        };
-        if scope.has_caught() {
-            scope.reset();
-        }
-        let args = [
-            v8_str(scope, event_type).into(),
-            data.unwrap_or_else(|| v8::null(scope).into()),
-            v8_str(scope, &message.origin).into(),
-            source.into(),
-        ];
-        if hook.call(scope, global.into(), &args).is_none() {
-            log::warn!(target: "aurora::js", "message event: {}", super::exception_message(scope, "threw"));
+        if matches {
+            let (content, origin) = (&message.content, &message.origin);
+            content.deliver(scope, origin, source.into(), window_itself);
         }
     }
     true

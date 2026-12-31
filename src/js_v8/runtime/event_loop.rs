@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use super::{V8Runtime, frame_scripts, frames, messages};
+use super::{V8Runtime, frame_scripts, frames, message_ports, messages};
 use crate::js_v8::animation_events;
 
 impl crate::js_engine::EventLoopScheduler for V8Runtime {
@@ -17,6 +17,7 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
         let mut active = delivered;
         let _entered = self.entered();
         active |= messages::deliver(&mut self.isolate, &self.context, &self.window);
+        active |= message_ports::deliver(&mut self.isolate, &self.context, &self.window);
         active |= Self::run_timers(&mut self.isolate, &self.context, &self.window, now, until);
         for frame in frames::descendants(&self.registry) {
             active |= frame_scripts::run(&mut self.isolate, &frame);
@@ -25,6 +26,7 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
                 active |= frames::deliver_load_events(scope, &frame.registry);
             }
             active |= messages::deliver(&mut self.isolate, &frame.context, &frame.window);
+            active |= message_ports::deliver(&mut self.isolate, &frame.context, &frame.window);
             active |=
                 Self::run_timers(&mut self.isolate, &frame.context, &frame.window, now, until);
         }
@@ -113,7 +115,7 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
     fn next_deadline(&self) -> Option<Instant> {
         let next = |window: &std::cell::RefCell<super::WindowCapture>| {
             let window = window.borrow();
-            if !window.messages.is_empty() {
+            if !window.messages.is_empty() || window.port_messages.has_ready() {
                 return Some(crate::clock::now());
             }
             window.timers.values().map(|t| t.deadline).min()

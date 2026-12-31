@@ -14,6 +14,7 @@ pub(super) mod frames;
 mod globals;
 mod hooks;
 mod host_traits;
+pub(super) mod message_ports;
 pub(super) mod messages;
 mod network;
 pub(super) mod parser_frames;

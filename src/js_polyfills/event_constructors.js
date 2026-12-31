@@ -126,59 +126,6 @@
             globalThis.CustomEvent.prototype.constructor = globalThis.CustomEvent;
             defineEventMembers(globalThis.CustomEvent.prototype, { detail: readonly('detail') }, {});
 
-            globalThis.MessagePort = function MessagePort() {};
-            globalThis.MessagePort.prototype.postMessage = function(data) {
-                var target = this.__peer__;
-                if (!target || target.__closed__) return;
-                queueMicrotask(function() {
-                    if (target.__closed__) return;
-                    var event = new MessageEvent('message', { data: data, origin: '', source: null });
-                    var state = eventStates.get(event);
-                    state.target = state.currentTarget = target;
-                    var handler = target.onmessage;
-                    if (typeof handler === 'function') {
-                        __aurora.__aurora_invoke_listener__(handler, target, event);
-                    }
-                    var listeners = target.__listeners || [];
-                    for (var i = 0; i < listeners.length; i++) {
-                        __aurora.__aurora_invoke_listener__(listeners[i], target, event);
-                    }
-                });
-            };
-            globalThis.MessagePort.prototype.start = function() {};
-            globalThis.MessagePort.prototype.close = function() {
-                this.__closed__ = true;
-                this.onmessage = null;
-                this.__listeners = [];
-                this.__peer__ = null;
-            };
-            globalThis.MessagePort.prototype.addEventListener = function(type, listener) {
-                if (type !== 'message' || typeof listener !== 'function') return;
-                if (!this.__listeners) this.__listeners = [];
-                this.__listeners.push(listener);
-            };
-            globalThis.MessagePort.prototype.removeEventListener = function(type, listener) {
-                if (type !== 'message' || !this.__listeners) return;
-                this.__listeners = this.__listeners.filter(function(fn) { return fn !== listener; });
-            };
-            globalThis.MessagePort.prototype.constructor = globalThis.MessagePort;
-
-            globalThis.MessageChannel = function MessageChannel() {
-                var port1 = Object.create(globalThis.MessagePort.prototype);
-                var port2 = Object.create(globalThis.MessagePort.prototype);
-                port1.__peer__ = port2;
-                port2.__peer__ = port1;
-                port1.onmessage = null;
-                port2.onmessage = null;
-                port1.__listeners = [];
-                port2.__listeners = [];
-                port1.__closed__ = false;
-                port2.__closed__ = false;
-                this.port1 = port1;
-                this.port2 = port2;
-            };
-            globalThis.MessageChannel.prototype.constructor = globalThis.MessageChannel;
-
             // Event interfaces: each one's fields, read from its init
             // dictionary when given, are accessors on its own prototype.
             // A field's default sets its type: booleans and numbers are

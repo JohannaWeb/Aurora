@@ -38,7 +38,7 @@ pub(in crate::js_v8) fn expose<'s>(
 }
 
 /// Chain the interface object `name` and its prototype to `EventTarget`'s.
-pub(super) fn inherit_event_target<'s>(
+pub(in crate::js_v8) fn inherit_event_target<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     global: v8::Local<'s, v8::Object>,
     prototype: v8::Local<'s, v8::Object>,
@@ -150,10 +150,10 @@ pub(super) fn settle<'s>(
 }
 
 /// An event handler IDL attribute, whose value each object keeps privately.
-pub(super) struct EventHandler<'s>(v8::Local<'s, v8::String>);
+pub(in crate::js_v8) struct EventHandler<'s>(v8::Local<'s, v8::String>);
 
 /// Defines the event handler `name` on the `prototype` of `interface`.
-pub(super) fn event_handler<'s>(
+pub(in crate::js_v8) fn event_handler<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     prototype: v8::Local<'s, v8::Object>,
     interface: &str,
@@ -175,12 +175,20 @@ pub(super) fn event_handler<'s>(
 }
 
 impl<'s> EventHandler<'s> {
-    pub(super) fn new(scope: &mut v8::PinScope<'s, '_>, interface: &str, name: &str) -> Self {
+    pub(in crate::js_v8) fn new(
+        scope: &mut v8::PinScope<'s, '_>,
+        interface: &str,
+        name: &str,
+    ) -> Self {
         Self(v8_str(scope, &format!("{interface}.{name}")))
     }
 
     /// Gives `object` the attribute; other objects are no valid `this`.
-    pub(super) fn start(&self, scope: &mut v8::PinScope<'s, '_>, object: v8::Local<v8::Object>) {
+    pub(in crate::js_v8) fn start(
+        &self,
+        scope: &mut v8::PinScope<'s, '_>,
+        object: v8::Local<v8::Object>,
+    ) {
         let key = v8::Private::for_api(scope, Some(self.0));
         let none = v8::null(scope);
         object.set_private(scope, key, none.into());
@@ -203,7 +211,7 @@ fn handler<'s>(
     Some((key, value))
 }
 
-fn handler_get<'s>(
+pub(in crate::js_v8) fn handler_get<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
     mut rv: v8::ReturnValue,
@@ -214,7 +222,7 @@ fn handler_get<'s>(
 }
 
 /// An object is kept, anything else clears the handler.
-fn handler_set<'s>(
+pub(in crate::js_v8) fn handler_set<'s>(
     scope: &mut v8::PinScope<'s, '_>,
     args: v8::FunctionCallbackArguments<'s>,
     _: v8::ReturnValue,

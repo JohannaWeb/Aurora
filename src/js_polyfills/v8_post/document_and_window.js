@@ -117,10 +117,10 @@
     globalThis.blur = function() {};
     globalThis.confirm = function() { return false; };
     globalThis.prompt = function() { return null; };
-    __aurora.__aurora_deliver_message__ = function(type, data, origin, source) {
-        var event = new MessageEvent(type, { data: data, origin: origin, source: source, ports: [] });
+    __aurora.__aurora_deliver_message__ = function(type, data, origin, source, ports, port) {
+        var event = new MessageEvent(type, { data: data, origin: origin, source: source, ports: ports });
         __aurora.__aurora_trust_event__(event);
-        globalThis.dispatchEvent(event);
+        (port || globalThis).dispatchEvent(event);
     };
     __aurora.__aurora_iframe_readiness__ = function(type) {
         var isDocumentEvent = type === 'DOMContentLoaded';

@@ -55,6 +55,7 @@ mod media_direct;
 mod media_element;
 mod media_playback_and_fullscreen;
 mod media_source;
+mod message_ports;
 mod namespace_lookup;
 mod navigation_and_history;
 mod navigator;
