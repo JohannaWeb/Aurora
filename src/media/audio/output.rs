@@ -1,4 +1,6 @@
 use super::queue::AudioQueue;
+#[cfg(feature = "media-ffmpeg")]
+use super::speaker::Speaker;
 use crate::media::mse::DecodedAudioChunk;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -7,9 +9,12 @@ use std::time::{Duration, Instant};
 pub(crate) struct AudioSink {
     queue: Arc<Mutex<AudioQueue>>,
     #[cfg(feature = "media-ffmpeg")]
-    _stream: Option<cpal::Stream>,
+    stream: Option<Arc<cpal::Stream>>,
     #[cfg(feature = "media-ffmpeg")]
     stream_attempted: bool,
+    /// Whether the device asks for samples, or is about to be told not to.
+    #[cfg(feature = "media-ffmpeg")]
+    is_running: bool,
     /// When playback last started, for telling a device that is starting up
     /// from one that has stopped.
     #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
@@ -20,15 +25,27 @@ pub(crate) struct AudioSink {
 /// goes on without it.
 #[cfg(feature = "media-ffmpeg")]
 const OUTPUT_TIMEOUT: Duration = Duration::from_millis(250);
+/// How many samples the device asks for at once. It has twice that, so sound
+/// goes on when the system lets its thread wait for up to 40 ms.
+#[cfg(feature = "media-ffmpeg")]
+const BUFFER_FRAMES: u32 = 1024;
+/// The most to believe when the device says how long sound takes to be heard.
+#[cfg(feature = "media-ffmpeg")]
+const MAX_DELAY: Duration = Duration::from_millis(500);
+/// How long the device goes on after a pause. Sound fades out in the meantime.
+#[cfg(feature = "media-ffmpeg")]
+const STOP_DELAY: Duration = Duration::from_millis(80);
 
 impl Default for AudioSink {
     fn default() -> Self {
         Self {
             queue: Arc::new(Mutex::new(AudioQueue::default())),
             #[cfg(feature = "media-ffmpeg")]
-            _stream: None,
+            stream: None,
             #[cfg(feature = "media-ffmpeg")]
             stream_attempted: false,
+            #[cfg(feature = "media-ffmpeg")]
+            is_running: false,
             started_at: None,
         }
     }
@@ -87,7 +104,7 @@ impl AudioSink {
 
     fn output_is_live(&self) -> bool {
         #[cfg(feature = "media-ffmpeg")]
-        if self._stream.is_some() {
+        if self.stream.is_some() {
             let last_render = self.queue.lock().ok().and_then(|q| q.last_render);
             return [last_render, self.started_at]
                 .into_iter()
@@ -105,17 +122,19 @@ impl AudioSink {
         if let Ok(mut q) = self.queue.lock() {
             q.playing = playing;
             if !playing {
+                q.clock_secs = None;
                 q.clock_updated_at = None;
             }
         }
         #[cfg(feature = "media-ffmpeg")]
-        if let Some(stream) = self._stream.as_ref() {
+        if let Some(stream) = self.stream.as_ref() {
             use cpal::traits::StreamTrait;
             if playing {
                 let _ = stream.play();
-            } else {
-                let _ = stream.pause();
+            } else if self.is_running {
+                stop_soon(Arc::clone(stream), Arc::clone(&self.queue));
             }
+            self.is_running = playing;
         }
     }
 
@@ -160,7 +179,7 @@ impl AudioSink {
     fn ensure_stream(&mut self) {
         #[cfg(feature = "media-ffmpeg")]
         {
-            if self._stream.is_some() || self.stream_attempted {
+            if self.stream.is_some() || self.stream_attempted {
                 return;
             }
             self.stream_attempted = true;
@@ -170,13 +189,34 @@ impl AudioSink {
             }
             match open_cpal_stream(Arc::clone(&self.queue)) {
                 Ok(stream) => {
-                    self._stream = Some(stream);
+                    self.stream = Some(Arc::new(stream));
+                    self.is_running = true;
                 }
                 Err(err) => {
                     log::warn!(target: "aurora::media", "[MEDIA] audio output unavailable: {err}");
                 }
             }
         }
+    }
+}
+
+/// Stops the device, unless playback has gone on by then.
+#[cfg(feature = "media-ffmpeg")]
+fn stop_soon(stream: Arc<cpal::Stream>, queue: Arc<Mutex<AudioQueue>>) {
+    use cpal::traits::StreamTrait;
+
+    let stop = move || {
+        std::thread::sleep(STOP_DELAY);
+        // Playing again sets this first and starts the device after that.
+        if let Ok(queue) = queue.lock()
+            && !queue.playing
+        {
+            let _ = stream.pause();
+        }
+    };
+    let thread = std::thread::Builder::new().name("aurora-aud-stop".into());
+    if let Err(err) = thread.spawn(stop) {
+        log::warn!(target: "aurora::media", "[MEDIA] audio output keeps running: {err}");
     }
 }
 
@@ -213,16 +253,21 @@ fn open_cpal_stream(queue: Arc<Mutex<AudioQueue>>) -> Result<cpal::Stream, Strin
         .ok_or_else(|| "no default audio output device".to_string())?;
     let supported = output_config(&device)?;
     let sample_format = supported.sample_format();
-    let config: cpal::StreamConfig = supported.into();
-
-    let stream = match sample_format {
-        cpal::SampleFormat::F32 => build_typed_stream::<f32>(&device, &config, queue)?,
-        cpal::SampleFormat::I16 => build_typed_stream::<i16>(&device, &config, queue)?,
-        cpal::SampleFormat::U16 => build_typed_stream::<u16>(&device, &config, queue)?,
-        cpal::SampleFormat::I32 => build_typed_stream::<i32>(&device, &config, queue)?,
-        cpal::SampleFormat::F64 => build_typed_stream::<f64>(&device, &config, queue)?,
+    let build = match sample_format {
+        cpal::SampleFormat::F32 => build_typed_stream::<f32>,
+        cpal::SampleFormat::I16 => build_typed_stream::<i16>,
+        cpal::SampleFormat::U16 => build_typed_stream::<u16>,
+        cpal::SampleFormat::I32 => build_typed_stream::<i32>,
+        cpal::SampleFormat::F64 => build_typed_stream::<f64>,
         other => return Err(format!("unsupported sample format: {other:?}")),
     };
+    let default: cpal::StreamConfig = supported.into();
+    let config = cpal::StreamConfig {
+        buffer_size: cpal::BufferSize::Fixed(BUFFER_FRAMES),
+        ..default.clone()
+    };
+    let stream =
+        build(&device, &config, Arc::clone(&queue)).or_else(|_| build(&device, &default, queue))?;
     stream
         .play()
         .map_err(|e| format!("stream.play failed: {e}"))?;
@@ -240,22 +285,19 @@ where
 {
     use cpal::traits::DeviceTrait;
 
-    let device_rate = config.sample_rate;
-    let channels = config.channels as usize;
+    let mut speaker = Speaker::new(queue, config.sample_rate, config.channels as usize);
     let mut scratch = Vec::<f32>::new();
 
     device
         .build_output_stream(
             config,
-            move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
                 if scratch.len() != data.len() {
                     scratch.resize(data.len(), 0.0);
                 }
-                if let Ok(mut q) = queue.try_lock() {
-                    q.render_f32(&mut scratch, device_rate, channels, Instant::now());
-                } else {
-                    scratch.fill(0.0);
-                }
+                let at = info.timestamp();
+                let delay = at.playback.duration_since(&at.callback).unwrap_or_default();
+                speaker.fill(&mut scratch, Instant::now(), delay.min(MAX_DELAY));
                 for (dst, &src) in data.iter_mut().zip(scratch.iter()) {
                     *dst = T::from_sample(src.clamp(-1.0, 1.0));
                 }

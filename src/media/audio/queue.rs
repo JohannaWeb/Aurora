@@ -5,7 +5,7 @@ use std::time::Instant;
 /// Maximum buffered decoded PCM samples (~16 MiB, ~43s of 48 kHz stereo f32).
 const MAX_QUEUED_SAMPLES: usize = 4 * 1024 * 1024;
 
-/// Shared queue + real-time sample mixer read by the `cpal` audio callback.
+/// Decoded audio on its way to the output device, and what the device is to do.
 pub(crate) struct AudioQueue {
     pub(super) chunks: VecDeque<DecodedAudioChunk>,
     pub(super) queued_samples: usize,
@@ -15,8 +15,10 @@ pub(crate) struct AudioQueue {
     pub(super) volume: f32,
     pub(super) muted: bool,
     pub(super) playback_rate: f64,
-    /// Presentation timestamp (seconds) of the most recently rendered audio frame.
+    /// Presentation timestamp (seconds) heard at [`Self::clock_updated_at`].
     pub(super) clock_secs: Option<f64>,
+    /// Presentation timestamp of the last sample the output device has.
+    pub(super) clock_end: f64,
     pub(super) clock_updated_at: Option<Instant>,
     /// When the output device last asked for samples.
     pub(super) last_render: Option<Instant>,
@@ -24,6 +26,11 @@ pub(crate) struct AudioQueue {
     pub(super) epoch: u64,
     /// Where the next decoded chunk starts to be heard after a seek.
     pub(super) start_at: Option<f64>,
+    /// Where the last chunk ended that the output device has used up.
+    pub(super) used_up_to: Option<f64>,
+    /// Used up chunks. The output device must not free memory itself, as that
+    /// can take a while.
+    pub(super) used_up: Vec<DecodedAudioChunk>,
 }
 
 impl Default for AudioQueue {
@@ -37,10 +44,13 @@ impl Default for AudioQueue {
             muted: false,
             playback_rate: 1.0,
             clock_secs: None,
+            clock_end: 0.0,
             clock_updated_at: None,
             last_render: None,
             epoch: 0,
             start_at: None,
+            used_up_to: None,
+            used_up: Vec::with_capacity(64),
         }
     }
 }
@@ -63,6 +73,7 @@ impl AudioQueue {
     }
 
     pub(crate) fn push_chunks(&mut self, incoming: Vec<DecodedAudioChunk>) {
+        self.used_up.clear();
         if incoming.is_empty() {
             return;
         }
@@ -160,9 +171,7 @@ impl AudioQueue {
         while let Some(front) = self.chunks.front()
             && chunk_end_secs(front) <= position_secs
         {
-            self.queued_samples = self.queued_samples.saturating_sub(front.samples.len());
-            self.chunks.pop_front();
-            self.frame_cursor = 0.0;
+            self.use_up_front();
         }
         if let Some(front) = self.chunks.front() {
             let offset = (position_secs - front.pts_secs) * f64::from(front.sample_rate);
@@ -170,9 +179,19 @@ impl AudioQueue {
         }
     }
 
+    /// The first chunk has been played.
+    fn use_up_front(&mut self) {
+        if let Some(front) = self.chunks.pop_front() {
+            self.queued_samples = self.queued_samples.saturating_sub(front.samples.len());
+            self.used_up_to = Some(chunk_end_secs(&front));
+            self.used_up.push(front);
+        }
+        self.frame_cursor = 0.0;
+    }
+
     /// Presentation time up to which audio has been decoded.
     pub(crate) fn decoded_end_secs(&self) -> Option<f64> {
-        self.chunks.back().map(chunk_end_secs)
+        self.chunks.back().map(chunk_end_secs).or(self.used_up_to)
     }
 
     #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
@@ -187,67 +206,14 @@ impl AudioQueue {
         self.clock_secs = None;
         self.clock_updated_at = None;
         self.start_at = None;
+        self.used_up_to = None;
         self.epoch += 1;
     }
 
-    /// Render `out_frames` interleaved stereo/multi-channel frames at
-    /// `device_rate` into `out` (length = `out_frames * device_channels`).
-    ///
-    /// Returns `true` if at least one non-silence sample was rendered from
-    /// queued media chunks (so the audio clock is live).
+    /// The next sample for a device with `device_rate`, and its presentation
+    /// timestamp.
     #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
-    pub(crate) fn render_f32(
-        &mut self,
-        out: &mut [f32],
-        device_rate: u32,
-        device_channels: usize,
-        now: Instant,
-    ) -> bool {
-        self.last_render = Some(now);
-        if device_channels == 0 || device_rate == 0 {
-            out.fill(0.0);
-            return false;
-        }
-        if !self.playing || self.chunks.is_empty() {
-            out.fill(0.0);
-            return false;
-        }
-
-        let gain = if self.muted { 0.0 } else { self.volume };
-        let rate = self.playback_rate.clamp(0.1, 16.0);
-        let mut rendered_any = false;
-        let mut last_pts: Option<f64> = None;
-
-        for frame_slice in out.chunks_exact_mut(device_channels) {
-            let Some((l, r, pts)) = self.next_stereo_sample(device_rate, rate) else {
-                frame_slice.fill(0.0);
-                continue;
-            };
-            rendered_any = true;
-            last_pts = Some(pts);
-
-            let ls = l * gain;
-            let rs = r * gain;
-            if device_channels == 1 {
-                frame_slice[0] = 0.5 * (ls + rs);
-            } else {
-                frame_slice[0] = ls;
-                frame_slice[1] = rs;
-                for extra in &mut frame_slice[2..] {
-                    *extra = 0.0;
-                }
-            }
-        }
-
-        if let Some(pts) = last_pts {
-            self.clock_secs = Some(pts);
-            self.clock_updated_at = Some(now);
-        }
-        rendered_any
-    }
-
-    #[cfg_attr(not(feature = "media-ffmpeg"), allow(dead_code))]
-    fn next_stereo_sample(
+    pub(super) fn next_stereo_sample(
         &mut self,
         device_rate: u32,
         playback_rate: f64,
@@ -257,9 +223,7 @@ impl AudioQueue {
             let src_ch = front.channels as usize;
             let total_frames = front.samples.len() / src_ch.max(1);
             if total_frames == 0 {
-                let dropped = self.chunks.pop_front().unwrap();
-                self.queued_samples = self.queued_samples.saturating_sub(dropped.samples.len());
-                self.frame_cursor = 0.0;
+                self.use_up_front();
                 continue;
             }
 
@@ -267,13 +231,10 @@ impl AudioQueue {
             if idx0 >= total_frames {
                 let overflow_frames = self.frame_cursor - total_frames as f64;
                 let src_rate = front.sample_rate as f64;
-                let dropped = self.chunks.pop_front().unwrap();
-                self.queued_samples = self.queued_samples.saturating_sub(dropped.samples.len());
+                self.use_up_front();
                 if let Some(next_front) = self.chunks.front() {
                     let overflow_secs = overflow_frames / src_rate.max(1.0);
                     self.frame_cursor = overflow_secs * (next_front.sample_rate as f64);
-                } else {
-                    self.frame_cursor = 0.0;
                 }
                 continue;
             }
@@ -308,7 +269,7 @@ impl AudioQueue {
         if age > 0.25 {
             return None;
         }
-        Some(base + age.min(0.05) * self.playback_rate)
+        Some((base + age * self.playback_rate).min(self.clock_end))
     }
 }
 

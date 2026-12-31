@@ -2,6 +2,7 @@
 //! segment, with real decoders.
 
 use super::*;
+use crate::media::audio::Speaker;
 use std::time::Duration;
 
 const VIDEO: &[u8] = include_bytes!("../../../tests/media/segmented-video.webm");
@@ -228,11 +229,10 @@ fn seeking_back_plays_the_audio_of_the_new_position() {
     p.settle();
     assert_eq!(p.frames, [4.0, 1.0]);
     p.player.audio_sink.set_playing(true);
-    let queue = p.player.audio_sink.queue_handle();
-    let mut queue = queue.lock().unwrap();
+    let mut speaker = Speaker::new(p.player.audio_sink.queue_handle(), 48_000, 2);
     let now = Instant::now();
-    assert!(queue.render_f32(&mut [0.0; 2], 48_000, 2, now));
-    let clock = queue.master_clock(now).unwrap();
+    speaker.fill(&mut [0.0; 2], now, Duration::ZERO);
+    let clock = p.player.audio_sink.master_clock(now).unwrap();
     assert!((clock - 1.0).abs() < 0.001, "audio plays from {clock}");
 }
 
