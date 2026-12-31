@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use super::ce_interface::type_error;
-use super::messages::Content;
+use super::messages::{Content, transfer_list};
 use super::{WindowCapture, v8_str};
 use crate::js_v8::dom_exception::throw_dom_exception;
 use crate::js_v8::location::{accessor, interface_template};
@@ -248,18 +248,9 @@ fn post_message<'s>(scope: Scope<'_, 's, '_>, args: Args<'s>, _: v8::ReturnValue
              1 argument required, but only 0 present.";
         return type_error(scope, message);
     }
-    // Either the list itself or a dictionary with it.
-    let mut transfer = args.get(1);
-    if transfer.is_null() {
-        transfer = v8::undefined(scope).into();
-    } else if !transfer.is_array()
-        && let Ok(options) = v8::Local::<v8::Object>::try_from(transfer)
-    {
-        let Some(list) = options.get(scope, v8_str(scope, "transfer").into()) else {
-            return;
-        };
-        transfer = list;
-    }
+    let Some(transfer) = transfer_list(scope, args.get(1)) else {
+        return;
+    };
     if let Ok(list) = v8::Local::<v8::Array>::try_from(transfer) {
         for index in 0..list.length() {
             if list.get_index(scope, index) == Some(port.into()) {

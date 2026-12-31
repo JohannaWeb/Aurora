@@ -15,6 +15,7 @@ impl NodeRegistry {
     /// isolate is disposed during `V8Runtime::drop`.
     pub(in crate::js_v8) fn clear_v8_handles(&self) {
         self.frames.borrow_mut().clear();
+        self.workers.borrow_mut().clear();
         self.wrappers.borrow_mut().clear();
         self.collections.borrow_mut().clear();
         self.templates.borrow_mut().clear();

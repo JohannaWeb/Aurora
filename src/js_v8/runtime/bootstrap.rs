@@ -1,11 +1,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::dom::NodePtr;
 
 use super::super::capture::WindowCapture;
 use super::super::registry::NodeRegistry;
+use super::super::worker;
 use super::globals::install_globals;
+use super::inbox::Inbox;
 use super::network::NetworkTasks;
 use super::polyfills;
 use super::{V8Runtime, compile_and_run, ensure_platform};
@@ -17,30 +20,65 @@ impl V8Runtime {
         capabilities: crate::identity::Capabilities,
         profile: crate::fetch::profile::ProfileContext,
     ) -> Self {
+        let registry = NodeRegistry::with_profile(profile);
+        *registry.capabilities.borrow_mut() = capabilities;
+        registry.set_render_document(render_document);
+        Self::start(document, registry, Default::default(), None)
+    }
+
+    /// The engine of a worker, whose tasks come through `inbox`. `registry`
+    /// knows what the worker may do and where it is from.
+    pub(in crate::js_v8) fn for_worker(
+        registry: NodeRegistry,
+        inbox: Arc<Inbox>,
+        parent: worker::Parent,
+    ) -> Self {
+        let document = crate::dom::Node::document(Vec::new());
+        Self::start(document, registry, inbox, Some(parent))
+    }
+
+    fn start(
+        document: NodePtr,
+        registry: NodeRegistry,
+        inbox: Arc<Inbox>,
+        parent: Option<worker::Parent>,
+    ) -> Self {
         ensure_platform();
+        let is_worker = parent.is_some();
         let mut isolate = v8::Isolate::new(v8::CreateParams::default());
-        let inbox = super::inbox::Registered::new(&isolate);
+        let inbox = super::inbox::Registered::new(&isolate, inbox);
         isolate.set_promise_reject_callback(super::rejections::track);
         isolate.add_message_listener(super::script_errors::on_message);
         isolate.set_capture_stack_trace_for_uncaught_exceptions(true, 20);
         let window = Rc::new(RefCell::new(WindowCapture::new()));
-        let registry = Rc::new(NodeRegistry::with_profile(profile));
-        *registry.capabilities.borrow_mut() = capabilities;
+        let registry = Rc::new(registry);
         let network_tasks = Rc::new(RefCell::new(NetworkTasks::new(registry.clone())));
         // Make the document reachable from the registry (used by e.g.
         // MutationObserver record construction, which only has the registry).
         *registry.document.borrow_mut() = Some(document.clone());
-        registry.set_render_document(render_document);
 
         let context = {
             v8::scope!(let scope, &mut isolate);
 
-            let context = super::frame_properties::new_context(scope);
+            let context = match parent {
+                None => super::frame_properties::new_context(scope),
+                Some(_) => v8::Context::new(scope, Default::default()),
+            };
             let scope = &mut v8::ContextScope::new(scope, context);
 
-            initialize_window(scope, &document, &registry, &window, &network_tasks);
+            match parent {
+                None => initialize_window(scope, &document, &registry, &window, &network_tasks),
+                Some(parent) => worker::initialize(scope, parent, |scope| {
+                    install_platform(scope, &document, &registry, &window, &network_tasks);
+                }),
+            }
             v8::Global::new(scope, context)
         };
+        if !is_worker {
+            // V8's housekeeping after all that isn't the page's work. A worker
+            // may have messages already, which its script has to hear.
+            inbox.run(&mut isolate, &context, None);
+        }
         // Leave the isolate un-entered at rest; every V8-touching method
         // re-enters it via `entered()`. See `EnteredIsolate`.
         unsafe { isolate.exit() };
@@ -64,6 +102,26 @@ pub(super) fn initialize_window(
     window: &Rc<RefCell<WindowCapture>>,
     network_tasks: &Rc<RefCell<NetworkTasks>>,
 ) {
+    let global = scope.get_current_context().global(scope);
+    install_platform(scope, document, registry, window, network_tasks);
+    super::super::window_members::finish(scope, global);
+    super::frame_properties::install_length(scope, global);
+    super::frames::connected(registry, std::slice::from_ref(document));
+    registry
+        .parsed_frames
+        .borrow_mut()
+        .extend(registry.pending_frames.borrow().iter().copied());
+    super::parser_frames::hold(registry, document);
+}
+
+/// What windows and workers have in common, and what only a window keeps.
+fn install_platform(
+    scope: &mut v8::PinScope<'_, '_>,
+    document: &NodePtr,
+    registry: &Rc<NodeRegistry>,
+    window: &Rc<RefCell<WindowCapture>>,
+    network_tasks: &Rc<RefCell<NetworkTasks>>,
+) {
     let context = scope.get_current_context();
     // Context-owned native state: dropped automatically when the
     // context/isolate tears down (and explicitly released in `Drop`).
@@ -78,14 +136,6 @@ pub(super) fn initialize_window(
     let global = context.global(scope);
     install_globals(scope, global, document, registry, window);
     run_bootstrap_scripts(scope, registry);
-    super::super::window_members::finish(scope, global);
-    super::frame_properties::install_length(scope, global);
-    super::frames::connected(registry, std::slice::from_ref(document));
-    registry
-        .parsed_frames
-        .borrow_mut()
-        .extend(registry.pending_frames.borrow().iter().copied());
-    super::parser_frames::hold(registry, document);
 }
 
 fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRegistry) {
@@ -116,6 +166,7 @@ fn run_bootstrap_scripts<'s>(scope: &mut v8::PinScope<'s, '_>, registry: &NodeRe
     super::network::request::install(scope);
     super::super::event_init::install(scope);
     super::message_ports::install(scope);
+    worker::install(scope);
     super::super::media_element::install(scope);
     super::super::media_source::install(scope);
     if let Err(e) = super::super::internals::run_script(scope, polyfills::V8_POST_JS) {

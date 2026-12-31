@@ -364,6 +364,7 @@ impl Frame {
         self.registry.pending_frames.borrow_mut().clear();
         self.registry.parser_frames.borrow_mut().clear();
         self.registry.frame_loads.borrow_mut().clear();
+        self.registry.workers.borrow_mut().clear();
         *self.registry.target_name.borrow_mut() = None;
         let children = std::mem::take(&mut *self.registry.frames.borrow_mut());
         for child in children.values() {

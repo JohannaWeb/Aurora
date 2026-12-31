@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use super::{V8Runtime, frame_scripts, frames, message_ports, messages};
-use crate::js_v8::animation_events;
+use crate::js_v8::{animation_events, worker};
 
 impl crate::js_engine::EventLoopScheduler for V8Runtime {
     fn run_tasks(&mut self, now: Instant, until: Option<Instant>) -> bool {
@@ -16,7 +16,7 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
             | self.update_resize_observations();
         let mut active = delivered;
         let _entered = self.entered();
-        active |= self.inbox.run(&mut self.isolate);
+        active |= self.inbox.run(&mut self.isolate, &self.context, until);
         active |= messages::deliver(&mut self.isolate, &self.context, &self.window);
         active |= message_ports::deliver(&mut self.isolate, &self.context, &self.window);
         active |= Self::run_timers(&mut self.isolate, &self.context, &self.window, now, until);
@@ -142,6 +142,11 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
             || super::super::media_source::has_pending_decodes(&self.registry)
     }
 
+    fn has_busy_workers(&self) -> bool {
+        worker::has_busy(&self.registry)
+            || frames::descendants(&self.registry).any(|frame| worker::has_busy(&frame.registry))
+    }
+
     fn has_active_media(&self) -> bool {
         super::super::media_source::has_active_players(&self.registry)
     }
@@ -158,6 +163,16 @@ impl crate::js_engine::EventLoopScheduler for V8Runtime {
 }
 
 impl V8Runtime {
+    /// One turn of a worker's event loop. It has no document, so there is
+    /// nothing to load or lay out.
+    pub(in crate::js_v8) fn run_worker_tasks(&mut self) {
+        let _entered = self.entered();
+        self.inbox.run(&mut self.isolate, &self.context, None);
+        message_ports::deliver(&mut self.isolate, &self.context, &self.window);
+        let now = crate::clock::now();
+        Self::run_timers(&mut self.isolate, &self.context, &self.window, now, None);
+    }
+
     fn run_timers(
         isolate: &mut v8::OwnedIsolate,
         context: &v8::Global<v8::Context>,

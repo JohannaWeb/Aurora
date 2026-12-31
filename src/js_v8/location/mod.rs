@@ -38,17 +38,7 @@ pub(super) fn install<'s>(
     global: v8::Local<'s, v8::Object>,
     registry: &NodeRegistry,
 ) {
-    let template = interface_template(scope, "Location");
-    let ctor = template.get_function(scope).expect("Location constructor");
-    global.set(scope, v8_str(scope, "Location").into(), ctor.into());
-    let instance = template
-        .instance_template(scope)
-        .new_instance(scope)
-        .expect("location instance");
-    let key = v8_str(scope, "prototype");
-    if let Some(prototype) = ctor.get(scope, key.into()) {
-        let _ = instance.set_prototype(scope, prototype);
-    }
+    let (instance, _) = make(scope, global, "Location");
 
     // [LegacyUnforgeable]: every member is an own, non-configurable property.
     accessor(
@@ -93,11 +83,6 @@ pub(super) fn install<'s>(
         origins.into(),
         v8::PropertyAttribute::READ_ONLY | v8::PropertyAttribute::DONT_DELETE,
     );
-    scope
-        .get_current_context()
-        .set_slot(Rc::new(IntrinsicLocation {
-            instance: v8::Global::new(scope, instance),
-        }));
 
     // `window.location` and `document.location`: [PutForwards=href].
     accessor(
@@ -126,7 +111,59 @@ pub(super) fn install<'s>(
             true,
         );
     }
-    // `self.origin`: [Replaceable].
+    install_origin(scope, global);
+}
+
+/// `WorkerLocation`, which can't navigate:
+/// <https://html.spec.whatwg.org/multipage/workers.html#worker-locations>.
+pub(super) fn install_for_worker<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    global: v8::Local<'s, v8::Object>,
+) {
+    let (_, prototype) = make(scope, global, "WorkerLocation");
+    let href = callbacks::href_get.map_fn_to();
+    accessor(scope, prototype, "href", href, None, None, true);
+    let origin = callbacks::origin_get.map_fn_to();
+    accessor(scope, prototype, "origin", origin, None, None, true);
+    for (index, name) in COMPONENTS.iter().enumerate() {
+        let data = Some(v8::Integer::new(scope, index as i32).into());
+        let component = callbacks::component_get.map_fn_to();
+        accessor(scope, prototype, name, component, None, data, true);
+    }
+    method(scope, prototype, "toString", 0, callbacks::href_get);
+    let location = callbacks::location_get.map_fn_to();
+    accessor(scope, global, "location", location, None, None, true);
+    install_origin(scope, global);
+}
+
+/// Makes the current context's location object, and returns it and its
+/// prototype.
+fn make<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    global: v8::Local<'s, v8::Object>,
+    interface: &str,
+) -> (v8::Local<'s, v8::Object>, v8::Local<'s, v8::Object>) {
+    let template = interface_template(scope, interface);
+    let ctor = template.get_function(scope).expect("location constructor");
+    global.set(scope, v8_str(scope, interface).into(), ctor.into());
+    let instance = template
+        .instance_template(scope)
+        .new_instance(scope)
+        .expect("location instance");
+    let key = v8_str(scope, "prototype");
+    let prototype = ctor.get(scope, key.into()).expect("location prototype");
+    let prototype = prototype.try_into().expect("a prototype is an object");
+    let _ = instance.set_prototype(scope, v8::Local::<v8::Object>::into(prototype));
+    scope
+        .get_current_context()
+        .set_slot(Rc::new(IntrinsicLocation {
+            instance: v8::Global::new(scope, instance),
+        }));
+    (instance, prototype)
+}
+
+/// `self.origin`: [Replaceable].
+fn install_origin<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s, v8::Object>) {
     accessor(
         scope,
         global,

@@ -125,6 +125,11 @@ pub(crate) trait EventLoopScheduler {
     fn next_deadline(&self) -> Option<Instant>;
     /// Whether an image, stylesheet, or script load that script can observe is still in flight.
     fn has_pending_loads(&self) -> bool;
+    /// Whether one of the page's workers may still have something to say. It
+    /// wakes a window when it does.
+    fn has_busy_workers(&self) -> bool {
+        false
+    }
     /// Whether any `<video>`/`<audio>` element is actively playing or decoding frames.
     fn has_active_media(&self) -> bool;
     /// When [`Self::advance_media`] has something to do, unless something

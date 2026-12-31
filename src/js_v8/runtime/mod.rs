@@ -14,7 +14,7 @@ pub(super) mod frames;
 mod globals;
 mod hooks;
 mod host_traits;
-mod inbox;
+pub(super) mod inbox;
 pub(super) mod message_ports;
 pub(super) mod messages;
 mod network;
@@ -134,6 +134,11 @@ impl V8Runtime {
         }
     }
 
+    /// Lets other threads stop what runs here.
+    pub(super) fn isolate_handle(&self) -> v8::IsolateHandle {
+        self.isolate.thread_safe_handle()
+    }
+
     /// Toggle the native-custom-element-reactions A/B flag at runtime, updating
     /// both the native registry and the JS-visible global so the shim's
     /// suppression check stays in sync. Test-only; production reads the env var
@@ -216,6 +221,8 @@ impl Drop for V8Runtime {
         // performs the matching exit).
         let isolate: &v8::Isolate = &self.isolate;
         unsafe { isolate.enter() };
+        // A worker may have been stopped in the middle of a script.
+        isolate.cancel_terminate_execution();
 
         // Release every context slot and V8 `Global` handle while the isolate
         // is alive and entered so `NodeRegistry`, `WindowCapture`,
@@ -231,7 +238,7 @@ impl Drop for V8Runtime {
         self.window.borrow_mut().timers.clear();
         self.window.borrow_mut().animation_frames.clear();
         self.network_tasks.borrow_mut().clear();
-        self.inbox.clear();
+        self.inbox.close();
         self.registry.clear_v8_handles();
     }
 }
@@ -281,8 +288,25 @@ pub(super) fn compile_and_run_at(
     if let Some(registry) = ctx_registry(scope) {
         frames::activate_pending(scope, &registry);
     }
-    let code = v8::String::new(scope, source)
-        .ok_or_else(|| "script source exceeds V8 string limits".to_string())?;
+    // Verbose: the window hears about an exception before this returns.
+    scope.set_verbose(true);
+    let result = compile_at(scope, source, url)
+        .and_then(|script| script.run(scope))
+        .map(|value| value.to_rust_string_lossy(scope));
+    scope.set_verbose(false);
+    result.ok_or_else(|| exception_message(scope, "uncaught exception"))
+}
+
+/// Compiles a script that comes from `url`; `None` with an exception pending.
+pub(super) fn compile_at<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    source: &str,
+    url: Option<&str>,
+) -> Option<v8::Local<'s, v8::Script>> {
+    let Some(code) = v8::String::new(scope, source) else {
+        type_error(scope, "script source exceeds V8 string limits");
+        return None;
+    };
     let shared = url
         .zip(ctx_registry(scope))
         .is_some_and(|(url, registry)| script_errors::is_same_origin(&registry, url));
@@ -301,13 +325,7 @@ pub(super) fn compile_and_run_at(
             None,
         )
     });
-    // Verbose: the window hears about an exception before this returns.
-    scope.set_verbose(true);
-    let result = v8::Script::compile(scope, code, origin.as_ref())
-        .and_then(|script| script.run(scope))
-        .map(|value| value.to_rust_string_lossy(scope));
-    scope.set_verbose(false);
-    result.ok_or_else(|| exception_message(scope, "uncaught exception"))
+    v8::Script::compile(scope, code, origin.as_ref())
 }
 
 pub(super) fn exception_message(

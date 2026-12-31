@@ -48,7 +48,31 @@ pub(super) fn install(scope: &mut v8::PinScope<'_, '_>) {
 /// Turns what the engine's setup left on `global` as plain values into the
 /// accessors they are on a window. To be called when that is done.
 pub(super) fn finish(scope: &mut v8::PinScope<'_, '_>, global: v8::Local<v8::Object>) {
-    for name in ["crypto", "localStorage", "sessionStorage", "trustedTypes"] {
+    let values = ["crypto", "localStorage", "sessionStorage", "trustedTypes"];
+    finish_values(scope, global, &values);
+    let key = v8_str(scope, "navigator");
+    if let Some(navigator) = global.get(scope, key.into()) {
+        replaceable(scope, global, "clientInformation", navigator);
+    }
+    let kept = [
+        "devicePixelRatio",
+        "performance",
+        "screen",
+        "visualViewport",
+    ];
+    finish_replaceable(scope, global, &kept);
+    super::window_tree::install(scope, global);
+    super::window_event::install(scope, global);
+    super::window_browser::install(scope, global);
+}
+
+/// Makes the values under `names` read-only accessors.
+pub(super) fn finish_values(
+    scope: &mut v8::PinScope<'_, '_>,
+    global: v8::Local<v8::Object>,
+    names: &[&str],
+) {
+    for &name in names {
         let key = v8_str(scope, name);
         let own = global.get_own_property_descriptor(scope, key.into());
         // A sandboxed frame's storage is an accessor already: one that throws.
@@ -61,22 +85,20 @@ pub(super) fn finish(scope: &mut v8::PinScope<'_, '_>, global: v8::Local<v8::Obj
             define_accessor(scope, global, name, getter, undefined);
         }
     }
-    let renamed = [("clientInformation", "navigator")];
-    let kept = [
-        "devicePixelRatio",
-        "performance",
-        "screen",
-        "visualViewport",
-    ];
-    for (name, source) in renamed.into_iter().chain(kept.map(|name| (name, name))) {
-        let key = v8_str(scope, source);
+}
+
+/// Makes the values under `names` [Replaceable] accessors.
+pub(super) fn finish_replaceable(
+    scope: &mut v8::PinScope<'_, '_>,
+    global: v8::Local<v8::Object>,
+    names: &[&str],
+) {
+    for name in names {
+        let key = v8_str(scope, name);
         if let Some(value) = global.get(scope, key.into()) {
             replaceable(scope, global, name, value);
         }
     }
-    super::window_tree::install(scope, global);
-    super::window_event::install(scope, global);
-    super::window_browser::install(scope, global);
 }
 
 /// The getter of the attribute `name`.

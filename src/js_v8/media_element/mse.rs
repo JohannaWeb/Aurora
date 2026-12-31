@@ -47,7 +47,7 @@ pub(super) fn detach(scope: &mut v8::PinScope<'_, '_>, source: v8::Local<v8::Obj
 }
 
 /// The contents of `object` if it is a `Blob`.
-pub(super) fn blob_bytes(
+pub(in crate::js_v8) fn blob_bytes(
     scope: &mut v8::PinScope<'_, '_>,
     object: v8::Local<v8::Object>,
 ) -> Option<Vec<u8>> {

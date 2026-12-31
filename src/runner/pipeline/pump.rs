@@ -194,7 +194,7 @@ pub(crate) fn pump_ready_work_with_clock(
         };
         let scheduled = [next_timer, next_frame].into_iter().flatten().min();
 
-        if scheduled.is_none() && runtime.has_pending_loads() {
+        if scheduled.is_none() && (runtime.has_pending_loads() || runtime.has_busy_workers()) {
             let remaining = active_budget.saturating_sub(now.duration_since(start));
             if remaining.is_zero() {
                 break;

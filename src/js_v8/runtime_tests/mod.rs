@@ -80,6 +80,7 @@ mod web_url;
 mod window_name;
 mod window_named_access;
 mod window_tree;
+mod workers;
 
 fn blank_dom() -> crate::dom::NodePtr {
     Parser::new("<html><body></body></html>").parse_document()

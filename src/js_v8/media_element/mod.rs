@@ -12,6 +12,8 @@ mod mse;
 mod resource;
 mod tasks;
 
+pub(super) use mse::blob_bytes;
+
 use super::node_create::{NODE_ID, private_key};
 use super::registry::NodeRegistry;
 use super::tree::mutation::{is_connected_to, is_inert};

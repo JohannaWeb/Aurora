@@ -3,9 +3,9 @@
 
 use std::cell::Cell;
 
-use super::super::history::fire_at_window;
+use super::super::history::fire_at;
 use super::super::registry::NodeRegistry;
-use super::super::window_event;
+use super::super::{window_event, worker};
 use super::{ctx_registry, type_error, v8_str};
 
 /// Set while a window hears about an exception, so that one thrown by its
@@ -14,7 +14,7 @@ use super::{ctx_registry, type_error, v8_str};
 pub(super) struct Reporting(Cell<bool>);
 
 /// Where an exception was thrown, and whether the page may see it.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Origin {
     url: String,
     line: usize,
@@ -127,6 +127,8 @@ fn origin(scope: &mut v8::PinScope<'_, '_>, message: v8::Local<v8::Message>) -> 
     origin
 }
 
+/// Fires `error` at the current window or worker. The parent of a worker hears
+/// about it too if the worker doesn't cancel the event.
 fn fire(
     scope: &mut v8::PinScope<'_, '_>,
     text: &str,
@@ -139,6 +141,28 @@ fn fire(
     if reporting.0.replace(true) {
         return;
     }
+    let target = scope.get_current_context().global(scope);
+    let is_unhandled = fire_at_target(scope, target, text, origin, error);
+    reporting.0.set(false);
+    if is_unhandled && let Some(parent) = worker::parent(scope) {
+        let (text, origin) = (text.to_string(), origin.clone());
+        parent.post(move |scope, worker| {
+            let null = v8::null(scope).into();
+            if fire_at_target(scope, worker, &text, &origin, null) {
+                fire(scope, &text, &origin, null);
+            }
+        });
+    }
+}
+
+/// Returns whether no listener cancelled the event.
+fn fire_at_target<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    target: v8::Local<'s, v8::Object>,
+    text: &str,
+    origin: &Origin,
+    error: v8::Local<v8::Value>,
+) -> bool {
     let init = [
         ("message", v8_str(scope, text).into()),
         ("filename", v8_str(scope, &origin.url).into()),
@@ -147,8 +171,7 @@ fn fire(
         ("error", v8::Local::new(scope, error)),
         ("cancelable", v8::Boolean::new(scope, true).into()),
     ];
-    fire_at_window(scope, "ErrorEvent", "error", &init);
-    reporting.0.set(false);
+    fire_at(scope, target, "ErrorEvent", "error", &init)
 }
 
 /// `reportError(e)`, also what the engine's scripts report with.

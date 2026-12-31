@@ -8,6 +8,9 @@
     // (walked via `parentNode`, extended to `document` and `window`). This is the
     // event model Polymer/ShadyDOM compose with; the previous stubs meant nothing
     // dispatched on a node ever reached its listeners.
+    // Workers have these only while the engine starts.
+    var document = globalThis.document;
+    var Node = globalThis.Node;
     var listenerStores = new WeakMap();
     function listenerStore(target, create) {
         var store = listenerStores.get(target);

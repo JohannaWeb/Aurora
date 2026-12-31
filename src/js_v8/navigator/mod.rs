@@ -76,9 +76,14 @@ const OBJECTS: [&str; 4] = [
 ];
 
 pub(super) fn install<'s>(scope: &mut v8::PinScope<'s, '_>, global: v8::Local<'s, v8::Object>) {
-    let template = interface_template(scope, "Navigator");
+    let name = if super::worker::is_worker(scope) {
+        "WorkerNavigator"
+    } else {
+        "Navigator"
+    };
+    let template = interface_template(scope, name);
     let ctor = template.get_function(scope).expect("Navigator constructor");
-    global.set(scope, v8_str(scope, "Navigator").into(), ctor.into());
+    global.set(scope, v8_str(scope, name).into(), ctor.into());
     let key = v8_str(scope, "prototype");
     let Some(prototype) = ctor
         .get(scope, key.into())

@@ -78,6 +78,11 @@ impl Initiator {
         Self::new(Some(document), FetchDestination::Frame, Mode::Navigate)
     }
 
+    /// `document` starting a worker.
+    pub(crate) fn worker(document: &str) -> Self {
+        Self::new(Some(document), FetchDestination::Worker, Mode::SameOrigin)
+    }
+
     /// `document` loading one of its resources.
     pub(crate) fn resource(document: Option<&str>, destination: FetchDestination) -> Self {
         // Fonts are the resources whose bytes a page can only use with CORS.
@@ -164,6 +169,7 @@ impl Initiator {
             FetchDestination::Document => "document",
             FetchDestination::Frame => "iframe",
             FetchDestination::Script => "script",
+            FetchDestination::Worker => "worker",
             FetchDestination::Style => "style",
             FetchDestination::Image => "image",
             FetchDestination::Font => "font",

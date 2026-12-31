@@ -22,6 +22,8 @@ pub(super) struct NodeRegistry {
     /// Frames that wait for the scripts before them.
     pub(super) parser_frames: RefCell<VecDeque<super::runtime::parser_frames::Step>>,
     pub(super) frame_loads: RefCell<Vec<(u32, std::rc::Weak<super::runtime::frames::Frame>)>>,
+    /// The workers this window made, while they run.
+    pub(super) workers: RefCell<BTreeMap<u32, super::worker::Worker>>,
     wrappers: RefCell<BTreeMap<u32, v8::Global<v8::Object>>>,
     /// Whether this window's frame was removed or has another page now.
     pub(super) discarded: Cell<bool>,
@@ -180,6 +182,7 @@ impl NodeRegistry {
             pending_frames: RefCell::default(),
             parser_frames: RefCell::default(),
             frame_loads: RefCell::default(),
+            workers: RefCell::default(),
             wrappers: RefCell::new(BTreeMap::new()),
             discarded: Cell::default(),
             status: RefCell::default(),

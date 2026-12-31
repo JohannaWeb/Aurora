@@ -65,5 +65,6 @@ mod window_event;
 mod window_members;
 mod window_name;
 mod window_tree;
+mod worker;
 
 pub(crate) use runtime::V8Runtime;

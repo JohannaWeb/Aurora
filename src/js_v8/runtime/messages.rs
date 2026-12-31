@@ -90,8 +90,7 @@ pub(super) fn post<'s>(
 
 /// What a message brings: a copy of its data, and what was moved with it.
 pub(super) struct Content {
-    data: Vec<u8>,
-    buffers: Vec<v8::SharedRef<v8::BackingStore>>,
+    parcel: Parcel,
     /// The ports as the receiving window has them.
     ports: Vec<v8::Global<v8::Object>>,
 }
@@ -106,6 +105,65 @@ impl Content {
         target: v8::Local<'s, v8::Context>,
     ) -> Option<Self> {
         let (buffers, ports) = transferables(scope, transfer)?;
+        let parcel = Parcel::take(scope, data, buffers, &ports)?;
+        let ports = ports
+            .into_iter()
+            .map(|port| message_ports::move_to(scope, port, target))
+            .collect::<Option<_>>()?;
+        Some(Self { parcel, ports })
+    }
+
+    /// Fires the message at `target`, a port of the current window or, if
+    /// `undefined`, the window itself.
+    pub(super) fn deliver<'s>(
+        &self,
+        scope: &mut v8::PinScope<'s, '_>,
+        origin: &str,
+        source: v8::Local<'s, v8::Value>,
+        target: v8::Local<'s, v8::Value>,
+    ) {
+        self.parcel.fire(scope, &self.ports, origin, source, target);
+    }
+}
+
+/// A message without ports, which may go to another thread.
+pub(in crate::js_v8) struct Parcel {
+    data: Vec<u8>,
+    buffers: Buffers,
+}
+
+/// What was in buffers that are detached now.
+struct Buffers(Vec<v8::SharedRef<v8::BackingStore>>);
+
+// Safety: only the detached buffer had the store, so nothing uses it until a
+// buffer on the receiving thread does. V8 counts the references atomically.
+unsafe impl Send for Buffers {}
+
+impl Parcel {
+    /// Copies `data` for another thread and takes what the array `transfer`
+    /// lists; `None` with an exception pending.
+    pub(in crate::js_v8) fn pack<'s>(
+        scope: &mut v8::PinScope<'s, '_>,
+        data: v8::Local<'s, v8::Value>,
+        transfer: v8::Local<'s, v8::Value>,
+    ) -> Option<Self> {
+        let (buffers, ports) = transferables(scope, transfer)?;
+        if !ports.is_empty() {
+            let message = "A MessagePort can't go to or come from a worker yet";
+            throw_dom_exception(scope, "DataCloneError", message);
+            return None;
+        }
+        Self::take(scope, data, buffers, &[])
+    }
+
+    /// Copies `data` and takes `buffers`, unless one of those or of `ports` is
+    /// gone by then.
+    fn take<'s>(
+        scope: &mut v8::PinScope<'s, '_>,
+        data: v8::Local<'s, v8::Value>,
+        buffers: Vec<v8::Local<'s, v8::ArrayBuffer>>,
+        ports: &[v8::Local<'s, v8::Object>],
+    ) -> Option<Self> {
         let data = encoding::serialize_with_buffers(scope, data, &buffers)?;
         // Serialization invokes getters. They may have detached a buffer or a
         // port, so check the whole list again before detaching anything.
@@ -125,22 +183,27 @@ impl Content {
                 return None;
             }
         }
-        let ports = ports
-            .into_iter()
-            .map(|port| message_ports::move_to(scope, port, target))
-            .collect::<Option<_>>()?;
         Some(Self {
             data,
-            buffers: stores,
-            ports,
+            buffers: Buffers(stores),
         })
     }
 
-    /// Fires the message at `target`, a port of the current window or, if
-    /// `undefined`, the window itself.
-    pub(super) fn deliver<'s>(
+    /// Fires the message at `target`: a `Worker` or, if `undefined`, the
+    /// global object.
+    pub(in crate::js_v8) fn deliver<'s>(
         &self,
         scope: &mut v8::PinScope<'s, '_>,
+        target: v8::Local<'s, v8::Value>,
+    ) {
+        let source = v8::null(scope).into();
+        self.fire(scope, &[], "", source, target);
+    }
+
+    fn fire<'s>(
+        &self,
+        scope: &mut v8::PinScope<'s, '_>,
+        ports: &[v8::Global<v8::Object>],
         origin: &str,
         source: v8::Local<'s, v8::Value>,
         target: v8::Local<'s, v8::Value>,
@@ -149,7 +212,7 @@ impl Content {
             return;
         };
         v8::tc_scope!(let scope, scope);
-        let data = encoding::deserialize_with_buffers(scope, &self.data, &self.buffers);
+        let data = encoding::deserialize_with_buffers(scope, &self.data, &self.buffers.0);
         let event_type = if data.is_some() {
             "message"
         } else {
@@ -158,8 +221,7 @@ impl Content {
         if scope.has_caught() {
             scope.reset();
         }
-        let ports: Vec<v8::Local<v8::Value>> = self
-            .ports
+        let ports: Vec<v8::Local<v8::Value>> = ports
             .iter()
             .map(|port| v8::Local::new(scope, port).into())
             .collect();
@@ -182,6 +244,21 @@ type Transferables<'s> = (
     Vec<v8::Local<'s, v8::ArrayBuffer>>,
     Vec<v8::Local<'s, v8::Object>>,
 );
+
+/// The list of what to move in an argument that is either that list itself or
+/// a dictionary with it.
+pub(in crate::js_v8) fn transfer_list<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    argument: v8::Local<'s, v8::Value>,
+) -> Option<v8::Local<'s, v8::Value>> {
+    if argument.is_null() {
+        return Some(v8::undefined(scope).into());
+    }
+    match v8::Local::<v8::Object>::try_from(argument) {
+        Ok(options) if !argument.is_array() => options.get(scope, v8_str(scope, "transfer").into()),
+        _ => Some(argument),
+    }
+}
 
 /// The buffers and the ports in the array `value`, each of which can be moved.
 fn transferables<'s>(

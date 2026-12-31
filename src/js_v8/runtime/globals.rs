@@ -114,7 +114,11 @@ pub(super) fn install_globals<'s>(
     );
 
     super::super::navigator::install(scope, global);
-    super::super::location::install(scope, global, registry);
+    if super::super::worker::is_worker(scope) {
+        super::super::location::install_for_worker(scope, global);
+    } else {
+        super::super::location::install(scope, global, registry);
+    }
     super::super::history::install(scope, global);
 
     // Timer and rAF support.

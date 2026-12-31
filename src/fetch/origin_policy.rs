@@ -12,6 +12,7 @@ pub(crate) enum FetchDestination {
     Document,
     Frame,
     Script,
+    Worker,
     Style,
     Image,
     Font,
@@ -81,6 +82,7 @@ pub(crate) fn check_mixed_content(
     let blockable = matches!(
         destination,
         FetchDestination::Script
+            | FetchDestination::Worker
             | FetchDestination::Style
             | FetchDestination::Font
             | FetchDestination::Connect
@@ -259,6 +261,7 @@ impl ContentSecurityPolicy {
     ) -> Result<(), OriginPolicyError> {
         let directive_name = match destination {
             FetchDestination::Script => "script-src",
+            FetchDestination::Worker => "worker-src",
             FetchDestination::Style => "style-src",
             FetchDestination::Image => "img-src",
             FetchDestination::Font => "font-src",

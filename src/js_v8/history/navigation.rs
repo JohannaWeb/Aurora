@@ -132,6 +132,18 @@ pub(in crate::js_v8) fn fire_at_window<'s>(
     event_type: &str,
     init: &[(&str, v8::Local<'s, v8::Value>)],
 ) -> bool {
+    let window = scope.get_current_context().global(scope);
+    fire_at(scope, window, interface, event_type, init)
+}
+
+/// [`fire_at_window`], for another target of the current window.
+pub(in crate::js_v8) fn fire_at<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    target: v8::Local<'s, v8::Object>,
+    interface: &str,
+    event_type: &str,
+    init: &[(&str, v8::Local<'s, v8::Value>)],
+) -> bool {
     v8::tc_scope!(let scope, scope);
     let global = scope.get_current_context().global(scope);
     let key = v8_str(scope, interface);
@@ -152,10 +164,10 @@ pub(in crate::js_v8) fn fire_at_window<'s>(
     };
     crate::js_v8::internals::trust_event(scope, event);
     let key = v8_str(scope, "dispatchEvent");
-    let result = global
+    let result = target
         .get(scope, key.into())
         .and_then(|v| v8::Local::<v8::Function>::try_from(v).ok())
-        .and_then(|dispatch| dispatch.call(scope, global.into(), &[event.into()]));
+        .and_then(|dispatch| dispatch.call(scope, target.into(), &[event.into()]));
     if scope.has_caught() {
         log::warn!(target: "aurora::js", "{event_type} listener threw");
     }
