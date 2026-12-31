@@ -1,0 +1,212 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 18:32:12 +0000
+Subject: [PATCH] Name stylesheets by an id for declarations too
+
+The rest of the CSSOM functions, as in the previous patch. No change in
+behavior. Drop together with the constructed stylesheets.
+
+diff --git a/src/cssom.rs b/src/cssom.rs
+index e62b165..c7a2afb 100644
+--- a/src/cssom.rs
++++ b/src/cssom.rs
+@@ -598,11 +598,11 @@ impl BaseDocument {
+     /// The declarations of the rule at `path`, for read-only access
+     fn rule_declaration_target(
+         &self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         path: &[usize],
+         guard: &SharedRwLockReadGuard,
+     ) -> Option<DeclarationTarget> {
+-        let sheet = self.nodes_to_stylesheet.get(&node_id)?;
++        let sheet = self.stylesheet(id)?;
+         let handle = Self::resolve_rule(sheet, guard, path, |_| {})?;
+         declaration_target(&handle, guard)
+     }
+@@ -612,10 +612,10 @@ impl BaseDocument {
+     /// report as changed and its ancestors.
+     fn rule_declaration_target_mut(
+         &self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         path: &[usize],
+     ) -> Option<(DocumentStyleSheet, Vec<CssRule>, CssRule, DeclarationTarget)> {
+-        let sheet = self.nodes_to_stylesheet.get(&node_id)?.clone();
++        let sheet = self.stylesheet(id)?.clone();
+         let guard = self.guard.read();
+         let mut ancestors = Vec::with_capacity(path.len());
+         let handle = Self::resolve_rule(&sheet, &guard, path, |rule| ancestors.push(rule.clone()))?;
+@@ -636,11 +636,11 @@ impl BaseDocument {
+     /// The serialized declarations of the rule at `path` (`CSSRule.style.cssText`)
+     pub fn stylesheet_rule_style_css_text(
+         &self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         path: &[usize],
+     ) -> Option<String> {
+         let guard = self.guard.read();
+-        let target = self.rule_declaration_target(node_id, path, &guard)?;
++        let target = self.rule_declaration_target(id, path, &guard)?;
+         let mut css = CssStringWriter::new();
+         match target {
+             DeclarationTarget::Block { block, .. } => {
+@@ -663,11 +663,11 @@ impl BaseDocument {
+     /// (`CSSRule.style.length` / `.item()`)
+     pub fn stylesheet_rule_style_property_names(
+         &self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         path: &[usize],
+     ) -> Option<Vec<String>> {
+         let guard = self.guard.read();
+-        let target = self.rule_declaration_target(node_id, path, &guard)?;
++        let target = self.rule_declaration_target(id, path, &guard)?;
+         Some(match target {
+             DeclarationTarget::Block { block, .. } => block
+                 .read_with(&guard)
+@@ -691,12 +691,12 @@ impl BaseDocument {
+     /// Returns an empty string for unset or unknown properties.
+     pub fn stylesheet_rule_style_get_property(
+         &self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         path: &[usize],
+         property: &str,
+     ) -> Option<(String, bool)> {
+         let guard = self.guard.read();
+-        let target = self.rule_declaration_target(node_id, path, &guard)?;
++        let target = self.rule_declaration_target(id, path, &guard)?;
+         let mut css = CssStringWriter::new();
+         let important = match target {
+             DeclarationTarget::Block { block, .. } => {
+@@ -723,18 +723,18 @@ impl BaseDocument {
+     /// CSSOM. An empty `value` removes the property.
+     pub fn stylesheet_rule_style_set_property(
+         &mut self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         path: &[usize],
+         property: &str,
+         value: &str,
+         important: bool,
+     ) -> Result<(), CssomError> {
+         if value.trim().is_empty() {
+-            self.stylesheet_rule_style_remove_property(node_id, path, property)?;
++            self.stylesheet_rule_style_remove_property(id, path, property)?;
+             return Ok(());
+         }
+         let (sheet, ancestors, rule, target) = self
+-            .rule_declaration_target_mut(node_id, path)
++            .rule_declaration_target_mut(id, path)
+             .ok_or(CssomError::NotFound)?;
+         let url_data = self.url.url_extra_data();
+         let lock = &self.guard;
+@@ -793,13 +793,7 @@ impl BaseDocument {
+         let guard = lock.read();
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+         drop(guard);
+-        self.stylesheet_rule_changed(
+-            StylesheetId::Node(node_id),
+-            &sheet,
+-            &rule,
+-            change_kind,
+-            &ancestor_refs,
+-        );
++        self.stylesheet_rule_changed(id, &sheet, &rule, change_kind, &ancestor_refs);
+         Ok(())
+     }
+
+@@ -808,12 +802,12 @@ impl BaseDocument {
+     /// previous serialized value.
+     pub fn stylesheet_rule_style_remove_property(
+         &mut self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         path: &[usize],
+         property: &str,
+     ) -> Result<String, CssomError> {
+         let (sheet, ancestors, rule, target) = self
+-            .rule_declaration_target_mut(node_id, path)
++            .rule_declaration_target_mut(id, path)
+             .ok_or(CssomError::NotFound)?;
+         let lock = &self.guard;
+         let mut removed_value = CssStringWriter::new();
+@@ -853,13 +847,7 @@ impl BaseDocument {
+         let guard = lock.read();
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+         drop(guard);
+-        self.stylesheet_rule_changed(
+-            StylesheetId::Node(node_id),
+-            &sheet,
+-            &rule,
+-            change_kind,
+-            &ancestor_refs,
+-        );
++        self.stylesheet_rule_changed(id, &sheet, &rule, change_kind, &ancestor_refs);
+         Ok(removed_value)
+     }
+
+@@ -868,15 +856,11 @@ impl BaseDocument {
+     /// invalid selector list leaves the rule unchanged (without throwing).
+     pub fn stylesheet_rule_set_selector_text(
+         &mut self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         path: &[usize],
+         selectors: &str,
+     ) -> Result<(), CssomError> {
+-        let sheet = self
+-            .nodes_to_stylesheet
+-            .get(&node_id)
+-            .ok_or(CssomError::NotFound)?
+-            .clone();
++        let sheet = self.stylesheet(id).ok_or(CssomError::NotFound)?.clone();
+         let lock = &self.guard;
+
+         let (ancestors, style_rule) = {
+@@ -931,13 +915,7 @@ impl BaseDocument {
+         let rule = CssRule::Style(style_rule);
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+         drop(guard);
+-        self.stylesheet_rule_changed(
+-            StylesheetId::Node(node_id),
+-            &sheet,
+-            &rule,
+-            RuleChangeKind::Generic,
+-            &ancestor_refs,
+-        );
++        self.stylesheet_rule_changed(id, &sheet, &rule, RuleChangeKind::Generic, &ancestor_refs);
+         Ok(())
+     }
+
+@@ -945,12 +923,12 @@ impl BaseDocument {
+     /// `css` (`CSSRule.style.cssText` setter).
+     pub fn stylesheet_rule_style_set_css_text(
+         &mut self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         path: &[usize],
+         css: &str,
+     ) -> Result<(), CssomError> {
+         let (sheet, ancestors, rule, target) = self
+-            .rule_declaration_target_mut(node_id, path)
++            .rule_declaration_target_mut(id, path)
+             .ok_or(CssomError::NotFound)?;
+         let DeclarationTarget::Block { block, rule_type } = target else {
+             return Err(CssomError::NotSupported);
+@@ -974,13 +952,7 @@ impl BaseDocument {
+             _ => RuleChangeKind::StyleRuleDeclarations,
+         };
+         drop(guard);
+-        self.stylesheet_rule_changed(
+-            StylesheetId::Node(node_id),
+-            &sheet,
+-            &rule,
+-            change_kind,
+-            &ancestor_refs,
+-        );
++        self.stylesheet_rule_changed(id, &sheet, &rule, change_kind, &ancestor_refs);
+         Ok(())
+     }
+ }

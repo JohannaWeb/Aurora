@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 18:32:12 +0000
+Subject: [PATCH] Number the stylesheets of nodes
+
+Script holds on to the stylesheet object of a <style>. When the text of the
+element changes it owns another one, and what script does to the old one must
+not reach it. The generation counter doesn't tell: it is one for the whole
+document.
+
+Tested by Aurora's css tests. Drop once Blitz can tell these apart itself.
+
+diff --git a/src/cssom.rs b/src/cssom.rs
+index 46d398f..f6e9503 100644
+--- a/src/cssom.rs
++++ b/src/cssom.rs
+@@ -304,6 +304,14 @@ impl BaseDocument {
+         self.stylesheet_generation
+     }
+
++    /// Which stylesheet object `node_id` owns: the number changes when the
++    /// object is replaced by another, as when the text of a `<style>` changes,
++    /// but not with the rules in it, and is never used again in any document.
++    /// `None` if the node owns no stylesheet.
++    pub fn stylesheet_version(&self, node_id: NodeId) -> Option<u64> {
++        self.stylesheet_versions.get(&node_id).copied()
++    }
++
+     /// Whether the stylesheet owned by `node_id` has been disabled through the
+     /// CSSOM (`CSSStyleSheet.disabled` / `HTMLStyleElement.disabled` /
+     /// `HTMLLinkElement.disabled`). `false` if the node owns no stylesheet.
+diff --git a/src/document.rs b/src/document.rs
+index 9ec40e9..3cdd718 100644
+--- a/src/document.rs
++++ b/src/document.rs
+@@ -47,7 +47,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+ use std::ops::{Deref, DerefMut};
+ use std::rc::Rc;
+ use std::str::FromStr;
+-use std::sync::atomic::{AtomicUsize, Ordering};
++use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+ use std::sync::mpsc::{Receiver, Sender, channel};
+ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLockReadGuard, RwLockWriteGuard};
+ use std::task::{Context as TaskContext, Waker};
+@@ -404,6 +404,9 @@ pub struct BaseDocument {
+     /// added, replaced or removed), so that CSSOM wrappers can detect that
+     /// their cached rule data is stale.
+     pub(crate) stylesheet_generation: u64,
++    /// A number for each stylesheet in `nodes_to_stylesheet` that no other one
++    /// of any document has
++    pub(crate) stylesheet_versions: BTreeMap<NodeId, u64>,
+     /// Map from form control node ID's to their associated forms node ID's
+     pub(crate) controls_to_form: HashMap<NodeId, NodeId>,
+     /// Nodes that contain sub documents
+@@ -583,6 +586,7 @@ impl BaseDocument {
+             shadow_roots: BTreeSet::new(),
+             unassigned_shadow_roots: BTreeSet::new(),
+             stylesheet_generation: 0,
++            stylesheet_versions: BTreeMap::new(),
+             font_ctx,
+             #[cfg(feature = "parallel-construct")]
+             thread_font_contexts: ThreadLocal::new(),
+@@ -1588,6 +1592,9 @@ impl BaseDocument {
+         }
+         let old = self.nodes_to_stylesheet.insert(node_id, stylesheet.clone());
+         self.stylesheet_generation += 1;
++        static NEXT_VERSION: AtomicU64 = AtomicU64::new(0);
++        let version = NEXT_VERSION.fetch_add(1, Ordering::Relaxed);
++        self.stylesheet_versions.insert(node_id, version);
+
+         if let Some(old) = old {
+             self.detach_stylesheet(node_id, old);
+diff --git a/src/lib.rs b/src/lib.rs
+index 6ed6e1e..d9df85c 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -39,6 +39,8 @@ mod document;
+ /// The nodes themsleves, and their data.
+ pub mod node;
+
++#[cfg(test)]
++mod animation_event_tests;
+ mod config;
+ /// CSSOM stylesheet access (`document.styleSheets`, `CSSStyleSheet`, `CSSRule`)
+ mod cssom;
+@@ -61,8 +63,6 @@ mod selection;
+ mod shadow_styles;
+ #[cfg(test)]
+ mod shadow_tree_tests;
+-#[cfg(test)]
+-mod animation_event_tests;
+ mod slots;
+ /// Implementations that interact with servo's style engine
+ mod stylo;
+diff --git a/src/mutator.rs b/src/mutator.rs
+index 85f2dcf..7126728 100644
+--- a/src/mutator.rs
++++ b/src/mutator.rs
+@@ -1528,6 +1528,7 @@ impl<'doc> DocumentMutator<'doc> {
+         self.doc.detach_stylesheet(node_id, stylesheet);
+
+         self.doc.nodes_to_stylesheet.remove(&node_id);
++        self.doc.stylesheet_versions.remove(&node_id);
+         self.doc.stylesheet_generation += 1;
+     }
+

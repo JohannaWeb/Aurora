@@ -1,0 +1,105 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 18:32:12 +0000
+Subject: [PATCH] Apply stylesheets by tree rather than by node
+
+What adds a stylesheet to a shadow tree or the document, and takes it away,
+only needs to know the tree. Ones that no node owns can then use it.
+
+No change in behavior. Drop together with the constructed stylesheets.
+
+diff --git a/src/shadow_styles.rs b/src/shadow_styles.rs
+index fcff8a9..d5d18e1 100644
+--- a/src/shadow_styles.rs
++++ b/src/shadow_styles.rs
+@@ -9,6 +9,9 @@ use style::stylesheets::{CssRule, CssRuleRef, DocumentStyleSheet, OriginSet};
+
+ use crate::BaseDocument;
+
++/// A tree that stylesheets apply to: that of a shadow root, or the document's
++pub(crate) type Tree = Option<NodeId>;
++
+ impl BaseDocument {
+     /// Apply a node's stylesheet to the tree that the node is in
+     pub(crate) fn attach_stylesheet(&mut self, node_id: NodeId, sheet: DocumentStyleSheet) {
+@@ -22,29 +25,48 @@ impl BaseDocument {
+             .find(|(id, _)| self.stylesheet_shadow_roots.get(id).copied() == root_id)
+             .map(|(_, sheet)| sheet.clone());
+
++        if let Some(root_id) = root_id {
++            self.stylesheet_shadow_roots.insert(node_id, root_id);
++        }
++        self.insert_into_tree(root_id, sheet, next);
++    }
++
++    /// Stop applying a node's stylesheet
++    pub(crate) fn detach_stylesheet(&mut self, node_id: NodeId, sheet: DocumentStyleSheet) {
++        let tree = self.stylesheet_shadow_roots.remove(&node_id);
++        self.remove_from_tree(tree, sheet);
++    }
++
++    /// Apply a stylesheet to a tree, before `next` or after all others
++    pub(crate) fn insert_into_tree(
++        &mut self,
++        tree: Tree,
++        sheet: DocumentStyleSheet,
++        next: Option<DocumentStyleSheet>,
++    ) {
+         let guard = self.guard.read();
+-        let Some(root_id) = root_id else {
++        let Some(root_id) = tree else {
+             match next {
+                 Some(next) => self.stylist.insert_stylesheet_before(sheet, next, &guard),
+                 None => self.stylist.append_stylesheet(sheet, &guard),
+             }
+             return;
+         };
+-        self.stylesheet_shadow_roots.insert(node_id, root_id);
+-        let sheets = &mut self.nodes[root_id].shadow_root_data_mut().unwrap().styles;
+-        match next {
+-            Some(next) => sheets
+-                .stylesheets
+-                .insert_stylesheet_before(sheet, next, &guard),
+-            None => sheets.stylesheets.append_stylesheet(sheet, &guard),
++        let root = self.nodes.get_mut(root_id);
++        if let Some(root) = root.and_then(|node| node.shadow_root_data_mut()) {
++            let sheets = &mut root.styles.stylesheets;
++            match next {
++                Some(next) => sheets.insert_stylesheet_before(sheet, next, &guard),
++                None => sheets.append_stylesheet(sheet, &guard),
++            }
++            sheets.force_dirty();
+         }
+-        sheets.stylesheets.force_dirty();
+     }
+
+-    /// Stop applying a node's stylesheet
+-    pub(crate) fn detach_stylesheet(&mut self, node_id: NodeId, sheet: DocumentStyleSheet) {
++    /// Stop applying a stylesheet to a tree
++    pub(crate) fn remove_from_tree(&mut self, tree: Tree, sheet: DocumentStyleSheet) {
+         let guard = self.guard.read();
+-        let Some(root_id) = self.stylesheet_shadow_roots.remove(&node_id) else {
++        let Some(root_id) = tree else {
+             self.stylist.remove_stylesheet(sheet, &guard);
+             return;
+         };
+@@ -59,12 +81,17 @@ impl BaseDocument {
+
+     /// Something about a node's stylesheet as a whole changed
+     pub(crate) fn invalidate_stylesheet_of_node(&mut self, node_id: NodeId) {
+-        let Some(root_id) = self.stylesheet_shadow_roots.get(&node_id) else {
++        let tree = self.stylesheet_shadow_roots.get(&node_id).copied();
++        self.invalidate_tree(tree);
++    }
++
++    fn invalidate_tree(&mut self, tree: Tree) {
++        let Some(root_id) = tree else {
+             self.stylist
+                 .force_stylesheet_origins_dirty(OriginSet::all());
+             return;
+         };
+-        let root = self.nodes.get_mut(*root_id);
++        let root = self.nodes.get_mut(root_id);
+         if let Some(root) = root.and_then(|node| node.shadow_root_data_mut()) {
+             root.styles.stylesheets.force_dirty();
+         }

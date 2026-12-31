@@ -1,0 +1,266 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 18:32:12 +0000
+Subject: [PATCH] Add constructed stylesheets
+
+Script makes them with new CSSStyleSheet() and has them apply to the document
+or to a shadow tree with adoptedStyleSheets. They go after the stylesheets of
+the tree's nodes, one can apply to several trees, and @import in them is
+ignored.
+
+Tested by Aurora's css tests. Drop when Blitz has adopted stylesheets.
+
+diff --git a/src/constructed_styles.rs b/src/constructed_styles.rs
+index 6be55f9..32c1ae7 100644
+--- a/src/constructed_styles.rs
++++ b/src/constructed_styles.rs
+@@ -1,28 +1,151 @@
++//! Stylesheets that belong to no node: script makes them with
++//! `new CSSStyleSheet()` and lists them in the `adoptedStyleSheets` of the
++//! trees that they apply to.
++
+ use blitz_traits::node_id::NodeId;
+-use style::stylesheets::DocumentStyleSheet;
++use std::collections::{BTreeMap, HashSet};
++use style::context::QuirksMode;
++use style::servo_arc::Arc as ServoArc;
++use style::stylesheets::{AllowImportRules, DocumentStyleSheet, Origin, Stylesheet};
+
+ use crate::BaseDocument;
++use crate::shadow_styles::Tree;
+
+ /// Which stylesheet a CSSOM operation is about
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum StylesheetId {
+     /// That of a `<style>` or `<link>` element
+     Node(NodeId),
++    /// One made by script, by the id that it was set with
++    Constructed(u64),
+ }
+
+ impl StylesheetId {
+     pub(crate) fn node(self) -> Option<NodeId> {
+         match self {
+             Self::Node(node_id) => Some(node_id),
++            Self::Constructed(_) => None,
+         }
+     }
+ }
+
++#[derive(Default)]
++pub(crate) struct ConstructedStyles {
++    sheets: BTreeMap<u64, DocumentStyleSheet>,
++    /// The ones each tree has adopted, in the order that they apply
++    adopted: BTreeMap<Tree, Vec<u64>>,
++}
++
++impl ConstructedStyles {
++    /// The first adopted stylesheet of a tree: those of nodes go before it
++    pub(crate) fn first_in(&self, tree: Tree) -> Option<DocumentStyleSheet> {
++        let mut adopted = self.adopted.get(&tree)?.iter();
++        adopted.find_map(|id| self.sheets.get(id)).cloned()
++    }
++
++    pub(crate) fn trees_with(&self, id: u64) -> Vec<Tree> {
++        let trees = self.adopted.iter();
++        trees
++            .filter(|(_, adopted)| adopted.contains(&id))
++            .map(|(tree, _)| *tree)
++            .collect()
++    }
++
++    /// A shadow root is gone
++    pub(crate) fn forget_tree(&mut self, root_id: NodeId) {
++        self.adopted.remove(&Some(root_id));
++    }
++}
++
+ impl BaseDocument {
+     /// The stylesheet `id`, if there is one
+     pub fn stylesheet(&self, id: StylesheetId) -> Option<&DocumentStyleSheet> {
+         match id {
+             StylesheetId::Node(node_id) => self.nodes_to_stylesheet.get(&node_id),
++            StylesheetId::Constructed(id) => self.constructed_styles.sheets.get(&id),
++        }
++    }
++
++    /// Add the constructed stylesheet `id`, or replace all of its rules
++    /// (`new CSSStyleSheet()` / `CSSStyleSheet.replaceSync()`). `@import` rules
++    /// in it are ignored.
++    pub fn set_constructed_stylesheet(&mut self, id: u64, css: &str, media: &str) {
++        let media = ServoArc::new(self.guard.wrap(self.parse_media_list(media)));
++        let sheet = Stylesheet::from_str(
++            css,
++            self.url.url_extra_data(),
++            Origin::Author,
++            media,
++            self.guard.clone(),
++            None,
++            None,
++            QuirksMode::NoQuirks,
++            AllowImportRules::No,
++        );
++        let sheet = DocumentStyleSheet(ServoArc::new(sheet));
++        sheet
++            .0
++            .set_disabled(self.stylesheet_disabled(StylesheetId::Constructed(id)));
++        let trees = self.constructed_styles.trees_with(id);
++        let adopted: Vec<_> = trees
++            .into_iter()
++            .map(|tree| (tree, self.constructed_styles.adopted[&tree].clone()))
++            .collect();
++        for (tree, _) in &adopted {
++            self.adopt_stylesheets(*tree, &[]);
++        }
++        self.constructed_styles.sheets.insert(id, sheet);
++        for (tree, sheets) in adopted {
++            self.adopt_stylesheets(tree, &sheets);
++        }
++    }
++
++    /// The constructed stylesheets that a tree has adopted, in the order that
++    /// they apply
++    pub fn adopted_stylesheets(&self, root_id: Option<NodeId>) -> &[u64] {
++        let adopted = self.constructed_styles.adopted.get(&root_id);
++        adopted.map_or(&[], Vec::as_slice)
++    }
++
++    /// Have exactly the constructed stylesheets `ids` apply to the tree of a
++    /// shadow root, or to that of the document (`adoptedStyleSheets`), after
++    /// those of its nodes. Ones that don't exist yet apply once they are set.
++    pub fn adopt_stylesheets(&mut self, root_id: Option<NodeId>, ids: &[u64]) {
++        // One that is listed twice applies where it is last
++        let mut listed = HashSet::new();
++        let mut new: Vec<u64> = ids.iter().rev().copied().collect();
++        new.retain(|id| listed.insert(*id));
++        new.reverse();
++        let old = self.constructed_styles.adopted.remove(&root_id);
++        let old = old.unwrap_or_default();
++        // Most often some are added to those that are there
++        let kept = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
++        let sheet = |doc: &Self, id| doc.constructed_styles.sheets.get(id).cloned();
++        for id in &old[kept..] {
++            if let Some(sheet) = sheet(self, id) {
++                self.remove_from_tree(root_id, sheet);
++            }
++        }
++        for id in &new[kept..] {
++            let Some(sheet) = sheet(self, id) else {
++                continue;
++            };
++            if !self.stylesheet_is_applied(StylesheetId::Constructed(*id)) {
++                crate::net::fetch_font_face(
++                    self.tx.clone(),
++                    self.id(),
++                    None,
++                    &sheet.0,
++                    &self.net_provider,
++                    &self.shell_provider,
++                    &self.guard.read(),
++                    self.abort_signal.as_ref(),
++                );
++            }
++            self.insert_into_tree(root_id, sheet, None);
++        }
++        if !new.is_empty() {
++            self.constructed_styles.adopted.insert(root_id, new);
+         }
+     }
+ }
+diff --git a/src/cssom.rs b/src/cssom.rs
+index c7a2afb..eaa1613 100644
+--- a/src/cssom.rs
++++ b/src/cssom.rs
+@@ -492,7 +492,10 @@ impl BaseDocument {
+                         containing_rule_types,
+                         parse_relative_rule_type,
+                         Some(&loader),
+-                        AllowImportRules::Yes,
++                        match id {
++                            StylesheetId::Node(_) => AllowImportRules::Yes,
++                            StylesheetId::Constructed(_) => AllowImportRules::No,
++                        },
+                     )?
+                 };
+                 {
+@@ -521,7 +524,9 @@ impl BaseDocument {
+         };
+
+         let guard = lock.read();
+-        if let CssRule::FontFace(_) = &new_rule {
++        if let CssRule::FontFace(_) = &new_rule
++            && self.stylesheet_is_applied(id)
++        {
+             crate::net::fetch_font_face_rules(
+                 std::iter::once(&new_rule),
+                 self.tx.clone(),
+diff --git a/src/document.rs b/src/document.rs
+index 99546a9..e511909 100644
+--- a/src/document.rs
++++ b/src/document.rs
+@@ -407,6 +407,8 @@ pub struct BaseDocument {
+     /// A number for each stylesheet in `nodes_to_stylesheet` that no other one
+     /// of any document has
+     pub(crate) stylesheet_versions: BTreeMap<NodeId, u64>,
++    /// The stylesheets that script made
++    pub(crate) constructed_styles: crate::constructed_styles::ConstructedStyles,
+     /// Map from form control node ID's to their associated forms node ID's
+     pub(crate) controls_to_form: HashMap<NodeId, NodeId>,
+     /// Nodes that contain sub documents
+@@ -587,6 +589,7 @@ impl BaseDocument {
+             unassigned_shadow_roots: BTreeSet::new(),
+             stylesheet_generation: 0,
+             stylesheet_versions: BTreeMap::new(),
++            constructed_styles: Default::default(),
+             font_ctx,
+             #[cfg(feature = "parallel-construct")]
+             thread_font_contexts: ThreadLocal::new(),
+@@ -1306,6 +1309,9 @@ impl BaseDocument {
+         let mut node = self.remove_node_from_tree(node_id);
+         if let Some(node) = &mut node {
+             on_drop(node_id);
++            if node.is_shadow_root() {
++                self.constructed_styles.forget_tree(node_id);
++            }
+             if let Some(before) = node.before() {
+                 self.drop_node_ignoring_parent_with(before, on_drop);
+             }
+@@ -1539,7 +1545,7 @@ impl BaseDocument {
+         self.add_stylesheet_for_node(sheet, node_id);
+     }
+
+-    fn parse_media_list(&self, media: &str) -> MediaList {
++    pub(crate) fn parse_media_list(&self, media: &str) -> MediaList {
+         use cssparser::Parser;
+         use style::stylesheets::CssRuleType;
+
+diff --git a/src/shadow_styles.rs b/src/shadow_styles.rs
+index 1f8964a..33070b9 100644
+--- a/src/shadow_styles.rs
++++ b/src/shadow_styles.rs
+@@ -24,7 +24,8 @@ impl BaseDocument {
+             .nodes_to_stylesheet
+             .range((Bound::Excluded(node_id), Bound::Unbounded))
+             .find(|(id, _)| self.stylesheet_shadow_roots.get(id).copied() == root_id)
+-            .map(|(_, sheet)| sheet.clone());
++            .map(|(_, sheet)| sheet.clone())
++            .or_else(|| self.constructed_styles.first_in(root_id));
+
+         if let Some(root_id) = root_id {
+             self.stylesheet_shadow_roots.insert(node_id, root_id);
+@@ -84,9 +85,15 @@ impl BaseDocument {
+     fn trees_of(&self, id: StylesheetId) -> Vec<Tree> {
+         match id {
+             StylesheetId::Node(id) => vec![self.stylesheet_shadow_roots.get(&id).copied()],
++            StylesheetId::Constructed(id) => self.constructed_styles.trees_with(id),
+         }
+     }
+
++    /// Whether a stylesheet applies to any tree
++    pub(crate) fn stylesheet_is_applied(&self, id: StylesheetId) -> bool {
++        !self.trees_of(id).is_empty()
++    }
++
+     /// Something about a stylesheet as a whole changed
+     pub(crate) fn invalidate_stylesheet(&mut self, id: StylesheetId) {
+         for tree in self.trees_of(id) {

@@ -1,0 +1,395 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 18:32:12 +0000
+Subject: [PATCH] Name stylesheets by an id in the CSSOM
+
+An id for now is that of a node, so that stylesheets which no node owns can be
+named too. This is for whole stylesheets and the rules in them; their media can
+be read, and changed from outside.
+
+Tested by Aurora's css tests. Drop together with the constructed stylesheets.
+
+diff --git a/src/constructed_styles.rs b/src/constructed_styles.rs
+new file mode 100644
+index 0000000..6be55f9
+--- /dev/null
++++ b/src/constructed_styles.rs
+@@ -0,0 +1,28 @@
++use blitz_traits::node_id::NodeId;
++use style::stylesheets::DocumentStyleSheet;
++
++use crate::BaseDocument;
++
++/// Which stylesheet a CSSOM operation is about
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum StylesheetId {
++    /// That of a `<style>` or `<link>` element
++    Node(NodeId),
++}
++
++impl StylesheetId {
++    pub(crate) fn node(self) -> Option<NodeId> {
++        match self {
++            Self::Node(node_id) => Some(node_id),
++        }
++    }
++}
++
++impl BaseDocument {
++    /// The stylesheet `id`, if there is one
++    pub fn stylesheet(&self, id: StylesheetId) -> Option<&DocumentStyleSheet> {
++        match id {
++            StylesheetId::Node(node_id) => self.nodes_to_stylesheet.get(&node_id),
++        }
++    }
++}
+diff --git a/src/cssom.rs b/src/cssom.rs
+index f6e9503..e62b165 100644
+--- a/src/cssom.rs
++++ b/src/cssom.rs
+@@ -1,8 +1,8 @@
+ //! CSSOM stylesheet access (`document.styleSheets`, `CSSStyleSheet`,
+ //! `CSSRuleList`, `CSSRule` and friends) backed by stylo's stylesheet objects.
+ //!
+-//! Stylesheets are identified by the `NodeId` of their owner node (`<style>` or
+-//! `<link>`), and rules by a *path* of indices from the stylesheet's top-level
++//! Stylesheets are identified by a [`StylesheetId`] (those of `<style>` and
++//! `<link>` by their owner node) and rules by a *path* of indices from the stylesheet's top-level
+ //! rule list down through nested rule lists (`@media`, `@supports`, nested
+ //! style rules, `@keyframes`, ...). An empty path denotes the stylesheet's own
+ //! top-level rule list.
+@@ -33,6 +33,7 @@ use cssparser::ToCss as _;
+ use blitz_traits::node_id::NodeId;
+
+ use crate::BaseDocument;
++use crate::constructed_styles::StylesheetId;
+ use crate::net::StylesheetLoader;
+
+ /// Errors from CSSOM mutation operations, mirroring the `DOMException` names
+@@ -312,26 +313,31 @@ impl BaseDocument {
+         self.stylesheet_versions.get(&node_id).copied()
+     }
+
+-    /// Whether the stylesheet owned by `node_id` has been disabled through the
+-    /// CSSOM (`CSSStyleSheet.disabled` / `HTMLStyleElement.disabled` /
+-    /// `HTMLLinkElement.disabled`). `false` if the node owns no stylesheet.
+-    pub fn stylesheet_disabled(&self, node_id: NodeId) -> bool {
+-        self.nodes_to_stylesheet
+-            .get(&node_id)
+-            .is_some_and(|sheet| sheet.0.disabled())
++    /// Which media the stylesheet applies to (`StyleSheet.media`), empty for all
++    pub fn stylesheet_media(&self, id: StylesheetId) -> Option<String> {
++        let sheet = self.stylesheet(id)?;
++        let media = sheet.0.media.read_with(&self.guard.read()).to_css_string();
++        Some(media)
++    }
++
++    /// Whether the stylesheet `id` has been disabled through the CSSOM
++    /// (`CSSStyleSheet.disabled` / `HTMLStyleElement.disabled` /
++    /// `HTMLLinkElement.disabled`). `false` if there is no such stylesheet.
++    pub fn stylesheet_disabled(&self, id: StylesheetId) -> bool {
++        self.stylesheet(id).is_some_and(|sheet| sheet.0.disabled())
+     }
+
+-    /// Set the disabled flag of the stylesheet owned by `node_id`. A disabled
+-    /// stylesheet stays associated with its owner node but its rules no longer
+-    /// apply to the document.
++    /// Set the disabled flag of the stylesheet `id`. A disabled stylesheet
++    /// stays associated with its owner node but its rules no longer apply to
++    /// the document.
+     ///
+-    /// Returns `false` if the node owns no stylesheet.
+-    pub fn set_stylesheet_disabled(&mut self, node_id: NodeId, disabled: bool) -> bool {
+-        let Some(sheet) = self.nodes_to_stylesheet.get(&node_id) else {
++    /// Returns `false` if there is no such stylesheet.
++    pub fn set_stylesheet_disabled(&mut self, id: StylesheetId, disabled: bool) -> bool {
++        let Some(sheet) = self.stylesheet(id) else {
+             return false;
+         };
+         if sheet.0.set_disabled(disabled) {
+-            self.invalidate_stylesheet_of_node(node_id);
++            self.invalidate_stylesheet(id);
+         }
+         true
+     }
+@@ -402,8 +408,8 @@ impl BaseDocument {
+     }
+
+     /// The number of rules in the rule list at `path` (`CSSRuleList.length`)
+-    pub fn stylesheet_rule_count(&self, node_id: NodeId, path: &[usize]) -> Option<usize> {
+-        let sheet = self.nodes_to_stylesheet.get(&node_id)?;
++    pub fn stylesheet_rule_count(&self, id: StylesheetId, path: &[usize]) -> Option<usize> {
++        let sheet = self.stylesheet(id)?;
+         let guard = self.guard.read();
+         let list = Self::resolve_rule_list(sheet, &guard, path, |_| {})?;
+         Some(match list {
+@@ -413,8 +419,8 @@ impl BaseDocument {
+     }
+
+     /// The CSSOM-visible attributes of the rule at `path`
+-    pub fn stylesheet_rule_info(&self, node_id: NodeId, path: &[usize]) -> Option<CssRuleInfo> {
+-        let sheet = self.nodes_to_stylesheet.get(&node_id)?;
++    pub fn stylesheet_rule_info(&self, id: StylesheetId, path: &[usize]) -> Option<CssRuleInfo> {
++        let sheet = self.stylesheet(id)?;
+         let guard = self.guard.read();
+         let handle = Self::resolve_rule(sheet, &guard, path, |_| {})?;
+         let mut css_text = CssStringWriter::new();
+@@ -451,16 +457,12 @@ impl BaseDocument {
+     /// `CSSKeyframesRule.appendRule`). Returns the index of the inserted rule.
+     pub fn stylesheet_insert_rule(
+         &mut self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         path: &[usize],
+         rule: &str,
+         index: usize,
+     ) -> Result<usize, CssomError> {
+-        let sheet = self
+-            .nodes_to_stylesheet
+-            .get(&node_id)
+-            .ok_or(CssomError::NotFound)?
+-            .clone();
++        let sheet = self.stylesheet(id).ok_or(CssomError::NotFound)?.clone();
+         let loader = self.stylesheet_loader();
+         let lock = &self.guard;
+
+@@ -524,7 +526,7 @@ impl BaseDocument {
+                 std::iter::once(&new_rule),
+                 self.tx.clone(),
+                 self.id(),
+-                Some(node_id),
++                id.node(),
+                 &self.net_provider,
+                 &self.shell_provider,
+                 &guard,
+@@ -541,7 +543,7 @@ impl BaseDocument {
+         };
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+         drop(guard);
+-        self.stylesheet_rule_changed(node_id, &sheet, &new_rule, change_kind, &ancestor_refs);
++        self.stylesheet_rule_changed(id, &sheet, &new_rule, change_kind, &ancestor_refs);
+         Ok(index)
+     }
+
+@@ -550,15 +552,11 @@ impl BaseDocument {
+     /// `CSSKeyframesRule.deleteRule`).
+     pub fn stylesheet_delete_rule(
+         &mut self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         path: &[usize],
+         index: usize,
+     ) -> Result<(), CssomError> {
+-        let sheet = self
+-            .nodes_to_stylesheet
+-            .get(&node_id)
+-            .ok_or(CssomError::NotFound)?
+-            .clone();
++        let sheet = self.stylesheet(id).ok_or(CssomError::NotFound)?.clone();
+         let lock = &self.guard;
+
+         let (ancestors, list) = {
+@@ -593,7 +591,7 @@ impl BaseDocument {
+         let guard = lock.read();
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+         drop(guard);
+-        self.stylesheet_rule_changed(node_id, &sheet, &removed_rule, change_kind, &ancestor_refs);
++        self.stylesheet_rule_changed(id, &sheet, &removed_rule, change_kind, &ancestor_refs);
+         Ok(())
+     }
+
+@@ -795,7 +793,13 @@ impl BaseDocument {
+         let guard = lock.read();
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+         drop(guard);
+-        self.stylesheet_rule_changed(node_id, &sheet, &rule, change_kind, &ancestor_refs);
++        self.stylesheet_rule_changed(
++            StylesheetId::Node(node_id),
++            &sheet,
++            &rule,
++            change_kind,
++            &ancestor_refs,
++        );
+         Ok(())
+     }
+
+@@ -849,7 +853,13 @@ impl BaseDocument {
+         let guard = lock.read();
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+         drop(guard);
+-        self.stylesheet_rule_changed(node_id, &sheet, &rule, change_kind, &ancestor_refs);
++        self.stylesheet_rule_changed(
++            StylesheetId::Node(node_id),
++            &sheet,
++            &rule,
++            change_kind,
++            &ancestor_refs,
++        );
+         Ok(removed_value)
+     }
+
+@@ -922,7 +932,7 @@ impl BaseDocument {
+         let ancestor_refs: Vec<CssRuleRef> = ancestors.iter().map(CssRuleRef::from).collect();
+         drop(guard);
+         self.stylesheet_rule_changed(
+-            node_id,
++            StylesheetId::Node(node_id),
+             &sheet,
+             &rule,
+             RuleChangeKind::Generic,
+@@ -964,7 +974,13 @@ impl BaseDocument {
+             _ => RuleChangeKind::StyleRuleDeclarations,
+         };
+         drop(guard);
+-        self.stylesheet_rule_changed(node_id, &sheet, &rule, change_kind, &ancestor_refs);
++        self.stylesheet_rule_changed(
++            StylesheetId::Node(node_id),
++            &sheet,
++            &rule,
++            change_kind,
++            &ancestor_refs,
++        );
+         Ok(())
+     }
+ }
+diff --git a/src/document.rs b/src/document.rs
+index 3cdd718..99546a9 100644
+--- a/src/document.rs
++++ b/src/document.rs
+@@ -1565,10 +1565,11 @@ impl BaseDocument {
+         )
+     }
+
+-    pub(crate) fn update_stylesheet_media(&mut self, node_id: NodeId, media: &str) {
+-        if let Some(sheet) = self.nodes_to_stylesheet.get(&node_id) {
++    /// Change which media a stylesheet applies to (`StyleSheet.media`)
++    pub fn update_stylesheet_media(&mut self, id: crate::StylesheetId, media: &str) {
++        if let Some(sheet) = self.stylesheet(id) {
+             self.set_stylesheet_media(sheet, media);
+-            self.invalidate_stylesheet_of_node(node_id);
++            self.invalidate_stylesheet(id);
+         }
+     }
+
+diff --git a/src/lib.rs b/src/lib.rs
+index d9df85c..e7dc2d7 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -42,6 +42,7 @@ pub mod node;
+ #[cfg(test)]
+ mod animation_event_tests;
+ mod config;
++mod constructed_styles;
+ /// CSSOM stylesheet access (`document.styleSheets`, `CSSStyleSheet`, `CSSRule`)
+ mod cssom;
+ mod debug;
+@@ -76,6 +77,7 @@ mod tree;
+
+ mod url;
+
++pub use constructed_styles::StylesheetId;
+ pub use cssom::{CssRuleInfo, CssomError};
+ pub use resolved_style::{
+     css_property_is_supported, parse_transform_matrix, resolved_style_property_names,
+diff --git a/src/mutator.rs b/src/mutator.rs
+index 7126728..d6390ed 100644
+--- a/src/mutator.rs
++++ b/src/mutator.rs
+@@ -423,7 +423,8 @@ impl DocumentMutator<'_> {
+             && *attr == local_name!("media")
+             && matches!(tag.as_ref(), "style" | "link")
+         {
+-            self.doc.update_stylesheet_media(node_id, value);
++            let id = crate::StylesheetId::Node(node_id);
++            self.doc.update_stylesheet_media(id, value);
+             return;
+         }
+
+@@ -594,7 +595,8 @@ impl DocumentMutator<'_> {
+             && *attr == local_name!("media")
+             && matches!(tag.as_ref(), "style" | "link")
+         {
+-            self.doc.update_stylesheet_media(node_id, "");
++            let id = crate::StylesheetId::Node(node_id);
++            self.doc.update_stylesheet_media(id, "");
+             return;
+         }
+
+@@ -1524,7 +1526,8 @@ impl<'doc> DocumentMutator<'doc> {
+             }
+         };
+
+-        self.doc.invalidate_stylesheet_of_node(node_id);
++        self.doc
++            .invalidate_stylesheet(crate::StylesheetId::Node(node_id));
+         self.doc.detach_stylesheet(node_id, stylesheet);
+
+         self.doc.nodes_to_stylesheet.remove(&node_id);
+diff --git a/src/shadow_styles.rs b/src/shadow_styles.rs
+index d5d18e1..1f8964a 100644
+--- a/src/shadow_styles.rs
++++ b/src/shadow_styles.rs
+@@ -8,6 +8,7 @@ use style::invalidation::stylesheets::RuleChangeKind;
+ use style::stylesheets::{CssRule, CssRuleRef, DocumentStyleSheet, OriginSet};
+
+ use crate::BaseDocument;
++use crate::constructed_styles::StylesheetId;
+
+ /// A tree that stylesheets apply to: that of a shadow root, or the document's
+ pub(crate) type Tree = Option<NodeId>;
+@@ -79,10 +80,18 @@ impl BaseDocument {
+         }
+     }
+
+-    /// Something about a node's stylesheet as a whole changed
+-    pub(crate) fn invalidate_stylesheet_of_node(&mut self, node_id: NodeId) {
+-        let tree = self.stylesheet_shadow_roots.get(&node_id).copied();
+-        self.invalidate_tree(tree);
++    /// The trees that a stylesheet applies to
++    fn trees_of(&self, id: StylesheetId) -> Vec<Tree> {
++        match id {
++            StylesheetId::Node(id) => vec![self.stylesheet_shadow_roots.get(&id).copied()],
++        }
++    }
++
++    /// Something about a stylesheet as a whole changed
++    pub(crate) fn invalidate_stylesheet(&mut self, id: StylesheetId) {
++        for tree in self.trees_of(id) {
++            self.invalidate_tree(tree);
++        }
+     }
+
+     fn invalidate_tree(&mut self, tree: Tree) {
+@@ -97,22 +106,24 @@ impl BaseDocument {
+         }
+     }
+
+-    /// A rule of a node's stylesheet changed
++    /// A rule of a stylesheet changed
+     pub(crate) fn stylesheet_rule_changed(
+         &mut self,
+-        node_id: NodeId,
++        id: StylesheetId,
+         sheet: &DocumentStyleSheet,
+         rule: &CssRule,
+         change_kind: RuleChangeKind,
+         ancestors: &[CssRuleRef],
+     ) {
+-        if self.stylesheet_shadow_roots.contains_key(&node_id) {
+-            self.invalidate_stylesheet_of_node(node_id);
+-            return;
++        for tree in self.trees_of(id) {
++            if tree.is_some() {
++                self.invalidate_tree(tree);
++                continue;
++            }
++            let guard = self.guard.read();
++            self.stylist
++                .rule_changed(sheet, rule, &guard, change_kind, ancestors);
+         }
+-        let guard = self.guard.read();
+-        self.stylist
+-            .rule_changed(sheet, rule, &guard, change_kind, ancestors);
+     }
+
+     /// Bring the styles of each shadow tree up to date with its stylesheets, and
