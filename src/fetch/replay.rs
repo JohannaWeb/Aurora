@@ -70,7 +70,7 @@ pub fn start_time_ms() -> Option<f64> {
         replayer
             .as_ref()
             .ok()
-            .and_then(Replayer::earliest_date_ms)
+            .and_then(|replayer| replayer.earliest_date_ms)
             .unwrap_or(FALLBACK_MS),
     )
 }
@@ -81,6 +81,8 @@ pub(super) struct Replayer {
     dir: PathBuf,
     entries: HashMap<Key, Vec<Value>>,
     served: Mutex<HashMap<Key, usize>>,
+    /// Kept, because every `performance.now()` of a replayed page asks.
+    earliest_date_ms: Option<f64>,
 }
 
 impl Replayer {
@@ -109,25 +111,10 @@ impl Replayer {
         }
         Ok(Self {
             dir: dir.to_path_buf(),
+            earliest_date_ms: earliest_date_ms(entries.values().flatten()),
             entries,
             served: Mutex::new(HashMap::new()),
         })
-    }
-
-    fn earliest_date_ms(&self) -> Option<f64> {
-        self.entries
-            .values()
-            .flatten()
-            .filter_map(|entry| entry["headers"].as_array())
-            .flatten()
-            .filter(|pair| {
-                pair[0]
-                    .as_str()
-                    .is_some_and(|n| n.eq_ignore_ascii_case("date"))
-            })
-            .filter_map(|pair| chrono::DateTime::parse_from_rfc2822(pair[1].as_str()?).ok())
-            .map(|date| date.timestamp_millis() as f64)
-            .reduce(f64::min)
     }
 
     fn len(&self) -> usize {
@@ -193,6 +180,21 @@ impl Replayer {
             body: std::sync::Arc::from(body),
         })
     }
+}
+
+/// The earliest `Date` response header, in ms since the Unix epoch.
+fn earliest_date_ms<'a>(entries: impl Iterator<Item = &'a Value>) -> Option<f64> {
+    entries
+        .filter_map(|entry| entry["headers"].as_array())
+        .flatten()
+        .filter(|pair| {
+            pair[0]
+                .as_str()
+                .is_some_and(|n| n.eq_ignore_ascii_case("date"))
+        })
+        .filter_map(|pair| chrono::DateTime::parse_from_rfc2822(pair[1].as_str()?).ok())
+        .map(|date| date.timestamp_millis() as f64)
+        .reduce(f64::min)
 }
 
 fn key(method: &str, url: &str, request_body: Option<String>) -> Key {
@@ -346,7 +348,7 @@ mod tests {
             .unwrap();
 
         let replayer = Replayer::load(&dir).unwrap();
-        assert_eq!(replayer.earliest_date_ms(), Some(1_794_595_964_000.0));
+        assert_eq!(replayer.earliest_date_ms, Some(1_794_595_964_000.0));
         let _ = fs::remove_dir_all(&dir);
     }
 }
