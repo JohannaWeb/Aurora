@@ -12,11 +12,7 @@ scripts/vendor_patches.py apply   # once, see "Run"
 cargo run --release -- "https://www.youtube.com/watch?v=9Y8OA70vmeY"
 ```
 
-
-<img width="2559" height="1409" alt="image" src="https://github.com/user-attachments/assets/f7f65ed4-7121-4005-a13d-12283b8ed93e" />
-
-<img width="2559" height="1409" alt="image" src="https://github.com/user-attachments/assets/bf14994b-b4ac-42a7-8bab-ce2da6341734" />
-<img width="1024" height="564" alt="image" src="https://github.com/user-attachments/assets/23da69c3-0147-4aa4-b751-e0177fd1b477" />
+<img width="2133" height="1199" alt="image" src="https://github.com/user-attachments/assets/0e0eb8f1-aef0-4e13-8570-df571a50e354" />
 
 
 Aurora is an experimental browser engine in Rust. It is a crate and a binary
