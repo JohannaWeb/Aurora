@@ -184,7 +184,7 @@ pub(super) fn reload(
     let Some(registry) = this_location(scope, &args) else {
         return;
     };
-    *registry.pending_navigation.borrow_mut() = Some(url(&registry).into());
+    registry.requested_navigation.reload(url(&registry));
 }
 
 /// The first argument as a URL relative to the document's, or `None` with a

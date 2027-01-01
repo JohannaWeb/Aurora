@@ -1,6 +1,7 @@
 mod layout;
 mod nodes;
 mod render_sync;
+mod requested_navigation;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -106,9 +107,7 @@ pub(super) struct NodeRegistry {
     pub(super) links: RefCell<BTreeMap<u32, super::link_load::LinkState>>,
     /// Scripts page script created, until they ran.
     pub(super) scripts: RefCell<super::script_load::Scripts>,
-    /// A navigation requested by script (location, form submission), for the
-    /// window to perform.
-    pub(super) pending_navigation: RefCell<Option<String>>,
+    pub(super) requested_navigation: requested_navigation::RequestedNavigation,
     /// The document's URL (`location`, `document.URL`).
     pub(super) url: RefCell<url::Url>,
     /// An initial about:blank frame inherits its creator's base and origin
@@ -226,7 +225,7 @@ impl NodeRegistry {
             image_decodes: RefCell::default(),
             links: RefCell::new(BTreeMap::new()),
             scripts: RefCell::new(super::script_load::Scripts::default()),
-            pending_navigation: RefCell::new(None),
+            requested_navigation: Default::default(),
             creator_url: None,
             is_child_frame: false,
             target_name: RefCell::new(Some(String::new())),

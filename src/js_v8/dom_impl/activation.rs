@@ -25,7 +25,7 @@ pub(in crate::js_v8) fn request_navigation(
     };
     match resolved {
         Some(resolved) => {
-            *registry.pending_navigation.borrow_mut() = Some(resolved.into());
+            registry.navigate(resolved);
             true
         }
         None => false,
@@ -107,7 +107,7 @@ fn activate_anchor(scope: Scope, registry: &NodeRegistry, doc: &NodePtr, raw_hre
         location::navigate_to_fragment(scope, registry, resolved, false);
         return;
     }
-    *registry.pending_navigation.borrow_mut() = Some(resolved.into());
+    registry.navigate(resolved);
 }
 
 fn is_form_control(node: &NodePtr) -> bool {

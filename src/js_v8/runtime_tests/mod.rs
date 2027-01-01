@@ -59,6 +59,7 @@ mod media_source;
 mod message_ports;
 mod namespace_lookup;
 mod navigation_and_history;
+mod navigation_targets;
 mod navigator;
 mod navigator_beacon;
 mod observers_and_events;

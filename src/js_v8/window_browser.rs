@@ -80,7 +80,7 @@ fn move_window(
 /// calls off a navigation that has been asked for.
 fn stop(scope: &mut v8::PinScope<'_, '_>, _: v8::FunctionCallbackArguments, _: v8::ReturnValue) {
     if let Some(registry) = scope.get_current_context().get_slot::<NodeRegistry>() {
-        registry.pending_navigation.borrow_mut().take();
+        registry.requested_navigation.take();
     }
 }
 

@@ -9,7 +9,9 @@ use super::{Entry, Task, save_scroll};
 /// `history.go(delta)`, from script or the browser.
 pub(in crate::js_v8) fn traverse_by(registry: &NodeRegistry, delta: i32) {
     if delta == 0 {
-        *registry.pending_navigation.borrow_mut() = Some(location::url(registry).into());
+        registry
+            .requested_navigation
+            .reload(location::url(registry));
     } else {
         registry
             .history

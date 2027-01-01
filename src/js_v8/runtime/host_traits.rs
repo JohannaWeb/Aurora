@@ -115,7 +115,7 @@ impl crate::js_engine::InputDispatcher for V8Runtime {
 
 impl crate::js_engine::NavigationHost for V8Runtime {
     fn take_pending_navigation(&mut self) -> Option<String> {
-        self.registry.pending_navigation.borrow_mut().take()
+        self.registry.requested_navigation.take().map(String::from)
     }
 
     fn document_url(&self) -> Option<String> {

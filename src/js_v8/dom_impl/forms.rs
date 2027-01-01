@@ -178,7 +178,7 @@ fn send(scope: Scope, registry: &NodeRegistry, form: &NodePtr, submitter: Option
         .finish();
     target.set_query(Some(&query));
     target.set_fragment(None);
-    *registry.pending_navigation.borrow_mut() = Some(target.into());
+    registry.navigate(target);
 }
 
 /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#implicit-submission>:

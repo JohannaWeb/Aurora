@@ -299,7 +299,7 @@ pub(super) fn navigate(
         navigate_to_fragment(scope, registry, target, replace);
         return;
     }
-    *registry.pending_navigation.borrow_mut() = Some(target.into());
+    registry.navigate(target);
 }
 
 fn same_except_fragment(a: &url::Url, b: &url::Url) -> bool {
