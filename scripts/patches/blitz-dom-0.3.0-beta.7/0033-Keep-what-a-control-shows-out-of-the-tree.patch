@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Fri, 1 Jan 2027 15:26:28 +0000
+Subject: [PATCH] Keep what a control shows out of the tree
+
+The label of an `<input type=submit>` was a text node among the children of the
+input, and so were the parts of a file input. Aurora's script works on the same
+document and would find children there that the page never had, one more each
+time the input was put back into the document. They are in a shadow tree of the
+new mode `UserAgent` now. The label follows a change to `value` and `type`.
+
+`checked` was added a second time to the attributes of an input that had no box
+yet. It is only the one that was set now.
+
+Tested by Aurora's blitz_document/tests_controls.rs. Drop this when Blitz has such
+shadow trees.
+
+diff --git a/src/events/pointer.rs b/src/events/pointer.rs
+index f42aebe..8f8a4c4 100644
+--- a/src/events/pointer.rs
++++ b/src/events/pointer.rs
+@@ -782,7 +782,10 @@ pub(crate) fn handle_click(
+                     } else {
+                         el.special_data = SpecialElementData::FileInput(files.into())
+                     }
+-                    let child_label_id = doc.nodes[node_id].children[1];
++                    let Some(contents_id) = doc.nodes[node_id].shadow_root_id() else {
++                        break 'matched;
++                    };
++                    let child_label_id = doc.nodes[contents_id].children[1];
+                     let child_text_id = doc.nodes[child_label_id].children[0];
+                     let text_data = doc.nodes[child_text_id]
+                         .text_data_mut()
+diff --git a/src/mutator.rs b/src/mutator.rs
+index 75a54e5..babdfc5 100644
+--- a/src/mutator.rs
++++ b/src/mutator.rs
+@@ -452,6 +452,8 @@ impl DocumentMutator<'_> {
+                     &mut self.doc.layout_ctx,
+                     value,
+                 );
++            } else if node_is_in_document && element.is_input_button() {
++                self.process_button_input(node_id);
+             }
+             return;
+         }
+@@ -487,6 +489,8 @@ impl DocumentMutator<'_> {
+
+         if (tag, attr) == tag_and_attr!("input", "checked") {
+             set_input_checked_state(element, value.to_string());
++        } else if (tag, attr) == tag_and_attr!("input", "type") {
++            self.process_button_input(node_id);
+         } else if (tag, attr) == tag_and_attr!("img", "src")
+             || (cfg!(feature = "svg")
+                 && element.name.ns == ns!(svg)
+@@ -593,6 +597,9 @@ impl DocumentMutator<'_> {
+                     &mut self.doc.layout_ctx,
+                     "",
+                 );
++            } else if node_is_in_document && element.is_input_button() {
++                self.process_button_input(node_id);
++                return;
+             }
+         }
+
+@@ -1669,14 +1676,11 @@ impl<'doc> DocumentMutator<'doc> {
+             return;
+         }
+
+-        // Add content of "value" attribute as a text node child if:
+-        //   - Tag name is
+-        if let ("input", Some("button" | "submit" | "reset"), Some(value)) =
+-            (tagname, type_attr, value)
+-        {
+-            let value = value.to_string();
++        // The label of a button is its "value" attribute
++        if data.is_input_button() {
++            let value = value.unwrap_or_default().to_string();
+             let id = self.create_text_node(&value);
+-            self.append_children(target_id, &[id]);
++            self.show_in_control(target_id, &[id]);
+             return;
+         }
+         #[cfg(feature = "file-input")]
+@@ -1697,11 +1701,19 @@ impl<'doc> DocumentMutator<'doc> {
+             let label_id = self.create_element(qual_name!("label", html), vec![]);
+             let text_id = self.create_text_node("No File Selected");
+             let button_text_id = self.create_text_node("Browse");
+-            self.append_children(target_id, &[button_id, label_id]);
++            self.show_in_control(target_id, &[button_id, label_id]);
+             self.append_children(label_id, &[text_id]);
+             self.append_children(button_id, &[button_text_id]);
+         }
+     }
++
++    /// Show `node_ids` in a form control, in place of what the browser showed there
++    /// before. They are in a shadow tree, as the control has no such children.
++    fn show_in_control(&mut self, control_id: NodeId, node_ids: &[NodeId]) {
++        let root_id = self.attach_shadow(control_id, ShadowRootMode::UserAgent);
++        self.remove_and_drop_all_children(root_id);
++        self.append_children(root_id, node_ids);
++    }
+ }
+
+ /// Set 'checked' state on an input based on given attributevalue
+@@ -1715,17 +1727,9 @@ fn set_input_checked_state(element: &mut ElementData, value: String) {
+     let Ok(checked) = value.parse() else {
+         return;
+     };
+-    match element.special_data {
+-        SpecialElementData::CheckboxInput(_) => element.set_checkbox_input_checked(checked),
+-        // If we have just constructed the element, set the node attribute,
+-        // and NodeSpecificData will be created from that later
+-        // this simulates the checked attribute being set in html,
+-        // and the element's checked property being set from that
+-        SpecialElementData::None => element.attrs.push(Attribute {
+-            name: qual_name!("checked", html),
+-            value: checked.to_string(),
+-        }),
+-        _ => {}
++    // An element without that state yet gets it from the attribute, which is set
++    if let SpecialElementData::CheckboxInput(_) = element.special_data {
++        element.set_checkbox_input_checked(checked);
+     }
+ }
+
+diff --git a/src/node/element.rs b/src/node/element.rs
+index 0f53722..a458b73 100644
+--- a/src/node/element.rs
++++ b/src/node/element.rs
+@@ -570,6 +570,15 @@ impl ElementData {
+         local_names!("button", "input", "select", "textarea").contains(&self.name.local)
+     }
+
++    /// Whether this is an `<input>` that is a button with its `value` as label
++    pub(crate) fn is_input_button(&self) -> bool {
++        self.name.local == local_name!("input")
++            && matches!(
++                self.attr(local_name!("type")),
++                Some("button" | "submit" | "reset")
++            )
++    }
++
+     /// Whether this element is a link (an `<a>` or `<area>` element with an `href` attribute)
+     pub fn is_link(&self) -> bool {
+         (self.name.local == local_name!("a") || self.name.local == local_name!("area"))
+diff --git a/src/node/shadow.rs b/src/node/shadow.rs
+index de1e8bc..3540468 100644
+--- a/src/node/shadow.rs
++++ b/src/node/shadow.rs
+@@ -22,6 +22,9 @@ use super::{AtomicSelectorFlags, Node, NodeData, NodeFlags};
+ pub enum ShadowRootMode {
+     Open,
+     Closed,
++    /// What the browser itself shows in an element, such as the label of an
++    /// `<input type=submit>`. Script is not to know of it.
++    UserAgent,
+ }
+
+ /// The data of a shadow root node

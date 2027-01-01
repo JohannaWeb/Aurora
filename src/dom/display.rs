@@ -10,8 +10,8 @@ impl NodePtr {
             NodeKind::Document => writeln!(f, "{indent}#document")?,
             NodeKind::Fragment => writeln!(f, "{indent}#document-fragment")?,
             NodeKind::Element => {
-                let name = self.name().expect("elements have a name");
-                write!(f, "{indent}<{}", name.local)?;
+                let name = self.name().map(|name| name.local).unwrap_or_default();
+                write!(f, "{indent}<{name}")?;
                 let attributes = self.read_attributes(<[_]>::to_vec).unwrap_or_default();
                 for attribute in attributes {
                     write!(f, " {}=\"{}\"", attribute.qualified_name(), attribute.value)?;
@@ -25,9 +25,10 @@ impl NodePtr {
                 writeln!(f, "{indent}<!DOCTYPE {name}>")?;
             }
             NodeKind::Attr => {
-                let attribute = self.attr().expect("this is one");
-                let name = attribute.qualified_name();
-                writeln!(f, "{indent}{name}={:?}", attribute.value)?;
+                if let Some(attribute) = self.attr() {
+                    let name = attribute.qualified_name();
+                    writeln!(f, "{indent}{name}={:?}", attribute.value)?;
+                }
             }
         }
         let mut children = self.children().into_iter();

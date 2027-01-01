@@ -20,6 +20,8 @@ mod tree_edits;
 mod video;
 
 #[cfg(test)]
+mod tests_controls;
+#[cfg(test)]
 mod tests_fragments;
 #[cfg(test)]
 mod tests_layout;

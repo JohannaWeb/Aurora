@@ -1,4 +1,4 @@
-use blitz_dom::{NodeData, NodeId, QualName, local_name, ns};
+use blitz_dom::{NodeData, NodeId, QualName, ShadowRootMode, local_name, ns};
 
 use super::BlitzDocument;
 use super::tests_mirror::{document_with_body_children, test_identity};
@@ -34,6 +34,72 @@ fn template_contents_are_a_fragment() {
     assert!(matches!(contents.data, NodeData::Fragment));
     assert!(contents.element_data().is_none());
     assert_eq!(contents.text_content(), "inside");
+}
+
+#[test]
+fn only_a_loose_fragment_becomes_the_shadow_root_of_an_element() {
+    let mut document = empty_document();
+    let body = document.inner.find_body_node().unwrap().id;
+    let mode = ShadowRootMode::Open;
+    let mut mutator = document.inner.mutate();
+    let name = |local| QualName::new(None, ns!(html), local);
+    let host = mutator.create_element(name(local_name!("div")), Vec::new());
+    mutator.append_children(body, &[host]);
+    let text = mutator.create_text_node("in the shadow");
+    let root = mutator.create_fragment();
+    mutator.append_children(root, &[text]);
+
+    assert!(!mutator.attach_shadow_root(text, root, mode), "no element");
+    assert!(
+        !mutator.attach_shadow_root(host, text, mode),
+        "not a fragment"
+    );
+    assert!(mutator.attach_shadow_root(host, root, mode));
+    let other = mutator.create_fragment();
+    assert!(!mutator.attach_shadow_root(host, other, mode), "has one");
+    assert!(
+        !mutator.attach_shadow_root(body, root, mode),
+        "the root of another element"
+    );
+    drop(mutator);
+
+    let host = document.inner.get_node(host).unwrap();
+    assert_eq!(host.shadow_root_id(), Some(root));
+    assert!(document.resolve_inner());
+    let text = document.inner.get_node(text).unwrap();
+    assert!(text.flags.is_in_document());
+}
+
+#[test]
+fn children_that_are_taken_out_can_be_put_back() {
+    let mut document = empty_document();
+    let body = document.inner.find_body_node().unwrap().id;
+    let mut mutator = document.inner.mutate();
+    let name = |local| QualName::new(None, ns!(html), local);
+    let parent = mutator.create_element(name(local_name!("div")), Vec::new());
+    mutator.append_children(body, &[parent]);
+    let text = mutator.create_text_node("some text");
+    let image = mutator.create_element(name(local_name!("br")), Vec::new());
+    mutator.append_children(parent, &[text, image]);
+    drop(mutator);
+    let height = |document: &mut BlitzDocument| {
+        assert!(document.resolve_inner());
+        let parent = document.inner.get_node(parent).unwrap();
+        parent.final_layout().size.height
+    };
+    let full = height(&mut document);
+    assert!(full > 0.0);
+
+    let removed = document.inner.mutate().remove_all_children(parent);
+    assert_eq!(removed[..], [text, image]);
+    for id in &removed {
+        let child = document.inner.get_node(*id).unwrap();
+        assert!(child.parent.is_none() && !child.flags.is_in_document());
+    }
+    assert_eq!(height(&mut document), 0.0);
+
+    document.inner.mutate().append_children(parent, &removed);
+    assert_eq!(height(&mut document), full);
 }
 
 #[test]

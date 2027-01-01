@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Fri, 1 Jan 2027 15:40:32 +0000
+Subject: [PATCH] Attach a shadow root that exists, and take all children out
+
+Aurora makes a shadow root as a fragment first, with a handle that script may
+already hold, so it can't use the new node that `attach_shadow` returns.
+`attach_shadow_root` takes the node, and refuses what isn't a loose fragment or
+an element without a shadow root.
+
+`remove_all_children` is `remove_and_drop_all_children` for nodes that script may
+still hold. Removing them one by one looks each up among those that are left,
+which takes quadratic time.
+
+Tested by Aurora's blitz_document/tests_fragments.rs. Drop this when Blitz has
+both.
+
+diff --git a/src/mutator.rs b/src/mutator.rs
+index 2450791..01599a8 100644
+--- a/src/mutator.rs
++++ b/src/mutator.rs
+@@ -218,15 +218,42 @@ impl DocumentMutator<'_> {
+         if let Some(root_id) = self.doc.nodes[host_id].shadow_root_id() {
+             return root_id;
+         }
+-        let data = NodeData::ShadowRoot(Box::new(ShadowRootData::new(mode)));
+-        let root_id = self.doc.create_node(data);
+-        self.doc.nodes[root_id].parent = Some(host_id);
++        let root_id = self.create_fragment();
++        let is_attached = self.attach_shadow_root(host_id, root_id, mode);
++        assert!(is_attached, "only elements host shadow roots");
++        root_id
++    }
++
++    /// Make a fragment that is in no tree the shadow root of an element, with the
++    /// children it has. Changes nothing and returns false if the element already has
++    /// a shadow root, or if the nodes are of another kind.
++    pub fn attach_shadow_root(
++        &mut self,
++        host_id: NodeId,
++        root_id: NodeId,
++        mode: ShadowRootMode,
++    ) -> bool {
++        let can_host = self.doc.get_node(host_id).is_some_and(|host| {
++            host.element_data()
++                .is_some_and(|element| element.shadow_root.is_none())
++        });
++        let is_loose_fragment = self
++            .doc
++            .get_node(root_id)
++            .is_some_and(|root| matches!(root.data, NodeData::Fragment) && root.parent.is_none());
++        if !can_host || !is_loose_fragment {
++            return false;
++        }
++
++        let root = &mut self.doc.nodes[root_id];
++        root.data = NodeData::ShadowRoot(Box::new(ShadowRootData::new(mode)));
++        root.parent = Some(host_id);
+
+         let host = &mut self.doc.nodes[host_id];
+         let is_in_document = host.flags.is_in_document();
+-        host.element_data_mut()
+-            .expect("only elements host shadow roots")
+-            .shadow_root = Some(root_id);
++        if let Some(element) = host.element_data_mut() {
++            element.shadow_root = Some(root_id);
++        }
+         if is_in_document {
+             // The host now renders the (empty) shadow tree instead of its children
+             host.insert_damage(ALL_DAMAGE);
+@@ -235,7 +262,7 @@ impl DocumentMutator<'_> {
+             self.process_added_subtree(root_id);
+             self.doc.clear_styles_of_children(host_id);
+         }
+-        root_id
++        true
+     }
+
+     /// The "template contents" fragment node of a `<template>` element (if any)
+@@ -768,6 +795,41 @@ impl DocumentMutator<'_> {
+         node
+     }
+
++    /// Remove all children but don't drop them, and return them. One by one, each
++    /// would have to be looked up among those that are left.
++    pub fn remove_all_children(&mut self, parent_id: NodeId) -> ThinVec<NodeId> {
++        let parent = &mut self.doc.nodes[parent_id];
++        let parent_is_in_doc = parent.flags.is_in_document();
++        let children = mem::take(&mut parent.children);
++        if children.is_empty() {
++            return children;
++        }
++
++        for child_id in children.iter().copied() {
++            // Before severing the parent link, as in `remove_node`
++            self.process_removed_subtree(child_id);
++            self.doc.unassign_slotted_child(parent_id, child_id);
++            self.doc.nodes[child_id].parent = None;
++            if parent_is_in_doc {
++                devtools!(
++                    self,
++                    MutationRecord::NodeRemoved(NodeRemoved {
++                        parent_id,
++                        node_id: child_id,
++                    })
++                );
++            }
++        }
++
++        self.doc.damage_container(parent_id);
++        if parent_is_in_doc {
++            self.mutations_occurred = true;
++            self.restyle_for_child_list_change(parent_id, 0..0);
++        }
++        self.maybe_record_node(parent_id);
++        children
++    }
++
+     pub fn remove_and_drop_all_children(&mut self, node_id: NodeId) {
+         let parent = &mut self.doc.nodes[node_id];
+         let parent_is_in_doc = parent.flags.is_in_document();
