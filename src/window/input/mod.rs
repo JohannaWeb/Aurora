@@ -32,7 +32,6 @@ pub struct WindowInput {
     pub(crate) consecutive_snapshot_rebuilds: u64,
     pub(crate) last_snapshot_rebuild_reason: Option<SnapshotRebuildReason>,
     pub(crate) last_snapshot_rebuild_source: Option<String>,
-    pub(crate) last_snapshot_rebuild_op_id: Option<u64>,
     #[cfg(debug_assertions)]
     pub(crate) snapshot_rebuild_events: VecDeque<Instant>,
 }
@@ -91,7 +90,6 @@ impl WindowInput {
             consecutive_snapshot_rebuilds: 0,
             last_snapshot_rebuild_reason: None,
             last_snapshot_rebuild_source: None,
-            last_snapshot_rebuild_op_id: None,
             #[cfg(debug_assertions)]
             snapshot_rebuild_events: VecDeque::new(),
         }

@@ -1,13 +1,12 @@
 use std::rc::Rc;
 
-use crate::dom::{Attribute, AttributeExt, AttributeList, NodePtr, change::DomChange, edit};
+use crate::dom::{Attribute, AttributeExt, NodePtr, edit};
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::{
     attr_nodes, form_associated, image_load, link_load, media_element, mutation_observer,
     script_load,
 };
 
-use super::apply::schedule_sync_failure;
 use super::reactions::enqueue_attribute_changed_reaction;
 use super::{DomMutationKind, DomMutationResult};
 
@@ -17,10 +16,10 @@ pub(super) fn apply_attribute_edit(
     name: &str,
     value: Option<&str>,
 ) -> DomMutationResult {
-    let (kind, edit) = match value {
+    let (kind, old_value) = match value {
         Some(value) => (
             DomMutationKind::SetAttribute,
-            edit::set_attribute(node, name.to_owned(), value.to_owned()),
+            edit::set_attribute(node, name, value.to_owned()),
         ),
         None => (
             DomMutationKind::RemoveAttribute,
@@ -30,20 +29,12 @@ pub(super) fn apply_attribute_edit(
     let target_id = registry.register(node.clone());
     let mut result = DomMutationResult {
         kind,
-        render_synced: true,
         target_id,
         changed: false,
     };
-    let Ok(changes) = edit else { return result };
-    let (old_value, new_value) = match changes.changes() {
-        [
-            DomChange::AttributeSet {
-                old_value,
-                new_value,
-                ..
-            },
-        ] => (old_value, Some(new_value)),
-        [DomChange::AttributeRemoved { old_value, .. }] => (old_value, None),
+    let old_value = match old_value {
+        Ok(old_value) if value.is_some() || old_value.is_some() => old_value,
+        // There was no attribute to remove, or it isn't an element
         _ => return result,
     };
 
@@ -52,44 +43,39 @@ pub(super) fn apply_attribute_edit(
         node,
         (None, name),
         old_value.clone(),
-        new_value.cloned(),
+        value.map(str::to_owned),
     );
     form_associated::sync_after_attribute_change(registry, node, name);
     if matches!(name, "src" | "srcdoc" | "sandbox") {
         crate::js_v8::runtime::frames::source_changed(registry, node, target_id);
     }
-    if new_value.is_none() {
+    if value.is_none() {
         attr_nodes::removed(registry, target_id, (None, name), old_value.as_deref());
     }
     if name == "name"
         && let Some(frame) = registry.frames.borrow().get(&target_id)
     {
-        frame.renamed(new_value.map(String::as_str));
+        frame.renamed(value);
     }
     if name == "src" {
         image_load::src_changed(registry, node);
-        if new_value.is_some() {
+        if value.is_some() {
             script_load::src_set(registry, node);
             media_element::src_set(registry, node);
         }
-    } else if new_value.is_some() && matches!(name, "href" | "rel") {
+    } else if value.is_some() && matches!(name, "href" | "rel") {
         link_load::attr_changed(registry, node);
     }
     mutation_observer::queue_attribute(registry, target_id, (None, name), old_value.as_deref());
     result.changed = true;
     // Scripts often write the class or style that an element already has.
     // Observers hear of it, but nothing looks different.
-    if matches!(name, "class" | "style") && old_value.as_ref() == new_value {
+    if matches!(name, "class" | "style") && old_value.as_deref() == value {
         return result;
     }
     registry.mark_style_dirty(node);
-
-    result.render_synced = match new_value {
-        Some(value) => registry.sync_attribute_to_render_document(node, name, value),
-        None => registry.sync_remove_attribute_from_render_document(node, name),
-    };
-    if !result.render_synced {
-        schedule_sync_failure(registry);
+    if matches!(name, "checked" | "type") {
+        crate::js_v8::dom_impl::show_checked_again(registry, node);
     }
     if matches!(name, "value" | "type") {
         crate::js_v8::editing::changed_in_markup(registry, node);
@@ -131,7 +117,6 @@ pub(super) fn remove_namespaced_attribute(
         }
         None => DomMutationResult {
             kind,
-            render_synced: true,
             target_id: registry.register(node.clone()),
             changed: false,
         },
@@ -160,23 +145,8 @@ fn namespaced_attribute_changed(
     );
     mutation_observer::queue_attribute(registry, target_id, name, old_value);
     registry.mark_style_dirty(node);
-    // The renderer knows attributes by qualified name; another attribute may
-    // share this one's.
-    let shown = node.read_attributes(|it| it.find(&attribute.qualified_name()).cloned());
-    let render_synced = match shown.flatten() {
-        Some(shown) => {
-            registry.sync_attribute_to_render_document(node, &shown.qualified_name(), &shown.value)
-        }
-        None => {
-            registry.sync_remove_attribute_from_render_document(node, &attribute.qualified_name())
-        }
-    };
-    if !render_synced {
-        schedule_sync_failure(registry);
-    }
     DomMutationResult {
         kind,
-        render_synced,
         target_id,
         changed: true,
     }

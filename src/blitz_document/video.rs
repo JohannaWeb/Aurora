@@ -27,10 +27,9 @@ impl BlitzDocument {
         let Some(blitz_id) = self.blitz_node_id_for_dom(node) else {
             return false;
         };
-        let Some(blitz_node) = self.inner.get_node_mut(blitz_id) else {
-            return false;
-        };
-        let Some(element) = blitz_node.element_data_mut() else {
+        let mut document = self.page.document_mut();
+        let blitz_node = document.get_node_mut(blitz_id);
+        let Some(element) = blitz_node.and_then(|node| node.element_data_mut()) else {
             return false;
         };
         let same_dims = element
@@ -136,7 +135,7 @@ impl BlitzDocument {
             .collect();
         for (blitz_id, frame) in entries {
             let rgba = frame.to_rgba8_blob();
-            if let Some(blitz_node) = self.inner.get_node_mut(blitz_id)
+            if let Some(blitz_node) = self.inner_mut().get_node_mut(blitz_id)
                 && let Some(element) = blitz_node.element_data_mut()
             {
                 element.special_data = blitz_dom::node::SpecialElementData::Image(Box::new(
@@ -156,7 +155,7 @@ impl BlitzDocument {
         let Some(blitz_id) = self.blitz_node_id_for_dom(node) else {
             return false;
         };
-        self.inner
+        self.inner()
             .get_node(blitz_id)
             .and_then(|n| n.element_data())
             .and_then(|e| e.raster_image_data())

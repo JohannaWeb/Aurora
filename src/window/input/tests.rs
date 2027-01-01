@@ -50,7 +50,6 @@ fn test_input() -> WindowInput {
         consecutive_snapshot_rebuilds: 0,
         last_snapshot_rebuild_reason: None,
         last_snapshot_rebuild_source: None,
-        last_snapshot_rebuild_op_id: None,
         #[cfg(debug_assertions)]
         snapshot_rebuild_events: VecDeque::new(),
     }
@@ -86,41 +85,24 @@ fn snapshot_rebuild_accounting_records_reason_and_clears_pending_reason() {
             .as_deref()
             .is_some_and(|source| source.contains("src/window/input/tests.rs"))
     );
-    assert_eq!(input.last_snapshot_rebuild_op_id, None);
 }
 
 #[test]
-fn snapshot_rebuild_accounting_records_last_mirror_operation_id() {
+fn a_rebuild_keeps_the_document_and_its_nodes() {
     let _guard = WINDOW_INPUT_TEST_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let mut input = test_input();
     let item = find_element_by_id(&input.dom, "item").expect("fixture should have item");
-    crate::dom::edit::set_attribute(&item, "data-state".into(), "ready".into()).unwrap();
-    let blitz_doc = input
-        .blitz_doc
-        .as_ref()
-        .expect("fixture should have Blitz document");
-    assert!(
-        blitz_doc
-            .borrow_mut()
-            .sync_set_attribute(&item, "data-state", "ready")
-    );
-    let expected_op_id = blitz_doc
-        .borrow()
-        .last_mirror_mutation_trace()
-        .expect("sync should record mutation trace")
-        .op_id;
+    let before = input.blitz_doc.clone().expect("fixture should be shown");
 
     input.mark_blitz_snapshot_dirty(SnapshotRebuildReason::ExplicitDirty);
     input.sync_blitz_snapshot(800, 600);
 
-    assert_eq!(input.snapshot_rebuild_count, 1);
-    assert_eq!(input.last_snapshot_rebuild_op_id, Some(expected_op_id));
-    assert_eq!(
-        input.last_snapshot_rebuild_reason,
-        Some(SnapshotRebuildReason::ExplicitDirty)
-    );
+    let after = input.blitz_doc.as_ref().unwrap();
+    assert!(Rc::ptr_eq(&before, after));
+    assert!(after.borrow().is_rendered(&item));
+    assert!(find_element_by_id(&input.dom, "item").unwrap() == item);
 }
 
 #[test]
@@ -185,22 +167,13 @@ fn snapshot_rebuild_threshold_reports_when_rebuild_rate_exceeds_limit() {
     };
 
     assert_eq!(
-        input.debug_record_snapshot_rebuild_event(
-            threshold,
-            SnapshotRebuildReason::ExplicitDirty,
-            Some(7),
-        ),
+        input.debug_record_snapshot_rebuild_event(threshold, SnapshotRebuildReason::ExplicitDirty),
         None
     );
     let message = input
-        .debug_record_snapshot_rebuild_event(
-            threshold,
-            SnapshotRebuildReason::SyncOperationFailed,
-            Some(7),
-        )
+        .debug_record_snapshot_rebuild_event(threshold, SnapshotRebuildReason::PaintFailure)
         .expect("second rebuild inside one second should exceed threshold");
 
     assert!(message.contains("threshold=1"));
-    assert!(message.contains("SyncOperationFailed"));
-    assert!(message.contains("last_mirror_op_id=Some(7)"));
+    assert!(message.contains("PaintFailure"));
 }

@@ -26,19 +26,11 @@ fn wrapper_is_already_upgraded(
         .is_some_and(|value| value.is_true())
 }
 
-/// Sets the state, and tells the element and the rendering whether that makes
-/// it `:defined`.
+/// Sets the state, and tells the element whether that makes it `:defined`.
 fn set_state(registry: &NodeRegistry, node: &NodePtr, node_id: u32, state: CeState) {
     registry.ce_registry.set_element_state(node_id, state);
     let defined = !matches!(state, CeState::Undefined | CeState::Failed);
     crate::dom::edit::set_custom_element_defined(node, defined);
-    if registry.has_render_mapping(node)
-        && let Some(render_document) = registry.render_document()
-    {
-        render_document
-            .borrow_mut()
-            .sync_custom_element_defined(node, defined);
-    }
 }
 
 /// Run a definition's constructor over an element that already exists — the

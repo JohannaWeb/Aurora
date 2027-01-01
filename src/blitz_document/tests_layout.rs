@@ -1,12 +1,9 @@
 use markup5ever::{QualName, local_name, namespace_prefix, ns};
 
-use crate::dom::{Node, NodePtr, edit};
+use crate::dom::{Attribute, Node, NodePtr, edit};
 
 use super::BlitzDocument;
-use super::attrs::attr_qual_name_from_str;
-#[cfg(debug_assertions)]
-use super::attrs::attr_qual_name_to_string;
-use super::tests_mirror::{attr, test_identity};
+use super::tests_page::{attr, test_identity};
 
 pub(super) fn styled_document(css: &str, body_children: Vec<NodePtr>) -> NodePtr {
     Node::document(vec![Node::element(
@@ -42,7 +39,8 @@ fn elements_keep_their_names() {
     let mut names = Vec::new();
     for node in body.subtree().skip(1) {
         let id = blitz_doc.blitz_node_id_for_dom(&node).unwrap();
-        let shown = blitz_doc.inner.get_node(id).unwrap();
+        let document = blitz_doc.inner();
+        let shown = document.get_node(id).unwrap();
         let name = shown.data.downcast_element().unwrap().name.clone();
         assert_eq!(node.name().as_ref(), Some(&name));
         names.push((name.ns, name.local.to_string()));
@@ -59,33 +57,22 @@ fn elements_keep_their_names() {
 }
 
 #[test]
-fn prefixed_foreign_attrs_get_real_namespaces() {
-    let xlink = attr_qual_name_from_str("xlink:href");
-    assert_eq!(xlink.prefix, Some(namespace_prefix!("xlink")));
-    assert_eq!(xlink.ns, ns!(xlink));
-    assert_eq!(xlink.local, local_name!("href"));
-
-    let xmlns = attr_qual_name_from_str("xmlns:xlink");
-    assert_eq!(xmlns.prefix, Some(namespace_prefix!("xmlns")));
-    assert_eq!(xmlns.ns, ns!(xmlns));
-    assert_eq!(xmlns.local, local_name!("xlink"));
-}
-
-#[cfg(debug_assertions)]
-#[test]
-fn debug_attr_names_round_trip_prefixed_names() {
-    assert_eq!(
-        attr_qual_name_to_string(&attr_qual_name_from_str("xlink:href")),
-        "xlink:href"
-    );
-    assert_eq!(
-        attr_qual_name_to_string(&attr_qual_name_from_str("xml:lang")),
-        "xml:lang"
-    );
-    assert_eq!(
-        attr_qual_name_to_string(&attr_qual_name_from_str("class")),
-        "class"
-    );
+fn attributes_of_svg_keep_their_namespaces() {
+    let html = "<svg xmlns:xlink='http://www.w3.org/1999/xlink'><use xlink:href='#a'></use></svg>";
+    let page = crate::html::Parser::new(html).parse_document();
+    let _shown = laid_out(&page);
+    let names = |tag: &str| {
+        let mut nodes = page.subtree();
+        let node = nodes.find(|it| it.name().is_some_and(|name| &*name.local == tag));
+        let names = |list: &[Attribute]| list.iter().map(|it| it.name.clone()).collect::<Vec<_>>();
+        node.unwrap().read_attributes(names).unwrap()
+    };
+    let prefix = Some(namespace_prefix!("xmlns"));
+    let xmlns = QualName::new(prefix, ns!(xmlns), local_name!("xlink"));
+    assert_eq!(names("svg"), [xmlns]);
+    let prefix = Some(namespace_prefix!("xlink"));
+    let href = QualName::new(prefix, ns!(xlink), local_name!("href"));
+    assert_eq!(names("use"), [href]);
 }
 
 #[test]
@@ -208,7 +195,7 @@ fn stylesheet_load_for_removed_node_is_ignored() {
     // Scripts can remove a <link> before its stylesheet finishes loading;
     // the late response must not panic and poison later frames.
     let mut blitz_doc = laid_out(&styled_document("body{margin:0}", Vec::new()));
-    let doc = &mut blitz_doc.inner;
+    let mut doc = blitz_doc.inner_mut();
     let root_id = doc.root_node().id;
     let link = QualName::new(None, ns!(html), local_name!("link"));
     let link_id = {
@@ -225,6 +212,7 @@ fn stylesheet_load_for_removed_node_is_ignored() {
         resolved_url: None,
         result: Ok(blitz_dom::net::Resource::Css(sheet)),
     });
+    drop(doc);
 
     assert!(blitz_doc.perform_layout());
 }

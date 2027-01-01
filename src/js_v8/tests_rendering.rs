@@ -2,8 +2,6 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::blitz_document::BlitzDocument;
-use crate::dom::change::{MirrorError, RenderSink};
-use crate::dom::{Node, edit};
 use crate::html::Parser;
 use crate::identity::{Capabilities, Identity, IdentityKind};
 use crate::js_engine::JsRuntime;
@@ -12,33 +10,20 @@ use super::V8Runtime;
 
 fn test_identity() -> Identity {
     Identity::new(
-        "did:aurora:mirror-equiv".to_string(),
-        "mirror-equiv".to_string(),
+        "did:aurora:rendering".to_string(),
+        "rendering".to_string(),
         IdentityKind::Human,
         Capabilities::sandboxed(),
     )
 }
 
-fn assert_mirror_matches_fresh_projection(dom: &crate::dom::NodePtr, mirror: &BlitzDocument) {
-    mirror
-        .validate_mirror_integrity()
-        .expect("incremental mirror integrity must hold");
-    let fresh = BlitzDocument::try_from_dom(dom, None, &test_identity(), 800, 600)
-        .expect("fresh Blitz projection");
-    assert_eq!(
-        mirror.normalized_structure_snapshot(),
-        fresh.normalized_structure_snapshot(),
-        "incremental mirror structure diverged from fresh projection"
-    );
-}
-
 #[test]
-fn incremental_mirror_matches_fresh_projection_after_moves_fragments_replacements_and_slots() {
+fn moves_fragments_replacements_and_slots_are_shown_as_if_built_anew() {
     let dom = Parser::new("<html><body><div id='root'></div></body></html>").parse_document();
-    let mirror = Rc::new(RefCell::new(
+    let page = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));
-    let mut runtime = V8Runtime::with_render_document(dom.clone(), Some(mirror.clone()));
+    let mut runtime = V8Runtime::with_render_document(dom, Some(page.clone()));
 
     let scripts = [
         // Fragment insertion
@@ -80,7 +65,7 @@ fn incremental_mirror_matches_fresh_projection_after_moves_fragments_replacement
 
     for script in scripts {
         runtime.execute(script).unwrap();
-        assert_mirror_matches_fresh_projection(&dom, &mirror.borrow());
+        page.borrow_mut().assert_same_when_rebuilt();
     }
 }
 
@@ -88,10 +73,10 @@ fn incremental_mirror_matches_fresh_projection_after_moves_fragments_replacement
 fn custom_element_disconnect_and_reconnect_stamps_only_once() {
     let dom = Parser::new("<html><body><div id='a'></div><div id='b'></div></body></html>")
         .parse_document();
-    let mirror = Rc::new(RefCell::new(
+    let page = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));
-    let mut runtime = V8Runtime::with_render_document(dom.clone(), Some(mirror.clone()));
+    let mut runtime = V8Runtime::with_render_document(dom, Some(page.clone()));
 
     let result = runtime.eval_to_string(
         r#"(() => {
@@ -126,30 +111,39 @@ fn custom_element_disconnect_and_reconnect_stamps_only_once() {
         })()"#,
     );
     assert_eq!(result, Ok("2|1|1".to_string()));
-    assert_mirror_matches_fresh_projection(&dom, &mirror.borrow());
+    page.borrow_mut().assert_same_when_rebuilt();
 }
 
+/// What was clicked is no attribute, which script would see.
 #[test]
-fn blitz_render_sink_applies_dom_edits_and_rejects_stale_render_handles() {
-    let dom = Parser::new("<html><body><div id='box'></div></body></html>").parse_document();
-    let mut doc_v1 =
-        BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).expect("doc v1");
-
-    let box_el = dom.subtree().find(|node| node.is_tag("div")).unwrap();
-
-    let handle_v1 = doc_v1.render_node_id(&box_el).expect("render handle v1");
-    assert!(doc_v1.resolve_render_node_id(handle_v1).is_ok());
-
-    let child = Node::element("p", Vec::new());
-    let changes = edit::append_child(&box_el, &child).expect("edit append");
-    doc_v1.apply_change_set(&changes).expect("sink apply");
-    assert_mirror_matches_fresh_projection(&dom, &doc_v1);
-
-    // A replaced snapshot has a new generation and must reject handles minted by v1.
-    let doc_v2 =
-        BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).expect("doc v2");
+fn a_checkbox_shows_its_state_without_an_attribute() {
+    let html = "<!DOCTYPE html><style>input:checked + p { height: 50px }
+        p { height: 10px; margin: 0 }</style>
+        <input type=checkbox id=box><p></p><input type=radio name=r checked><p></p>
+        <input type=radio name=r id=other><p></p><input id=text value=words><p></p>";
+    let dom = Parser::new(html).parse_document();
+    let page = Rc::new(RefCell::new(
+        BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
+    ));
+    let mut runtime = V8Runtime::with_render_document(dom, Some(page.clone()));
+    let mut state = |script: &str| {
+        let all = "[...document.querySelectorAll('p')].map(it => it.offsetHeight).join(' ')
+            + ' ' + box.hasAttribute('checked')";
+        let result = runtime.eval_to_string(&format!("{script}; {all}")).unwrap();
+        page.borrow_mut().assert_same_when_rebuilt();
+        result
+    };
     assert_eq!(
-        doc_v2.resolve_render_node_id(handle_v1),
-        Err(MirrorError::StaleRenderHandle)
+        state("var box = document.getElementById('box')"),
+        "10 50 10 10 false"
     );
+    assert_eq!(state("box.click()"), "50 50 10 10 false");
+    assert_eq!(state("other.checked = true"), "50 10 50 10 false");
+    // The attribute no longer matters once it was clicked
+    assert_eq!(state("box.setAttribute('checked', '')"), "50 10 50 10 true");
+    assert_eq!(state("box.removeAttribute('checked')"), "50 10 50 10 false");
+    assert_eq!(state("box.click()"), "10 10 50 10 false");
+    // A text field has nothing to check, and keeps its text
+    assert_eq!(state("text.checked = true"), "10 10 50 10 false");
+    assert_eq!(runtime.eval_to_string("text.value"), Ok("words".into()));
 }

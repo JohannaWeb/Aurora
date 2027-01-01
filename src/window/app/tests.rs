@@ -58,7 +58,6 @@ pub(in crate::window) fn test_input() -> WindowInput {
         consecutive_snapshot_rebuilds: 0,
         last_snapshot_rebuild_reason: None,
         last_snapshot_rebuild_source: None,
-        last_snapshot_rebuild_op_id: None,
         #[cfg(debug_assertions)]
         snapshot_rebuild_events: std::collections::VecDeque::new(),
     }

@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 #[test]
-fn detached_subtree_mutations_are_mirrored_on_insertion() {
+fn changes_to_a_detached_subtree_are_shown_on_insertion() {
     let dom = blank_dom();
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
@@ -31,8 +31,7 @@ fn detached_subtree_mutations_are_mirrored_on_insertion() {
     "#,
         )
         .unwrap();
-    assert_eq!(runtime.take_snapshot_rebuild_reason(), None);
-    render_doc.borrow().validate_mirror_integrity().unwrap();
+    render_doc.borrow_mut().assert_same_when_rebuilt();
     runtime.perform_style_and_layout();
     assert_eq!(
         runtime.eval_to_string(
@@ -130,12 +129,23 @@ fn native_input_contents_are_not_dom_children() {
         "<html><body><input type='file'><input type='submit' value='Go'></body></html>",
     )
     .parse_document();
-    let render_doc = BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap();
-    render_doc.validate_mirror_integrity().unwrap();
+    let render_doc = Rc::new(RefCell::new(
+        BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
+    ));
+    render_doc.borrow_mut().assert_same_when_rebuilt();
+    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc));
+    assert_eq!(
+        runtime.eval_to_string(
+            "[...document.querySelectorAll('input')]
+                .map(it => it.childNodes.length + ' ' + it.shadowRoot).join('|')
+                + '|' + document.querySelectorAll('input *').length"
+        ),
+        Ok("0 null|0 null|0".into())
+    );
 }
 
 #[test]
-fn shadow_trees_and_slots_stay_mirrored() {
+fn shadow_trees_and_slots_are_shown_as_if_built_anew() {
     let dom = blank_dom();
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
@@ -153,10 +163,7 @@ fn shadow_trees_and_slots_stay_mirrored() {
         "root.removeChild(slot);",
     ] {
         runtime.execute(script).unwrap();
-        render_doc
-            .borrow()
-            .validate_mirror_integrity()
-            .unwrap_or_else(|err| panic!("{script}: {err:?}"));
+        render_doc.borrow_mut().assert_same_when_rebuilt();
     }
 }
 
@@ -256,10 +263,7 @@ fn replacing_nested_children_keeps_render_mappings_valid() {
         "host.innerHTML = '';",
     ] {
         runtime.execute(script).unwrap();
-        render_doc
-            .borrow()
-            .validate_mirror_integrity()
-            .unwrap_or_else(|err| panic!("{script}: {err:?}"));
+        render_doc.borrow_mut().assert_same_when_rebuilt();
     }
 }
 

@@ -2,16 +2,15 @@ use crate::blitz_document::BlitzDocument;
 use crate::dom::NodePtr;
 use crate::html::Parser;
 use crate::identity::{Capabilities, Identity, IdentityKind};
-use crate::js_engine::JsRuntime;
 use crate::js_v8::V8Runtime;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Clone, Copy)]
-enum MirrorMode {
-    NoMirror,
-    WithMirror,
-    AfterForcedRecovery,
+enum Rendering {
+    None,
+    Shown,
+    Rebuilt,
 }
 
 fn test_identity() -> Identity {
@@ -23,51 +22,31 @@ fn test_identity() -> Identity {
     )
 }
 
-fn setup_runtime(mode: MirrorMode) -> (V8Runtime, NodePtr, Option<Rc<RefCell<BlitzDocument>>>) {
+fn setup_runtime(mode: Rendering) -> (V8Runtime, NodePtr, Option<Rc<RefCell<BlitzDocument>>>) {
     let html = "<!doctype html><html><body><div id='p'><span id='a'>a</span><span id='b'>b</span></div></body></html>";
     let dom = Parser::new(html).parse_document();
-    match mode {
-        MirrorMode::NoMirror => (V8Runtime::new(dom.clone()), dom, None),
-        MirrorMode::WithMirror => {
-            let render_doc = Rc::new(RefCell::new(
-                BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600)
-                    .expect("render document should build"),
-            ));
-            let runtime = V8Runtime::with_render_document(dom.clone(), Some(render_doc.clone()));
-            (runtime, dom, Some(render_doc))
-        }
-        MirrorMode::AfterForcedRecovery => {
-            let initial = Rc::new(RefCell::new(
-                BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600)
-                    .expect("initial render document should build"),
-            ));
-            let mut runtime = V8Runtime::with_render_document(dom.clone(), Some(initial));
-            // Simulate a full snapshot rebuild (forced recovery) before running the probe.
-            let rebuilt = Rc::new(RefCell::new(
-                BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600)
-                    .expect("rebuilt render document should build"),
-            ));
-            runtime.set_render_document(Some(rebuilt.clone()));
-            (runtime, dom, Some(rebuilt))
-        }
+    if matches!(mode, Rendering::None) {
+        return (V8Runtime::new(dom.clone()), dom, None);
     }
+    let render_doc = Rc::new(RefCell::new(
+        BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600)
+            .expect("render document should build"),
+    ));
+    let runtime = V8Runtime::with_render_document(dom.clone(), Some(render_doc.clone()));
+    if matches!(mode, Rendering::Rebuilt) {
+        assert!(render_doc.borrow_mut().rebuild(800, 600));
+    }
+    (runtime, dom, Some(render_doc))
 }
 
-fn check_mirror(runtime: &mut V8Runtime, render_doc: &Option<Rc<RefCell<BlitzDocument>>>) {
+fn check_rendering(render_doc: &Option<Rc<RefCell<BlitzDocument>>>) {
     if let Some(doc) = render_doc {
-        assert_eq!(runtime.take_snapshot_rebuild_reason(), None);
-        doc.borrow()
-            .validate_mirror_integrity()
-            .expect("render mirror must stay valid");
+        doc.borrow_mut().assert_same_when_rebuilt();
     }
 }
 
-fn run_in_all_modes(f: impl Fn(MirrorMode)) {
-    for mode in [
-        MirrorMode::NoMirror,
-        MirrorMode::WithMirror,
-        MirrorMode::AfterForcedRecovery,
-    ] {
+fn run_in_all_modes(f: impl Fn(Rendering)) {
+    for mode in [Rendering::None, Rendering::Shown, Rendering::Rebuilt] {
         f(mode);
     }
 }
@@ -103,12 +82,12 @@ fn replace_child_self_preserves_node_order_identity_and_observer() {
             )
             .expect("script should succeed");
         assert_eq!(result, "true|2|true|true|true|true|1|1|true|1|true");
-        check_mirror(&mut runtime, &render_doc);
+        check_rendering(&render_doc);
     });
 }
 
 #[test]
-fn replace_child_sibling_moves_preserves_order_and_mirror() {
+fn replace_child_sibling_moves_preserves_order_and_rendering() {
     run_in_all_modes(|mode| {
         let (mut runtime, _dom, render_doc) = setup_runtime(mode);
         let result = runtime
@@ -139,7 +118,7 @@ fn replace_child_sibling_moves_preserves_order_and_mirror() {
             )
             .expect("script should succeed");
         assert_eq!(result, "true|true|b,c|true|true|b|true");
-        check_mirror(&mut runtime, &render_doc);
+        check_rendering(&render_doc);
     });
 }
 
@@ -177,7 +156,7 @@ fn insert_before_self_preserves_order_parent_and_observer() {
             )
             .expect("script should succeed");
         assert_eq!(result, "true|2|true|true|true|true|true|true");
-        check_mirror(&mut runtime, &render_doc);
+        check_rendering(&render_doc);
     });
 }
 
@@ -216,7 +195,7 @@ fn style_wrapper_stays_live_across_set_and_remove_attribute() {
             )
             .expect("script should succeed");
         assert_eq!(result, "true,red,red,color: red|red,16px,true,true|,,");
-        check_mirror(&mut runtime, &render_doc);
+        check_rendering(&render_doc);
     });
 }
 
@@ -276,7 +255,7 @@ fn classlist_and_style_writes_emit_mutation_observer_attribute_records() {
             result,
             "1:title|1:class|1:style|1:class:one two|0|1:style|1:red|1:style|0"
         );
-        check_mirror(&mut runtime, &render_doc);
+        check_rendering(&render_doc);
     });
 }
 
@@ -322,7 +301,7 @@ fn inner_html_emits_child_list_mutation_record_with_removed_and_added_nodes() {
             )
             .expect("script should succeed");
         assert_eq!(result, "1|2|true|1|true|I|true|true|1|1|true|0|0");
-        check_mirror(&mut runtime, &render_doc);
+        check_rendering(&render_doc);
     });
 }
 
@@ -342,6 +321,6 @@ fn character_data_edit_preserves_identity_and_reports_the_old_value() {
                 && records.length === 1 && records[0].target === text && records[0].oldValue === 'a';
         })()"#).unwrap();
         assert_eq!(result, "true");
-        check_mirror(&mut runtime, &render_doc);
+        check_rendering(&render_doc);
     });
 }

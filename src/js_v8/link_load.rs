@@ -1,11 +1,11 @@
 //! `<link rel="stylesheet">` loads that page script can observe (`load`/`error`
 //! events).
 //!
-//! Blitz fetches and applies mirrored `<link rel="stylesheet" href="...">`
-//! stylesheets through `AuroraNetProvider`. This tracks script-inserted or
-//! script-mutated connected stylesheet links through the same shared resource
-//! cache so the bytes are fetched once and a trusted `load` or `error` event is
-//! fired at the `<link>` element when the fetch completes.
+//! Blitz fetches and applies `<link rel="stylesheet" href="...">` stylesheets
+//! through `AuroraNetProvider`. This tracks script-inserted or script-mutated
+//! connected stylesheet links through the same shared resource cache so the
+//! bytes are fetched once and a trusted `load` or `error` event is fired at the
+//! `<link>` element when the fetch completes.
 //! <https://html.spec.whatwg.org/multipage/links.html#link-type-stylesheet>
 
 use super::registry::NodeRegistry;

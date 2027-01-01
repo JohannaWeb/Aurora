@@ -3,7 +3,6 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use crate::dom::NodePtr;
-use crate::render::SnapshotRebuildReason;
 
 /// Which JS engine backend to construct.
 ///
@@ -245,7 +244,6 @@ pub(crate) trait JsRuntime: EventLoopScheduler + InputDispatcher + NavigationHos
 
     fn clear_dirty_bits(&mut self);
     fn has_dirty_bits(&self) -> bool;
-    fn take_snapshot_rebuild_reason(&mut self) -> Option<SnapshotRebuildReason>;
 
     /// Whether keys go to the page: the window is active and the address bar
     /// is not being edited. Fires `focus` or `blur` when it changes.

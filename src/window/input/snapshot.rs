@@ -43,62 +43,34 @@ impl WindowInput {
             .pending_snapshot_rebuild_reason
             .unwrap_or(SnapshotRebuildReason::ExplicitDirty);
         let source = self.pending_snapshot_rebuild_source.clone();
-        let last_op_id = self.blitz_doc.as_ref().and_then(|doc| {
-            doc.borrow()
-                .last_mirror_mutation_trace()
-                .map(|trace| trace.op_id)
-        });
-        log::warn!(
-            "Rebuilding Blitz snapshot from legacy DOM: reason={:?} source={:?} last_mirror_op_id={:?}",
-            reason,
-            source,
-            last_op_id
-        );
-        match BlitzDocument::try_from_dom(
-            &self.dom,
-            self.base_url.as_deref(),
-            &self.identity,
-            content_w,
-            content_h,
-        ) {
-            Some(mut next_doc) => {
-                if let Some(existing) = self.blitz_doc.as_ref() {
-                    next_doc.set_scroll_y(existing.borrow().viewport_scroll_y());
-                    next_doc.take_over_sheets(&existing.borrow());
-                }
-                let handle = match self.blitz_doc.as_ref() {
-                    Some(existing) => {
-                        *existing.borrow_mut() = next_doc;
-                        existing.clone()
-                    }
-                    None => {
-                        let handle = Rc::new(RefCell::new(next_doc));
-                        self.blitz_doc = Some(handle.clone());
-                        handle
-                    }
-                };
-                if let Some(runtime) = self.runtime.as_mut() {
-                    runtime.set_render_document(Some(handle));
-                }
-                self.blitz_snapshot_dirty = false;
-                self.pending_snapshot_rebuild_reason = None;
-                self.pending_snapshot_rebuild_source = None;
-                self.snapshot_rebuild_count += 1;
-                self.consecutive_snapshot_rebuilds += 1;
-                self.last_snapshot_rebuild_reason = Some(reason);
-                self.last_snapshot_rebuild_source = source;
-                self.last_snapshot_rebuild_op_id = last_op_id;
-                self.debug_check_excessive_snapshot_rebuilds(reason, last_op_id);
-            }
-            None => {
-                log::warn!(
-                    "Blitz snapshot rebuild failed; keeping previous renderer snapshot: reason={:?} source={:?} last_mirror_op_id={:?}",
-                    reason,
-                    source,
-                    last_op_id
-                );
-            }
+        log::warn!("Rebuilding styles and boxes: reason={reason:?} source={source:?}");
+        if !self.rebuild_document(content_w, content_h) {
+            log::warn!("The rebuilt page can't be drawn: reason={reason:?} source={source:?}");
+            return;
         }
+        if let Some(runtime) = self.runtime.as_mut() {
+            runtime.set_render_document(self.blitz_doc.clone());
+        }
+        self.blitz_snapshot_dirty = false;
+        self.pending_snapshot_rebuild_reason = None;
+        self.pending_snapshot_rebuild_source = None;
+        self.snapshot_rebuild_count += 1;
+        self.consecutive_snapshot_rebuilds += 1;
+        self.last_snapshot_rebuild_reason = Some(reason);
+        self.last_snapshot_rebuild_source = source;
+        self.debug_check_excessive_snapshot_rebuilds(reason);
+    }
+
+    /// Makes the styles and boxes of the page anew, or for the first time.
+    fn rebuild_document(&mut self, width: u32, height: u32) -> bool {
+        if let Some(document) = &self.blitz_doc {
+            return document.borrow_mut().rebuild(width, height);
+        }
+        let base_url = self.base_url.as_deref();
+        let document =
+            BlitzDocument::try_from_dom(&self.dom, base_url, &self.identity, width, height);
+        self.blitz_doc = document.map(|document| Rc::new(RefCell::new(document)));
+        self.blitz_doc.is_some()
     }
 
     /// Marks the document as needing a reflow. This should be called by the JS bridge
@@ -110,16 +82,11 @@ impl WindowInput {
     }
 
     #[cfg(debug_assertions)]
-    fn debug_check_excessive_snapshot_rebuilds(
-        &mut self,
-        reason: SnapshotRebuildReason,
-        last_op_id: Option<u64>,
-    ) {
+    fn debug_check_excessive_snapshot_rebuilds(&mut self, reason: SnapshotRebuildReason) {
         let Some(threshold) = snapshot_rebuild_threshold_from_env() else {
             return;
         };
-        let Some(message) = self.debug_record_snapshot_rebuild_event(threshold, reason, last_op_id)
-        else {
+        let Some(message) = self.debug_record_snapshot_rebuild_event(threshold, reason) else {
             return;
         };
         match threshold.mode {
@@ -133,7 +100,6 @@ impl WindowInput {
         &mut self,
         threshold: SnapshotRebuildThreshold,
         reason: SnapshotRebuildReason,
-        last_op_id: Option<u64>,
     ) -> Option<String> {
         let now = Instant::now();
         self.snapshot_rebuild_events.push_back(now);
@@ -149,21 +115,14 @@ impl WindowInput {
         }
 
         Some(format!(
-            "Excessive Blitz snapshot rebuilds: {} rebuilds in the last second, threshold={}, reason={:?}, last_mirror_op_id={:?}. Incremental sync is incomplete or repeatedly failing.",
+            "Excessive rebuilds of styles and boxes: {} in the last second, threshold={}, reason={reason:?}. The renderer keeps breaking off.",
             self.snapshot_rebuild_events.len(),
             threshold.max_per_second,
-            reason,
-            last_op_id
         ))
     }
 
     #[cfg(not(debug_assertions))]
-    fn debug_check_excessive_snapshot_rebuilds(
-        &mut self,
-        _reason: SnapshotRebuildReason,
-        _last_op_id: Option<u64>,
-    ) {
-    }
+    fn debug_check_excessive_snapshot_rebuilds(&mut self, _reason: SnapshotRebuildReason) {}
 }
 
 #[cfg(debug_assertions)]

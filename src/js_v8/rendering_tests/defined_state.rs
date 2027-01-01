@@ -36,6 +36,6 @@ body { margin: 0 } x-a, x-b, x-c, p { display: block; height: 10px; margin: 0 }
         "customElements.define('x-b', class extends HTMLElement { constructor() { throw 1; } });";
     assert_eq!(heights(fail), "10 40 20 10 40");
     // Shown the same when the page is built from scratch
-    assert!(render_doc.borrow_mut().rebuild_from_dom(&dom));
+    render_doc.borrow_mut().assert_same_when_rebuilt();
     assert_eq!(heights(""), "10 40 20 10 40");
 }

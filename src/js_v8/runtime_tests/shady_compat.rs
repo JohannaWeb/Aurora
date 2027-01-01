@@ -61,5 +61,5 @@ fn v8_shadydom_logical_roots_and_stamps_are_not_adopted_or_redirected() {
             .eval_to_string("document.querySelector('x-shady-host').root.firstChild.isConnected"),
         Ok("false".to_string())
     );
-    render_doc.borrow().validate_mirror_integrity().unwrap();
+    render_doc.borrow_mut().assert_same_when_rebuilt();
 }

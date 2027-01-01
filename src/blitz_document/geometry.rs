@@ -17,7 +17,7 @@ impl BlitzDocument {
             return true;
         }
         let updated = catch_stylo_panic("updating Blitz viewport", || {
-            self.inner
+            self.inner_mut()
                 .set_viewport(Viewport::new(width, height, 1.0, ColorScheme::Light));
         })
         .is_some();
@@ -36,7 +36,7 @@ impl BlitzDocument {
 
     /// The vertical scroll offset currently applied to the Blitz viewport.
     pub fn viewport_scroll_y(&self) -> f64 {
-        self.inner.viewport_scroll().y
+        self.inner().viewport_scroll().y
     }
 
     pub fn layout_generation(&self) -> u64 {
@@ -45,11 +45,12 @@ impl BlitzDocument {
 
     /// The viewport layout runs against, in CSS pixels.
     pub fn viewport_css_size(&self) -> (f32, f32) {
-        self.inner.viewport().logical_size()
+        self.inner().viewport().logical_size()
     }
 
     pub fn document_height(&self) -> f32 {
-        let root = self.inner.root_element();
+        let document = self.inner();
+        let root = document.root_element();
         document_bottom(root).max(root.final_layout().size.height)
     }
 
@@ -58,13 +59,18 @@ impl BlitzDocument {
     /// up the box tree), pre-scroll. Returns `None` if the node isn't mapped into
     /// the render tree. This is the authoritative source for JS layout accessors
     /// (`offsetWidth`, `getBoundingClientRect`, …) in normal Blitz mode.
+    /// All zero for what isn't shown, which still has the box it had last.
     pub fn dom_node_layout_metrics(&self, node: &NodePtr) -> Option<LayoutMetrics> {
         let node_id = self.blitz_node_id_for_dom(node)?;
-        let size = self.inner.get_node(node_id)?.final_layout().size;
+        if !self.is_rendered_blitz_id(node_id) {
+            return Some(LayoutMetrics::default());
+        }
+        let document = self.inner();
+        let size = document.get_node(node_id)?.final_layout().size;
         let (mut x, mut y) = (0.0_f32, 0.0_f32);
         let mut current = Some(node_id);
         while let Some(id) = current {
-            let Some(n) = self.inner.get_node(id) else {
+            let Some(n) = document.get_node(id) else {
                 break;
             };
             x += n.final_layout().location.x;
@@ -90,12 +96,16 @@ impl BlitzDocument {
     /// scroll.
     pub fn dom_node_client_rect(&self, node: &NodePtr) -> Option<LayoutMetrics> {
         let node_id = self.blitz_node_id_for_dom(node)?;
-        let size = self.inner.get_node(node_id)?.final_layout().size;
+        if !self.is_rendered_blitz_id(node_id) {
+            return Some(LayoutMetrics::default());
+        }
+        let document = self.inner();
+        let size = document.get_node(node_id)?.final_layout().size;
         let (mut x, mut y) = (0.0_f32, 0.0_f32);
         let mut fixed_to_viewport = false;
         let mut current = Some(node_id);
         while let Some(id) = current {
-            let Some(n) = self.inner.get_node(id) else {
+            let Some(n) = document.get_node(id) else {
                 break;
             };
             x += n.final_layout().location.x;
@@ -116,7 +126,7 @@ impl BlitzDocument {
             current = n.containing_block();
         }
         if !fixed_to_viewport {
-            let scroll = self.inner.viewport_scroll();
+            let scroll = document.viewport_scroll();
             x -= scroll.x as f32;
             y -= scroll.y as f32;
         }
@@ -132,7 +142,8 @@ impl BlitzDocument {
     /// content box excludes padding, border and scrollbars.
     pub fn dom_node_box_sizes(&self, node: &NodePtr) -> Option<BoxSizes> {
         let node_id = self.blitz_node_id_for_dom(node)?;
-        let layout = self.inner.get_node(node_id)?.final_layout();
+        let document = self.inner();
+        let layout = document.get_node(node_id)?.final_layout();
         let (border, padding) = (layout.border, layout.padding);
         let width = layout.size.width;
         let height = layout.size.height;
@@ -159,7 +170,7 @@ impl BlitzDocument {
     /// and culls against the scrolled viewport; layout metrics and hit tests
     /// stay in document coordinates.
     pub fn set_scroll_y(&mut self, y: f64) {
-        self.inner
+        self.inner_mut()
             .set_viewport_scroll(blitz_dom::Point { x: 0.0, y });
     }
 
@@ -167,7 +178,7 @@ impl BlitzDocument {
     /// and display, to find where YouTube's height collapses to ~0.
     pub fn debug_layout_sizes(&self) -> String {
         let mut out = String::new();
-        self.dump_node(self.inner.root_element().id, 0, &mut out);
+        self.dump_node(self.inner().root_element().id, 0, &mut out);
         out
     }
 
@@ -175,7 +186,8 @@ impl BlitzDocument {
         if depth > 18 {
             return;
         }
-        let Some(node) = self.inner.get_node(node_id) else {
+        let document = self.inner();
+        let Some(node) = document.get_node(node_id) else {
             return;
         };
         if let Some(el) = node.data.downcast_element() {
@@ -207,13 +219,14 @@ impl BlitzDocument {
     }
 
     pub fn debug_summary(&self) -> String {
-        let root = self.inner.root_element();
+        let document = self.inner();
+        let root = document.root_element();
         let mut counts = NodeCounts::default();
         collect_node_counts(root, &mut counts);
 
         let mut top_tags = Vec::new();
         for &child_id in root.children.iter().take(8) {
-            if let Some(node) = self.inner.get_node(child_id) {
+            if let Some(node) = document.get_node(child_id) {
                 if let Some(el) = node.data.downcast_element() {
                     top_tags.push(el.name.local.to_string());
                 } else if matches!(node.data, blitz_dom::NodeData::Text(_)) {

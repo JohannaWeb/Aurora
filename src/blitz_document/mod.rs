@@ -1,14 +1,11 @@
 #![cfg_attr(not(any(feature = "v8", test)), allow(dead_code))]
 
 mod animation;
-mod attrs;
 mod build;
 mod computed_style;
 mod geometry;
-mod integrity;
 mod interface_fields;
 mod loaders;
-mod mapping;
 mod net;
 mod page_text;
 mod paint;
@@ -16,7 +13,6 @@ mod queries;
 mod scroll;
 mod stylesheets;
 mod text_fields;
-mod tree_edits;
 mod video;
 
 #[cfg(test)]
@@ -26,7 +22,7 @@ mod tests_fragments;
 #[cfg(test)]
 mod tests_layout;
 #[cfg(test)]
-mod tests_mirror;
+mod tests_page;
 #[cfg(test)]
 mod tests_paint_net;
 #[cfg(test)]
@@ -39,19 +35,18 @@ mod tests_transforms;
 pub(crate) use animation::AnimationEvent;
 pub(crate) use build::fonts;
 pub use loaders::{ImageLoad, StylesheetLoad, TextLoad};
-#[cfg(test)]
-pub use mapping::MirrorMutationResult;
-pub use mapping::MirrorMutationTrace;
+pub(crate) use paint::catch_stylo_panic;
 pub(crate) use stylesheets::SheetKey;
 pub(crate) use text_fields::{LayoutMove, MASK, ShownText, masked};
 
 use blitz_dom::{BaseDocument, NodeId};
 
-use crate::dom::NodePtr;
+use crate::dom::{NodePtr, Page};
 use crate::identity::Identity;
 use crate::media::gpu_yuv::PendingGpuVideoFrame;
 use crate::media::video_frame::DecodedVideoFrame;
 
+use std::cell::{Ref, RefMut};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -97,8 +92,10 @@ pub enum PaintResult {
     FailedUnhealthy,
 }
 
+/// Draws a page: styles, boxes and pictures for the nodes that script works on.
+/// Both use the same document, see [`Page`].
 pub struct BlitzDocument {
-    inner: BaseDocument,
+    page: Page,
     identity: Identity,
     base_url: Option<url::Url>,
     net_state: Arc<net::NetResourceState>,
@@ -106,19 +103,13 @@ pub struct BlitzDocument {
     created: Instant,
     /// Counts successful layouts, so others can tell when geometry may have changed.
     layout_generation: u64,
-    /// Unique generation identifying this render projection; rejects stale
-    /// `RenderNodeId`s across snapshot replacements.
-    snapshot_generation: u64,
     /// Last applied viewport dimensions in CSS pixels, to skip redundant updates.
     viewport_size: (u32, u32),
-    /// Whether DOM, attribute, or viewport changes happened since the last resolve.
+    /// Whether something but the nodes changed since the last resolve, such as
+    /// the viewport. The page knows about its nodes.
     needs_resolve: bool,
     healthy: bool,
     consecutive_panics: u32,
-    next_mirror_op_id: u64,
-    last_mirror_mutation: Option<MirrorMutationTrace>,
-    legacy_to_blitz: BTreeMap<usize, NodeId>,
-    blitz_to_legacy: BTreeMap<NodeId, NodePtr>,
     /// Stable placeholder `ImageData` (`Blob::id()`) per `<video>` node so GPU
     /// YUV texture overrides stay valid across steady-state video frames.
     video_image_handles: HashMap<NodeId, (u32, u32, peniko::ImageData)>,
@@ -131,6 +122,26 @@ pub struct BlitzDocument {
     /// The mouse button went down on a text field and is still held.
     field_drag: Option<text_fields::FieldDrag>,
     scripted_sheets: stylesheets::ScriptedSheets,
+}
+
+impl BlitzDocument {
+    fn inner(&self) -> Ref<'_, BaseDocument> {
+        self.page.document()
+    }
+
+    fn inner_mut(&self) -> RefMut<'_, BaseDocument> {
+        self.page.document_mut()
+    }
+
+    /// The id of a node that is shown, also in a shadow tree.
+    pub(crate) fn blitz_node_id_for_dom(&self, node: &NodePtr) -> Option<NodeId> {
+        self.page.shown_id(node)
+    }
+
+    /// The node `id`, or the element that it belongs to if the browser made it.
+    pub(crate) fn dom_node_for_blitz_id(&self, id: NodeId) -> Option<NodePtr> {
+        self.page.node(id)
+    }
 }
 
 /// Pseudo-element targets supported by `getComputedStyle(elt, pseudoElt)`.

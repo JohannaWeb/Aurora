@@ -7,14 +7,11 @@ pub struct ViewportSize {
     pub height: f32,
 }
 
-/// Why the incremental Blitz mirror requested a full snapshot rebuild from the
-/// authoritative DOM. Shared across JS, DOM, render, and window layers.
+/// Why all styles and boxes of a page have to be made anew.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SnapshotRebuildReason {
     ExplicitDirty,
     MissingMapping,
     PaintFailure,
-    #[cfg_attr(not(any(feature = "v8", test)), allow(dead_code))]
-    SyncOperationFailed,
     InitialLoad,
 }

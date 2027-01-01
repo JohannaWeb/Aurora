@@ -358,6 +358,7 @@ dependencies = [
  "selectors",
  "serde_json",
  "stylo",
+ "stylo_dom",
  "stylo_traits",
  "tokio",
  "unicode-segmentation",

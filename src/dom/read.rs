@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use blitz_dom::{NodeData, NodeId};
+use blitz_dom::{NodeData, NodeId, ShadowRootMode};
 use markup5ever::{LocalName, QualName, local_name, ns};
 
 use super::node::Place;
@@ -24,6 +24,13 @@ pub(crate) enum NodeKind {
 /// HTML and SVG share a few elements.
 fn is_html_or_svg(name: &QualName) -> bool {
     name.ns == ns!(html) || name.ns == ns!(svg)
+}
+
+/// The shadow root of an element, unless the browser made it for itself.
+fn script_shadow_root(node: &blitz_dom::Node) -> Option<NodeId> {
+    let id = node.shadow_root_id()?;
+    let root = node.tree().get(id)?.shadow_root_data()?;
+    (root.mode != ShadowRootMode::UserAgent).then_some(id)
 }
 
 impl NodePtr {
@@ -204,8 +211,10 @@ impl NodePtr {
         self.read(is_defined).flatten() == Some(true)
     }
 
+    /// What the browser itself shows in an element, such as the label of a
+    /// button, is in one too, but not for script.
     pub(crate) fn shadow_root(&self) -> Option<Self> {
-        self.linked(blitz_dom::Node::shadow_root_id)
+        self.linked(script_shadow_root)
     }
 
     /// This node and everything below it, in tree order.
@@ -262,7 +271,7 @@ impl Subtree {
             };
             self.stack.extend(node.children.iter().rev());
             if self.with_shadow_trees {
-                self.stack.extend(node.shadow_root_id());
+                self.stack.extend(script_shadow_root(node));
             }
             if matches(node) {
                 return Some(store.handle(id));

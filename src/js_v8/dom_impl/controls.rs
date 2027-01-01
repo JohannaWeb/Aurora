@@ -1,7 +1,7 @@
 use super::forms::form_owner;
 use super::{Dom, Scope};
 use super::{attribute, descendant_elements, document, set_attribute, set_boolean_attribute};
-use crate::dom::NodePtr;
+use crate::dom::{NodePtr, edit};
 use crate::js_v8::bindings::{Fallible, HTMLInputElementMembers, HTMLTextAreaElementMembers};
 use crate::js_v8::editing::{self, selection};
 use crate::js_v8::registry::NodeRegistry;
@@ -52,7 +52,7 @@ pub(super) fn input_type(node: &NodePtr) -> String {
 
 /// Sets the dirty checkedness of a checkbox/radio `<input>`, unchecking
 /// same-named radios in the same form (or document) when checking a radio, and
-/// mirrors the state into Blitz so `:checked` styles redraw.
+/// shows the state.
 pub(super) fn set_input_checked(registry: &Rc<NodeRegistry>, node: &NodePtr, checked: bool) {
     let id = registry.register(node.clone());
     registry.input_checked.borrow_mut().insert(id, checked);
@@ -82,17 +82,23 @@ pub(super) fn set_input_checked(registry: &Rc<NodeRegistry>, node: &NodePtr, che
             {
                 let other_id = registry.register(other.clone());
                 registry.input_checked.borrow_mut().insert(other_id, false);
-                if let Some(render) = registry.render_document() {
-                    render.borrow_mut().show_checkbox_checked(&other, false);
-                }
+                edit::show_checked(&other, false);
                 registry.mark_layout_dirty(&other);
             }
         }
     }
-    if let Some(render) = registry.render_document() {
-        render.borrow_mut().show_checkbox_checked(node, checked);
-    }
+    edit::show_checked(node, checked);
     registry.mark_layout_dirty(node);
+}
+
+/// Shows again what was clicked or set by script, after a change to an
+/// attribute has made the control follow its markup.
+pub(in crate::js_v8) fn show_checked_again(registry: &NodeRegistry, node: &NodePtr) {
+    let id = registry.register(node.clone());
+    let checked = registry.input_checked.borrow().get(&id).copied();
+    if let Some(checked) = checked {
+        edit::show_checked(node, checked);
+    }
 }
 
 /// Back to what the markup says about a checkbox or radio.
@@ -101,10 +107,7 @@ pub(super) fn show_default_checked(registry: &Rc<NodeRegistry>, node: &NodePtr) 
     if registry.input_checked.borrow_mut().remove(&id).is_none() {
         return;
     }
-    if let Some(render) = registry.render_document() {
-        let checked = attribute(node, "checked").is_some();
-        render.borrow_mut().show_checkbox_checked(node, checked);
-    }
+    edit::show_checked(node, attribute(node, "checked").is_some());
     registry.mark_layout_dirty(node);
 }
 

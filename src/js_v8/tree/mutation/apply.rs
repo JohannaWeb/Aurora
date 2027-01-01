@@ -1,25 +1,30 @@
 use super::attributes::{
     apply_attribute_edit, remove_namespaced_attribute, set_namespaced_attribute,
 };
-use super::mirror::{
-    insertion_nodes, node_ids, sync_inserted_nodes_to_render_document,
-    sync_removed_node_from_render_document,
-};
 use super::reactions::{
     enqueue_connected_reactions, enqueue_disconnected_reactions, enqueue_reactions_for_move,
 };
 use super::{DomMutation, DomMutationKind, DomMutationResult, rejected_insertion};
-use crate::dom::{NodeKind, NodePtr, change::DomChange, edit};
+use crate::dom::{NodeKind, NodePtr, edit};
 use crate::js_v8::link_load;
 use crate::js_v8::media_element;
 use crate::js_v8::mutation_observer;
 use crate::js_v8::registry::NodeRegistry;
 use crate::js_v8::script_load;
-use crate::render::SnapshotRebuildReason;
 use std::rc::Rc;
 
-pub(super) fn schedule_sync_failure(registry: &Rc<NodeRegistry>) {
-    registry.schedule_snapshot_rebuild_reason(SnapshotRebuildReason::SyncOperationFailed);
+/// The nodes that end up in the tree when `node` is inserted.
+fn insertion_nodes(node: &NodePtr) -> Vec<NodePtr> {
+    if node.is_fragment() {
+        node.children()
+    } else {
+        vec![node.clone()]
+    }
+}
+
+fn node_ids(registry: &Rc<NodeRegistry>, nodes: &[NodePtr]) -> Vec<u32> {
+    let nodes = nodes.iter().cloned();
+    nodes.map(|node| registry.register(node)).collect()
 }
 
 fn moved_from_parent(registry: &Rc<NodeRegistry>, node: &NodePtr) -> Option<(u32, u32)> {
@@ -60,14 +65,9 @@ fn apply_child_insertion(
     }
     mutation_observer::queue_childlist(registry, target_id, added_ids, vec![]);
 
-    let render_synced = sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes);
-    if !render_synced {
-        schedule_sync_failure(registry);
-    }
     registry.mark_layout_dirty(parent);
     DomMutationResult {
         kind,
-        render_synced,
         target_id,
         changed: true,
     }
@@ -131,14 +131,9 @@ fn apply(registry: &Rc<NodeRegistry>, mutation: DomMutation<'_>) -> DomMutationR
             }
             mutation_observer::queue_childlist(registry, target_id, vec![], vec![child_id]);
 
-            let render_synced = sync_removed_node_from_render_document(registry, child);
-            if !render_synced {
-                schedule_sync_failure(registry);
-            }
             registry.mark_layout_dirty(parent);
             DomMutationResult {
                 kind: DomMutationKind::RemoveChild,
-                render_synced,
                 target_id,
                 changed: true,
             }
@@ -176,15 +171,9 @@ fn apply(registry: &Rc<NodeRegistry>, mutation: DomMutation<'_>) -> DomMutationR
             }
             mutation_observer::queue_childlist(registry, target_id, added_ids, vec![old_id]);
 
-            let render_synced = sync_removed_node_from_render_document(registry, old_child)
-                && sync_inserted_nodes_to_render_document(registry, parent, &inserted_nodes);
-            if !render_synced {
-                schedule_sync_failure(registry);
-            }
             registry.mark_layout_dirty(parent);
             DomMutationResult {
                 kind: DomMutationKind::ReplaceChild,
-                render_synced,
                 target_id,
                 changed: true,
             }
@@ -220,25 +209,12 @@ fn apply(registry: &Rc<NodeRegistry>, mutation: DomMutation<'_>) -> DomMutationR
             let target_id = registry.register(node.clone());
             let mut result = DomMutationResult {
                 kind: DomMutationKind::SetTextContent,
-                render_synced: true,
                 target_id,
                 changed: false,
             };
-            if let Ok(changes) = edit::set_text(node, text)
-                && let [
-                    DomChange::TextChanged {
-                        old_value,
-                        new_value,
-                        ..
-                    },
-                ] = changes.changes()
-            {
-                mutation_observer::queue_character_data(registry, target_id, old_value);
+            if let Ok(old_value) = edit::set_text(node, text) {
+                mutation_observer::queue_character_data(registry, target_id, &old_value);
                 result.changed = true;
-                result.render_synced = registry.sync_text_to_render_document(node, new_value);
-                if !result.render_synced {
-                    schedule_sync_failure(registry);
-                }
             }
             result
         }
@@ -257,40 +233,24 @@ fn apply(registry: &Rc<NodeRegistry>, mutation: DomMutation<'_>) -> DomMutationR
                 &new_children,
             );
             let changed = edit::replace_children(node, children).is_ok();
-            let mut render_synced = true;
             if changed {
                 enqueue_connected_reactions(registry, &new_children);
                 script_load::inserted(registry, &new_children);
                 link_load::inserted(registry, &new_children);
                 media_element::inserted(registry, &new_children);
                 mutation_observer::queue_childlist(registry, target_id, added_ids, removed_ids);
-                render_synced = registry.sync_children_to_render_document(node);
-                if !render_synced {
-                    schedule_sync_failure(registry);
-                }
             }
             DomMutationResult {
                 kind: DomMutationKind::ReplaceChildren,
-                render_synced,
                 target_id,
                 changed,
             }
         }
-        DomMutation::AttachShadow {
-            host,
-            shadow_root,
-            mode,
-        } => {
+        DomMutation::AttachShadow { host, shadow_root } => {
             edit::attach_shadow(host, shadow_root);
             let target_id = registry.register(host.clone());
-            let render_synced =
-                registry.sync_shadow_root_to_render_document(host, shadow_root, mode);
-            if !render_synced {
-                schedule_sync_failure(registry);
-            }
             DomMutationResult {
                 kind: DomMutationKind::AttachShadow,
-                render_synced,
                 target_id,
                 changed: true,
             }

@@ -103,7 +103,6 @@ pub(in crate::js_v8) fn node_name(node: &NodePtr) -> String {
 
 /// Private (script-invisible) keys on node wrappers.
 pub(in crate::js_v8) const NODE_ID: &str = "aurora.nodeId";
-pub(in crate::js_v8) const BLITZ_NODE_ID: &str = "aurora.blitzNodeId";
 pub(in crate::js_v8) const STYLE: &str = "aurora.style";
 
 /// The private key `name`, the same for every call in the isolate.
@@ -132,18 +131,11 @@ pub(in crate::js_v8) fn node_from_js(
         return registry.lookup(id);
     }
     let key = private_key(scope, NODE_ID);
-    let id_val = obj.get_private(scope, key)?;
-    if id_val.is_int32() {
-        let id = id_val.int32_value(scope)? as u32;
-        return registry.lookup(id);
-    }
-    let blitz_key = private_key(scope, BLITZ_NODE_ID);
-    let blitz_id_val = obj.get_private(scope, blitz_key)?;
-    if !blitz_id_val.is_big_int() {
+    let id = obj.get_private(scope, key)?;
+    if !id.is_int32() {
         return None;
     }
-    let blitz_id = blitz_id_val.to_big_int(scope)?.u64_value().0;
-    registry.dom_node_for_blitz_id(blitz_dom::NodeId::from_u64(blitz_id))
+    registry.lookup(id.int32_value(scope)? as u32)
 }
 
 pub(in crate::js_v8) fn is_document_fragment(node: &NodePtr) -> bool {

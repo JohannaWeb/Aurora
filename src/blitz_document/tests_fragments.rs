@@ -1,7 +1,7 @@
 use blitz_dom::{NodeData, NodeId, QualName, ShadowRootMode, local_name, ns};
 
 use super::BlitzDocument;
-use super::tests_mirror::{document_with_body_children, test_identity};
+use super::tests_page::{document_with_body_children, test_identity};
 
 fn empty_document() -> BlitzDocument {
     let dom = document_with_body_children(Vec::new());
@@ -9,8 +9,9 @@ fn empty_document() -> BlitzDocument {
 }
 
 /// A `<template>` with a paragraph saying `text`: it and its contents.
-fn template(document: &mut BlitzDocument, text: &str) -> (NodeId, NodeId) {
-    let mut mutator = document.inner.mutate();
+fn template(document: &BlitzDocument, text: &str) -> (NodeId, NodeId) {
+    let mut document = document.inner_mut();
+    let mut mutator = document.mutate();
     let name = |local| QualName::new(None, ns!(html), local);
     let template = mutator.create_element(name(local_name!("template")), Vec::new());
     let contents = mutator.template_contents(template);
@@ -22,15 +23,17 @@ fn template(document: &mut BlitzDocument, text: &str) -> (NodeId, NodeId) {
 }
 
 fn contents_of(document: &BlitzDocument, template: NodeId) -> Option<NodeId> {
-    let node = document.inner.get_node(template)?;
+    let document = document.inner();
+    let node = document.get_node(template)?;
     node.element_data()?.template_contents
 }
 
 #[test]
 fn template_contents_are_a_fragment() {
-    let mut document = empty_document();
-    let (_, contents) = template(&mut document, "inside");
-    let contents = document.inner.get_node(contents).unwrap();
+    let document = empty_document();
+    let (_, contents) = template(&document, "inside");
+    let document = document.inner();
+    let contents = document.get_node(contents).unwrap();
     assert!(matches!(contents.data, NodeData::Fragment));
     assert!(contents.element_data().is_none());
     assert_eq!(contents.text_content(), "inside");
@@ -39,9 +42,10 @@ fn template_contents_are_a_fragment() {
 #[test]
 fn only_a_loose_fragment_becomes_the_shadow_root_of_an_element() {
     let mut document = empty_document();
-    let body = document.inner.find_body_node().unwrap().id;
+    let body = document.inner().find_body_node().unwrap().id;
     let mode = ShadowRootMode::Open;
-    let mut mutator = document.inner.mutate();
+    let mut nodes = document.inner_mut();
+    let mut mutator = nodes.mutate();
     let name = |local| QualName::new(None, ns!(html), local);
     let host = mutator.create_element(name(local_name!("div")), Vec::new());
     mutator.append_children(body, &[host]);
@@ -62,19 +66,22 @@ fn only_a_loose_fragment_becomes_the_shadow_root_of_an_element() {
         "the root of another element"
     );
     drop(mutator);
-
-    let host = document.inner.get_node(host).unwrap();
+    let host = nodes.get_node(host).unwrap();
     assert_eq!(host.shadow_root_id(), Some(root));
+    drop(nodes);
+
     assert!(document.resolve_inner());
-    let text = document.inner.get_node(text).unwrap();
+    let document = document.inner();
+    let text = document.get_node(text).unwrap();
     assert!(text.flags.is_in_document());
 }
 
 #[test]
 fn children_that_are_taken_out_can_be_put_back() {
     let mut document = empty_document();
-    let body = document.inner.find_body_node().unwrap().id;
-    let mut mutator = document.inner.mutate();
+    let body = document.inner().find_body_node().unwrap().id;
+    let mut nodes = document.inner_mut();
+    let mut mutator = nodes.mutate();
     let name = |local| QualName::new(None, ns!(html), local);
     let parent = mutator.create_element(name(local_name!("div")), Vec::new());
     mutator.append_children(body, &[parent]);
@@ -82,45 +89,52 @@ fn children_that_are_taken_out_can_be_put_back() {
     let image = mutator.create_element(name(local_name!("br")), Vec::new());
     mutator.append_children(parent, &[text, image]);
     drop(mutator);
+    drop(nodes);
     let height = |document: &mut BlitzDocument| {
         assert!(document.resolve_inner());
-        let parent = document.inner.get_node(parent).unwrap();
+        let document = document.inner();
+        let parent = document.get_node(parent).unwrap();
         parent.final_layout().size.height
     };
     let full = height(&mut document);
     assert!(full > 0.0);
 
-    let removed = document.inner.mutate().remove_all_children(parent);
+    let removed = document.inner_mut().mutate().remove_all_children(parent);
     assert_eq!(removed[..], [text, image]);
     for id in &removed {
-        let child = document.inner.get_node(*id).unwrap();
+        let document = document.inner();
+        let child = document.get_node(*id).unwrap();
         assert!(child.parent.is_none() && !child.flags.is_in_document());
     }
     assert_eq!(height(&mut document), 0.0);
 
-    document.inner.mutate().append_children(parent, &removed);
+    document
+        .inner_mut()
+        .mutate()
+        .append_children(parent, &removed);
     assert_eq!(height(&mut document), full);
 }
 
 #[test]
 fn a_cloned_template_has_contents_of_its_own() {
-    let mut document = empty_document();
-    let (original, contents) = template(&mut document, "inside");
-    let clone = document.inner.deep_clone_node(original);
+    let document = empty_document();
+    let (original, contents) = template(&document, "inside");
+    let clone = document.inner_mut().deep_clone_node(original);
     let copied = contents_of(&document, clone).unwrap();
     assert_ne!(copied, contents);
 
-    document.inner.mutate().remove_and_drop_node(original);
-    let copied = document.inner.get_node(copied).unwrap();
+    document.inner_mut().mutate().remove_and_drop_node(original);
+    let document = document.inner();
+    let copied = document.get_node(copied).unwrap();
     assert_eq!(copied.text_content(), "inside");
 }
 
 #[test]
 fn a_dropped_template_takes_its_contents_with_it() {
-    let mut document = empty_document();
-    let (template, contents) = template(&mut document, "inside");
-    let paragraph = document.inner.get_node(contents).unwrap().children[0];
-    document.inner.mutate().remove_and_drop_node(template);
-    assert!(document.inner.get_node(contents).is_none());
-    assert!(document.inner.get_node(paragraph).is_none());
+    let document = empty_document();
+    let (template, contents) = template(&document, "inside");
+    let paragraph = document.inner().get_node(contents).unwrap().children[0];
+    document.inner_mut().mutate().remove_and_drop_node(template);
+    assert!(document.inner().get_node(contents).is_none());
+    assert!(document.inner().get_node(paragraph).is_none());
 }

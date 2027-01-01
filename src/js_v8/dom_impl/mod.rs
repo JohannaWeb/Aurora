@@ -182,7 +182,7 @@ pub(super) use activation::{
     activate, is_in_disabled_control, request_navigation, scroll_to_document_fragment,
 };
 pub(in crate::js_v8) use attributes::set as set_element_attribute;
-pub(super) use controls::is_input_checked;
+pub(super) use controls::{is_input_checked, show_checked_again};
 pub(super) use document::descendant_elements;
 pub(super) use element::tag_name_of;
 pub(super) use focus::removing as focus_removing;

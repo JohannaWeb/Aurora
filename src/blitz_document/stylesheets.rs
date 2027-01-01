@@ -38,16 +38,40 @@ pub(super) struct ScriptedSheets {
     scratch: Option<String>,
 }
 
+/// A stylesheet as it is after what script did to it.
+struct SheetCopy {
+    css: String,
+    media: String,
+    disabled: bool,
+}
+
+/// The stylesheet of a `<style>` or `<link>`.
+struct OwnedSheet {
+    owner: NodePtr,
+    version: u64,
+    /// If script changed its rules.
+    changed: Option<SheetCopy>,
+}
+
+/// All stylesheets that script may hold on to, for when the nodes move to
+/// another document.
+pub(super) struct ChangedSheets {
+    constructed: Vec<(u64, SheetCopy)>,
+    /// Those that apply to the document itself.
+    adopted: Vec<u64>,
+    owned: Vec<OwnedSheet>,
+}
+
 impl BlitzDocument {
     /// The version of the stylesheet that `owner` has now, if it has any.
     pub(crate) fn sheet_version(&self, owner: &NodePtr) -> Option<u64> {
-        self.inner
+        self.inner()
             .stylesheet_version(self.blitz_node_id_for_dom(owner)?)
     }
 
     /// Changes with the set of stylesheets that belong to elements.
     pub(crate) fn sheet_generation(&self) -> u64 {
-        self.inner.stylesheet_generation()
+        self.inner().stylesheet_generation()
     }
 
     pub(crate) fn has_sheet(&self, key: &SheetKey) -> bool {
@@ -65,7 +89,7 @@ impl BlitzDocument {
                 StylesheetId::Node(self.blitz_node_id_for_dom(owner)?)
             }
         };
-        self.inner.stylesheet(id).map(|_| id)
+        self.inner().stylesheet(id).map(|_| id)
     }
 
     /// `read` with the stylesheet; `None` if it is gone.
@@ -75,7 +99,7 @@ impl BlitzDocument {
         read: impl FnOnce(&BaseDocument, StylesheetId) -> Option<R>,
     ) -> Option<R> {
         let id = self.sheet_id(key)?;
-        catch_stylo_panic("reading a stylesheet", || read(&self.inner, id)).flatten()
+        catch_stylo_panic("reading a stylesheet", || read(&self.inner(), id)).flatten()
     }
 
     /// `change` the stylesheet. Whatever it applies to is styled again.
@@ -85,21 +109,20 @@ impl BlitzDocument {
         change: impl FnOnce(&mut BaseDocument, StylesheetId) -> Result<R, CssomError>,
     ) -> Result<R, CssomError> {
         let id = self.sheet_id(key).ok_or(CssomError::NotFound)?;
-        let inner = &mut self.inner;
-        let changed = catch_stylo_panic("changing a stylesheet", || change(inner, id))
+        let change = || change(&mut self.inner_mut(), id);
+        let changed = catch_stylo_panic("changing a stylesheet", change)
             .unwrap_or(Err(CssomError::InvalidState))?;
         self.needs_resolve = true;
-        if let StylesheetId::Node(node_id) = id
-            && let Some(version) = self.inner.stylesheet_version(node_id)
-        {
-            self.scripted_sheets.changed.insert(version);
+        if let StylesheetId::Node(node_id) = id {
+            let version = self.inner().stylesheet_version(node_id);
+            self.scripted_sheets.changed.extend(version);
         }
         Ok(changed)
     }
 
     /// Makes the constructed stylesheet `id`.
     pub(crate) fn construct_sheet(&mut self, id: u64, css: &str, media: &str) {
-        self.inner.set_constructed_stylesheet(id, css, media);
+        self.inner_mut().set_constructed_stylesheet(id, css, media);
         self.scripted_sheets.constructed.insert(id);
         self.needs_resolve = true;
     }
@@ -107,7 +130,8 @@ impl BlitzDocument {
     /// Parses `css` for a look at its rules, and says where they are.
     pub(crate) fn scratch_sheet(&mut self, css: &str) -> SheetKey {
         if self.scripted_sheets.scratch.as_deref() != Some(css) {
-            self.inner.set_constructed_stylesheet(SCRATCH, css, "");
+            self.inner_mut()
+                .set_constructed_stylesheet(SCRATCH, css, "");
             self.scripted_sheets.scratch = Some(css.to_owned());
         }
         SheetKey::Constructed(SCRATCH)
@@ -123,77 +147,98 @@ impl BlitzDocument {
 
     /// The rules of a stylesheet as text.
     fn sheet_text(&self, id: StylesheetId) -> String {
-        let count = self.inner.stylesheet_rule_count(id, &[]).unwrap_or(0);
+        let count = self.inner().stylesheet_rule_count(id, &[]).unwrap_or(0);
         (0..count)
-            .filter_map(|index| self.inner.stylesheet_rule_info(id, &[index]))
+            .filter_map(|index| self.inner().stylesheet_rule_info(id, &[index]))
             .fold(String::new(), |css, rule| css + &rule.css_text + "\n")
     }
 
-    /// Has the constructed stylesheets `ids` apply to the document, or to the
-    /// tree of a shadow root.
-    pub(crate) fn adopt_sheets(&mut self, root: &NodePtr, ids: &[u64]) {
-        let root_id = if root.is_document() {
-            None
-        } else if let Some(id) = self.blitz_node_id_for_dom(root) {
-            Some(id)
-        } else {
-            // It gets them when it is put in the document
-            return;
-        };
-        self.inner.adopt_stylesheets(root_id, ids);
+    /// Has the constructed stylesheets `ids` apply to the document itself. Those
+    /// of a shadow root are up to [`NodePtr::set_adopted_sheets`].
+    pub(crate) fn adopt_sheets(&mut self, ids: &[u64]) {
+        self.inner_mut().adopt_stylesheets(None, ids);
         self.needs_resolve = true;
     }
 
-    /// Does what script did to the stylesheets of `old` to those of this
-    /// document, which was built from the same nodes to replace it.
-    pub(crate) fn take_over_sheets(&mut self, old: &Self) {
-        for &id in &old.scripted_sheets.constructed {
-            let from = StylesheetId::Constructed(id);
-            let media = old.inner.stylesheet_media(from).unwrap_or_default();
-            self.construct_sheet(id, &old.sheet_text(from), &media);
-            let disabled = old.inner.stylesheet_disabled(from);
-            self.inner.set_stylesheet_disabled(from, disabled);
+    fn sheet_copy(&self, id: StylesheetId) -> SheetCopy {
+        SheetCopy {
+            css: self.sheet_text(id),
+            media: self.inner().stylesheet_media(id).unwrap_or_default(),
+            disabled: self.inner().stylesheet_disabled(id),
         }
-        self.inner
-            .adopt_stylesheets(None, old.inner.adopted_stylesheets(None));
+    }
 
-        for owner in old.inner.stylesheet_owner_nodes() {
-            let (Some(old_version), Some(node_id)) = (
-                old.inner.stylesheet_version(owner),
-                old.dom_node_for_blitz_id(owner)
-                    .and_then(|node| self.blitz_node_id_for_dom(&node)),
-            ) else {
+    /// What [`Self::change_sheets_again`] needs, once there is another document.
+    pub(super) fn changed_sheets(&self) -> ChangedSheets {
+        let constructed = self.scripted_sheets.constructed.iter();
+        let constructed = constructed
+            .map(|id| (*id, self.sheet_copy(StylesheetId::Constructed(*id))))
+            .collect();
+        let owners: Vec<_> = self.inner().stylesheet_owner_nodes().collect();
+        let of_owner = |id| {
+            let version = self.inner().stylesheet_version(id)?;
+            let is_changed = self.scripted_sheets.changed.contains(&version);
+            Some(OwnedSheet {
+                owner: self.dom_node_for_blitz_id(id)?,
+                version,
+                changed: is_changed.then(|| self.sheet_copy(StylesheetId::Node(id))),
+            })
+        };
+        ChangedSheets {
+            constructed,
+            adopted: self.inner().adopted_stylesheets(None).to_vec(),
+            owned: owners.into_iter().filter_map(of_owner).collect(),
+        }
+    }
+
+    /// Does what script did to the stylesheets to those of the document that
+    /// the same nodes are in now.
+    pub(super) fn change_sheets_again(&mut self, sheets: ChangedSheets) {
+        // That one starts without any of it
+        self.scripted_sheets.scratch = None;
+        self.scripted_sheets.changed.clear();
+        for (id, sheet) in sheets.constructed {
+            self.construct_sheet(id, &sheet.css, &sheet.media);
+            let id = StylesheetId::Constructed(id);
+            self.inner_mut().set_stylesheet_disabled(id, sheet.disabled);
+        }
+        self.adopt_sheets(&sheets.adopted);
+
+        for OwnedSheet {
+            owner,
+            version: old_version,
+            changed,
+        } in sheets.owned
+        {
+            let Some(node_id) = self.blitz_node_id_for_dom(&owner) else {
                 continue;
             };
             // A linked one that is still on its way comes without the changes
-            if !self.inner.node_has_stylesheet(node_id) {
+            if !self.inner().node_has_stylesheet(node_id) {
                 continue;
             }
-            let from = StylesheetId::Node(owner);
-            if old.scripted_sheets.changed.contains(&old_version) {
-                let css = old.sheet_text(from);
-                let sheet = self.inner.make_stylesheet(css, Origin::Author);
-                self.inner.add_stylesheet_for_node(sheet, node_id);
-                let version = self.inner.stylesheet_version(node_id);
-                self.scripted_sheets.changed.extend(version);
-                let disabled = old.inner.stylesheet_disabled(from);
+            if let Some(copy) = changed {
+                let mut document = self.inner_mut();
+                let sheet = document.make_stylesheet(copy.css, Origin::Author);
+                document.add_stylesheet_for_node(sheet, node_id);
                 let id = StylesheetId::Node(node_id);
-                self.inner.set_stylesheet_disabled(id, disabled);
-                let media = old.inner.stylesheet_media(from).unwrap_or_default();
-                self.inner.update_stylesheet_media(id, &media);
+                document.set_stylesheet_disabled(id, copy.disabled);
+                document.update_stylesheet_media(id, &copy.media);
+                let version = document.stylesheet_version(node_id);
+                drop(document);
+                self.scripted_sheets.changed.extend(version);
             }
-            let Some(version) = self.inner.stylesheet_version(node_id) else {
+            let Some(version) = self.inner().stylesheet_version(node_id) else {
                 continue;
             };
             let renumbered = &mut self.scripted_sheets.renumbered;
-            renumbered.insert(old_version, version);
             // Those of the documents before that one
-            for (earlier, later) in &old.scripted_sheets.renumbered {
+            for later in renumbered.values_mut() {
                 if *later == old_version {
-                    renumbered.insert(*earlier, version);
+                    *later = version;
                 }
             }
+            renumbered.insert(old_version, version);
         }
-        self.needs_resolve = true;
     }
 }

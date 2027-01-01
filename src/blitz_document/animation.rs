@@ -25,23 +25,23 @@ impl BlitzDocument {
     /// it when styles are next computed. Returns whether there are any.
     pub(crate) fn begin_frame(&mut self, now: Instant) -> bool {
         let time = Timestamp::from_duration(now.saturating_duration_since(self.created));
-        if time > self.inner.frame_time() {
-            self.inner.set_frame_time(time);
+        if time > self.inner().frame_time() {
+            self.inner_mut().set_frame_time(time);
         }
         let animating = self.is_animating();
         if animating {
-            self.inner.tick_animations();
+            self.inner_mut().tick_animations();
             self.needs_resolve = true;
         }
         animating
     }
 
     pub(crate) fn is_animating(&self) -> bool {
-        self.inner.is_animating() || self.inner.has_animation_events()
+        self.inner().is_animating() || self.inner().has_animation_events()
     }
 
     pub(crate) fn take_animation_events(&mut self) -> Vec<AnimationEvent> {
-        let events = self.inner.take_animation_events();
+        let events = self.inner_mut().take_animation_events();
         events
             .into_iter()
             .filter_map(|event| {

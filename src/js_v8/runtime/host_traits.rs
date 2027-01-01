@@ -3,7 +3,6 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use crate::dom::NodePtr;
-use crate::render::SnapshotRebuildReason;
 
 use super::super::dom_impl::is_in_disabled_control;
 use super::super::navigator::{clipboard, media_devices, user_activation};
@@ -194,10 +193,6 @@ impl crate::js_engine::JsRuntime for V8Runtime {
 
     fn has_dirty_bits(&self) -> bool {
         self.registry.has_dirty_bits()
-    }
-
-    fn take_snapshot_rebuild_reason(&mut self) -> Option<SnapshotRebuildReason> {
-        self.registry.take_snapshot_rebuild_reason()
     }
 
     fn set_system_focus(&mut self, focused: bool) {

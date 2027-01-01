@@ -3,7 +3,7 @@ use std::fmt;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-use blitz_dom::{ElementData, NodeData, NodeId, TextNodeData};
+use blitz_dom::{NodeData, NodeId, TextNodeData};
 use markup5ever::{LocalName, QualName, ns};
 
 use super::store::Store;
@@ -183,7 +183,9 @@ impl NodePtr {
     }
 
     pub(crate) fn new_element(&self, name: QualName, attributes: Attributes) -> NodePtr {
-        self.create(Node::element_data(name, attributes))
+        let place = self.place();
+        let store = place.map_or_else(Store::loose, |it| it.store);
+        store.create_element(name, attributes.into_vec())
     }
 
     pub(crate) fn new_html_element(
@@ -215,10 +217,6 @@ impl NodePtr {
 pub enum Node {}
 
 impl Node {
-    fn element_data(name: QualName, attributes: Attributes) -> NodeData {
-        NodeData::Element(Box::new(ElementData::new(name, attributes.into_vec())))
-    }
-
     fn with_children(node: NodePtr, children: Vec<NodePtr>) -> NodePtr {
         edit::adopt_children(&node, children);
         node
@@ -267,8 +265,8 @@ impl Node {
         attributes: impl Into<Attributes>,
         children: Vec<NodePtr>,
     ) -> NodePtr {
-        let data = Self::element_data(name, attributes.into());
-        Self::with_children(Store::loose().create(data), children)
+        let element = Store::loose().create_element(name, attributes.into().into_vec());
+        Self::with_children(element, children)
     }
 
     /// Create an HTML element with a local name and children.

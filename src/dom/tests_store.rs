@@ -111,7 +111,7 @@ fn a_node_stays_the_same_in_another_page() {
     let (from_empty, to_empty) = (count(&from), count(&to));
     let text = from.new_text("text");
     let host = element(&from, "x-host", vec![text.clone()]);
-    edit::set_attribute(&host, "id".into(), "h".into()).unwrap();
+    edit::set_attribute(&host, "id", "h".into()).unwrap();
     edit::set_custom_element_defined(&host, true);
     let root = from.new_fragment();
     edit::attach_shadow(&host, &root);

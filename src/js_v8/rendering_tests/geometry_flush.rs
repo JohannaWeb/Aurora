@@ -45,40 +45,30 @@ fn geometry_reads_force_layout_after_dom_and_style_changes() {
     );
 }
 
-/// A failed mirror mutation leaves the render tree missing part of the DOM
-/// until the frame loop rebuilds it. A geometry read in between must rebuild
-/// first instead of measuring the stale tree.
+/// If the renderer breaks off in the middle of a change, the page has wrong
+/// boxes until it is rebuilt. A geometry read in between must rebuild it first
+/// instead of measuring them.
 #[test]
-fn geometry_reads_rebuild_a_stale_render_snapshot_first() {
-    use crate::dom::{Node, edit};
-    use crate::render::SnapshotRebuildReason;
-
+fn geometry_reads_rebuild_a_damaged_page_first() {
     let html = r#"<!DOCTYPE html><html><body style="margin:0"><div id="top" style="height:30px"></div></body></html>"#;
     let dom = Parser::new(html).parse_document();
     let render_doc = Rc::new(RefCell::new(
         BlitzDocument::try_from_dom(&dom, None, &test_identity(), 800, 600).unwrap(),
     ));
-    let mut runtime = V8Runtime::with_render_document(dom.clone(), Some(render_doc));
+    let mut runtime = V8Runtime::with_render_document(dom, Some(render_doc.clone()));
     runtime.perform_style_and_layout();
 
-    // Simulate an insertion whose mirror into Blitz failed.
-    let body = dom.subtree().find(|node| node.is_tag("body")).unwrap();
-    let late = Node::element("div", vec![]);
-    edit::set_attribute(&late, "id".into(), "late".into()).unwrap();
-    edit::set_attribute(&late, "style".into(), "height:40px;width:50px".into()).unwrap();
-    edit::append_child(&body, &late).unwrap();
-    runtime
-        .registry
-        .schedule_snapshot_rebuild_reason(SnapshotRebuildReason::SyncOperationFailed);
-
+    render_doc.borrow().break_off();
     assert_eq!(
         runtime.eval_to_string(
-            "(() => { const r = document.getElementById('late').getBoundingClientRect(); \
+            "(() => { const late = document.createElement('div'); \
+             late.style = 'height:40px;width:50px'; document.body.append(late); \
+             const r = late.getBoundingClientRect(); \
              return r.top + ',' + r.width + ',' + r.height; })()"
         ),
         Ok("30,50,40".into())
     );
-    assert_eq!(runtime.registry.take_snapshot_rebuild_reason(), None);
+    render_doc.borrow_mut().assert_same_when_rebuilt();
 }
 
 /// Reading a size lays the page out. The next frame has nothing left to do

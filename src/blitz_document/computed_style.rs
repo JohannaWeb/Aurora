@@ -30,7 +30,7 @@ impl BlitzDocument {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         catch_stylo_panic("resolving computed style property", || {
-            self.inner.resolved_style_value(target_id, property)
+            self.inner().resolved_style_value(target_id, property)
         })
     }
 
@@ -44,7 +44,8 @@ impl BlitzDocument {
         let Some(target_id) = self.resolve_computed_target_id(node, pseudo) else {
             return Vec::new();
         };
-        let Some(blitz_node) = self.inner.get_node(target_id) else {
+        let document = self.inner();
+        let Some(blitz_node) = document.get_node(target_id) else {
             return Vec::new();
         };
         let primary = blitz_node.primary_styles();
@@ -53,7 +54,7 @@ impl BlitzDocument {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             let display = catch_stylo_panic("checking computed style display", || {
-                self.inner.resolved_style_value(target_id, "display")
+                self.inner().resolved_style_value(target_id, "display")
             })
             .unwrap_or_default();
             if display.is_empty() {
@@ -92,25 +93,15 @@ impl BlitzDocument {
         if !node.is_element() {
             return None;
         }
-        let host_id = self.blitz_node_id_for_dom(node)?;
+        // First, because it may give the nodes other ids
         self.ensure_resolved();
-        let target_id = match pseudo {
-            None => host_id,
-            Some(ComputedPseudo::Before) => {
-                self.inner
-                    .get_node(host_id)?
-                    .data
-                    .downcast_element()?
-                    .before?
-            }
-            Some(ComputedPseudo::After) => {
-                self.inner
-                    .get_node(host_id)?
-                    .data
-                    .downcast_element()?
-                    .after?
-            }
-        };
-        Some(target_id)
+        let host_id = self.blitz_node_id_for_dom(node)?;
+        let document = self.inner();
+        let host = document.get_node(host_id)?.data.downcast_element()?;
+        match pseudo {
+            None => Some(host_id),
+            Some(ComputedPseudo::Before) => host.before,
+            Some(ComputedPseudo::After) => host.after,
+        }
     }
 }

@@ -1,7 +1,6 @@
 use super::*;
-use crate::blitz_document::{BlitzDocument, MirrorMutationResult};
+use crate::blitz_document::BlitzDocument;
 use crate::identity::{Capabilities, Identity, IdentityKind};
-use crate::render::SnapshotRebuildReason;
 use crate::{dom::Node, html::Parser};
 use std::cell::RefCell;
 
@@ -37,14 +36,13 @@ fn dispatcher_applies_append_child_and_marks_dirty() {
     );
 
     assert_eq!(result.kind, DomMutationKind::AppendChild);
-    assert!(result.render_synced);
     assert_eq!(parent.children().len(), 1);
     assert!(parent.children()[0] == child);
     assert!(registry.has_dirty_bits());
 }
 
 #[test]
-fn dispatcher_append_child_keeps_render_mirror_valid() {
+fn dispatcher_shows_an_appended_child() {
     let registry = registry();
     let dom = Parser::new("<html><body><div id='parent'></div></body></html>").parse_document();
     let parent = find_element_by_id(&dom, "parent").expect("parent should exist");
@@ -63,19 +61,14 @@ fn dispatcher_append_child_keeps_render_mirror_valid() {
         },
     );
 
-    assert!(result.render_synced);
-    assert_eq!(registry.take_snapshot_rebuild_reason(), None);
-    let trace = render_doc
-        .borrow()
-        .last_mirror_mutation_trace()
-        .expect("append should record a mirror trace")
-        .clone();
-    assert_eq!(trace.op_name, "sync_insert_before");
-    assert_eq!(trace.result, MirrorMutationResult::Succeeded);
+    assert!(result.changed);
+    let mut render_doc = render_doc.borrow_mut();
+    render_doc.assert_same_when_rebuilt();
+    assert!(render_doc.is_rendered(&child));
 }
 
 #[test]
-fn dispatcher_append_child_moves_render_mirror_between_parents() {
+fn dispatcher_shows_a_child_that_moves_between_parents() {
     let registry = registry();
     let dom = Parser::new(
         "<html><body><div id='a'><span id='m'>move</span></div><div id='b'></div></body></html>",
@@ -98,14 +91,10 @@ fn dispatcher_append_child_moves_render_mirror_between_parents() {
         },
     );
 
-    assert!(result.render_synced);
+    assert!(result.changed);
     assert!(from.children().is_empty());
     assert!(to.children()[0] == moved);
-    assert_eq!(registry.take_snapshot_rebuild_reason(), None);
-    render_doc
-        .borrow()
-        .validate_mirror_integrity()
-        .expect("move should leave the render mirror valid");
+    render_doc.borrow_mut().assert_same_when_rebuilt();
 }
 
 #[test]
@@ -279,12 +268,11 @@ fn dispatcher_removing_absent_attribute_reports_unchanged_and_clean() {
 
     assert_eq!(result.kind, DomMutationKind::RemoveAttribute);
     assert!(!result.changed);
-    assert!(result.render_synced);
     assert!(!registry.has_dirty_bits());
 }
 
 #[test]
-fn dispatcher_schedules_rebuild_when_render_sync_fails_and_still_notifies_observer() {
+fn observers_hear_of_changes_to_a_page_whose_renderer_broke_off() {
     let identity = test_identity();
     let render_dom = crate::html::Parser::new("<html><body><div id='parent'></div></body></html>")
         .parse_document();
@@ -293,11 +281,11 @@ fn dispatcher_schedules_rebuild_when_render_sync_fails_and_still_notifies_observ
             .expect("render document should build"),
     ));
     let mut runtime =
-        crate::js_v8::V8Runtime::with_render_document(render_dom.clone(), Some(render_doc));
+        crate::js_v8::V8Runtime::with_render_document(render_dom.clone(), Some(render_doc.clone()));
     let registry = runtime.registry.clone();
 
     let node = Node::element("div", Vec::new());
-    // Attach directly without syncing the mirror to simulate a missing mapping on a connected node.
+    render_doc.borrow().break_off();
     let parent = find_element_by_id(&render_dom, "parent").unwrap();
     crate::dom::edit::append_child(&parent, &node).unwrap();
 
@@ -323,24 +311,12 @@ fn dispatcher_schedules_rebuild_when_render_sync_fails_and_still_notifies_observ
 
     assert_eq!(result.kind, DomMutationKind::SetAttribute);
     assert!(result.changed);
-    assert!(!result.render_synced);
-    assert_eq!(
-        registry.take_snapshot_rebuild_reason(),
-        Some(SnapshotRebuildReason::SyncOperationFailed)
-    );
-    // Observer still receives the DOM change even though mirror sync failed.
     assert_eq!(
         runtime.eval_to_string("globalThis.__mo.takeRecords().map(r => r.attributeName).join(',')"),
         Ok("data-state".into())
     );
-    // Full rebuild recovery restores mirror integrity with the committed attribute intact.
-    let recovered = Rc::new(RefCell::new(
-        crate::blitz_document::BlitzDocument::try_from_dom(&render_dom, None, &identity, 800, 600)
-            .expect("recovered render document should build"),
-    ));
-    registry.set_render_document(Some(recovered.clone()));
-    recovered
-        .borrow()
-        .validate_mirror_integrity()
-        .expect("recovered mirror must be valid");
+    let mut render_doc = render_doc.borrow_mut();
+    render_doc.assert_same_when_rebuilt();
+    assert!(render_doc.is_rendered(&node));
+    assert_eq!(node.attribute("data-state").as_deref(), Some("ready"));
 }

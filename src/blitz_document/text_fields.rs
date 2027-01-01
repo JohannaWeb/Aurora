@@ -77,9 +77,10 @@ impl BlitzDocument {
     /// Brings the editors up to date after a layout, which makes them, and
     /// after which one may hold what the page's markup says instead.
     pub(super) fn update_shown_fields(&mut self) {
-        let inner = &self.inner;
+        let document = self.page.document();
         self.shown_fields
-            .retain(|id, _| inner.get_node(*id).is_some());
+            .retain(|id, _| document.get_node(*id).is_some());
+        drop(document);
         let ids: Vec<NodeId> = self.shown_fields.keys().copied().collect();
         for id in ids {
             self.update_shown_field(id);
@@ -92,7 +93,7 @@ impl BlitzDocument {
             return false;
         };
         let mut changed = false;
-        self.inner.with_text_input(id, |mut driver| {
+        self.inner_mut().with_text_input(id, |mut driver| {
             if driver.editor.text() != shown.text.as_str() {
                 driver.editor.set_text(&shown.text);
                 changed = true;
@@ -112,7 +113,8 @@ impl BlitzDocument {
 
     /// Scrolls the text inside the field so that the caret can be seen.
     fn reveal_caret(&mut self, id: NodeId) {
-        let Some(node) = self.inner.get_node_mut(id) else {
+        let mut document = self.inner_mut();
+        let Some(node) = document.get_node_mut(id) else {
             return;
         };
         let layout = node.final_layout();
@@ -135,6 +137,8 @@ impl BlitzDocument {
         clicks: u32,
         extend: bool,
     ) -> Option<Ends> {
+        // First, because it may give the nodes other ids
+        self.ensure_resolved();
         let id = self.blitz_node_id_for_dom(node)?;
         self.press_field(id, point, clicks, extend)
     }
@@ -149,8 +153,9 @@ impl BlitzDocument {
         self.field_drag = None;
         self.ensure_resolved();
         let (x, y) = self.in_document(point);
-        let hit = self.inner.hit(x, y).filter(|hit| hit.node_id == id)?;
-        let field = self.inner.get_node(id)?;
+        let document = self.page.document();
+        let hit = document.hit(x, y).filter(|hit| hit.node_id == id)?;
+        let field = document.get_node(id)?;
         let input = field.element_data()?.text_input_data()?;
         let layout = field.final_layout();
         let (mut left, mut top) = (
@@ -163,6 +168,7 @@ impl BlitzDocument {
             left -= input.scroll_offset;
         }
         let point = (hit.x - left, hit.y - top);
+        drop(document);
         self.field_drag = Some(FieldDrag {
             field: id,
             origin: (x - point.0, y - point.1),
@@ -195,7 +201,7 @@ impl BlitzDocument {
     }
 
     pub(super) fn in_document(&self, (x, y): (f32, f32)) -> (f32, f32) {
-        let scroll = self.inner.viewport_scroll();
+        let scroll = self.inner().viewport_scroll();
         (x + scroll.x as f32, y + scroll.y as f32)
     }
 
@@ -208,7 +214,7 @@ impl BlitzDocument {
 
     fn move_in_field(&mut self, id: NodeId, motion: Motion) -> Option<Ends> {
         let mut ends = None;
-        self.inner.with_text_input(id, |mut driver| {
+        self.inner_mut().with_text_input(id, |mut driver| {
             driver.refresh_layout();
             let scale = driver.editor.get_scale();
             match motion {

@@ -37,7 +37,7 @@ pub(crate) fn may_be_named(name: &str) -> bool {
 }
 
 /// To be called with each value an attribute gets.
-fn note_name(namespace: Option<&str>, attribute: &str, value: &str) {
+pub(super) fn note_name(namespace: Option<&str>, attribute: &str, value: &str) {
     attributes_changed();
     if namespace.is_none() && matches!(attribute, "id" | "name") {
         NAMES.with_borrow_mut(|names| names.insert(name_hash(value)));

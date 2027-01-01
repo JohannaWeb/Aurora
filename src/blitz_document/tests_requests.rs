@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use super::BlitzDocument;
-use super::tests_mirror::test_identity;
+use super::tests_page::test_identity;
 
 const STYLE: &str = "@font-face { font-family: F; src: url(/f.woff2) format('woff2'); } \
                      p { font-family: F }";

@@ -62,7 +62,6 @@ fn v8_detached_attribute_mutation_delivers_observer_records_without_rebuild() {
         runtime.eval_to_string("globalThis.hits"),
         Ok("1".to_string())
     );
-    assert_eq!(runtime.take_snapshot_rebuild_reason(), None);
 }
 
 // ─── Task 4.2: core Shadow DOM semantics ────────────────────────────────────
@@ -143,7 +142,7 @@ fn v8_supports_comment_nodes() {
         Ok("8|#comment|marker|marker|3|ab|renamed|3|8|renamed|4|span|8".to_string())
     );
 
-    render_doc.borrow().validate_mirror_integrity().unwrap();
+    render_doc.borrow_mut().assert_same_when_rebuilt();
 }
 
 /// Comments written via innerHTML survive the HTML parser as real comment
@@ -281,7 +280,6 @@ fn v8_text_content_replaces_all_children() {
         result.as_deref(),
         Ok("connected disconnected false  new 2 1 0   1")
     );
-    assert_eq!(runtime.take_snapshot_rebuild_reason(), None);
 }
 
 #[test]

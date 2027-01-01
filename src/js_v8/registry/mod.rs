@@ -7,7 +7,6 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use crate::dom::NodePtr;
-use crate::render::SnapshotRebuildReason;
 
 type ComputedStyleKey = (usize, Option<crate::blitz_document::ComputedPseudo>, bool);
 
@@ -55,7 +54,6 @@ pub(super) struct NodeRegistry {
     mo_next: RefCell<u32>,
     /// `window.performance` clock origin and User Timing entries.
     pub(super) performance: RefCell<super::performance::PerformanceState>,
-    snapshot_rebuild_reason: RefCell<Option<SnapshotRebuildReason>>,
     /// Cached `getComputedStyle` targets keyed by `(node_ptr, pseudo, valid)`
     /// -> table index, without holding a back-reference to `NodeRegistry`.
     computed_style_ids: RefCell<BTreeMap<ComputedStyleKey, u32>>,
@@ -199,7 +197,6 @@ impl NodeRegistry {
             mo_entries: RefCell::new(Vec::new()),
             mo_next: RefCell::new(1),
             performance: RefCell::new(super::performance::PerformanceState::new()),
-            snapshot_rebuild_reason: RefCell::new(None),
             computed_style_ids: RefCell::new(BTreeMap::new()),
             computed_style_targets: RefCell::new(Vec::new()),
             scoped_registries: RefCell::default(),

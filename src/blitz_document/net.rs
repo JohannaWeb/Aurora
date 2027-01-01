@@ -170,7 +170,7 @@ impl BlitzDocument {
     /// Whether render-blocking resources (stylesheets linked from `<head>`)
     /// are still loading. They are applied on the next `perform_layout`.
     pub fn has_pending_critical_resources(&self) -> bool {
-        self.inner.has_pending_critical_resources()
+        self.inner().has_pending_critical_resources()
     }
 
     /// Whether Blitz has any resource fetch in flight.

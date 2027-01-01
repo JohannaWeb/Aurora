@@ -11,11 +11,13 @@ use std::collections::{BTreeMap, HashSet};
 use std::mem::ManuallyDrop;
 use std::rc::{Rc, Weak};
 
-use blitz_dom::node::NodeFlags;
-use blitz_dom::{BaseDocument, DocumentConfig, Node, NodeData, NodeId};
+use blitz_dom::{BaseDocument, DocumentConfig, DocumentMutator, NodeData, NodeId, QualName};
+
+use crate::blitz_document::catch_stylo_panic;
 
 use super::node::{Handle, NodePtr, Place};
-use super::{DocumentMode, moves};
+use super::trees::{free, loose_roots, make_element, tree_root, whole_tree};
+use super::{Attribute, DocumentMode, edit, moves};
 
 /// How many nodes lose their handle before the first look for ones to free.
 const FIRST_SWEEP: usize = 256;
@@ -26,8 +28,14 @@ pub(super) struct Store {
     handles: RefCell<Vec<Weak<Handle>>>,
     /// The documents that are not in no-quirks mode.
     modes: RefCell<BTreeMap<NodeId, DocumentMode>>,
-    /// The constructed stylesheets of the shadow roots that have some.
-    adopted_sheets: RefCell<BTreeMap<NodeId, Vec<u64>>>,
+    /// Whether the document has styles and boxes, which have to follow every
+    /// change to a node. They are made when it is [shown](Self::show).
+    is_rendered: Cell<bool>,
+    /// Whether what is shown changed since somebody [asked](Self::take_changed).
+    is_changed: Cell<bool>,
+    /// Whether the renderer broke off in the middle of a change. The nodes are
+    /// right, but what it knows about them may not be.
+    is_damaged: Cell<bool>,
     /// Nodes that may have to be freed, because they lost their handle.
     released: RefCell<Vec<NodeId>>,
     next_sweep: Cell<usize>,
@@ -53,11 +61,17 @@ impl Store {
             font_ctx: Some(crate::blitz_document::fonts()),
             ..Default::default()
         };
+        Self::with(BaseDocument::new(config), false)
+    }
+
+    pub fn with(document: BaseDocument, is_rendered: bool) -> Rc<Self> {
         Rc::new(Self {
-            document: RefCell::new(BaseDocument::new(config)),
+            document: RefCell::new(document),
             handles: RefCell::default(),
             modes: RefCell::default(),
-            adopted_sheets: RefCell::default(),
+            is_rendered: Cell::new(is_rendered),
+            is_changed: Cell::default(),
+            is_damaged: Cell::default(),
             released: RefCell::default(),
             next_sweep: Cell::new(FIRST_SWEEP),
             last_index: Cell::default(),
@@ -74,12 +88,64 @@ impl Store {
         self.handle(root)
     }
 
+    /// Makes a node that is no element, see [`Self::create_element`].
     pub fn create(self: &Rc<Self>, data: NodeData) -> NodePtr {
-        if self.released.borrow().len() >= self.next_sweep.get() {
-            self.sweep();
-        }
+        self.sweep_if_due();
         let id = self.document.borrow_mut().create_node(data);
         self.handle(id)
+    }
+
+    pub fn create_element(self: &Rc<Self>, name: QualName, attributes: Vec<Attribute>) -> NodePtr {
+        self.sweep_if_due();
+        let mut document = self.document.borrow_mut();
+        let id = make_element(&mut document, name, attributes, self.is_rendered.get());
+        drop(document);
+        self.handle(id)
+    }
+
+    /// Whether changes to nodes have to go through [`Self::mutate`].
+    pub fn is_rendered(&self) -> bool {
+        self.is_rendered.get()
+    }
+
+    /// Whether the node is part of what is shown.
+    pub fn is_shown(&self, id: NodeId) -> bool {
+        let document = self.document.borrow();
+        let node = document.get_node(id);
+        self.is_rendered.get() && node.is_some_and(|node| node.flags.is_in_document())
+    }
+
+    /// Changes nodes along with their styles and boxes. `None` if the renderer
+    /// broke off, which leaves it to the caller to finish the change.
+    pub fn mutate<R>(
+        &self,
+        context: &str,
+        change: impl FnOnce(&mut DocumentMutator<'_>) -> R,
+    ) -> Option<R> {
+        let mut document = self.document.borrow_mut();
+        let changed = catch_stylo_panic(context, || change(&mut document.mutate()));
+        if changed.is_none() {
+            self.is_damaged.set(true);
+        }
+        changed
+    }
+
+    /// What is shown is about to look different.
+    pub fn note_change(&self) {
+        self.is_changed.set(true);
+    }
+
+    pub fn is_changed(&self) -> bool {
+        self.is_changed.get()
+    }
+
+    /// Whether what is shown changed since the last call.
+    pub fn take_changed(&self) -> bool {
+        self.is_changed.take()
+    }
+
+    pub fn is_damaged(&self) -> bool {
+        self.is_damaged.get()
     }
 
     pub fn handle(self: &Rc<Self>, id: NodeId) -> NodePtr {
@@ -123,13 +189,10 @@ impl Store {
         self.modes.borrow_mut().insert(document, mode);
     }
 
-    pub fn adopted_sheets(&self, shadow_root: NodeId) -> Vec<u64> {
-        let sheets = self.adopted_sheets.borrow();
-        sheets.get(&shadow_root).cloned().unwrap_or_default()
-    }
-
-    pub fn set_adopted_sheets(&self, shadow_root: NodeId, sheets: Vec<u64>) {
-        self.adopted_sheets.borrow_mut().insert(shadow_root, sheets);
+    fn sweep_if_due(&self) {
+        if self.released.borrow().len() >= self.next_sweep.get() {
+            self.sweep();
+        }
     }
 
     /// The handle of the node `id` is gone.
@@ -164,9 +227,6 @@ impl Store {
         free(&mut document, &unused);
         let is_alive = |id: &NodeId| document.get_node(*id).is_some();
         self.modes.borrow_mut().retain(|id, _| is_alive(id));
-        self.adopted_sheets
-            .borrow_mut()
-            .retain(|id, _| is_alive(id));
         // Large trees that stay are not looked through all the time
         self.next_sweep.set(FIRST_SWEEP.max(visited / 4));
     }
@@ -187,100 +247,80 @@ impl Store {
             &source.document.borrow(),
             &tree,
             &mut self.document.borrow_mut(),
+            self.is_rendered.get(),
         );
         for (old, new) in tree.iter().zip(copies) {
-            if let Some(sheets) = source.adopted_sheets.borrow_mut().remove(old) {
-                self.set_adopted_sheets(new, sheets);
-            }
-            let handle = source
-                .handles
-                .borrow_mut()
-                .get_mut(slot(*old))
-                .map(std::mem::take);
-            let Some(handle) = handle.and_then(|it| it.upgrade()) else {
-                continue;
-            };
-            let mut handles = self.handles.borrow_mut();
-            if handles.len() <= slot(new) {
-                handles.resize_with(slot(new) + 1, Weak::new);
-            }
-            handles[slot(new)] = Rc::downgrade(&handle);
-            handle.move_to(Place {
-                store: Rc::clone(self),
-                id: new,
-            });
+            let handle = source.take_handle(*old);
+            self.move_handle(handle, new);
         }
         free(&mut source.document.borrow_mut(), &tree);
     }
-}
 
-/// The top of the tree `id` is in, with shadow trees and the contents of
-/// templates as part of the tree of the element that has them. `None` if the way
-/// there leads past a node in `seen`; those on the way are added to it.
-fn tree_root<'a>(
-    document: &'a BaseDocument,
-    id: NodeId,
-    seen: &mut HashSet<NodeId>,
-) -> Option<&'a Node> {
-    let mut node = document.get_node(id)?;
-    while seen.insert(node.id) {
-        let Some(parent) = node.parent.and_then(|id| document.get_node(id)) else {
-            return Some(node);
+    fn take_handle(&self, id: NodeId) -> Option<Rc<Handle>> {
+        let mut handles = self.handles.borrow_mut();
+        std::mem::take(handles.get_mut(slot(id))?).upgrade()
+    }
+
+    /// Has the handle stand for the node `id` of this document.
+    fn move_handle(self: &Rc<Self>, handle: Option<Rc<Handle>>, id: NodeId) {
+        let Some(handle) = handle else {
+            return;
         };
-        // Some fragments only know a template, which has other contents
-        let contents = parent.element_data().and_then(|it| it.template_contents);
-        if matches!(node.data, NodeData::Fragment) && contents != Some(node.id) {
-            return Some(node);
+        let mut handles = self.handles.borrow_mut();
+        if handles.len() <= slot(id) {
+            handles.resize_with(slot(id) + 1, Weak::new);
         }
-        node = parent;
+        handles[slot(id)] = Rc::downgrade(&handle);
+        handle.move_to(Place {
+            store: Rc::clone(self),
+            id,
+        });
     }
-    None
-}
 
-/// `root` and all nodes that go wherever it goes, each after its parent.
-pub(super) fn whole_tree(document: &BaseDocument, root: NodeId) -> Vec<NodeId> {
-    let mut tree = Vec::new();
-    let mut pending = vec![root];
-    while let Some(id) = pending.pop() {
-        let Some(node) = document.get_node(id) else {
-            continue;
-        };
-        tree.push(id);
-        pending.extend(node.children.iter().rev());
-        pending.extend(node.shadow_root_id());
-        pending.extend(node.element_data().and_then(|it| it.template_contents));
-    }
-    tree
-}
-
-/// Frees the nodes of whole trees one by one, so that a deep one is no problem.
-fn free(document: &mut BaseDocument, nodes: &[NodeId]) {
-    for id in nodes {
-        let Some(node) = document.get_node_mut(*id) else {
-            continue;
-        };
-        node.parent = None;
-        node.children.clear();
-        if let Some(element) = node.element_data_mut() {
-            element.shadow_root = None;
-            element.template_contents = None;
+    /// Moves everything to `next`, a document without nodes that can be drawn,
+    /// and has styles and boxes follow the nodes from now on. The handles stay
+    /// the same. Returns what has become of the ids.
+    pub fn show(self: &Rc<Self>, mut next: BaseDocument) -> BTreeMap<NodeId, NodeId> {
+        self.released.borrow_mut().clear();
+        let mut document = self.document.borrow_mut();
+        let (old_root, root) = (document.root_node().id, next.root_node().id);
+        let shown = document.root_node().children.clone();
+        let mut trees: Vec<NodeId> = Vec::new();
+        for tree in loose_roots(&document) {
+            let tree = whole_tree(&document, tree);
+            if tree.iter().any(|id| self.has_handle(*id)) {
+                trees.extend(tree);
+            }
         }
-    }
-    let mut mutator = document.mutate();
-    for id in nodes {
-        mutator.remove_and_drop_node(*id);
-    }
-}
+        for id in &shown {
+            trees.extend(whole_tree(&document, *id));
+        }
+        let copies = moves::copy(&document, &trees, &mut next, true);
+        let mut moved: BTreeMap<_, _> = trees.into_iter().zip(copies).collect();
+        moved.insert(old_root, root);
 
-/// Notes whether `root` and everything below it is shown.
-pub(super) fn set_shown(document: &mut BaseDocument, root: NodeId, shown: bool) {
-    let mut pending = vec![root];
-    while let Some(id) = pending.pop() {
-        let Some(node) = document.get_node_mut(id) else {
-            continue;
-        };
-        node.flags.set(NodeFlags::IS_IN_DOCUMENT, shown);
-        pending.extend(node.children.iter());
-        pending.extend(node.shadow_root_id());
+        let handles: Vec<_> = moved
+            .iter()
+            .map(|(old, new)| (self.take_handle(*old), *new))
+            .collect();
+        for (handle, new) in handles {
+            self.move_handle(handle, new);
+        }
+        let modes = self.modes.take();
+        let modes = modes
+            .iter()
+            .filter_map(|(id, mode)| Some((*moved.get(id)?, *mode)));
+        self.modes.replace(modes.collect());
+        *document = next;
+        drop(document);
+        self.is_rendered.set(true);
+        self.is_damaged.set(false);
+        self.note_change();
+
+        // Their stylesheets and pictures are loaded as they come in
+        let shown: Vec<_> = shown.iter().filter_map(|id| moved.get(id)).collect();
+        let shown: Vec<_> = shown.into_iter().copied().collect();
+        edit::put_into(self, root, 0, &shown);
+        moved
     }
 }

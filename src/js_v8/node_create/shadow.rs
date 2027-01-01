@@ -100,7 +100,6 @@ pub(super) fn attach_shadow(
         mutation::DomMutation::AttachShadow {
             host: &node_data.node,
             shadow_root: &shadow_root,
-            mode: &mode,
         },
     );
 

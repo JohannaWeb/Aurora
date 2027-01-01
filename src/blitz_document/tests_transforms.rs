@@ -20,7 +20,7 @@ fn extent(blitz_doc: &BlitzDocument, id: &str, y: f32) -> Option<(u32, u32)> {
     };
     let mut hits = (0..1000).filter(is_hit);
     let first = hits.next()?;
-    Some((first, hits.last().unwrap_or(first) + 1))
+    Some((first, hits.next_back().unwrap_or(first) + 1))
 }
 
 #[test]
@@ -60,8 +60,7 @@ fn a_transform_follows_the_size_its_parent_gives() {
         .subtree()
         .find(|node| node.attribute("id").as_deref() == Some("outer"))
         .unwrap();
-    edit::set_attribute(&outer, "class".into(), "wide".into()).unwrap();
-    assert!(blitz_doc.sync_set_attribute(&outer, "class", "wide"));
+    edit::set_attribute(&outer, "class", "wide".into()).unwrap();
     assert!(blitz_doc.perform_layout());
     assert_eq!(extent(&blitz_doc, "box", 25.0), Some((200, 600)));
 }

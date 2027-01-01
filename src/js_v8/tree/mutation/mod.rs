@@ -7,7 +7,6 @@ mod apply;
 mod attributes;
 #[cfg(test)]
 mod dom_defects_tests;
-mod mirror;
 mod reactions;
 #[cfg(test)]
 mod tests;
@@ -36,7 +35,6 @@ pub(crate) enum DomMutationKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DomMutationResult {
     pub(crate) kind: DomMutationKind,
-    pub(crate) render_synced: bool,
     pub(crate) target_id: u32,
     pub(crate) changed: bool,
 }
@@ -95,7 +93,6 @@ pub(crate) enum DomMutation<'a> {
     AttachShadow {
         host: &'a NodePtr,
         shadow_root: &'a NodePtr,
-        mode: &'a str,
     },
 }
 
@@ -159,7 +156,6 @@ pub(super) fn rejected_insertion(
     log::warn!(target: "aurora::dom", "rejected {kind:?}: {error}");
     Some(DomMutationResult {
         kind,
-        render_synced: true,
         target_id: registry.register(parent.clone()),
         changed: false,
     })

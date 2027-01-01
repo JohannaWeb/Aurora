@@ -123,10 +123,11 @@ fn apply(scope: Scope, sheets: v8::Local<v8::Array>) {
         })
         .collect();
     data.node.set_adopted_sheets(&ids);
-    if let Some(document) = data.registry.render_document()
+    if data.node.is_document()
+        && let Some(document) = data.registry.render_document()
         && let Ok(mut document) = document.try_borrow_mut()
     {
-        document.adopt_sheets(&data.node, &ids);
+        document.adopt_sheets(&ids);
     }
     place::styles_changed(scope);
 }

@@ -87,6 +87,7 @@ blitz-dom = { version = "0.3.0-beta.7", features = ["custom-widget", "tracing", 
 # `catch_stylo_panic` in src/blitz_document.rs). The crate itself is the patched
 # copy that `[patch.crates-io]` below points at.
 style = { version = "=0.25.0", package = "stylo" }
+style_dom = { version = "=0.25.0", package = "stylo_dom" }
 style_traits = { version = "=0.25.0", package = "stylo_traits" }
 blitz-html = "0.3.0-beta.7"
 blitz-paint = "0.3.0-beta.7"

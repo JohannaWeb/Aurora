@@ -15,8 +15,16 @@ impl BlitzDocument {
 
     /// Re-runs Stylo style resolution and Taffy layout if DOM, attribute, or
     /// viewport changes happened since the last resolve.
+    ///
+    /// If the renderer broke off in the middle of a change, part of the page has
+    /// wrong boxes or none until it is rebuilt, and measuring it would give
+    /// script nonsense.
     pub fn ensure_resolved(&mut self) -> bool {
-        if self.needs_resolve || self.has_delivered_resources() {
+        if self.healthy && self.page.is_damaged() {
+            log::warn!("Rebuilding the styles and boxes of a page after a broken change");
+            let (width, height) = self.viewport_size;
+            self.rebuild(width, height)
+        } else if self.needs_repaint() {
             self.resolve_inner()
         } else {
             self.healthy
@@ -25,7 +33,7 @@ impl BlitzDocument {
 
     /// True if style, layout, or network resources changed since the last paint.
     pub(crate) fn needs_repaint(&self) -> bool {
-        self.needs_resolve || self.has_delivered_resources()
+        self.needs_resolve || self.page.is_changed() || self.has_delivered_resources()
     }
 
     pub fn paint_to_scene(&mut self, scene: &mut Scene, width: u32, height: u32) -> PaintResult {
@@ -34,7 +42,8 @@ impl BlitzDocument {
         }
         let mut painter = VelloScenePainter::new(scene);
         let painted = catch_stylo_panic("painting Blitz document", || {
-            blitz_paint::paint_scene(&mut painter, &mut self.inner, 1.0, width, height, 0, 0);
+            let document = &mut *self.inner_mut();
+            blitz_paint::paint_scene(&mut painter, document, 1.0, width, height, 0, 0);
         })
         .is_some();
         self.finish_paint_attempt("paint_to_scene", painted)
@@ -50,7 +59,8 @@ impl BlitzDocument {
             return self.paint_failure_result("resolving before paint_with");
         }
         let painted = catch_stylo_panic("painting Blitz document", || {
-            blitz_paint::paint_scene(painter, &mut self.inner, 1.0, width, height, 0, 0);
+            let document = &mut *self.inner_mut();
+            blitz_paint::paint_scene(painter, document, 1.0, width, height, 0, 0);
         })
         .is_some();
         self.finish_paint_attempt("paint_with", painted)
@@ -116,7 +126,7 @@ impl BlitzDocument {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             catch_stylo_panic("resolving Blitz document", || {
-                self.inner.resolve_at_frame_time();
+                self.inner_mut().resolve_at_frame_time();
             })
             .is_some()
         };
@@ -124,6 +134,7 @@ impl BlitzDocument {
             self.update_shown_fields();
             self.layout_generation += 1;
             self.needs_resolve = false;
+            self.page.note_resolved();
             self.healthy = true;
             self.consecutive_panics = 0;
         } else {
@@ -136,7 +147,7 @@ impl BlitzDocument {
     }
 }
 
-pub(super) fn catch_stylo_panic<T>(context: &str, f: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn catch_stylo_panic<T>(context: &str, f: impl FnOnce() -> T) -> Option<T> {
     match panic::catch_unwind(AssertUnwindSafe(f)) {
         Ok(value) => Some(value),
         Err(payload) => {

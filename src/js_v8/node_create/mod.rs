@@ -45,17 +45,10 @@ pub(super) fn create_js_node<'s>(
         return existing;
     }
 
-    let blitz_node_id = registry.blitz_node_id(&node);
     // Members live on the interface prototypes; the wrapper only holds the
     // node's id in its internal fields.
     let tmpl = templates::cached(scope, registry, TemplateKind::Element, |_, _| {});
     let obj = templates::instantiate_node(scope, tmpl, node_id);
-    if let Some(blitz_id) = blitz_node_id {
-        let key = identity::private_key(scope, identity::BLITZ_NODE_ID);
-        let value = v8::BigInt::new_from_u64(scope, blitz_id.as_u64());
-        obj.set_private(scope, key, value.into());
-    }
-
     let key = identity::private_key(scope, identity::NODE_ID);
     let value = v8::Integer::new(scope, node_id as i32);
     obj.set_private(scope, key, value.into());

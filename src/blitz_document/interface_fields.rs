@@ -8,11 +8,11 @@ use super::{BlitzDocument, ShownText};
 impl BlitzDocument {
     /// Gives the field the focus and shows what is typed in it.
     pub(crate) fn edit_element(&mut self, id: &str, typed: &TextEdit) {
-        let Some(field) = self.inner.get_element_by_id(id) else {
+        let Some(field) = self.inner().get_element_by_id(id) else {
             return;
         };
-        if self.inner.get_focussed_node_id() != Some(field) {
-            self.inner.set_focus_to(field);
+        if self.inner().get_focussed_node_id() != Some(field) {
+            self.inner_mut().set_focus_to(field);
             self.needs_resolve = true;
         }
         let shown = ShownText {
@@ -31,7 +31,7 @@ impl BlitzDocument {
         clicks: u32,
         extend: bool,
     ) -> Option<(usize, usize)> {
-        let field = self.inner.get_element_by_id(id)?;
+        let field = self.inner().get_element_by_id(id)?;
         self.press_field(field, point, clicks, extend)
     }
 
@@ -41,7 +41,7 @@ impl BlitzDocument {
         id: &str,
         point: (f32, f32),
     ) -> Option<(usize, usize)> {
-        let field = self.inner.get_element_by_id(id)?;
+        let field = self.inner().get_element_by_id(id)?;
         self.drag_in_field(field, point)
     }
 }

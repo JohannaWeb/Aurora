@@ -181,7 +181,7 @@ fn shadow_trees_adopt_stylesheets() {
 /// The page is made anew for the renderer when it lost track of a change.
 #[test]
 fn what_script_did_outlives_a_rebuild() {
-    let (mut rt, document, dom) = rendered(PAGE);
+    let (mut rt, document, _) = rendered(PAGE);
     let script = "const { sheet } = document.getElementById('s');
         sheet.insertRule('#b { color: rgb(2, 2, 2) }', 1);
         const rule = sheet.cssRules[1];
@@ -196,7 +196,7 @@ fn what_script_did_outlives_a_rebuild() {
         all()";
     check(&mut rt, script, "rgb(2, 2, 2)|5px|5px");
     for color in ["rgb(3, 3, 3)", "rgb(4, 4, 4)"] {
-        assert!(document.borrow_mut().rebuild_from_dom(&dom));
+        assert!(document.borrow_mut().rebuild(800, 600));
         let script = format!(
             "const same = sheet === document.getElementById('s').sheet;
              rule.style.color = '{color}';

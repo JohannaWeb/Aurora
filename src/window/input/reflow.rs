@@ -27,11 +27,6 @@ impl WindowInput {
             doc.set_viewport(content_w, content_h);
             doc.ensure_resolved();
         }
-        if let Some(runtime) = self.runtime.as_mut()
-            && let Some(reason) = runtime.take_snapshot_rebuild_reason()
-        {
-            self.mark_blitz_snapshot_dirty(reason);
-        }
         self.sync_blitz_snapshot(content_w, content_h);
 
         self.needs_reflow = false;

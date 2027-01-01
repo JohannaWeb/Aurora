@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use super::net::request_bytes;
 use super::paint::catch_stylo_panic;
 use super::tests_layout::{laid_out, styled_document};
-use super::tests_mirror::{attr, document_with_body_children, test_identity};
+use super::tests_page::{attr, document_with_body_children, test_identity};
 use super::{BlitzDocument, MAX_CONSECUTIVE_PANICS, PaintResult};
 
 fn styled_div(style: &str) -> NodePtr {

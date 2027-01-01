@@ -55,7 +55,7 @@ mod subtle_crypto;
 mod teardown_tests;
 mod templates;
 #[cfg(test)]
-mod tests_mirror_equivalence;
+mod tests_rendering;
 mod text_encoding;
 mod tree;
 mod v8_ext;

@@ -1,11 +1,10 @@
-//! Shadow trees in Aurora's own DOM, which script works on.
+//! Shadow trees as script sees them.
 //!
 //! A shadow root is a fragment parented under its host element and
-//! kept in the host's `shadow_root`, apart from its children. The renderer has
-//! real shadow roots (`BlitzDocument::sync_attach_shadow_root`) and does its own
-//! slot assignment. The one here answers `assignedNodes()` and `assignedSlot`,
-//! which also work in trees that aren't in the document. It goes away with this
-//! DOM, once Blitz's is the only one.
+//! kept in the host's `shadow_root`, apart from its children. Blitz assigns
+//! nodes to slots for what it draws. What is here answers `assignedNodes()` and
+//! `assignedSlot`, which also work in trees that aren't shown, and before Blitz
+//! gets to it.
 
 use super::node::Place;
 use super::{NodeKind, NodePtr};
@@ -38,15 +37,25 @@ impl NodePtr {
     }
 
     /// The constructed stylesheets that apply to the tree of this shadow root.
+    #[cfg(test)]
     pub(crate) fn adopted_sheets(&self) -> Vec<u64> {
-        let sheets = |place: Place| place.store.adopted_sheets(place.id);
-        self.place().map(sheets).unwrap_or_default()
+        let Some(Place { store, id }) = self.place() else {
+            return Vec::new();
+        };
+        let document = store.document.borrow();
+        document.adopted_stylesheets(Some(id)).to_vec()
     }
 
-    /// Changes which those are; the renderer is to be told apart from that.
+    /// Changes which those are. Nothing else has any that it keeps.
     pub(crate) fn set_adopted_sheets(&self, sheets: &[u64]) {
-        if let Some(Place { store, id }) = self.place().filter(|_| self.is_fragment()) {
-            store.set_adopted_sheets(id, sheets.to_vec());
+        let Some(Place { store, id }) = self.place().filter(|_| self.is_shadow_root()) else {
+            return;
+        };
+        let mut document = store.document.borrow_mut();
+        document.adopt_stylesheets(Some(id), sheets);
+        drop(document);
+        if store.is_shown(id) {
+            store.note_change();
         }
     }
 

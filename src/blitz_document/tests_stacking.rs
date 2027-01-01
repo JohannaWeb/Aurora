@@ -199,8 +199,7 @@ fn a_box_changes_its_painter_when_a_clip_comes_or_goes() {
     };
     assert_eq!(lists(&mut blitz_doc), [RED, LIME]);
     for class in ["clip", "", "clip"] {
-        edit::set_attribute(&wrapper, "class".into(), class.into()).unwrap();
-        assert!(blitz_doc.sync_set_attribute(&wrapper, "class", class));
+        edit::set_attribute(&wrapper, "class", class.into()).unwrap();
         assert!(blitz_doc.perform_layout());
         lists(&mut blitz_doc);
         assert_eq!(hit(&blitz_doc, 100.0, 100.0), "dialog", "class '{class}'");

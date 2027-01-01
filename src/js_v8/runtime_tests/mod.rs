@@ -6,8 +6,8 @@ use crate::blitz_document::BlitzDocument;
 use crate::html::Parser;
 use crate::identity::{Capabilities, Identity, IdentityKind};
 
-#[path = "../mirror_mutation_tests/mod.rs"]
-mod mirror_mutation_tests;
+#[path = "../rendering_tests/mod.rs"]
+mod rendering_tests;
 
 mod attr_nodes;
 mod attribute_namespaces;
