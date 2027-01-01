@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Fri, 1 Jan 2027 16:06:32 +0000
+Subject: [PATCH] Allow for nodes that are gone when a change ends
+
+Putting a control in again drops the button it showed, which was still to be
+looked at. Also do nothing more after a panic in the middle of a change: a
+second one would end the process.
+
+diff --git a/src/events/keyboard.rs b/src/events/keyboard.rs
+index acbb994..82bf659 100644
+--- a/src/events/keyboard.rs
++++ b/src/events/keyboard.rs
+@@ -135,7 +135,7 @@ fn implicit_form_submission(doc: &BaseDocument, text_target: NodeId) {
+         .controls_to_form
+         .iter()
+         .filter(|(_control_id, form_id)| *form_id == form_owner_id)
+-        .filter_map(|(control_id, _)| doc.nodes[*control_id].element_data())
++        .filter_map(|(control_id, _)| doc.get_node(*control_id)?.element_data())
+         .filter(|element_data| {
+             element_data.attr(local_name!("type")).is_some_and(|t| {
+                 matches!(
+diff --git a/src/form.rs b/src/form.rs
+index 9d1c059..7dbc63e 100644
+--- a/src/form.rs
++++ b/src/form.rs
+@@ -35,8 +35,8 @@ impl BaseDocument {
+     ///
+     /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#reset-the-form-owner>
+     pub fn reset_form_owner(&mut self, node_id: NodeId) {
+-        let node = &self.nodes[node_id];
+-        let Some(element) = node.element_data() else {
++        self.controls_to_form.remove(&node_id);
++        let Some(element) = self.get_node(node_id).and_then(|node| node.element_data()) else {
+             return;
+         };
+
+@@ -69,8 +69,8 @@ impl BaseDocument {
+     ///
+     /// <https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#form-submission-algorithm>
+     pub fn submit_form(&self, node_id: NodeId, submitter_id: NodeId) {
+-        let node = &self.nodes[node_id];
+-        let Some(element) = node.element_data() else {
++        // A control can name a form elsewhere, which may be gone
++        let Some(element) = self.get_node(node_id).and_then(|node| node.element_data()) else {
+             return;
+         };
+
+diff --git a/src/mutator.rs b/src/mutator.rs
+index 01599a8..0bf096d 100644
+--- a/src/mutator.rs
++++ b/src/mutator.rs
+@@ -91,7 +91,11 @@ pub struct DocumentMutator<'doc> {
+
+ impl Drop for DocumentMutator<'_> {
+     fn drop(&mut self) {
+-        self.flush(); // Defined at bottom of file
++        // After a panic in the middle of a change, the nodes may be in no state to go
++        // on with, and a second panic would end the process
++        if !std::thread::panicking() {
++            self.flush(); // Defined at bottom of file
++        }
+         if self.mutations_occurred {
+             self.doc.has_changes = true;
+             self.doc.shell_provider.request_redraw();
+@@ -1312,14 +1316,17 @@ impl<'doc> DocumentMutator<'doc> {
+             self.doc.has_canvas = self.doc.compute_has_canvas();
+         }
+
+-        if let Some(id) = self.title_node {
+-            let title = self.doc.nodes[id].text_content();
++        // Any of these nodes may have been dropped since it was put in
++        if let Some(title) = self.title_node.and_then(|id| self.doc.get_node(id)) {
++            let title = title.text_content();
+             self.doc.shell_provider.set_window_title(title);
+         }
+
+         // Add/Update inline stylesheets (<style> elements)
+         for id in self.style_nodes.drain() {
+-            self.doc.process_style_element(id);
++            if self.doc.get_node(id).is_some() {
++                self.doc.process_style_element(id);
++            }
+         }
+
+         for id in self.form_nodes.drain() {
+@@ -1466,6 +1473,7 @@ impl<'doc> DocumentMutator<'doc> {
+             doc.nodes[node_id]
+                 .flags
+                 .remove(NodeFlags::IS_IN_DOCUMENT | NodeFlags::IS_IN_SHADOW_TREE);
++            doc.controls_to_form.remove(&node_id);
+
+             // Clear any interaction state that references this node, running
+             // the usual teardown steps (unhover/unactive the surviving
+@@ -1724,8 +1732,9 @@ impl<'doc> DocumentMutator<'doc> {
+     }
+
+     fn process_button_input(&mut self, target_id: NodeId) {
+-        let node = &self.doc.nodes[target_id];
+-        let Some(data) = node.element_data() else {
++        // A button in a control is dropped when the control is put in again
++        let node = self.doc.get_node(target_id);
++        let Some(data) = node.and_then(|node| node.element_data()) else {
+             return;
+         };
+
