@@ -7,6 +7,8 @@ use std::fmt;
 
 use url::{Host, Url};
 
+use super::requester::Requester;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FetchDestination {
     Document,
@@ -43,12 +45,6 @@ pub(crate) fn is_same_origin(a: &Url, b: &Url) -> bool {
     a.origin().is_tuple() && a.origin() == b.origin()
 }
 
-pub(crate) fn origin_serialization(url: &Url) -> Option<String> {
-    url.origin()
-        .is_tuple()
-        .then(|| url.origin().ascii_serialization())
-}
-
 /// True for localhost/loopback addresses considered potentially trustworthy by
 /// W3C Secure Contexts, so local loopback tests and dev servers still work.
 pub(crate) fn is_loopback_trustworthy(url: &Url) -> bool {
@@ -66,11 +62,12 @@ pub(crate) fn is_loopback_trustworthy(url: &Url) -> bool {
 /// W3C Mixed Content check: blocks `https:` documents from loading active or
 /// subresource `http:` targets unless the target is a loopback trustworthy host.
 pub(crate) fn check_mixed_content(
-    document_url: Option<&Url>,
+    requester: &Requester,
     target_url: &Url,
     destination: FetchDestination,
 ) -> Result<(), OriginPolicyError> {
-    let Some(doc) = document_url else {
+    // Only an `https:` page has a secure connection to lose.
+    let Requester::Page(doc) = requester else {
         return Ok(());
     };
     if doc.scheme() != "https" || target_url.scheme() != "http" {
@@ -100,18 +97,15 @@ pub(crate) fn check_mixed_content(
 
 /// Fetch Standard CORS check (https://fetch.spec.whatwg.org/#cors-check).
 pub(crate) fn check_cors_response(
-    initiator_url: Option<&Url>,
+    requester: &Requester,
     request_url: &Url,
     credentials_include: bool,
     response_headers: &[(String, String)],
 ) -> Result<(), OriginPolicyError> {
-    let Some(initiator) = initiator_url else {
-        return Ok(());
-    };
-    if is_same_origin(initiator, request_url) {
+    if requester.is_same_origin(request_url) {
         return Ok(());
     }
-    let initiator_origin = origin_serialization(initiator).unwrap_or_else(|| "null".to_string());
+    let initiator_origin = requester.serialized_origin();
     let acao = header_value(response_headers, "access-control-allow-origin");
     let acac = header_value(response_headers, "access-control-allow-credentials");
 
@@ -151,13 +145,12 @@ pub(crate) fn check_cors_response(
 /// Filter response headers exposed to cross-origin JS per Fetch CORS-safelisted
 /// response-header rules.
 pub(crate) fn filter_cors_response_headers(
-    initiator_url: Option<&Url>,
+    requester: &Requester,
     request_url: &Url,
     credentials_include: bool,
     response_headers: &[(String, String)],
 ) -> Vec<(String, String)> {
-    let same_origin = initiator_url.is_none_or(|doc| is_same_origin(doc, request_url));
-    if same_origin {
+    if requester.is_same_origin(request_url) {
         return response_headers
             .iter()
             .filter(|(k, _)| !is_forbidden_response_header(k))

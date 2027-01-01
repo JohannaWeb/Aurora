@@ -1,10 +1,16 @@
 use reqwest::Method;
 use url::Url;
 
+use super::initiator::{Mode, RedirectMode};
 use super::origin_policy::FetchDestination;
 use super::{FetchDestination as Destination, Initiator};
 
 const WATCH: &str = "https://www.youtube.com/watch?v=1#frag";
+
+/// `fetch()` on `page`.
+fn script(page: &str) -> Initiator {
+    Initiator::script(Some(page), Mode::Cors, RedirectMode::Follow)
+}
 
 /// The headers `initiator` sends to `target`, as `name: value` lines.
 fn sent(initiator: &Initiator, target: &str, method: Method) -> String {
@@ -20,7 +26,7 @@ fn sent(initiator: &Initiator, target: &str, method: Method) -> String {
 
 #[test]
 fn script_requests_name_their_page_and_origin() {
-    let page = Initiator::from(Some(WATCH));
+    let page = script(WATCH);
     assert_eq!(
         sent(&page, "https://www.youtube.com/api", Method::GET),
         "referer: https://www.youtube.com/watch?v=1\nsec-fetch-dest: empty\n\
@@ -45,16 +51,17 @@ fn script_requests_name_their_page_and_origin() {
         sent(&page, "http://example.com/ingest", Method::POST),
         "origin: https://www.youtube.com"
     );
-    // A page without an address says nothing about itself.
-    assert_eq!(
-        sent(
-            &Initiator::from(Some("about:blank")),
-            "https://a.com/",
-            Method::POST
-        ),
-        "sec-fetch-dest: empty\nsec-fetch-mode: cors\nsec-fetch-site: cross-site"
-    );
-    let login = Initiator::from(Some("https://me:secret@a.com/page"));
+    // A page without an origin says so, and nothing about its address.
+    for page in ["about:blank", "data:text/html,x", "file:///home/me/a.html"] {
+        for method in [Method::GET, Method::POST] {
+            assert_eq!(
+                sent(&script(page), "https://a.com/", method),
+                "origin: null\nsec-fetch-dest: empty\nsec-fetch-mode: cors\n\
+                 sec-fetch-site: cross-site"
+            );
+        }
+    }
+    let login = script("https://me:secret@a.com/page");
     assert!(
         sent(&login, "https://a.com/", Method::GET).starts_with("referer: https://a.com/page\n")
     );

@@ -29,14 +29,14 @@ pub(super) async fn send_with_redirects(
         Url::parse(initial_url).map_err(|_| FetchError::InvalidUrl(initial_url.to_string()))?;
     authorize_http_url(&current_url, capabilities)?;
     initiator.authorize(&current_url)?;
-    let document = initiator.document();
-    check_mixed_content(document, &current_url, initiator.destination())
+    let requester = initiator.requester();
+    check_mixed_content(requester, &current_url, initiator.destination())
         .map_err(|_| FetchError::CapabilityDenied("mixed content blocked"))?;
 
     let mut current_method = method.to_string();
     let mut current_body: Option<Vec<u8>> = body.map(|b| b.to_vec());
     let mut current_headers = headers.to_vec();
-    let mut include_credentials = credentials.allows(document.map(Url::as_str), &current_url);
+    let mut include_credentials = credentials.allows(requester, &current_url);
     let mut site = initiator.site(&current_url);
 
     for hops in 0..=MAX_REDIRECTS {
@@ -79,7 +79,7 @@ pub(super) async fn send_with_redirects(
             .map_err(|_| FetchError::InvalidUrl(location.to_string()))?;
         authorize_http_url(&next_url, capabilities)?;
         initiator.authorize(&next_url)?;
-        check_mixed_content(document, &next_url, initiator.destination())
+        check_mixed_content(requester, &next_url, initiator.destination())
             .map_err(|_| FetchError::CapabilityDenied("mixed content blocked"))?;
 
         if current_url.origin() != next_url.origin() {

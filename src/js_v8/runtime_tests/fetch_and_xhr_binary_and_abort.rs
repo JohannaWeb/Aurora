@@ -1,4 +1,4 @@
-use super::{blank_dom, spawn_binary_response_server, spawn_body_echo_server};
+use super::{blank_dom, page_on, spawn_binary_response_server, spawn_body_echo_server};
 use crate::js_engine::{EventLoopScheduler, JsRuntime};
 use crate::js_v8::V8Runtime;
 
@@ -146,6 +146,7 @@ fn v8_fetch_and_xhr_preserve_binary_response_bodies() {
 
     // Also verify Blob POST request bodies reach the server as raw bytes.
     let echo_port = spawn_body_echo_server(1);
+    let mut runtime = page_on(echo_port);
     runtime
         .execute(&format!(
             r#"

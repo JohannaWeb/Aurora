@@ -58,13 +58,11 @@ impl CredentialsMode {
         }
     }
 
-    pub(crate) fn allows(self, document: Option<&str>, target: &url::Url) -> bool {
+    fn allows(self, requester: &super::requester::Requester, target: &url::Url) -> bool {
         match self {
             Self::Omit => false,
             Self::Include => true,
-            Self::SameOrigin => document
-                .and_then(|url| url::Url::parse(url).ok())
-                .is_some_and(|doc| super::origin_policy::is_same_origin(&doc, target)),
+            Self::SameOrigin => requester.is_same_origin(target),
         }
     }
 }

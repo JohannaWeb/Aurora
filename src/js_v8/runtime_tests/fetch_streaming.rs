@@ -1,4 +1,4 @@
-use super::{blank_dom, spawn_binary_response_server};
+use super::{blank_dom, page_on, spawn_binary_response_server};
 use crate::js_engine::{EventLoopScheduler, JsRuntime};
 use crate::js_v8::V8Runtime;
 
@@ -193,7 +193,7 @@ fn v8_fetch_and_xhr_stream_incremental_wire_chunks_and_abort_mid_stream() {
         }
     });
 
-    let mut runtime = V8Runtime::new(blank_dom());
+    let mut runtime = page_on(port);
     runtime
         .execute(&format!(
             r#"

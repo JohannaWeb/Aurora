@@ -82,11 +82,6 @@ impl NetworkTasks {
         }
     }
 
-    pub(super) fn document_url(&self) -> Option<String> {
-        let url = self.registry.origin_url();
-        matches!(url.scheme(), "http" | "https").then(|| url.as_str().to_string())
-    }
-
     pub(super) fn start(
         &mut self,
         url: String,
@@ -105,10 +100,11 @@ impl NetworkTasks {
                 headers.len()
             );
         }
-        let doc_url = self.document_url();
         let capabilities = self.registry.capabilities.borrow().clone();
         let request_url = url.clone();
-        let initiator = Initiator::script(doc_url.as_deref(), options.mode, options.redirect);
+        let initiator = self
+            .registry
+            .script_initiator(options.mode, options.redirect);
         let stream = crate::fetch::http::start_streaming_request_with_capabilities(
             url,
             method,

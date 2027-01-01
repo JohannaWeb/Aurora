@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use crate::dom::NodePtr;
+use crate::fetch::{Initiator, Mode, RedirectMode};
 
 type ComputedStyleKey = (usize, Option<crate::blitz_document::ComputedPseudo>, bool);
 
@@ -155,6 +156,11 @@ impl NodeRegistry {
         self.creator_url
             .clone()
             .unwrap_or_else(|| self.url.borrow().clone())
+    }
+
+    /// Who asks when script of this page or worker makes a request.
+    pub(super) fn script_initiator(&self, mode: Mode, redirect: RedirectMode) -> Initiator {
+        Initiator::script(Some(self.origin_url().as_str()), mode, redirect)
     }
 
     pub(super) fn base_url(&self) -> url::Url {

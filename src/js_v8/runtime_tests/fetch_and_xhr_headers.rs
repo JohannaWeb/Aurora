@@ -1,4 +1,4 @@
-use super::{blank_dom, spawn_body_echo_server};
+use super::{blank_dom, page_on, spawn_body_echo_server};
 use crate::js_engine::{EventLoopScheduler, JsRuntime, NavigationHost};
 use crate::js_v8::V8Runtime;
 
@@ -140,7 +140,7 @@ fn v8_fetch_and_xhr_send_binary_bodies_as_bytes() {
     // YouTube posts its continuation requests as gzip-compressed Uint8Arrays;
     // stringifying them sent "31,139,8,..." and got a 400 back.
     let port = spawn_body_echo_server(3);
-    let mut runtime = V8Runtime::new(blank_dom());
+    let mut runtime = page_on(port);
     runtime
         .execute(&format!(
             r#"

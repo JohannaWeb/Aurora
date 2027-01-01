@@ -1,7 +1,7 @@
 use reqwest::header::HeaderName;
 
 use super::headers::script_may_send;
-use crate::fetch::Initiator;
+use crate::fetch::{FetchDestination, Initiator};
 
 #[test]
 fn script_request_headers_respect_the_browser_security_boundary()
@@ -93,7 +93,7 @@ fn streaming_backpressure_caps_queued_bytes_and_allows_concurrent_transfer() {
         "GET".to_string(),
         None,
         Vec::new(),
-        None.into(),
+        Initiator::user(),
         super::CredentialsMode::Include,
         caps.clone(),
         budget,
@@ -188,7 +188,7 @@ fn requests_send_accept_language_matching_navigator_languages() {
     use super::headers::build_request;
     let header = |headers: &[(String, String)]| {
         let url = url::Url::parse("https://example.com/").expect("url");
-        let page = Initiator::from(None);
+        let page = Initiator::resource(None, FetchDestination::Script);
         let request = build_request(&url, "GET", None, headers, &page, page.site(&url), false)
             .build()
             .expect("request");
@@ -210,7 +210,7 @@ fn requests_accept_anything_unless_the_caller_says_otherwise() {
     use super::headers::build_request;
     let accept = |headers: &[(String, String)]| {
         let url = url::Url::parse("https://example.com/").expect("url");
-        let page = Initiator::from(None);
+        let page = Initiator::resource(None, FetchDestination::Script);
         let request = build_request(&url, "GET", None, headers, &page, page.site(&url), false)
             .build()
             .expect("request");

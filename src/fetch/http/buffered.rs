@@ -208,7 +208,7 @@ pub fn fetch_response_with_method(
         method,
         body,
         headers,
-        None,
+        &Initiator::user(),
         CredentialsMode::Include,
         &Capabilities::all(),
     )
@@ -222,7 +222,7 @@ pub fn fetch_response_with_capabilities(
     method: &str,
     body: Option<&[u8]>,
     headers: &[(String, String)],
-    initiator: impl Into<Initiator>,
+    initiator: &Initiator,
     credentials: CredentialsMode,
     capabilities: &Capabilities,
 ) -> Result<HttpResponse, FetchError> {
@@ -231,7 +231,7 @@ pub fn fetch_response_with_capabilities(
         method,
         body,
         headers,
-        &initiator.into(),
+        initiator,
         credentials,
         capabilities,
         DEFAULT_MAX_BUFFERED_BYTES,
@@ -253,7 +253,7 @@ fn fetch_response_capped_with_capabilities(
         return crate::fetch::data_url::respond(url);
     }
     authorize_http_url(&parsed, capabilities)?;
-    let include = credentials.allows(initiator.document().map(Url::as_str), &parsed);
+    let include = credentials.allows(initiator.requester(), &parsed);
 
     if let Some(replayed) = crate::fetch::replay::serve(method, url, body) {
         if include && let Ok(response) = &replayed {

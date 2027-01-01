@@ -5,7 +5,8 @@ use reqwest::Method;
 use url::Url;
 
 use super::FetchError;
-use super::origin_policy::{FetchDestination, is_loopback_trustworthy, is_same_origin};
+use super::origin_policy::{FetchDestination, is_loopback_trustworthy};
+use super::requester::Requester;
 
 /// <https://fetch.spec.whatwg.org/#concept-request-mode>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,23 +38,16 @@ pub(super) enum Relation {
 
 #[derive(Debug, Clone)]
 pub struct Initiator {
-    document: Option<Url>,
+    requester: Requester,
     destination: FetchDestination,
     mode: Mode,
     redirect: RedirectMode,
 }
 
-/// `fetch()` or `XMLHttpRequest` on the page at that URL.
-impl From<Option<&str>> for Initiator {
-    fn from(document: Option<&str>) -> Self {
-        Self::new(document, FetchDestination::Connect, Mode::Cors)
-    }
-}
-
 impl Initiator {
-    fn new(document: Option<&str>, destination: FetchDestination, mode: Mode) -> Self {
+    fn new(requester: Requester, destination: FetchDestination, mode: Mode) -> Self {
         Self {
-            document: document.and_then(|url| Url::parse(url).ok()),
+            requester,
             destination,
             mode,
             redirect: RedirectMode::Follow,
@@ -64,23 +58,25 @@ impl Initiator {
     pub(crate) fn script(document: Option<&str>, mode: Mode, redirect: RedirectMode) -> Self {
         Self {
             redirect,
-            ..Self::new(document, FetchDestination::Connect, mode)
+            ..Self::new(Requester::page(document), FetchDestination::Connect, mode)
         }
     }
 
     /// The user opening a page.
     pub(crate) fn user() -> Self {
-        Self::new(None, FetchDestination::Document, Mode::Navigate)
+        Self::new(Requester::User, FetchDestination::Document, Mode::Navigate)
     }
 
     /// An `<iframe>` on `document` loading its page.
     pub(crate) fn frame(document: &str) -> Self {
-        Self::new(Some(document), FetchDestination::Frame, Mode::Navigate)
+        let parent = Requester::page(Some(document));
+        Self::new(parent, FetchDestination::Frame, Mode::Navigate)
     }
 
     /// `document` starting a worker.
     pub(crate) fn worker(document: &str) -> Self {
-        Self::new(Some(document), FetchDestination::Worker, Mode::SameOrigin)
+        let page = Requester::page(Some(document));
+        Self::new(page, FetchDestination::Worker, Mode::SameOrigin)
     }
 
     /// `document` loading one of its resources.
@@ -90,11 +86,11 @@ impl Initiator {
             FetchDestination::Font => Mode::Cors,
             _ => Mode::NoCors,
         };
-        Self::new(document, destination, mode)
+        Self::new(Requester::page(document), destination, mode)
     }
 
-    pub(super) fn document(&self) -> Option<&Url> {
-        self.document.as_ref()
+    pub(super) fn requester(&self) -> &Requester {
+        &self.requester
     }
 
     pub(super) fn destination(&self) -> FetchDestination {
@@ -117,8 +113,7 @@ impl Initiator {
 
     /// Whether the request may go to `target` at all.
     pub(super) fn authorize(&self, target: &Url) -> Result<(), FetchError> {
-        let same_origin = |document| is_same_origin(document, target);
-        if self.mode == Mode::SameOrigin && !self.document.as_ref().is_some_and(same_origin) {
+        if self.mode == Mode::SameOrigin && !self.requester.is_same_origin(target) {
             return Err(FetchError::CapabilityDenied("not a same-origin URL"));
         }
         if self.mode == Mode::NoCors && self.redirect != RedirectMode::Follow {
@@ -140,11 +135,11 @@ impl Initiator {
     }
 
     pub(super) fn site(&self, target: &Url) -> Relation {
-        match &self.document {
-            None if self.destination == FetchDestination::Document => Relation::None,
-            Some(document) if is_same_origin(document, target) => Relation::SameOrigin,
-            Some(document) if is_same_site(document, target) => Relation::SameSite,
-            _ => Relation::CrossSite,
+        match &self.requester {
+            Requester::User => Relation::None,
+            page if page.is_same_origin(target) => Relation::SameOrigin,
+            Requester::Page(page) if is_same_site(page, target) => Relation::SameSite,
+            Requester::Page(_) | Requester::Opaque => Relation::CrossSite,
         }
     }
 
@@ -191,7 +186,7 @@ impl Initiator {
         headers.push(("sec-fetch-dest", destination.to_string()));
         headers.push(("sec-fetch-mode", mode.to_string()));
         headers.push(("sec-fetch-site", site.to_string()));
-        if self.document.is_none() && self.mode == Mode::Navigate {
+        if matches!(self.requester, Requester::User) && self.mode == Mode::Navigate {
             headers.push(("sec-fetch-user", "?1".to_string()));
         }
         headers
@@ -205,27 +200,24 @@ impl Initiator {
         target: &Url,
         method: &Method,
     ) -> (Option<String>, Option<String>) {
-        let http = |url: &Url| matches!(url.scheme(), "http" | "https");
-        let Some(document) = self
-            .document
-            .as_ref()
-            .filter(|url| http(url) && http(target))
-        else {
+        let is_http = matches!(target.scheme(), "http" | "https");
+        if !is_http || matches!(self.requester, Requester::User) {
             return (None, None);
-        };
-        let origin = document.origin().ascii_serialization();
-        let same_origin = is_same_origin(document, target);
-        let downgrade = document.scheme() == "https" && target.scheme() == "http";
-        let referer = if same_origin {
-            let mut page = document.clone();
-            page.set_fragment(None);
-            // Neither can fail: the URL has a host.
-            let _ = page.set_username("");
-            let _ = page.set_password(None);
-            Some(page.into())
-        } else {
+        }
+        let origin = self.requester.serialized_origin();
+        let same_origin = self.requester.is_same_origin(target);
+        let referer = self.requester.url().and_then(|document| {
+            if same_origin {
+                let mut page = document.clone();
+                page.set_fragment(None);
+                // Neither can fail: the URL has a host.
+                let _ = page.set_username("");
+                let _ = page.set_password(None);
+                return Some(page.into());
+            }
+            let downgrade = document.scheme() == "https" && target.scheme() == "http";
             (!downgrade).then(|| format!("{origin}/"))
-        };
+        });
         let cors = self.mode == Mode::Cors && !same_origin;
         let sends_origin = cors || !matches!(*method, Method::GET | Method::HEAD);
         (sends_origin.then_some(origin), referer)

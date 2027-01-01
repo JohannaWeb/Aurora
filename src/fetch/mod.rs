@@ -20,12 +20,15 @@ mod origin_policy_tests;
 pub(crate) mod profile;
 mod recording;
 pub mod replay;
+mod requester;
 mod resolve;
 #[cfg(feature = "v8")]
 pub(crate) mod response_type;
 
 #[cfg(test)]
 mod initiator_tests;
+#[cfg(all(test, feature = "v8"))]
+mod opaque_origin_tests;
 #[cfg(test)]
 mod policy_tests;
 #[cfg(all(test, feature = "v8"))]

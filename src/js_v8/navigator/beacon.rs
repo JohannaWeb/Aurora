@@ -5,6 +5,7 @@
 use super::super::node_create::v8_str;
 use super::super::registry::NodeRegistry;
 use super::this_navigator;
+use crate::fetch::{Mode, RedirectMode};
 
 /// The most body bytes in flight for keepalive requests
 /// <https://fetch.spec.whatwg.org/#http-network-or-cache-fetch> (step 8.10.5);
@@ -49,15 +50,13 @@ pub(super) fn send_beacon(
     let headers = content_type
         .map(|value| vec![("Content-Type".to_string(), value)])
         .unwrap_or_default();
-    let initiator = matches!(document_url.scheme(), "http" | "https")
-        .then(|| document_url.as_str().to_string());
     let capabilities = registry.capabilities.borrow().clone();
     crate::fetch::http::start_streaming_request_with_capabilities(
         url.into(),
         "POST".to_string(),
         body,
         headers,
-        initiator.as_deref(),
+        registry.script_initiator(Mode::Cors, RedirectMode::Follow),
         // The Beacon spec fetches with credentials mode "include".
         crate::fetch::http::CredentialsMode::Include,
         capabilities,

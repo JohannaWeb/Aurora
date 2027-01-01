@@ -1,7 +1,7 @@
 use super::network::members::request_options;
 use super::network::{RequestOptions, ScriptResponse, youtube_network_debug_enabled};
 use super::{ctx_network, v8_str};
-use crate::fetch::Initiator;
+use crate::fetch::{Mode, RedirectMode};
 
 pub(super) fn aurora_fetch_sync(
     scope: &mut v8::PinScope<'_, '_>,
@@ -29,22 +29,17 @@ pub(super) fn aurora_fetch_sync(
             request_headers.len()
         );
     }
-    let (doc_url, capabilities) = ctx_network(scope)
-        .map(|tasks| {
-            let tasks = tasks.borrow();
-            (
-                tasks.document_url(),
-                tasks.registry.capabilities.borrow().clone(),
-            )
-        })
-        .unwrap_or_else(|| (None, crate::identity::Capabilities::sandboxed()));
-    let initiator = Initiator::from(doc_url.as_deref());
+    let Some(registry) = ctx_network(scope).map(|tasks| tasks.borrow().registry.clone()) else {
+        return;
+    };
+    let initiator = registry.script_initiator(Mode::Cors, RedirectMode::Follow);
+    let capabilities = registry.capabilities.borrow().clone();
     let result = crate::fetch::http::fetch_response_with_capabilities(
         &url,
         &method,
         body_arg,
         &request_headers,
-        initiator.clone(),
+        &initiator,
         credentials,
         &capabilities,
     )

@@ -5,6 +5,7 @@ use super::V8Runtime;
 use crate::blitz_document::BlitzDocument;
 use crate::html::Parser;
 use crate::identity::{Capabilities, Identity, IdentityKind};
+use crate::js_engine::NavigationHost;
 
 #[path = "../rendering_tests/mod.rs"]
 mod rendering_tests;
@@ -86,6 +87,13 @@ fn blank_dom() -> crate::dom::NodePtr {
     Parser::new("<html><body></body></html>").parse_document()
 }
 
+/// An empty page of the server at that local port.
+fn page_on(port: u16) -> V8Runtime {
+    let mut runtime = V8Runtime::new(blank_dom());
+    runtime.set_document_url(&format!("http://127.0.0.1:{port}/"));
+    runtime
+}
+
 fn test_identity() -> Identity {
     Identity::new(
         "did:aurora:test",
@@ -132,7 +140,8 @@ fn spawn_body_echo_server(requests: usize) -> u16 {
     port
 }
 
-/// Serves `requests` HTTP requests with a fixed raw byte body and content-type.
+/// Serves `requests` HTTP requests with a fixed raw byte body and content-type,
+/// for pages of any origin.
 fn spawn_binary_response_server(
     requests: usize,
     content_type: &'static str,
@@ -154,7 +163,7 @@ fn spawn_binary_response_server(
             }
             write!(
                 stream,
-                "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                "HTTP/1.1 200 OK\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\naccess-control-allow-origin: *\r\nconnection: close\r\n\r\n",
                 payload.len()
             )
             .expect("respond headers");

@@ -5,7 +5,7 @@ use url::Url;
 
 use super::http::{CredentialsMode, ResponseHead};
 use super::initiator::{Initiator, Mode, RedirectMode};
-use super::origin_policy::{check_cors_response, filter_cors_response_headers, is_same_origin};
+use super::origin_policy::{check_cors_response, filter_cors_response_headers};
 
 /// <https://fetch.spec.whatwg.org/#concept-response-type>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,12 +47,12 @@ pub(crate) fn filter(
     if requested.scheme() == "data" {
         return Ok(ResponseType::Basic);
     }
-    let document = initiator.document();
+    let requester = initiator.requester();
     // The first URL on another origin: once a redirect left the page's
     // origin, the response is a cross-origin one.
     let foreign = [&requested, &answered]
         .into_iter()
-        .find(|url| document.is_some_and(|document| !is_same_origin(document, url)));
+        .find(|url| !requester.is_same_origin(url));
     if foreign.is_some() && initiator.mode() == Mode::NoCors {
         *head = ResponseHead {
             status: 0,
@@ -67,7 +67,7 @@ pub(crate) fn filter(
         None => credentials != CredentialsMode::Omit,
     };
     let checked = foreign.unwrap_or(&answered);
-    check_cors_response(document, checked, include, &head.headers).map_err(|e| e.to_string())?;
+    check_cors_response(requester, checked, include, &head.headers).map_err(|e| e.to_string())?;
     if initiator.redirect() == RedirectMode::Manual
         && matches!(head.status, 301 | 302 | 303 | 307 | 308)
     {
@@ -79,7 +79,7 @@ pub(crate) fn filter(
         };
         return Ok(ResponseType::OpaqueRedirect);
     }
-    head.headers = filter_cors_response_headers(document, checked, include, &head.headers);
+    head.headers = filter_cors_response_headers(requester, checked, include, &head.headers);
     Ok(match foreign {
         Some(_) => ResponseType::Cors,
         None => ResponseType::Basic,

@@ -79,7 +79,7 @@ fn denied_http_fetches_never_touch_transport_or_warm_cache() {
                 "GET",
                 None,
                 &[],
-                None,
+                &Initiator::user(),
                 CredentialsMode::Include,
                 &caps
             ),
@@ -90,7 +90,7 @@ fn denied_http_fetches_never_touch_transport_or_warm_cache() {
             "GET".into(),
             None,
             vec![],
-            None,
+            Initiator::user(),
             CredentialsMode::Include,
             caps,
         );
@@ -181,7 +181,7 @@ fn redirect_to_file_scheme_is_blocked_by_policy() {
         "GET",
         None,
         &[],
-        None,
+        &Initiator::user(),
         CredentialsMode::Include,
         &caps,
     )

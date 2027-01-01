@@ -186,7 +186,7 @@ pub fn start_streaming_request_with_capabilities(
     method: String,
     body: Option<Vec<u8>>,
     headers: Vec<(String, String)>,
-    initiator: impl Into<Initiator>,
+    initiator: Initiator,
     credentials: CredentialsMode,
     capabilities: Capabilities,
 ) -> StreamingRequest {
@@ -195,7 +195,7 @@ pub fn start_streaming_request_with_capabilities(
         method,
         body,
         headers,
-        initiator.into(),
+        initiator,
         credentials,
         capabilities,
         STREAM_BUFFER_BUDGET_BYTES,
@@ -228,7 +228,7 @@ pub(crate) fn start_streaming_request_with_budget(
         return StreamingRequest::from_ready(Err(err.to_string()));
     }
 
-    let include = credentials.allows(initiator.document().map(Url::as_str), &parsed);
+    let include = credentials.allows(initiator.requester(), &parsed);
     if let Some(replayed) = crate::fetch::replay::serve(&method, &url, body.as_deref()) {
         if include && let Ok(response) = &replayed {
             crate::fetch::cookies::store_response_headers(&url, &response.headers);

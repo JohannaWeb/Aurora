@@ -14,6 +14,7 @@ use super::origin_policy::{
     check_mixed_content, filter_cors_response_headers, redact_sensitive_header,
 };
 use super::profile::ProfileContext;
+use super::requester::Requester;
 use crate::identity::Capabilities;
 
 #[test]
@@ -87,24 +88,24 @@ fn profiles_isolate_cookies_http_cache_and_storage_with_empty_defaults() {
 
 #[test]
 fn cors_check_and_header_filtering_enforce_origin_and_credentials_rules() {
-    let initiator = Url::parse("https://app.example/page").unwrap();
+    let initiator = Requester::page(Some("https://app.example/page"));
     let same = Url::parse("https://app.example/api").unwrap();
     let cross = Url::parse("https://api.other.example/data").unwrap();
 
     // Same-origin always passes without ACAO.
-    assert!(check_cors_response(Some(&initiator), &same, true, &[]).is_ok());
+    assert!(check_cors_response(&initiator, &same, true, &[]).is_ok());
 
     // Cross-origin without ACAO is blocked.
     assert!(matches!(
-        check_cors_response(Some(&initiator), &cross, false, &[]),
+        check_cors_response(&initiator, &cross, false, &[]),
         Err(OriginPolicyError::Cors(_))
     ));
 
     // Wildcard passes without credentials, fails with credentials.
     let wildcard = vec![("access-control-allow-origin".to_string(), "*".to_string())];
-    assert!(check_cors_response(Some(&initiator), &cross, false, &wildcard).is_ok());
+    assert!(check_cors_response(&initiator, &cross, false, &wildcard).is_ok());
     assert!(matches!(
-        check_cors_response(Some(&initiator), &cross, true, &wildcard),
+        check_cors_response(&initiator, &cross, true, &wildcard),
         Err(OriginPolicyError::Cors(_))
     ));
 
@@ -127,9 +128,9 @@ fn cors_check_and_header_filtering_enforce_origin_and_credentials_rules() {
         ),
         ("set-cookie".to_string(), "a=1".to_string()),
     ];
-    assert!(check_cors_response(Some(&initiator), &cross, true, &cred_headers).is_ok());
+    assert!(check_cors_response(&initiator, &cross, true, &cred_headers).is_ok());
 
-    let filtered = filter_cors_response_headers(Some(&initiator), &cross, true, &cred_headers);
+    let filtered = filter_cors_response_headers(&initiator, &cross, true, &cred_headers);
     let names: Vec<&str> = filtered.iter().map(|(k, _)| k.as_str()).collect();
     assert!(names.contains(&"content-type"));
     assert!(names.contains(&"x-public"));
@@ -138,18 +139,58 @@ fn cors_check_and_header_filtering_enforce_origin_and_credentials_rules() {
 }
 
 #[test]
+fn only_a_page_with_a_web_origin_has_a_site_of_its_own() {
+    let url = |text: &str| Url::parse(text).unwrap();
+    let addresses = [
+        None,
+        Some(""),
+        Some("not a url"),
+        Some("about:blank"),
+        Some("about:srcdoc"),
+        Some("data:text/html,<p>"),
+        Some("DATA:text/html,<p>"),
+        Some("file:///home/me/page.html"),
+        Some("blob:https://a.example/1"),
+        Some("javascript:1"),
+        Some("ftp://a.example/"),
+    ];
+    let mut strangers: Vec<_> = addresses.into_iter().map(Requester::page).collect();
+    // Nothing shows a script what the user asked for. If something did, it
+    // wouldn't get more than a stranger.
+    strangers.push(Requester::User);
+    let secret = [("x-secret".to_string(), "1".to_string())];
+    for page in strangers {
+        for target in ["https://a.example/", "file:///home/me/page.html", "data:,x"] {
+            let target = url(target);
+            assert!(!page.is_same_origin(&target), "{page:?} {target}");
+            assert!(check_cors_response(&page, &target, false, &[]).is_err());
+            assert!(filter_cors_response_headers(&page, &target, false, &secret).is_empty());
+        }
+        assert_eq!(page.serialized_origin(), "null");
+    }
+    let page = Requester::page(Some("https://a.example/page"));
+    assert!(page.is_same_origin(&url("https://a.example/")));
+    for other in [
+        "http://a.example/",
+        "https://a.example:8443/",
+        "https://b.a.example/",
+    ] {
+        assert!(!page.is_same_origin(&url(other)), "{other}");
+    }
+}
+
+#[test]
 fn mixed_content_csp_and_sensitive_header_redaction() {
+    let https_page = Requester::page(Some("https://secure.example/"));
     let https_doc = Url::parse("https://secure.example/").unwrap();
     let http_remote = Url::parse("http://insecure.example/a.js").unwrap();
     let http_loopback = Url::parse("http://127.0.0.1:8080/a.js").unwrap();
 
     assert!(matches!(
-        check_mixed_content(Some(&https_doc), &http_remote, FetchDestination::Script),
+        check_mixed_content(&https_page, &http_remote, FetchDestination::Script),
         Err(OriginPolicyError::MixedContent(_))
     ));
-    assert!(
-        check_mixed_content(Some(&https_doc), &http_loopback, FetchDestination::Script).is_ok()
-    );
+    assert!(check_mixed_content(&https_page, &http_loopback, FetchDestination::Script).is_ok());
 
     let csp = ContentSecurityPolicy::parse(
         "default-src 'self'; script-src https://cdn.example.com; connect-src 'none'",

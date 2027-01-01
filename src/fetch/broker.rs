@@ -11,6 +11,7 @@ use std::io::{self, Read, Write};
 use serde_json::{Value, json};
 use url::Url;
 
+use super::initiator::{Initiator, Mode, RedirectMode};
 use super::origin_policy::{FetchDestination, check_mixed_content};
 use super::profile::ProfileContext;
 use crate::identity::Capabilities;
@@ -305,9 +306,10 @@ impl BrokerService {
                 reason: err.to_string(),
             };
         }
-        let doc_parsed = document_url.and_then(|u| Url::parse(u).ok());
+        // A renderer that doesn't name its page gets to see no more for it.
+        let initiator = Initiator::script(document_url, Mode::Cors, RedirectMode::Follow);
         if let Err(err) =
-            check_mixed_content(doc_parsed.as_ref(), &parsed, FetchDestination::Connect)
+            check_mixed_content(initiator.requester(), &parsed, FetchDestination::Connect)
         {
             return BrokerResponse::FetchDenied {
                 request_id,
@@ -320,7 +322,7 @@ impl BrokerService {
             method,
             body_opt,
             headers,
-            document_url,
+            &initiator,
             super::http::CredentialsMode::SameOrigin,
             &self.capabilities,
         ) {
