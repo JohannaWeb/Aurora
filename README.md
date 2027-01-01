@@ -1,115 +1,124 @@
 # Aurora
 
-Sustained playback demo
+**A new browser engine in Rust, built by composition.**
 
 https://github.com/user-attachments/assets/22b8776d-7f95-4444-ac61-a9215a66fce6
 
-**Aurora plays YouTube videos for sustained periods, with picture and sound.**
-Pass it a watch page:
+Aurora takes the best open parts there are and makes one engine out of them: V8
+runs the JavaScript, Stylo and Blitz do style and layout, Vello paints, and
+FFmpeg decodes. What makes them a browser is Aurora's own: one DOM that all of
+them share, the Web APIs, the event loop, loading, media playback, permissions,
+and a window with tabs.
+
+It plays YouTube videos at full length and live streams on Twitch, with picture
+and sound:
 
 ```bash
-scripts/vendor_patches.py apply   # once, see "Run"
+scripts/vendor_patches.py apply   # once, see "Build and run"
 cargo run --release -- "https://www.youtube.com/watch?v=9Y8OA70vmeY"
 ```
 
 <img width="2133" height="1199" alt="image" src="https://github.com/user-attachments/assets/0e0eb8f1-aef0-4e13-8570-df571a50e354" />
 
+Aurora is experimental and made by one person. It isn't ready to be your everyday
+browser: read [Known Limits](#known-limits) before you log in anywhere.
 
-Aurora is an experimental browser engine in Rust. It is a crate and a binary
-that load pages from a URL, a string or a fixture, run their JavaScript, lay
-them out, and show them in a native window or write them to an image file.
+## Why composition
 
-It is not a production browser, a spec-complete engine, or a from-scratch
-implementation of every browser subsystem. Aurora integrates the hard parts it
-needs: V8 for JavaScript, Blitz and Stylo for CSS and layout, Vello and WGPU for
-painting, FFmpeg for decoding, and reqwest/rustls for the network. The
-Aurora-owned work is what turns those into a browser: the DOM and Web APIs, the
-event loop, frames, media playback, the capability model, and the window.
+Most engines are written as a whole. Aurora starts from the other end: many of
+the hardest parts of a browser already exist as good open source libraries, so
+the work goes into making them act as one.
 
-## Current Status
+That is harder than it sounds. When a script changes a single node, style,
+layout, painting, hit testing and events all have to agree on what happened, and
+no library gives you that by itself. That agreement is what Aurora is about.
 
-- Package: `aurora-engine`; import path: `aurora`.
-- Binary: `aurora`.
-- Rust: edition 2024, version 1.102 or newer. `rust-toolchain.toml` pins the
-  nightly that rustup installs.
-- JavaScript: V8, with a separate context for each window and same-origin frame.
-- Rendering: Blitz and Stylo do style and layout, Vello and WGPU paint. Headless
-  renders use the same path offscreen.
-- Fetching: `http://`, `https://`, `file://` and `data:`. The runner refuses
-  `file://` unless it is started with `--allow-workspace-read`.
-- Public API: a small facade at the crate root: `Browser`, `BrowserBuilder`,
-  `Page`, `Capabilities`, `FileAccess` and `Error`.
-- YouTube: public videos play on the watch page, signed out, through Media
-  Source Extensions. On 24 December 2026 a 59:32 video played from start to end
-  in a window at 720p, with no break in the sound, no reload and 1.5% of frames
-  dropped. The picture can still freeze for a few seconds during long playback.
+| Part | Comes from | What Aurora adds |
+| --- | --- | --- |
+| JavaScript | V8 | Windows, frames and workers, the event loop, custom element reactions, and bindings generated from WebIDL (`idl/`) |
+| DOM and layout | Blitz, with Taffy and Parley | Shadow DOM, slots, fragments, templates and animation events, as patches to Blitz; the DOM interfaces scripts see |
+| Style | Stylo, the style engine of Firefox and Servo | Styles made by scripts, more media features |
+| HTML parsing | html5ever | Scripts and frames that start in the right order |
+| Painting | Vello and wgpu | Video frames, selections, the browser's own controls |
+| Media | FFmpeg and cpal | Media Source Extensions, buffering, and keeping picture and sound together |
+| Network | reqwest and rustls | Cache, cookies, CORS, mixed content rules, recording and replay |
+| Window | winit | Tabs, address bar, history, text input and the clipboard. The interface is written in Dioxus and drawn by Aurora itself |
 
-The main technical debt is that some Web APIs are still written in JavaScript
-instead of Rust, and that every page exists twice: in Aurora's own DOM, which
-scripts use, and in Blitz's. Both are being removed step by step.
+### One DOM
 
-## Embedding API
+Every page is one Blitz document. Scripts hold handles to its nodes, and the
+renderer draws those same nodes, so there is no second tree to copy changes to
+and nothing that can fall out of step. If Blitz or Stylo panics in the middle of
+a change, Aurora catches it and rebuilds the page from its nodes.
 
-```rust
-use aurora::{Browser, Capabilities};
+### Patched crates
 
-let browser = Browser::builder()
-    .capabilities(Capabilities::sandboxed())
-    .build();
+Aurora builds against patched copies of `blitz-dom`, `blitz-paint`, `stylo`,
+`stylo_atoms` and `fontique`. The patches are small, separate commits in
+[`scripts/patches/`](scripts/patches/README.md), and each one says why it exists
+and when it can go.
 
-let page = browser.load_html("<h1>Hello, Aurora</h1>");
-let png = page.render_png(800, 600).unwrap();
-std::fs::write("hello.png", png).unwrap();
-```
+## What works
 
-`Browser::load_html` loads in-memory HTML, and `Browser::load_url` fetches a
-page. Both are sandboxed by default: network and local file access are off until
-`Capabilities` grants them, and `load_url` returns `Error::CapabilityDenied`
-otherwise.
+- **YouTube**, signed out: home, search, channels and the watch page. A 59:32
+  video has played from start to end in a window at 720p, with no break in the
+  sound.
+- **Twitch**, signed out: the start page, channels and live streams.
+- **Web components:** custom elements, real Shadow DOM and slots.
+- **Pages with many scripts:** same-origin iframes with their own windows,
+  messaging, and dedicated web workers on threads of their own.
+- **Typing:** text fields with a caret, selections, undo, copy, cut and paste.
+  The text of a page can be selected and copied too.
+- **A browser window:** tabs in a sidebar, favorite sites as tiles, session
+  history, fullscreen and media keys.
+- **Headless use:** screenshots without a window, and a small Rust API.
 
-## Architecture
+### Web Platform Tests
 
-| Area | Current implementation |
-|------|------------------------|
-| Runner | CLI parsing, startup pipeline, script loading, screenshots |
-| Window | `winit` event loop, tabs, address bar, session history, input. The browser chrome is written in Dioxus and drawn by Aurora itself |
-| JavaScript | V8 runtime in `src/js_v8`, behind the `JsRuntime` trait |
-| Web APIs | Bindings generated from the WebIDL in `idl/`, plus native Rust interfaces. The rest are scripts in `src/js_polyfills` that are being replaced |
-| Style and layout | `blitz-dom` with Stylo, Taffy and Parley, kept in step with Aurora's DOM |
-| Painting | `blitz-paint` with Vello and WGPU |
-| Networking | reqwest/rustls with an HTTP cache, cookies, CORS and `Sec-Fetch-*` headers |
-| Media | Media Source Extensions and direct playback of URLs and Blobs, decoded with FFmpeg, with audio output (`media-ffmpeg`, on by default) |
+Aurora scores **about 54%** on the whole suite: 53.6% ± 2.4, estimated on
+1 January 2027 from 1,110 test files picked at random. What Aurora can't run
+counts as failed.
 
-Aurora builds against patched copies of `blitz-dom`, `blitz-paint`, `stylo` and
-`fontique`. The patches are in `scripts/patches/`.
+| Part of the suite | Score |
+| --- | --- |
+| The JavaScript language, which is mostly V8's work | 92% |
+| Everything else | 26% |
+| **All of it** | **54%** |
 
-## What Works Best
-
-- Playing public YouTube videos from their watch page.
-- Rendering YouTube's home, search and channel pages, signed out.
-- Custom elements, Shadow DOM and slots, as large component-based sites use them.
-- Same-origin iframes with their own window, scripts and messaging.
-- Loading simple pages and local fixtures, and taking screenshots of them.
+For comparison, Servo has 74% of the whole suite, Ladybird 84% and Chrome 91%, by
+the results published on [wpt.fyi](https://wpt.fyi) in December 2026.
 
 ## Known Limits
 
-Aurora does not yet claim:
+**Security.** Aurora isn't hardened for hostile pages. Everything runs in one
+process, without a sandbox from the operating system. Don't use it for accounts
+that matter to you. [SECURITY.md](SECURITY.md) has the details and says how to
+report a problem.
 
-- robust security isolation suitable for hostile content: pages run in the
-  browser's own process, without an operating system sandbox;
-- full YouTube navigation or account state;
-- playback of every YouTube video: live streams, DRM-protected videos and
-  signed-in playback are untested or unsupported, some frames can be dropped, and
-  a change on YouTube's side can break playback;
-- cross-origin iframes, or complete layout and painting inside iframes;
-- workers, service workers, IndexedDB, WebRTC, Web Audio or DRM;
-- complete DOM, CSS, form, storage or navigation behavior;
-- Web Platform Tests compliance: on 24 December 2026 it passed 6,135 of 9,884
-  subtests in `dom/nodes` and `dom/events`.
+**Not there yet:**
+
+- JavaScript modules: `<script type="module">` is skipped, and many newer sites
+  need it;
+- `WebSocket`, so there is no live chat;
+- `contenteditable`, which message boxes and editors are often made of;
+- a canvas that draws, and WebGL;
+- cross-origin iframes;
+- shared workers, service workers, IndexedDB, WebRTC, Web Audio and DRM.
+
+**Rough edges:**
+
+- A busy page also stops the window, because both share a thread. The picture
+  can freeze for a few seconds during long playback.
+- Only the active tab runs, and tabs are gone when the window closes.
+- Inline elements report a size of zero to scripts.
+- Some Web APIs are still written in JavaScript (`src/js_polyfills`) and are
+  being replaced by Rust.
+- A change on a site's side can break what works today.
 
 ## Requirements
 
-Aurora is developed on Linux. On Debian or Ubuntu the build needs:
+Aurora is developed on Linux. macOS and Windows haven't been tested. On Debian or
+Ubuntu the build needs:
 
 ```bash
 sudo apt-get install \
@@ -123,152 +132,62 @@ sudo apt-get install \
 
 The last two lines are for media, which needs FFmpeg 6.0 or newer (Ubuntu 24.04,
 Debian 13). To build without media, use `--no-default-features --features v8`.
-The first build also downloads a prebuilt V8.
 
-## Run
+You also need [rustup](https://rustup.rs). It installs the nightly compiler that
+`rust-toolchain.toml` asks for. The first build downloads a prebuilt V8.
 
-Build the patched crates once before the first `cargo` command, and again after
-pulling a change to `scripts/patches/` (it is a no-op otherwise):
+## Build and run
+
+Patch the crates before the first build, and again after pulling a change to
+`scripts/patches/`. It does nothing when they are up to date:
 
 ```bash
 scripts/vendor_patches.py apply
 ```
 
-```bash
-# Bundled demo page
-cargo run
+Then open something. Use a release build for real sites, because debug builds are
+slow:
 
-# A real site; use a release build, debug builds are slow
+```bash
 cargo run --release -- https://example.com/
 
-# Run a fixture from fixtures/<name>/index.html
-cargo run -- --fixture google-homepage
-cargo run -- --fixture aurora-search
-cargo run -- --fixture demo
+# The demo page that comes with Aurora
+cargo run
 
-# Local files require explicit workspace-read permission in the runner
+# A page from fixtures/<name>/index.html
+cargo run -- --fixture google-homepage
+
+# A local file, which needs permission
 cargo run -- --allow-workspace-read file:///absolute/path/to/page.html
 
-# Debug dumps
+# Print the DOM and the layout
 cargo run -- --fixture google-homepage --debug-dom --debug-layout
 ```
 
-If no display server is available, the runner skips window creation unless a
-screenshot path is provided.
-
-In the window, `Ctrl+L` edits the address, `Ctrl+T` and `Ctrl+W` open and close
-tabs, `Ctrl+Tab` switches between them, `Alt+Left` and `Alt+Right` go back and
-forward, and `F11` toggles fullscreen. Media keys control the page's player.
+| Keys | |
+| --- | --- |
+| `Ctrl+L` | Edit the address |
+| `Ctrl+T`, `Ctrl+W` | Open or close a tab |
+| `Ctrl+Tab`, `Ctrl+Shift+Tab` | Next or previous tab |
+| `Alt+Left`, `Alt+Right` | Back or forward |
+| `F11` | Fullscreen |
+| Media keys | Control the page's player |
 
 Cookies and `localStorage` are kept in `~/.local/share/aurora/profiles/`. Set
 `AURORA_PROFILE=<name>` to use a separate profile.
 
-## AppImage
+### AppImage
 
-`scripts/build_appimage.py` packs Aurora into one file that runs on other x86-64
-Linux computers without building anything:
-
-```bash
-scripts/build_appimage.py   # target/appimage/Aurora-<version>-x86_64.AppImage
-```
-
-It needs `nasm`, `meson` and `ninja`. The computer it runs on needs a Vulkan
-driver and a glibc at least as new as the one it was built with. Logs go to
+`make appimage` packs Aurora into one file that runs on other x86-64 Linux
+computers: `target/appimage/Aurora-<version>-x86_64.AppImage`. Building it needs
+`nasm`, `meson` and `ninja`. The computer it runs on needs a Vulkan driver and a
+glibc at least as new as the one it was built with. Logs go to
 `~/.local/state/aurora/logs`.
 
-## Screenshots
-
-```bash
-# Write one render
-AURORA_SCREENSHOT=tests/screenshots/google-homepage.png \
-  cargo run -- --fixture google-homepage
-
-# Makefile helpers
-make screenshot FIXTURE=google-homepage
-make mockup-screenshot
-make all-renders
-```
-
-The screenshot helpers set viewport and output dimensions through environment
-variables such as `AURORA_VIEWPORT_WIDTH`, `AURORA_VIEWPORT_HEIGHT`,
-`AURORA_SCREENSHOT_WIDTH`, and `AURORA_SCREENSHOT_HEIGHT`.
-
-Generated fixture renders live under `tests/screenshots/`.
-
-## Recording network traffic
-
-```bash
-AURORA_RECORD=/tmp/aurora-capture cargo run --release -- "https://www.youtube.com/"
-```
-
-Every HTTP(S) exchange is written to the directory: `index.jsonl` lists the
-requests in order (method, URL, status, headers, body path), and `bodies/`
-holds each distinct request and response body once. Recordings can contain
-cookies and other server data, so keep them out of the repository.
-
-```bash
-AURORA_REPLAY=/tmp/aurora-capture cargo run --release -- "https://www.youtube.com/"
-```
-
-Replay answers every request from the recording, matching on method, URL and
-request body, and never touches the network. A request that is not in the
-recording fails and is printed as a `replay miss`. Under replay, `Math.random` uses a
-fixed seed and `Date` starts at the recording's earliest `Date` response
-header. Timers, `requestAnimationFrame` and `Date` run on a virtual clock that
-moves only when the event loop waits, so two headless replays of a capture fire
-the same callbacks in the same order however fast the machine is. In a window
-the clock follows real time from the moment the window opens.
-
-## YouTube scorecard
-
-```bash
-make yt-capture                       # record pages into .captures/ (live network)
-make yt-scorecard JSON=score.json     # replay them offline and print a table
-make yt-scorecard BASELINE=score.json # same, flagging any page that got worse
-```
-
-The pages are listed in `scripts/scorecard/pages.txt`. Each run replays the
-captures with `AURORA_REPLAY`, so results are identical from run to run, and
-`scripts/scorecard/probe.js` measures the composed tree (shadow roots
-included): elements, visible text, result items, distinct and duplicated
-videos, items misplaced directly under a shadow root, zero-size items, and page
-height. JS errors and replay misses come from the log. Captures hold anonymous visitor
-cookies and IP-derived locale, so `.captures/` is ignored by git.
-
-The scorecard exits nonzero for crashes, timeouts, launch failures, or missing
-or invalid probe metrics, even without a baseline. The table includes each
-process's exit status, and `--json` preserves results from failed runs. With a
-baseline, missing pages also fail the comparison. To compare only selected
-captures, run `scripts/yt_scorecard.py --baseline score.json yt-search`;
-unknown capture names are rejected before replay starts.
-
-Run the scorecard tooling tests with
-`python3 -B -m unittest discover -s scripts -p 'test_*.py'`.
-
-## Tests
-
-```bash
-# Library tests; run them on one thread
-cargo test --lib -- --test-threads=1
-
-# Visual regression tests
-make check-snapshots
-
-# Refresh visual snapshots
-make update-snapshots
-
-# Web Platform Tests: fetch the pinned checkout once, then compare with
-# tests/wpt/expectations/
-make wpt-fetch
-make wpt WPT_PATHS="dom/nodes shadow-dom"
-```
-
-## Docker
+### Docker
 
 ```bash
 docker build -t aurora .
-docker run --rm aurora --fixture google-homepage
-
 mkdir -p /tmp/aurora-renders
 docker run --rm \
   -e AURORA_SCREENSHOT=/out/google-homepage.png \
@@ -276,26 +195,107 @@ docker run --rm \
   aurora --fixture google-homepage
 ```
 
-The image copies the release binary plus `fixtures/`.
+## Use it as a library
 
-## Longer-Term Direction
+The package is called `aurora-engine` and is imported as `aurora`:
 
-Aurora is being shaped toward a capability-gated, user-owned browser surface.
-The longer-term direction includes DID-native identity, AT Protocol integration,
-and stronger explicit authority boundaries for local and remote resources.
-Those are goals, not completed product claims.
+```rust
+use aurora::{Browser, Capabilities};
+
+let browser = Browser::builder()
+    .capabilities(Capabilities::sandboxed())
+    .build();
+
+let page = browser.load_html("<h1>Hello, Aurora</h1>");
+let png = page.render_png(800, 600).unwrap();
+std::fs::write("hello.png", png).unwrap();
+```
+
+Pages get no access to the network or to local files until `Capabilities` grants
+it. Without it, `Browser::load_url` returns `Error::CapabilityDenied`.
+
+## Development
+
+[CONTRIBUTING.md](CONTRIBUTING.md) has the conventions and says where help is
+most useful.
+
+### Tests
+
+```bash
+# Unit tests; run them on one thread
+cargo test --lib -- --test-threads=1
+
+# Compare renderings with stored pictures, or store new ones
+make check-snapshots
+make update-snapshots
+
+# Web Platform Tests: fetch them once, then compare with tests/wpt/expectations/
+make wpt-fetch
+make wpt WPT_PATHS="dom/nodes shadow-dom"
+
+# Tests of the scripts
+python3 -B -m unittest discover -s scripts -p 'test_*.py'
+```
+
+### Screenshots
+
+```bash
+AURORA_SCREENSHOT=/tmp/page.png cargo run --release -- https://example.com/
+make screenshot FIXTURE=google-homepage   # into tests/screenshots/
+```
+
+`AURORA_VIEWPORT_WIDTH`, `AURORA_VIEWPORT_HEIGHT`, `AURORA_SCREENSHOT_WIDTH` and
+`AURORA_SCREENSHOT_HEIGHT` set the sizes.
+
+### Recording and replay
+
+Aurora can record everything a page loads and play it back without the network,
+which makes a bug on a live site repeatable:
+
+```bash
+AURORA_RECORD=/tmp/capture cargo run --release -- "https://www.youtube.com/"
+AURORA_REPLAY=/tmp/capture cargo run --release -- "https://www.youtube.com/"
+```
+
+`index.jsonl` lists the requests, and `bodies/` holds what was sent and received.
+In a replay, `Math.random` has a fixed seed and time runs on a virtual clock, so
+two headless runs fire the same callbacks in the same order. In a window, the
+clock follows real time. A request that isn't in the recording fails and is
+printed as a `replay miss`.
+
+**Recordings can contain cookies and other private data.** Keep them out of the
+repository.
+
+### YouTube scorecard
+
+```bash
+make yt-capture                       # record the pages (live network)
+make yt-scorecard JSON=score.json     # replay them and print a table
+make yt-scorecard BASELINE=score.json # the same, and report what got worse
+```
+
+It counts what a page shows: elements, text, videos, and items that are missing,
+doubled, misplaced or without a size. The pages are in
+`scripts/scorecard/pages.txt`, and the recordings go to `.captures/`, which git
+ignores. Crashes, timeouts and missing results make it fail, also without a
+baseline.
 
 ## Roadmap
 
-The near-term work is narrower:
+1. **One DOM** for scripts and the renderer. Done on 1 January 2027.
+2. **Security:** fix what is known, then give each site a process of its own with
+   a sandbox from the operating system.
+3. **JavaScript modules**, `contenteditable` and `WebSocket`, which open up many
+   more sites.
+4. **A parallel renderer:** pages on their own threads, so that a busy page never
+   stops the window.
+5. **Tabs** that survive a restart, workspaces and split view.
+6. **A general-purpose browser**, area by area, measured with the Web Platform
+   Tests.
 
-1. Smooth out long playback: find what makes the page hang for up to ten
-   seconds while the sound plays on.
-2. Replace the remaining JavaScript polyfills with native Rust.
-3. Finish iframes: layout and painting, cross-origin documents, and moving nodes
-   between documents.
-4. Retire the older layout path.
-5. Broaden navigation, forms and input beyond the pages tested today.
+Further out, Aurora is meant to become a browser that belongs to its user, with
+explicit permissions, decentralized identity (DIDs) and the AT Protocol. Those
+are goals, not features.
 
 ## License
 
