@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use crate::dom::{DoctypeData, Node, NodePtr};
+use crate::dom::{Attributes, DoctypeData, DocumentMode, Node, NodePtr, edit};
 
 use super::bindings::function;
 use super::dom_exception::throw_dom_exception;
@@ -98,16 +98,29 @@ fn this_implementation(
     scope.get_current_context().get_slot::<NodeRegistry>()
 }
 
-/// The tree of a new HTML document.
-fn html_document(title: Option<String>) -> NodePtr {
-    let title = title.map(|text| Node::element("title", vec![Node::text(text)]));
-    let head = Node::element("head", title.into_iter().collect());
-    let body = Node::element("body", vec![]);
-    let doctype = Node::doctype(DoctypeData {
+/// The tree of a new HTML document that a script of `page` makes.
+fn html_document(page: &NodePtr, title: Option<String>) -> NodePtr {
+    let element = |name: &str, children| {
+        let element = page.new_html_element(name, Attributes::default());
+        let _ = edit::replace_children(&element, children);
+        element
+    };
+    let title = title.map(|text| element("title", vec![page.new_text(text)]));
+    let head = element("head", title.into_iter().collect());
+    let html = element("html", vec![head, element("body", vec![])]);
+    let doctype = page.new_doctype(DoctypeData {
         name: "html".into(),
         ..Default::default()
     });
-    Node::document(vec![doctype, Node::element("html", vec![head, body])])
+    let document = page.new_document(DocumentMode::NoQuirks);
+    let _ = edit::replace_children(&document, vec![doctype, html]);
+    document
+}
+
+/// The document of the window whose `DOMImplementation` this is.
+fn page_of(registry: &NodeRegistry) -> NodePtr {
+    let page = registry.document.borrow().clone();
+    page.unwrap_or_else(|| Node::document(Vec::new()))
 }
 
 /// <https://dom.spec.whatwg.org/#dom-domimplementation-createhtmldocument>
@@ -128,7 +141,7 @@ fn create_html_document(
         };
         Some(title.to_rust_string_lossy(scope))
     };
-    let document = html_document(title);
+    let document = html_document(&page_of(&registry), title);
     let wrapper = create_js_node(scope, document.clone(), &registry, &document);
     retval.set(wrapper.into());
 }
@@ -159,7 +172,7 @@ fn create_document_type(
         let message = format!("'{name}' is not a valid doctype name.");
         return throw_dom_exception(scope, "InvalidCharacterError", &message);
     }
-    let doctype = Node::doctype(DoctypeData {
+    let doctype = page_of(&registry).new_doctype(DoctypeData {
         name,
         public_id,
         system_id,

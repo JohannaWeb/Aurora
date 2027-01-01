@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use crate::dom::{Attributes, Node, NodeKind, NodePtr};
+use crate::dom::{Attributes, NodeKind, NodePtr};
 use crate::js_v8::bindings::{DocumentTreeMembers, DocumentTypeMembers, Fallible};
 use crate::js_v8::node_create::track_fragment;
 use crate::js_v8::registry::NodeRegistry;
@@ -113,7 +113,7 @@ impl DocumentTreeMembers for Dom {
                 let Some(head) = html_child(this, |child| child.is_tag("head")) else {
                     return Ok(());
                 };
-                let title = Node::element("title", vec![]);
+                let title = this.new_html_element("title", Attributes::default());
                 mutation::apply_dom_mutation(
                     registry,
                     mutation::DomMutation::AppendChild {
@@ -139,10 +139,10 @@ impl DocumentTreeMembers for Dom {
     fn create_element(
         _: Scope,
         registry: &Rc<NodeRegistry>,
-        _: &NodePtr,
+        this: &NodePtr,
         local_name: String,
     ) -> Fallible<NodePtr> {
-        let node = Node::element(local_name.to_ascii_lowercase(), vec![]);
+        let node = this.new_html_element(local_name.to_ascii_lowercase(), Attributes::default());
         Ok(created(registry, node))
     }
 
@@ -150,12 +150,12 @@ impl DocumentTreeMembers for Dom {
     fn create_element_ns(
         _: Scope,
         registry: &Rc<NodeRegistry>,
-        _: &NodePtr,
+        this: &NodePtr,
         namespace: Option<String>,
         qualified_name: String,
     ) -> Fallible<NodePtr> {
         let name = element_name(namespace, &qualified_name)?;
-        let node = Node::element_named(name, Attributes::default(), vec![]);
+        let node = this.new_element(name, Attributes::default());
         Ok(created(registry, node))
     }
 
@@ -164,7 +164,7 @@ impl DocumentTreeMembers for Dom {
         registry: &Rc<NodeRegistry>,
         this: &NodePtr,
     ) -> Fallible<NodePtr> {
-        let fragment = Node::document_fragment(vec![]);
+        let fragment = this.new_fragment();
         track_fragment(scope, registry, this, &fragment);
         Ok(fragment)
     }
@@ -172,19 +172,19 @@ impl DocumentTreeMembers for Dom {
     fn create_text_node(
         _: Scope,
         _: &Rc<NodeRegistry>,
-        _: &NodePtr,
+        this: &NodePtr,
         data: String,
     ) -> Fallible<NodePtr> {
-        Ok(Node::text(data))
+        Ok(this.new_text(data))
     }
 
     fn create_comment(
         _: Scope,
         _: &Rc<NodeRegistry>,
-        _: &NodePtr,
+        this: &NodePtr,
         data: String,
     ) -> Fallible<NodePtr> {
-        Ok(Node::comment(data))
+        Ok(this.new_comment(data))
     }
 
     /// Hit-tests the layout, which only the page has.

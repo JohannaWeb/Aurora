@@ -11,12 +11,8 @@ use crate::runner::scripts::is_classic_script_type;
 
 /// What the parser would meet next, in tree order.
 pub(in crate::js_v8) enum Step {
-    Script(usize),
+    Script(NodePtr),
     Frame(u32),
-}
-
-fn key(node: &NodePtr) -> usize {
-    node.address()
 }
 
 /// Holds back every pending frame that follows a script of the document.
@@ -29,7 +25,7 @@ pub(super) fn hold(registry: &NodeRegistry, document: &NodePtr) {
     for node in document.subtree() {
         if node.is_script() {
             if is_classic_script_type(node.attribute("type").as_deref()) {
-                steps.push_back(Step::Script(key(&node)));
+                steps.push_back(Step::Script(node));
             }
         } else if node.is_tag("iframe")
             && !steps.is_empty()
@@ -48,10 +44,9 @@ pub(super) fn hold(registry: &NodeRegistry, document: &NodePtr) {
 /// The parser is about to run `script`: the frames before it can start.
 pub(super) fn reached(registry: &NodeRegistry, script: &NodePtr) {
     let mut steps = registry.parser_frames.borrow_mut();
-    let script = key(script);
     let Some(position) = steps
         .iter()
-        .position(|step| matches!(step, Step::Script(key) if *key == script))
+        .position(|step| matches!(step, Step::Script(node) if node == script))
     else {
         return;
     };

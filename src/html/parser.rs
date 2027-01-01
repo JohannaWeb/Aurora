@@ -19,7 +19,8 @@ impl<'a> Parser<'a> {
     }
 
     pub fn parse_document(&mut self) -> NodePtr {
-        let sink = AuroraTreeSink::new();
+        let page = Node::document_with_mode(Vec::new(), DocumentMode::NoQuirks);
+        let sink = AuroraTreeSink::new(page);
         let mut bytes = Cursor::new(self.source.as_bytes());
         parse_document(sink, ParseOpts::default())
             .from_utf8()
@@ -28,10 +29,15 @@ impl<'a> Parser<'a> {
     }
 
     /// Parses the source as the contents of an element named `context`, which
-    /// may have a `<form>` around it.
+    /// may have a `<form>` around it. The result is for the page of `node`.
     /// <https://html.spec.whatwg.org/multipage/parsing.html#parsing-html-fragments>
-    pub fn parse_fragment(&mut self, context: QualName, in_form: bool) -> Vec<NodePtr> {
-        let sink = AuroraTreeSink::new();
+    pub fn parse_fragment(
+        &mut self,
+        node: &NodePtr,
+        context: QualName,
+        in_form: bool,
+    ) -> Vec<NodePtr> {
+        let sink = AuroraTreeSink::new(node.new_document(DocumentMode::NoQuirks));
         let element = |name| sink.create_element(name, Vec::new(), ElementFlags::default());
         let form = in_form.then(|| {
             element(QualName::new(
@@ -70,10 +76,10 @@ struct HtmlHandle {
 }
 
 impl AuroraTreeSink {
-    fn new() -> Self {
+    fn new(document: NodePtr) -> Self {
         Self {
             document: HtmlHandle {
-                node: Node::document_with_mode(Vec::new(), DocumentMode::NoQuirks),
+                node: document,
                 name: Some(QualName::new(
                     None,
                     html5ever::namespace_url!(""),
@@ -90,17 +96,15 @@ impl AuroraTreeSink {
         let node = match child {
             NodeOrText::AppendNode(handle) => handle.node,
             NodeOrText::AppendText(text) => {
-                let previous = parent.read_children(|children| {
-                    let end = match reference {
-                        Some(reference) => children.iter().position(|it| it == reference)?,
-                        None => children.len(),
-                    };
-                    children.get(end.checked_sub(1)?).cloned()
-                });
+                let end = match reference {
+                    Some(reference) => reference.index(),
+                    None => Some(parent.child_count()),
+                };
+                let previous = end.and_then(|end| parent.child(end.checked_sub(1)?));
                 if previous.is_some_and(|previous| edit::append_text(&previous, &text)) {
                     return;
                 }
-                Node::text(text.to_string())
+                parent.new_text(text)
             }
         };
         let _ = edit::insert_before(parent, &node, reference);
@@ -149,7 +153,7 @@ impl TreeSink for AuroraTreeSink {
         for attribute in attrs {
             attributes.set(dom_attribute(attribute));
         }
-        let node = Node::element_named(name.clone(), attributes, Vec::new());
+        let node = self.document.node.new_element(name.clone(), attributes);
 
         HtmlHandle {
             node,
@@ -159,14 +163,14 @@ impl TreeSink for AuroraTreeSink {
 
     fn create_comment(&self, text: StrTendril) -> Self::Handle {
         HtmlHandle {
-            node: Node::comment(text.to_string()),
+            node: self.document.node.new_comment(text),
             name: None,
         }
     }
 
     fn create_pi(&self, _target: StrTendril, _data: StrTendril) -> Self::Handle {
         HtmlHandle {
-            node: Node::text(""),
+            node: self.document.node.new_text(""),
             name: None,
         }
     }
@@ -199,13 +203,13 @@ impl TreeSink for AuroraTreeSink {
         public_id: StrTendril,
         system_id: StrTendril,
     ) {
-        let doctype = Node::doctype(DoctypeData {
+        let document = &self.document.node;
+        let doctype = document.new_doctype(DoctypeData {
             name: name.to_string(),
             public_id: public_id.to_string(),
             system_id: system_id.to_string(),
         });
-        let document = self.get_document();
-        let _ = edit::insert_before(&document.node, &doctype, None);
+        let _ = edit::insert_before(document, &doctype, None);
     }
 
     fn get_template_contents(&self, target: &Self::Handle) -> Self::Handle {

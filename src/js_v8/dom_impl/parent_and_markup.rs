@@ -36,7 +36,7 @@ impl ParentNodeMembers for Dom {
         this: &NodePtr,
         nodes: Vec<NodeOrString>,
     ) -> Fallible<()> {
-        let Some(node) = nodes_into_a_node(registry, nodes)? else {
+        let Some(node) = nodes_into_a_node(registry, this, nodes)? else {
             return Ok(());
         };
         let first = navigation::first_child(this, false);
@@ -56,7 +56,7 @@ impl ParentNodeMembers for Dom {
         this: &NodePtr,
         nodes: Vec<NodeOrString>,
     ) -> Fallible<()> {
-        let Some(node) = nodes_into_a_node(registry, nodes)? else {
+        let Some(node) = nodes_into_a_node(registry, this, nodes)? else {
             return Ok(());
         };
         insert(scope, registry, this, &node, |parent, child| {
@@ -73,7 +73,7 @@ impl ParentNodeMembers for Dom {
         this: &NodePtr,
         nodes: Vec<NodeOrString>,
     ) -> Fallible<()> {
-        let node = nodes_into_a_node(registry, nodes)?;
+        let node = nodes_into_a_node(registry, this, nodes)?;
         if let Some(message) = node
             .as_ref()
             .and_then(|node| mutation::hierarchy_error(this, node))

@@ -6,45 +6,36 @@ pub(crate) fn collect_text(node: &NodePtr) -> String {
     match node.kind() {
         NodeKind::Text | NodeKind::Comment => node.read_data(str::to_string).unwrap_or_default(),
         NodeKind::Attr => node.attr().map_or_else(String::new, |it| it.value),
-        _ => node.subtree().filter_map(|node| node.text()).collect(),
+        _ => node.subtree_text(),
     }
 }
 
 /// <https://dom.spec.whatwg.org/#concept-node-clone>
 pub(crate) fn clone_node(node: &NodePtr, deep: bool) -> NodePtr {
-    let clone_all = |nodes: &[NodePtr]| nodes.iter().map(|it| clone_node(it, true)).collect();
-    let children = if deep {
-        node.read_children(clone_all)
-    } else {
-        Vec::new()
+    let data = || node.read_data(str::to_string).unwrap_or_default();
+    let clone = match node.kind() {
+        NodeKind::Document => node.new_document(node.document_mode().expect("documents have one")),
+        NodeKind::Fragment => node.new_fragment(),
+        NodeKind::Element => {
+            let name = node.name().expect("elements have a name");
+            let attributes = node.read_attributes(|it| Attributes::from(it));
+            node.new_element(name, attributes.unwrap_or_default())
+        }
+        NodeKind::Text => node.new_text(data()),
+        NodeKind::Comment => node.new_comment(data()),
+        NodeKind::Doctype => node.new_doctype(node.doctype().unwrap_or_default()),
+        NodeKind::Attr => return Node::attr(node.attr().expect("this is one")),
     };
-    if let Some(mode) = node.document_mode() {
-        return Node::document_with_mode(children, mode);
+    if deep {
+        let children = node.children();
+        let children = children.iter().map(|child| clone_node(child, true));
+        let _ = edit::replace_children(&clone, children.collect());
+        // The contents of a template are not among its children
+        if let Some(contents) = node.template_contents() {
+            edit::set_template_contents(&clone, &clone_node(&contents, true));
+        }
     }
-    if let Some(attribute) = node.attr() {
-        return Node::attr(attribute);
-    }
-    if node.is_fragment() {
-        return Node::document_fragment(children);
-    }
-    if let Some(doctype) = node.doctype() {
-        return Node::doctype(doctype);
-    }
-    let Some(name) = node.name() else {
-        let data = node.read_data(str::to_string).unwrap_or_default();
-        return match node.kind() {
-            NodeKind::Comment => Node::comment(data),
-            _ => Node::text(data),
-        };
-    };
-    let attributes = node.read_attributes(|it| Attributes::from(it));
-    let attributes = attributes.unwrap_or_default();
-    let cloned = Node::element_named(name, attributes, children);
-    // The contents of a template are not among its children
-    if let Some(contents) = node.template_contents().filter(|_| deep) {
-        edit::set_template_contents(&cloned, clone_node(&contents, true));
-    }
-    cloned
+    clone
 }
 
 /// True when `child` is the `<template>` content fragment (or an extracted

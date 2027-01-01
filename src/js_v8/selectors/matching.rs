@@ -84,7 +84,7 @@ fn visit_matches(
         let mut path = vec![(scope.clone(), 0)];
         while let Some((parent, next)) = path.last_mut() {
             let index = *next;
-            let Some(child) = parent.read_children(|it| it.get(index).cloned()) else {
+            let Some(child) = parent.child(index) else {
                 path.pop();
                 continue;
             };

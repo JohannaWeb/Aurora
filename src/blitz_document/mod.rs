@@ -35,6 +35,7 @@ mod tests_stacking;
 mod tests_transforms;
 
 pub(crate) use animation::AnimationEvent;
+pub(crate) use build::fonts;
 pub use loaders::{ImageLoad, StylesheetLoad, TextLoad};
 #[cfg(test)]
 pub use mapping::MirrorMutationResult;

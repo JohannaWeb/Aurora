@@ -46,8 +46,8 @@ fn extracted_script(node: NodePtr) -> Option<ExtractedScript> {
     let source = match node.attribute("src") {
         Some(src) => ScriptSource::External(src),
         None => {
-            let texts = |children: &[_]| children.iter().filter_map(NodePtr::text).collect();
-            ScriptSource::Inline(node.read_children(texts))
+            let children = node.children();
+            ScriptSource::Inline(children.iter().filter_map(NodePtr::text).collect())
         }
     };
     // Inline scripts have nothing to wait for.

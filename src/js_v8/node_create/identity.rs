@@ -179,22 +179,17 @@ pub(in crate::js_v8) fn sibling_of(
     elements_only: bool,
 ) -> Option<NodePtr> {
     let parent = node.parent()?;
-    let kids = child_nodes_of(&parent);
-    let pos = kids.iter().position(|candidate| candidate == node)?;
-    let step = if delta > 0 { 1 } else { -1 };
-    let mut remaining = delta.abs();
-    let mut current = pos as i32;
+    let step = delta.signum() as isize;
+    let mut remaining = delta.unsigned_abs();
+    let mut index = node.index()?;
 
     while remaining > 0 {
-        current += step;
-        if current < 0 || current >= kids.len() as i32 {
-            return None;
-        }
-        let candidate = &kids[current as usize];
-        if !elements_only || node_type(candidate) == 1 {
+        index = index.checked_add_signed(step)?;
+        let candidate = parent.child(index)?;
+        if !elements_only || candidate.is_element() {
             remaining -= 1;
             if remaining == 0 {
-                return Some(candidate.clone());
+                return Some(candidate);
             }
         }
     }
@@ -228,5 +223,5 @@ pub(in crate::js_v8) fn parsed_html_nodes(context: &NodePtr, source: &str) -> Ve
         in_form = node.is_tag("form");
         ancestor = node.parent();
     }
-    crate::html::Parser::new(source).parse_fragment(name, in_form)
+    crate::html::Parser::new(source).parse_fragment(context, name, in_form)
 }

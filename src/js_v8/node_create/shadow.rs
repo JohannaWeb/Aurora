@@ -84,7 +84,7 @@ pub(super) fn attach_shadow(
         );
         return;
     }
-    let shadow_root = crate::dom::Node::document_fragment(Vec::new());
+    let shadow_root = node_data.node.new_fragment();
     if !ce.is_undefined()
         && !crate::js_v8::runtime::scoped_elements::set_from_value(
             scope,

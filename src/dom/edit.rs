@@ -3,32 +3,16 @@
 //! An edit is checked before anything changes, and returns a [`ChangeSet`]
 //! that says what did, for observers and the rendering.
 
+use blitz_dom::node::Attributes as BlitzAttributes;
+use blitz_dom::{NodeData, NodeId, ShadowRootData, ShadowRootMode};
+
 use super::change::{ChangeSet, DomChange, DomError};
-use super::{
-    Attribute, DocumentMode, Node, NodePtr, attribute, clear_parent, parent_ptr, set_parent,
-};
+use super::node::Place;
+use super::store::set_shown;
+use super::version::tree_changed;
+use super::{Attribute, DocumentMode, NodePtr, attribute, attributes};
 
 const MAX_DEPTH: usize = 100_000;
-
-/// `None` for nodes that cannot have children.
-fn read_children<R>(node: &NodePtr, read: impl FnOnce(&[NodePtr]) -> R) -> Option<R> {
-    match &*node.borrow() {
-        Node::Element(el) => Some(read(&el.children)),
-        Node::Fragment(fragment) => Some(read(&fragment.children)),
-        Node::Document { children, .. } => Some(read(children)),
-        _ => None,
-    }
-}
-
-/// `None` for nodes that cannot have children.
-fn write_children<R>(node: &NodePtr, write: impl FnOnce(&mut Vec<NodePtr>) -> R) -> Option<R> {
-    match &mut *node.borrow_mut() {
-        Node::Element(el) => Some(write(&mut el.children)),
-        Node::Fragment(fragment) => Some(write(&mut fragment.children)),
-        Node::Document { children, .. } => Some(write(children)),
-        _ => None,
-    }
-}
 
 /// Whether `ancestor` is `node`, or an ancestor of it when a shadow root and
 /// the contents of a template count as children of their host:
@@ -43,34 +27,101 @@ pub(crate) fn is_host_including_ancestor(ancestor: &NodePtr, node: &NodePtr) -> 
         if candidate == *ancestor {
             return true;
         }
-        current = parent_ptr(&candidate);
+        current = candidate.parent();
     }
     false
 }
 
+/// Whether nodes can be put into this one.
+fn takes_children(node: &NodePtr) -> bool {
+    use super::NodeKind::{Document, Element, Fragment};
+    matches!(node.kind(), Document | Element | Fragment)
+}
+
+fn id_of(node: &NodePtr) -> Option<NodeId> {
+    node.place().map(|place| place.id)
+}
+
+/// `None` also for a shadow root and the contents of a template, which are not
+/// among the children of their parent.
 fn child_index(parent: &NodePtr, child: &NodePtr) -> Option<usize> {
-    read_children(parent, |children| {
-        children.iter().position(|it| it == child)
-    })?
+    child.parent().filter(|it| it == parent)?;
+    child.index()
 }
 
 pub(crate) fn first_child(parent: &NodePtr) -> Option<NodePtr> {
-    read_children(parent, |children| children.first().cloned())?
+    parent.child(0)
 }
 
 fn next_sibling_of(parent: &NodePtr, child: &NodePtr) -> Option<NodePtr> {
-    let next = child_index(parent, child)? + 1;
-    read_children(parent, |children| children.get(next).cloned())?
+    parent.child(child_index(parent, child)? + 1)
 }
 
 /// Takes `node` out of its tree; returns the parent it had.
 fn detach(node: &NodePtr) -> Option<NodePtr> {
-    let parent = parent_ptr(node)?;
-    write_children(&parent, |children| {
-        children.retain(|child| child != node);
-    });
-    clear_parent(node);
+    let parent = node.parent()?;
+    let index = child_index(&parent, node);
+    if let Some(index) = index {
+        parent.write(|parent| parent.children.remove(index));
+    }
+    set_parent(node, None);
     Some(parent)
+}
+
+/// Says that `child` is below `parent` from now on, or in no tree. The list of
+/// children is up to the caller.
+fn set_parent(child: &NodePtr, parent: Option<&NodePtr>) {
+    tree_changed();
+    let Some(Place { store, id }) = child.place() else {
+        return;
+    };
+    let parent = parent.and_then(id_of);
+    let mut document = store.document.borrow_mut();
+    let shows = |id| {
+        document
+            .get_node(id)
+            .is_some_and(|it| it.flags.is_in_document())
+    };
+    let is_contents = document
+        .get_node(id)
+        .is_some_and(|node| matches!(node.data, NodeData::Fragment));
+    let shown = !is_contents && parent.is_some_and(shows);
+    if shown != shows(id) {
+        set_shown(&mut document, id, shown);
+    }
+    if let Some(node) = document.get_node_mut(id) {
+        node.parent = parent;
+    }
+}
+
+/// Puts nodes that are in no tree among the children of `parent`.
+fn attach(parent: &NodePtr, index: usize, nodes: &[NodePtr]) {
+    let Some(Place { store, .. }) = parent.place() else {
+        return;
+    };
+    nodes.iter().for_each(|node| store.adopt(node));
+    let ids: Vec<_> = nodes.iter().filter_map(id_of).collect();
+    parent.write(|parent| {
+        let after = parent.children.split_off(index);
+        parent.children.extend(ids.into_iter().chain(after));
+    });
+    nodes.iter().for_each(|node| set_parent(node, Some(parent)));
+}
+
+/// Takes all children out of `parent`.
+fn take_children(parent: &NodePtr) -> Vec<NodePtr> {
+    let children = parent.children();
+    parent.write(|parent| parent.children.clear());
+    children.iter().for_each(|child| set_parent(child, None));
+    children
+}
+
+/// Puts the first nodes into a new one.
+pub(super) fn adopt_children(parent: &NodePtr, children: Vec<NodePtr>) {
+    for child in &children {
+        detach(child);
+    }
+    attach(parent, 0, &children);
 }
 
 /// `node` out of its tree with the parent it had, or if it is a fragment, the
@@ -79,12 +130,8 @@ fn take_nodes(node: &NodePtr) -> Vec<(NodePtr, Option<NodePtr>)> {
     if !node.is_fragment() {
         return vec![(node.clone(), detach(node))];
     }
-    let nodes = write_children(node, std::mem::take).unwrap_or_default();
-    let take = |child: NodePtr| {
-        clear_parent(&child);
-        (child, None)
-    };
-    nodes.into_iter().map(take).collect()
+    let children = take_children(node);
+    children.into_iter().map(|child| (child, None)).collect()
 }
 
 /// Inserts `node`, or the children of a fragment, before `reference`, or at
@@ -94,7 +141,7 @@ pub(crate) fn insert_before(
     node: &NodePtr,
     reference: Option<&NodePtr>,
 ) -> Result<ChangeSet, DomError> {
-    if read_children(parent, |_| ()).is_none() || is_host_including_ancestor(node, parent) {
+    if !takes_children(parent) || node.is_document() || is_host_including_ancestor(node, parent) {
         return Err(DomError::HierarchyRequest);
     }
     if reference.is_some_and(|reference| child_index(parent, reference).is_none()) {
@@ -105,15 +152,12 @@ pub(crate) fn insert_before(
         reference => reference.cloned(),
     };
 
-    let nodes = take_nodes(node);
+    let (nodes, previous_parents): (Vec<_>, Vec<_>) = take_nodes(node).into_iter().unzip();
     let index = reference.as_ref().and_then(|it| child_index(parent, it));
-    write_children(parent, |children| {
-        let index = index.unwrap_or(children.len());
-        children.splice(index..index, nodes.iter().map(|(node, _)| node.clone()));
-    });
+    let end = || parent.read(|node| node.children.len()).unwrap_or(0);
+    attach(parent, index.unwrap_or_else(end), &nodes);
     let mut changes = ChangeSet::new();
-    for (child, previous_parent) in nodes {
-        set_parent(&child, parent);
+    for (child, previous_parent) in nodes.into_iter().zip(previous_parents) {
         changes.push(DomChange::ChildInserted {
             parent: parent.clone(),
             child,
@@ -130,9 +174,8 @@ pub(crate) fn append_child(parent: &NodePtr, child: &NodePtr) -> Result<ChangeSe
 }
 
 pub(crate) fn remove_child(parent: &NodePtr, child: &NodePtr) -> Result<ChangeSet, DomError> {
-    let index = child_index(parent, child).ok_or(DomError::NotFound)?;
-    write_children(parent, |children| children.remove(index));
-    clear_parent(child);
+    child_index(parent, child).ok_or(DomError::NotFound)?;
+    detach(child);
     let mut changes = ChangeSet::new();
     changes.push(DomChange::ChildRemoved {
         parent: parent.clone(),
@@ -147,7 +190,7 @@ pub(crate) fn replace_child(
     new_child: &NodePtr,
     old_child: &NodePtr,
 ) -> Result<ChangeSet, DomError> {
-    if is_host_including_ancestor(new_child, parent) {
+    if new_child.is_document() || is_host_including_ancestor(new_child, parent) {
         return Err(DomError::HierarchyRequest);
     }
     child_index(parent, old_child).ok_or(DomError::NotFound)?;
@@ -171,20 +214,15 @@ pub(crate) fn replace_children(
     new_children: Vec<NodePtr>,
 ) -> Result<ChangeSet, DomError> {
     let is_ancestor = |child: &NodePtr| is_host_including_ancestor(child, parent);
-    if new_children.iter().any(is_ancestor) {
+    if !takes_children(parent) || new_children.iter().any(is_ancestor) {
         return Err(DomError::HierarchyRequest);
     }
-    let removed = write_children(parent, std::mem::take).ok_or(DomError::HierarchyRequest)?;
-    removed.iter().for_each(clear_parent);
-
+    let removed = take_children(parent);
     let mut inserted = Vec::new();
     for child in &new_children {
         inserted.extend(take_nodes(child).into_iter().map(|(node, _)| node));
     }
-    write_children(parent, |children| children.extend(inserted.iter().cloned()));
-    for child in &inserted {
-        set_parent(child, parent);
-    }
+    attach(parent, 0, &inserted);
     let mut changes = ChangeSet::new();
     changes.push(DomChange::ChildrenReplaced {
         parent: parent.clone(),
@@ -200,79 +238,95 @@ pub(crate) fn template_contents(node: &NodePtr) -> Option<NodePtr> {
     if !node.is_tag("template") {
         return None;
     }
-    let contents = match &mut *node.borrow_mut() {
-        Node::Element(el) => el
-            .template_contents
-            .get_or_insert_with(|| Node::document_fragment(Vec::new()))
-            .clone(),
-        _ => return None,
-    };
-    set_parent(&contents, node);
-    Some(contents)
+    if node.template_contents().is_none() {
+        set_template_contents(node, &node.new_fragment());
+    }
+    node.template_contents()
 }
 
-pub(crate) fn set_template_contents(node: &NodePtr, contents: NodePtr) {
-    if let Node::Element(el) = &mut *node.borrow_mut() {
-        el.template_contents = Some(contents.clone());
-    }
-    set_parent(&contents, node);
+/// Makes the fragment `contents` that of the template `node`.
+pub(crate) fn set_template_contents(node: &NodePtr, contents: &NodePtr) {
+    set_template_owner(contents, node);
+    let id = id_of(contents);
+    write_element(node, |element| element.template_contents = id);
 }
 
 /// Makes the fragment `shadow_root` the shadow root of `host`, which has none.
 pub(crate) fn attach_shadow(host: &NodePtr, shadow_root: &NodePtr) {
-    if let Node::Element(el) = &mut *host.borrow_mut() {
-        el.shadow_root = Some(shadow_root.clone());
-    }
-    set_parent(shadow_root, host);
+    let Some(Place { store, .. }) = host.place().filter(|_| host.is_element()) else {
+        return;
+    };
+    store.adopt(shadow_root);
+    let data = ShadowRootData::new(ShadowRootMode::Open);
+    shadow_root.write(|root| root.data = NodeData::ShadowRoot(Box::new(data)));
+    let id = id_of(shadow_root);
+    write_element(host, |element| element.shadow_root = id);
+    set_parent(shadow_root, Some(host));
 }
 
 /// Counts a loose fragment as contents of the template `owner`, which keeps the
 /// contents it has.
 pub(crate) fn set_template_owner(fragment: &NodePtr, owner: &NodePtr) {
-    set_parent(fragment, owner);
+    if let Some(Place { store, .. }) = owner.place() {
+        store.adopt(fragment);
+    }
+    set_parent(fragment, Some(owner));
 }
 
-pub(crate) fn set_document_mode(node: &NodePtr, new_mode: DocumentMode) {
-    if let Node::Document { mode, .. } = &mut *node.borrow_mut() {
-        *mode = new_mode;
+pub(crate) fn set_document_mode(node: &NodePtr, mode: DocumentMode) {
+    if let Some(place) = node.place() {
+        place.store.set_mode(place.id, mode);
     }
 }
 
 /// Adds to the data of a text node; false if `node` is something else.
 pub(crate) fn append_text(node: &NodePtr, more: &str) -> bool {
-    match &mut *node.borrow_mut() {
-        Node::Text(text) => text.content.push_str(more),
-        _ => return false,
-    }
-    true
+    let append = |node: &mut blitz_dom::Node| match &mut node.data {
+        NodeData::Text(text) => {
+            text.content.push_str(more);
+            true
+        }
+        _ => false,
+    };
+    node.write(append) == Some(true)
 }
 
 pub(crate) fn set_custom_element_defined(node: &NodePtr, defined: bool) {
-    if let Node::Element(el) = &mut *node.borrow_mut() {
-        el.custom_element_defined = defined;
+    if let Some(Place { store, id }) = node.place().filter(|_| node.is_element()) {
+        let mut document = store.document.borrow_mut();
+        document.mutate().set_custom_element_defined(id, defined);
     }
 }
 
 /// `node` is the `Attr` node of an attribute that `element` has from now on.
 pub(crate) fn attach_attr(node: &NodePtr, element: &NodePtr) {
-    if let Node::Attr(attr) = &mut *node.borrow_mut() {
-        attr.attach(element);
+    if let Some(attr) = node.attr_node() {
+        attr.borrow_mut().attach(element);
     }
 }
 
 /// No element has the attribute of the `Attr` node any more, which had `value`.
 pub(crate) fn detach_attr(node: &NodePtr, value: String) {
-    if let Node::Attr(attr) = &mut *node.borrow_mut() {
-        attr.detach(value);
+    if let Some(attr) = node.attr_node() {
+        attr.borrow_mut().detach(value);
     }
+}
+
+/// `None` for nodes that are not elements.
+fn write_element<R>(
+    node: &NodePtr,
+    write: impl FnOnce(&mut blitz_dom::ElementData) -> R,
+) -> Option<R> {
+    node.write(|node| node.element_data_mut().map(write))?
+}
+
+fn write_attributes<R>(node: &NodePtr, write: impl FnOnce(&mut BlitzAttributes) -> R) -> Option<R> {
+    write_element(node, |element| write(&mut element.attrs))
 }
 
 /// Sets an attribute that has a namespace; returns the value it had.
 pub(crate) fn set_attribute_ns(node: &NodePtr, attribute: Attribute) -> Option<String> {
-    match &mut *node.borrow_mut() {
-        Node::Element(el) => el.attributes.set(attribute),
-        _ => None,
-    }
+    write_attributes(node, |list| attributes::set(list, attribute))?
 }
 
 pub(crate) fn remove_attribute_ns(
@@ -280,10 +334,9 @@ pub(crate) fn remove_attribute_ns(
     namespace: &str,
     local_name: &str,
 ) -> Option<Attribute> {
-    match &mut *node.borrow_mut() {
-        Node::Element(el) => el.attributes.remove(Some(namespace), local_name),
-        _ => None,
-    }
+    write_attributes(node, |list| {
+        attributes::remove(list, Some(namespace), local_name)
+    })?
 }
 
 pub(crate) fn set_attribute(
@@ -291,15 +344,9 @@ pub(crate) fn set_attribute(
     name: String,
     value: String,
 ) -> Result<ChangeSet, DomError> {
-    let old_value = {
-        let mut b = node.borrow_mut();
-        match &mut *b {
-            Node::Element(el) => el
-                .attributes
-                .set(attribute(None, None, &name, value.clone())),
-            _ => return Err(DomError::NotSupported),
-        }
-    };
+    let attribute = attribute(None, None, &name, value.clone());
+    let set = |list: &mut BlitzAttributes| attributes::set(list, attribute);
+    let old_value = write_attributes(node, set).ok_or(DomError::NotSupported)?;
     let mut changes = ChangeSet::new();
     changes.push(DomChange::AttributeSet {
         node: node.clone(),
@@ -311,32 +358,29 @@ pub(crate) fn set_attribute(
 }
 
 pub(crate) fn remove_attribute(node: &NodePtr, name: &str) -> Result<ChangeSet, DomError> {
-    let old_value = {
-        let mut b = node.borrow_mut();
-        match &mut *b {
-            Node::Element(el) => el.attributes.remove(None, name).map(|it| it.value),
-            _ => return Err(DomError::NotSupported),
-        }
-    };
+    let remove = |list: &mut BlitzAttributes| attributes::remove(list, None, name);
+    let removed = write_attributes(node, remove).ok_or(DomError::NotSupported)?;
     let mut changes = ChangeSet::new();
-    if old_value.is_some() {
+    if let Some(removed) = removed {
         changes.push(DomChange::AttributeRemoved {
             node: node.clone(),
             name: name.to_string(),
-            old_value,
+            old_value: Some(removed.value),
         });
     }
     Ok(changes)
 }
 
 pub(crate) fn set_text(node: &NodePtr, value: String) -> Result<ChangeSet, DomError> {
-    let old_value = {
-        let mut b = node.borrow_mut();
-        match &mut *b {
-            Node::Text(t) | Node::Comment(t) => std::mem::replace(&mut t.content, value.clone()),
-            _ => return Err(DomError::NotSupported),
-        }
+    let replace = |node: &mut blitz_dom::Node| match &mut node.data {
+        NodeData::Text(text) => Some(std::mem::replace(&mut text.content, value.clone())),
+        NodeData::Comment { contents } => Some(std::mem::replace(contents, value.clone())),
+        _ => None,
     };
+    let old_value = node
+        .write(replace)
+        .flatten()
+        .ok_or(DomError::NotSupported)?;
     let mut changes = ChangeSet::new();
     changes.push(DomChange::TextChanged {
         node: node.clone(),

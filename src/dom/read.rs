@@ -1,8 +1,13 @@
 //! What there is to ask about a node.
 
+use std::rc::Rc;
+
+use blitz_dom::{NodeData, NodeId};
 use markup5ever::{LocalName, QualName, local_name, ns};
 
-use super::{Attribute, AttributeList, DoctypeData, DocumentMode, Node, NodePtr};
+use super::node::Place;
+use super::store::Store;
+use super::{Attribute, AttributeList, DoctypeData, DocumentMode, NodePtr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NodeKind {
@@ -23,15 +28,23 @@ fn is_html_or_svg(name: &QualName) -> bool {
 
 impl NodePtr {
     pub(crate) fn kind(&self) -> NodeKind {
-        match &*self.borrow() {
-            Node::Document { .. } => NodeKind::Document,
-            Node::Fragment(_) => NodeKind::Fragment,
-            Node::Element(_) => NodeKind::Element,
-            Node::Text(_) => NodeKind::Text,
-            Node::Comment(_) => NodeKind::Comment,
-            Node::Doctype(_) => NodeKind::Doctype,
-            Node::Attr(_) => NodeKind::Attr,
-        }
+        let kind = |node: &blitz_dom::Node| match &node.data {
+            NodeData::Document(_) => NodeKind::Document,
+            NodeData::Fragment | NodeData::ShadowRoot(_) => NodeKind::Fragment,
+            NodeData::Element(_) | NodeData::AnonymousBlock(_) => NodeKind::Element,
+            NodeData::Text(_) => NodeKind::Text,
+            NodeData::Comment { .. } => NodeKind::Comment,
+            NodeData::Doctype(_) => NodeKind::Doctype,
+        };
+        self.read(kind).unwrap_or(NodeKind::Attr)
+    }
+
+    /// Another node of this page, as this one refers to it.
+    fn linked(&self, link: impl FnOnce(&blitz_dom::Node) -> Option<NodeId>) -> Option<Self> {
+        let id = self.read(link)??;
+        let Place { store, .. } = self.place()?;
+        let is_alive = store.document.borrow().get_node(id).is_some();
+        is_alive.then(|| store.handle(id))
     }
 
     pub(crate) fn is_document(&self) -> bool {
@@ -48,30 +61,47 @@ impl NodePtr {
 
     /// `None` for nodes that are not documents.
     pub(crate) fn document_mode(&self) -> Option<DocumentMode> {
-        match &*self.borrow() {
-            Node::Document { mode, .. } => Some(*mode),
-            _ => None,
-        }
+        let place = self.place().filter(|_| self.is_document())?;
+        Some(place.store.mode(place.id))
     }
 
     /// The parent, or for a shadow root and the contents of a template, the
     /// element that has them.
     pub(crate) fn parent(&self) -> Option<Self> {
-        super::parent_ptr(self)
-    }
-
-    pub(crate) fn children(&self) -> Vec<Self> {
-        self.read_children(<[Self]>::to_vec)
+        self.linked(|node| node.parent)
     }
 
     /// Nodes that cannot have children have none.
-    pub(crate) fn read_children<R>(&self, read: impl FnOnce(&[Self]) -> R) -> R {
-        match &*self.borrow() {
-            Node::Element(el) => read(&el.children),
-            Node::Fragment(fragment) => read(&fragment.children),
-            Node::Document { children, .. } => read(children),
-            _ => read(&[]),
-        }
+    pub(crate) fn children(&self) -> Vec<Self> {
+        let Some(Place { store, .. }) = self.place() else {
+            return Vec::new();
+        };
+        let children = self.read(|node| node.children.clone());
+        store.handles(&children.unwrap_or_default())
+    }
+
+    pub(crate) fn child_count(&self) -> usize {
+        self.read(|node| node.children.len()).unwrap_or(0)
+    }
+
+    pub(crate) fn child(&self, index: usize) -> Option<Self> {
+        self.linked(|node| node.children.get(index).copied())
+    }
+
+    /// Where this is among the children of its parent. Shadow roots and the
+    /// contents of templates are not among them.
+    pub(crate) fn index(&self) -> Option<usize> {
+        let Place { store, id } = self.place()?;
+        let document = store.document.borrow();
+        let siblings = &document.get_node(document.get_node(id)?.parent?)?.children;
+        // Whoever walks a list asks for one child after the other
+        let last = store.last_index.get();
+        let mut near = [last + 1, last, last.saturating_sub(1)].into_iter();
+        let index = near
+            .find(|index| siblings.get(*index) == Some(&id))
+            .or_else(|| siblings.iter().position(|it| *it == id))?;
+        store.last_index.set(index);
+        Some(index)
     }
 
     /// `None` for nodes that are not elements.
@@ -81,10 +111,7 @@ impl NodePtr {
 
     /// `None` for nodes that are not elements.
     pub(crate) fn read_name<R>(&self, read: impl FnOnce(&QualName) -> R) -> Option<R> {
-        match &*self.borrow() {
-            Node::Element(el) => Some(read(&el.name)),
-            _ => None,
-        }
+        self.read(|node| node.element_data().map(|element| read(&element.name)))?
     }
 
     /// The local name of an HTML element. Elements of other namespaces have
@@ -128,76 +155,66 @@ impl NodePtr {
 
     /// `None` for nodes that are not elements.
     pub(crate) fn read_attributes<R>(&self, read: impl FnOnce(&[Attribute]) -> R) -> Option<R> {
-        match &*self.borrow() {
-            Node::Element(el) => Some(read(&el.attributes)),
-            _ => None,
-        }
+        self.read(|node| node.element_data().map(|element| read(&element.attrs)))?
     }
 
     /// The data of a text node.
     pub(crate) fn text(&self) -> Option<String> {
-        match &*self.borrow() {
-            Node::Text(text) => Some(text.content.clone()),
+        self.read(|node| match &node.data {
+            NodeData::Text(text) => Some(text.content.clone()),
             _ => None,
-        }
+        })?
     }
 
     /// Reads the data of a text node or a comment.
     pub(crate) fn read_data<R>(&self, read: impl FnOnce(&str) -> R) -> Option<R> {
-        match &*self.borrow() {
-            Node::Text(text) | Node::Comment(text) => Some(read(&text.content)),
+        self.read(|node| match &node.data {
+            NodeData::Text(text) => Some(read(&text.content)),
+            NodeData::Comment { contents } => Some(read(contents)),
             _ => None,
-        }
+        })?
     }
 
     /// `None` for nodes that are not doctypes.
     pub(crate) fn doctype(&self) -> Option<DoctypeData> {
-        match &*self.borrow() {
-            Node::Doctype(doctype) => Some(doctype.data.clone()),
+        self.read(|node| match &node.data {
+            NodeData::Doctype(doctype) => Some((**doctype).clone()),
             _ => None,
-        }
+        })?
     }
 
     /// The attribute an `Attr` node stands for, with its current value.
     pub(crate) fn attr(&self) -> Option<Attribute> {
-        match &*self.borrow() {
-            Node::Attr(attr) => Some(attr.attribute()),
-            _ => None,
-        }
+        self.attr_node().map(|attr| attr.borrow().attribute())
     }
 
     /// The element that has the attribute of an `Attr` node.
     pub(crate) fn attr_element(&self) -> Option<Self> {
-        match &*self.borrow() {
-            Node::Attr(attr) => attr.element(),
-            _ => None,
-        }
+        self.attr_node()?.borrow().element()
     }
 
     /// The contents of a `<template>`, unless nothing has asked for those of a
     /// script-created one yet.
     pub(crate) fn template_contents(&self) -> Option<Self> {
-        match &*self.borrow() {
-            Node::Element(el) => el.template_contents.clone(),
-            _ => None,
-        }
+        self.linked(|node| node.element_data()?.template_contents)
     }
 
     pub(crate) fn is_custom_element_defined(&self) -> bool {
-        matches!(&*self.borrow(), Node::Element(el) if el.custom_element_defined)
+        let is_defined = |node: &blitz_dom::Node| node.element_data().map(|it| it.is_defined());
+        self.read(is_defined).flatten() == Some(true)
     }
 
     pub(crate) fn shadow_root(&self) -> Option<Self> {
-        match &*self.borrow() {
-            Node::Element(el) => el.shadow_root.clone(),
-            _ => None,
-        }
+        self.linked(blitz_dom::Node::shadow_root_id)
     }
 
     /// This node and everything below it, in tree order.
     pub(crate) fn subtree(&self) -> Subtree {
+        let place = self.place();
         Subtree {
-            stack: vec![self.clone()],
+            attr: place.is_none().then(|| self.clone()),
+            stack: place.iter().map(|place| place.id).collect(),
+            store: place.map(|place| place.store),
             with_shadow_trees: false,
         }
     }
@@ -206,27 +223,72 @@ impl NodePtr {
     /// <https://dom.spec.whatwg.org/#concept-shadow-including-tree-order>.
     pub(crate) fn subtree_with_shadow_trees(&self) -> Subtree {
         Subtree {
-            stack: vec![self.clone()],
             with_shadow_trees: true,
+            ..self.subtree()
         }
+    }
+
+    /// The text nodes in here, this one included, put together.
+    pub(crate) fn subtree_text(&self) -> String {
+        let mut text = String::new();
+        self.subtree().find_node(|node| {
+            if let NodeData::Text(data) = &node.data {
+                text.push_str(&data.content);
+            }
+            false
+        });
+        text
     }
 }
 
 /// Walks with a stack of its own, so that a deep tree is no problem.
 pub(crate) struct Subtree {
-    stack: Vec<NodePtr>,
+    /// An attribute, which has nothing below it.
+    attr: Option<NodePtr>,
+    store: Option<Rc<Store>>,
+    stack: Vec<NodeId>,
     with_shadow_trees: bool,
+}
+
+impl Subtree {
+    /// Goes on to the next node that `matches`. Faster than asking each
+    /// [`NodePtr`], and the page can't be changed in the meantime.
+    fn find_node(&mut self, mut matches: impl FnMut(&blitz_dom::Node) -> bool) -> Option<NodePtr> {
+        let store = self.store.as_ref()?;
+        let document = store.document.borrow();
+        while let Some(id) = self.stack.pop() {
+            let Some(node) = document.get_node(id) else {
+                continue;
+            };
+            self.stack.extend(node.children.iter().rev());
+            if self.with_shadow_trees {
+                self.stack.extend(node.shadow_root_id());
+            }
+            if matches(node) {
+                return Some(store.handle(id));
+            }
+        }
+        None
+    }
+
+    /// The elements whose name and attributes match.
+    pub(crate) fn elements(
+        mut self,
+        matches: impl Fn(&QualName, &[Attribute]) -> bool,
+    ) -> impl Iterator<Item = NodePtr> {
+        std::iter::from_fn(move || {
+            self.find_node(|node| {
+                let element = node.element_data();
+                element.is_some_and(|it| matches(&it.name, &it.attrs))
+            })
+        })
+    }
 }
 
 impl Iterator for Subtree {
     type Item = NodePtr;
 
     fn next(&mut self) -> Option<NodePtr> {
-        let node = self.stack.pop()?;
-        node.read_children(|children| self.stack.extend(children.iter().rev().cloned()));
-        if self.with_shadow_trees {
-            self.stack.extend(node.shadow_root());
-        }
-        Some(node)
+        self.attr.take().or_else(|| self.find_node(|_| true))
     }
 }

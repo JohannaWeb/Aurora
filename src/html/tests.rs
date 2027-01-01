@@ -1,5 +1,5 @@
 use super::Parser;
-use crate::dom::{DoctypeData, DocumentMode, Node, NodePtr};
+use crate::dom::{DoctypeData, DocumentMode, Node, NodePtr, edit};
 use std::collections::BTreeMap;
 
 fn element(tag: &str, children: Vec<NodePtr>) -> NodePtr {
@@ -27,7 +27,8 @@ fn document_with_head_and_body(
         ],
     );
     let name = "html".to_string();
-    let doctype = Node::doctype(DoctypeData {
+    let document = Node::document_with_mode(Vec::new(), mode);
+    let doctype = document.new_doctype(DoctypeData {
         name,
         ..Default::default()
     });
@@ -35,7 +36,8 @@ fn document_with_head_and_body(
         DocumentMode::Quirks => vec![html],
         _ => vec![doctype, html],
     };
-    Node::document_with_mode(children, mode)
+    edit::replace_children(&document, children).expect("a document takes these");
+    document
 }
 
 #[track_caller]
@@ -43,7 +45,7 @@ fn assert_same_tree(actual: NodePtr, expected: NodePtr) {
     assert_eq!(actual.document_mode(), expected.document_mode());
     assert!(
         actual.is_equal_node(&expected),
-        "{actual:#?}\nis not\n{expected:#?}"
+        "{actual}\nis not\n{expected}"
     );
 }
 

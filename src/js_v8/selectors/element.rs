@@ -94,17 +94,15 @@ impl ElementRef<'_> {
     /// The nearest element before (`step` -1) or after (1) this one.
     fn sibling(&self, step: isize) -> Option<Self> {
         let known = self.elements.entries.borrow()[self.at].index;
-        self.parent()?.read_children(|siblings| {
-            let here = |node: &NodePtr| siblings.iter().position(|it| it == node);
-            let mut index = known.or_else(|| self.read(here))?;
-            loop {
-                index = index.checked_add_signed(step)?;
-                let sibling = siblings.get(index)?;
-                if sibling.is_element() {
-                    return self.elements.add(sibling.clone(), Some(index));
-                }
+        let parent = self.parent()?;
+        let mut index = known.or_else(|| self.read(NodePtr::index))?;
+        loop {
+            index = index.checked_add_signed(step)?;
+            let sibling = parent.child(index)?;
+            if sibling.is_element() {
+                return self.elements.add(sibling, Some(index));
             }
-        })
+        }
     }
 
     fn language_matches(&self, range: &str) -> bool {
@@ -158,10 +156,8 @@ impl Element for ElementRef<'_> {
     }
 
     fn first_element_child(&self) -> Option<Self> {
-        self.node().read_children(|children| {
-            let index = children.iter().position(NodePtr::is_element)?;
-            self.elements.add(children[index].clone(), Some(index))
-        })
+        let node = self.node();
+        (0..node.child_count()).find_map(|index| self.elements.add(node.child(index)?, Some(index)))
     }
 
     fn is_html_element_in_html_document(&self) -> bool {
@@ -267,8 +263,9 @@ impl Element for ElementRef<'_> {
             NodeKind::Text => child.read_data(str::is_empty) == Some(false),
             kind => kind == NodeKind::Element,
         };
-        self.node()
-            .read_children(|children| !children.iter().any(is_content))
+        let node = self.node();
+        let mut children = (0..node.child_count()).filter_map(|index| node.child(index));
+        !children.any(|child| is_content(&child))
     }
 
     fn is_root(&self) -> bool {

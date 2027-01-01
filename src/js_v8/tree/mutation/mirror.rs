@@ -63,10 +63,7 @@ fn next_render_mapped_sibling(
     parent: &NodePtr,
     node: &NodePtr,
 ) -> Option<NodePtr> {
-    let children = parent.children();
-    let pos = children.iter().position(|child| child == node)?;
-    children
-        .into_iter()
-        .skip(pos + 1)
-        .find(|child| registry.has_render_mapping(child))
+    let after = node.index()? + 1..parent.child_count();
+    let mut siblings = after.filter_map(|index| parent.child(index));
+    siblings.find(|sibling| registry.has_render_mapping(sibling))
 }

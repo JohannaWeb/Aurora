@@ -42,7 +42,7 @@ fn other_fragments_are_not_shadow_roots() {
     let inner = Node::element("slot", Vec::new());
     let template = Node::element("template", Vec::new());
     let contents = Node::document_fragment(vec![inner.clone()]);
-    edit::set_template_contents(&template, contents.clone());
+    edit::set_template_contents(&template, &contents);
     let host = Node::element("my-el", vec![Node::text("light")]);
     attach(&host, vec![template]);
 

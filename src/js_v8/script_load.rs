@@ -48,7 +48,7 @@ impl LoadingScript {
 }
 
 fn child_text(node: &NodePtr) -> String {
-    node.read_children(|children| children.iter().filter_map(NodePtr::text).collect())
+    node.children().iter().filter_map(NodePtr::text).collect()
 }
 
 /// `createElement("script")` made `node`.

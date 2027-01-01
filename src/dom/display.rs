@@ -1,56 +1,42 @@
 use std::fmt::{self, Display, Formatter};
 
-use super::{AttributeExt, Node, NodePtr};
+use super::{AttributeExt, NodeKind, NodePtr};
 
-impl Node {
+impl NodePtr {
     fn fmt_with_indent(&self, f: &mut Formatter<'_>, depth: usize) -> fmt::Result {
         let indent = "  ".repeat(depth);
-
-        match self {
-            Node::Document { children, .. } => {
-                writeln!(f, "{indent}#document")?;
-                for child in children {
-                    child.borrow().fmt_with_indent(f, depth + 1)?;
-                }
-                Ok(())
-            }
-            Node::Fragment(fragment) => {
-                writeln!(f, "{indent}#document-fragment")?;
-                for child in &fragment.children {
-                    child.borrow().fmt_with_indent(f, depth + 1)?;
-                }
-                Ok(())
-            }
-            Node::Element(element) => {
-                write!(f, "{indent}<{}", element.name.local)?;
-                for attribute in element.attributes.iter() {
-                    let (name, value) = (attribute.qualified_name(), &attribute.value);
-                    write!(f, " {name}=\"{value}\"")?;
+        let data = || self.read_data(str::to_string).unwrap_or_default();
+        match self.kind() {
+            NodeKind::Document => writeln!(f, "{indent}#document")?,
+            NodeKind::Fragment => writeln!(f, "{indent}#document-fragment")?,
+            NodeKind::Element => {
+                let name = self.name().expect("elements have a name");
+                write!(f, "{indent}<{}", name.local)?;
+                let attributes = self.read_attributes(<[_]>::to_vec).unwrap_or_default();
+                for attribute in attributes {
+                    write!(f, " {}=\"{}\"", attribute.qualified_name(), attribute.value)?;
                 }
                 writeln!(f, ">")?;
-                for child in &element.children {
-                    child.borrow().fmt_with_indent(f, depth + 1)?;
-                }
-                Ok(())
             }
-            Node::Text(text) => writeln!(f, "{indent}\"{}\"", text.content),
-            Node::Comment(text) => writeln!(f, "{indent}<!--{}-->", text.content),
-            Node::Doctype(doctype) => writeln!(f, "{indent}<!DOCTYPE {}>", doctype.data.name),
-            Node::Attr(attr) => {
-                let attribute = attr.attribute();
-                writeln!(
-                    f,
-                    "{indent}{}={:?}",
-                    attribute.qualified_name(),
-                    attribute.value
-                )
+            NodeKind::Text => writeln!(f, "{indent}\"{}\"", data())?,
+            NodeKind::Comment => writeln!(f, "{indent}<!--{}-->", data())?,
+            NodeKind::Doctype => {
+                let name = self.doctype().unwrap_or_default().name;
+                writeln!(f, "{indent}<!DOCTYPE {name}>")?;
+            }
+            NodeKind::Attr => {
+                let attribute = self.attr().expect("this is one");
+                let name = attribute.qualified_name();
+                writeln!(f, "{indent}{name}={:?}", attribute.value)?;
             }
         }
+        let mut children = self.children().into_iter();
+        children.try_for_each(|child| child.fmt_with_indent(f, depth + 1))
     }
 }
 
 impl Display for NodePtr {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.borrow().fmt_with_indent(f, 0)
+        self.fmt_with_indent(f, 0)
     }
 }

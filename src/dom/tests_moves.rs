@@ -2,7 +2,7 @@ use super::change::{
     ChangeSet, DocumentNodeId, DomChange, DomError, MirrorError, RenderNodeId, RenderSink,
     WrapperId,
 };
-use super::{Node, NodeKind, NodePtr, edit, parent_ptr};
+use super::{Node, NodeKind, NodePtr, edit};
 
 fn child_tags(parent: &NodePtr) -> Vec<String> {
     let tag = |child: &NodePtr| {
@@ -37,13 +37,13 @@ fn self_insert_before_and_self_replace_child_preserve_order_and_parents() {
     // insertBefore(a, a) keeps [a, b] and emits a ChangeSet without V8/GPU.
     let cs = edit::insert_before(&p, &a, Some(&a)).expect("self insertBefore");
     assert_eq!(child_tags(&p), vec!["a", "b"]);
-    assert!(parent_ptr(&a).unwrap() == p);
+    assert!(a.parent().unwrap() == p);
     assert_eq!(cs.changes().len(), 1);
 
     // replaceChild(a, a) keeps [a, b] and preserves parent link.
     let cs = edit::replace_child(&p, &a, &a).expect("self replaceChild");
     assert_eq!(child_tags(&p), vec!["a", "b"]);
-    assert!(parent_ptr(&a).unwrap() == p);
+    assert!(a.parent().unwrap() == p);
     assert!(matches!(
         cs.changes(),
         [
@@ -55,8 +55,8 @@ fn self_insert_before_and_self_replace_child_preserve_order_and_parents() {
     // replaceChild(b, a) removes a and moves b into a's slot -> [b].
     edit::replace_child(&p, &b, &a).expect("sibling replaceChild");
     assert_eq!(child_tags(&p), vec!["b"]);
-    assert!(parent_ptr(&a).is_none());
-    assert!(parent_ptr(&b).unwrap() == p);
+    assert!(a.parent().is_none());
+    assert!(b.parent().unwrap() == p);
 }
 
 #[test]
@@ -84,10 +84,10 @@ fn fragment_insertion_replace_children_and_hierarchy_validation() {
     let d = Node::element("d", Vec::new());
     let cs = edit::replace_children(&p, vec![d.clone()]).expect("replaceChildren");
     assert_eq!(child_tags(&p), vec!["d"]);
-    assert!(parent_ptr(&a).is_none());
-    assert!(parent_ptr(&b).is_none());
-    assert!(parent_ptr(&c).is_none());
-    assert!(parent_ptr(&d).unwrap() == p);
+    assert!(a.parent().is_none());
+    assert!(b.parent().is_none());
+    assert!(c.parent().is_none());
+    assert!(d.parent().unwrap() == p);
     assert!(matches!(
         cs.changes(),
         [DomChange::ChildrenReplaced { removed, inserted, .. }]
@@ -109,7 +109,7 @@ fn render_sink_failure_does_not_undo_committed_dom_edit() {
     assert_eq!(sink.seen, 1);
     // Logical DOM retains the committed edit even though the mirror failed.
     assert_eq!(child_tags(&p), vec!["span"]);
-    assert!(parent_ptr(&child).unwrap() == p);
+    assert!(child.parent().unwrap() == p);
 }
 
 #[test]
@@ -158,19 +158,19 @@ fn fragments_are_nodes_of_their_own_kind() {
     assert_eq!(fragment.name(), None);
     assert!(edit::set_attribute(&fragment, "id".into(), "x".into()).is_err());
     assert_eq!(child_tags(&fragment), vec!["#text(a)", "b"]);
-    assert!(parent_ptr(&fragment.children()[0]).unwrap() == fragment);
+    assert!(fragment.children()[0].parent().unwrap() == fragment);
 
     // An element can have any name without being one
-    let element = Node::element("#document-fragment", fragment.children());
-    assert_eq!(element.kind(), NodeKind::Element);
-    assert!(!element.is_equal_node(&fragment));
     let same = Node::document_fragment(vec![Node::text("a"), Node::element("b", Vec::new())]);
     assert!(same.is_equal_node(&fragment));
+    let element = Node::element("#document-fragment", same.children());
+    assert_eq!(element.kind(), NodeKind::Element);
+    assert!(!element.is_equal_node(&fragment));
 
     // It knows the template it belongs to, which doesn't have it as a child
     let template = Node::element("template", Vec::new());
     let contents = edit::template_contents(&template).unwrap();
     assert_eq!(contents.kind(), NodeKind::Fragment);
-    assert!(parent_ptr(&contents).unwrap() == template);
+    assert!(contents.parent().unwrap() == template);
     assert!(child_tags(&template).is_empty());
 }

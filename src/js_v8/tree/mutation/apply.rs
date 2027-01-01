@@ -9,7 +9,7 @@ use super::reactions::{
     enqueue_connected_reactions, enqueue_disconnected_reactions, enqueue_reactions_for_move,
 };
 use super::{DomMutation, DomMutationKind, DomMutationResult, rejected_insertion};
-use crate::dom::{Node, NodeKind, NodePtr, change::DomChange, edit};
+use crate::dom::{NodeKind, NodePtr, change::DomChange, edit};
 use crate::js_v8::link_load;
 use crate::js_v8::media_element;
 use crate::js_v8::mutation_observer;
@@ -208,7 +208,7 @@ fn apply(registry: &Rc<NodeRegistry>, mutation: DomMutation<'_>) -> DomMutationR
             if matches!(node.kind(), NodeKind::Element | NodeKind::Fragment) {
                 let children = Some(text)
                     .filter(|text| !text.is_empty())
-                    .map(Node::text)
+                    .map(|text| node.new_text(text))
                     .into_iter()
                     .collect();
                 return DomMutationResult {

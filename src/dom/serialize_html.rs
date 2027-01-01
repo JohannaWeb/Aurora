@@ -1,94 +1,98 @@
 use std::borrow::Cow;
 
+use blitz_dom::{BaseDocument, ElementData, NodeData, NodeId};
 use markup5ever::ns;
 
-use crate::dom::{AttributeExt, Node, NodePtr, qualified_name};
+use crate::dom::{AttributeExt, NodePtr, qualified_name};
 
 pub(crate) fn serialize_outer_html(node: &NodePtr) -> String {
-    let mut buf = String::with_capacity(4096);
-    serialize_node(node, &mut buf, false);
-    buf
+    let mut out = String::with_capacity(4096);
+    // An attribute is written with its element, never on its own
+    if let Some(place) = node.place() {
+        serialize_node(&place.store.document.borrow(), place.id, &mut out, false);
+    }
+    out
 }
 
-fn serialize_node(node: &NodePtr, out: &mut String, is_rawtext: bool) {
-    match &*node.borrow() {
-        Node::Document { children, .. } => {
+fn serialize_node(document: &BaseDocument, id: NodeId, out: &mut String, is_rawtext: bool) {
+    let Some(node) = document.get_node(id) else {
+        return;
+    };
+    let write_children = |out: &mut String, is_rawtext| {
+        for child in &node.children {
+            serialize_node(document, *child, out, is_rawtext);
+        }
+    };
+    match &node.data {
+        NodeData::Document(_) => {
+            let is_doctype = |id: &NodeId| {
+                let node = document.get_node(*id);
+                node.is_some_and(|node| matches!(node.data, NodeData::Doctype(_)))
+            };
             // Documents without one are shown in the same mode
-            if !children.iter().any(|child| child.doctype().is_some()) {
+            if !node.children.iter().any(is_doctype) {
                 out.push_str("<!DOCTYPE html>\n");
             }
-            for child in children {
-                serialize_node(child, out, false);
-            }
+            write_children(out, false);
         }
-        // A template's contents, or a shadow root
-        Node::Fragment(fragment) => {
-            for child in &fragment.children {
-                serialize_node(child, out, false);
-            }
-        }
-        Node::Element(el) => {
-            let is_html = el.name.ns == ns!(html);
-            let tag = match el.name.ns {
-                ns!(html) | ns!(svg) | ns!(mathml) => Cow::Borrowed(&*el.name.local),
-                _ => qualified_name(&el.name),
-            };
-            let tag = &*tag;
-            out.push('<');
-            out.push_str(tag);
-            for attribute in el.attributes.iter() {
-                out.push(' ');
-                out.push_str(&attribute.qualified_name());
-                out.push_str("=\"");
-                out.push_str(&html_escape(&attribute.value).replace('"', "&quot;"));
-                out.push('"');
-            }
-            out.push('>');
+        NodeData::Fragment | NodeData::ShadowRoot(_) => write_children(out, false),
+        NodeData::Element(element) | NodeData::AnonymousBlock(element) => {
+            let is_html = element.name.ns == ns!(html);
+            let tag = write_start_tag(element, out);
 
             // <https://html.spec.whatwg.org/multipage/parsing.html#serialising-html-fragments>
             // writes the text in these as it is ("noscript" since scripting is on).
-            let el_is_raw = is_html
+            let is_raw = is_html
                 && matches!(
-                    tag,
+                    &*tag,
                     "script" | "style" | "xmp" | "iframe" | "noembed" | "noframes" | "noscript"
                 );
 
-            // <template> elements store their inert content in template_contents,
-            // not children. Serialize it so Polymer component styles survive the
-            // round-trip through Blitz's HTML parser.
-            if let Some(ref content) = el.template_contents {
-                serialize_node(content, out, false);
+            // The contents of a template are not among its children. Serialize
+            // them so Polymer component styles survive the round-trip through
+            // Blitz's HTML parser.
+            if let Some(contents) = element.template_contents {
+                serialize_node(document, contents, out, false);
             }
-
-            for child in &el.children {
-                serialize_node(child, out, el_is_raw);
-            }
-            if !(is_html && is_void(tag)) {
+            write_children(out, is_raw);
+            if !(is_html && is_void(&tag)) {
                 out.push_str("</");
-                out.push_str(tag);
+                out.push_str(&tag);
                 out.push('>');
             }
         }
-        Node::Text(t) => {
-            if is_rawtext {
-                out.push_str(&t.content);
-            } else {
-                out.push_str(&html_escape(&t.content));
-            }
-        }
-        Node::Comment(t) => {
+        NodeData::Text(text) if is_rawtext => out.push_str(&text.content),
+        NodeData::Text(text) => out.push_str(&html_escape(&text.content)),
+        NodeData::Comment { contents } => {
             out.push_str("<!--");
-            out.push_str(&t.content);
+            out.push_str(contents);
             out.push_str("-->");
         }
-        Node::Doctype(doctype) => {
+        NodeData::Doctype(doctype) => {
             out.push_str("<!DOCTYPE ");
-            out.push_str(&doctype.data.name);
+            out.push_str(&doctype.name);
             out.push('>');
         }
-        // Written with its element, never on its own.
-        Node::Attr(_) => {}
     }
+}
+
+/// Returns the name for the end tag.
+fn write_start_tag<'a>(element: &'a ElementData, out: &mut String) -> Cow<'a, str> {
+    let tag = match element.name.ns {
+        ns!(html) | ns!(svg) | ns!(mathml) => Cow::Borrowed(&*element.name.local),
+        _ => qualified_name(&element.name),
+    };
+    out.push('<');
+    out.push_str(&tag);
+    for attribute in element.attrs.iter() {
+        out.push(' ');
+        out.push_str(&attribute.qualified_name());
+        out.push_str("=\"");
+        out.push_str(&html_escape(&attribute.value).replace('"', "&quot;"));
+        out.push('"');
+    }
+    out.push('>');
+    tag
 }
 
 fn is_void(tag: &str) -> bool {
@@ -121,24 +125,16 @@ fn html_escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dom::Node;
-    use markup5ever::QualName;
+    use crate::dom::{Node, edit};
     use std::collections::BTreeMap;
 
     #[test]
     fn test_serialize_template_contents() {
         let style_text = Node::text("div { color: red; }");
         let style_el = Node::element_with_attributes("style", BTreeMap::new(), vec![style_text]);
-        let content_fragment = Node::document(vec![style_el]);
-        let tpl = NodePtr::new(Node::Element(crate::dom::node::ElementNode {
-            name: QualName::new(None, ns!(html), "template".into()),
-            attributes: Default::default(),
-            children: vec![],
-            template_contents: Some(content_fragment),
-            shadow_root: None,
-            custom_element_defined: false,
-            parent: Default::default(),
-        }));
+        let contents = Node::document_fragment(vec![style_el]);
+        let tpl = Node::element("template", vec![]);
+        edit::set_template_contents(&tpl, &contents);
         let doc = Node::document(vec![tpl]);
         let serialized = serialize_outer_html(&doc);
         assert!(

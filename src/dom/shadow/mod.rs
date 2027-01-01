@@ -7,7 +7,7 @@
 //! which also work in trees that aren't in the document. It goes away with this
 //! DOM, once Blitz's is the only one.
 
-use super::node::Node;
+use super::node::Place;
 use super::{NodeKind, NodePtr};
 
 #[cfg(test)]
@@ -39,16 +39,14 @@ impl NodePtr {
 
     /// The constructed stylesheets that apply to the tree of this shadow root.
     pub(crate) fn adopted_sheets(&self) -> Vec<u64> {
-        match &*self.borrow() {
-            Node::Fragment(root) => root.adopted_sheets.clone(),
-            _ => Vec::new(),
-        }
+        let sheets = |place: Place| place.store.adopted_sheets(place.id);
+        self.place().map(sheets).unwrap_or_default()
     }
 
     /// Changes which those are; the renderer is to be told apart from that.
     pub(crate) fn set_adopted_sheets(&self, sheets: &[u64]) {
-        if let Node::Fragment(root) = &mut *self.borrow_mut() {
-            root.adopted_sheets = sheets.to_vec();
+        if let Some(Place { store, id }) = self.place().filter(|_| self.is_fragment()) {
+            store.set_adopted_sheets(id, sheets.to_vec());
         }
     }
 

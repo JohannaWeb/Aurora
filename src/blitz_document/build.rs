@@ -20,7 +20,7 @@ use super::paint::catch_stylo_panic;
 /// The system's fonts, for one document. All documents share the font files
 /// that are loaded, which takes longer than laying out a small page. Fonts
 /// that a page brings along are only added to its own copy of the list.
-fn fonts() -> FontContext {
+pub(crate) fn fonts() -> FontContext {
     static FONTS: LazyLock<Mutex<FontContext>> = LazyLock::new(|| {
         let mut fonts = FontContext::default();
         fonts.source_cache.make_shared();

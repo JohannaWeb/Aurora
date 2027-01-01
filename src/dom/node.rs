@@ -1,40 +1,109 @@
-use std::cell::{Ref, RefCell, RefMut};
-use std::rc::{Rc, Weak};
+use std::cell::RefCell;
+use std::fmt;
+use std::ptr::NonNull;
+use std::rc::Rc;
 
+use blitz_dom::{ElementData, NodeData, NodeId, TextNodeData};
 use markup5ever::{LocalName, QualName, ns};
 
-use super::{AttrNode, Attribute, Attributes, DoctypeData};
+use super::store::Store;
+use super::{AttrNode, Attribute, Attributes, DoctypeData, edit};
 
 /// A node of a page. Clones are the same node, and `==` tells whether two are.
 ///
-/// Its fields are for [`dom`](super) only, so that what is behind it can change.
-/// Everything else asks its methods, and changes nodes with [`super::edit`].
-#[derive(Debug, Clone)]
-pub struct NodePtr(Rc<RefCell<Node>>);
+/// What is behind it is for [`dom`](super) only. Everything else asks its
+/// methods, and changes nodes with [`super::edit`].
+#[derive(Clone)]
+pub struct NodePtr(Rc<Handle>);
+
+/// What all clones of a [`NodePtr`] share. A node has at most one.
+pub(super) enum Handle {
+    Stored(RefCell<Place>),
+    /// Never in a tree: an element's attributes are not its children.
+    Attr(RefCell<AttrNode>),
+}
+
+/// Where a node is. It changes when the node moves to the document of another
+/// page.
+#[derive(Clone)]
+pub(super) struct Place {
+    pub store: Rc<Store>,
+    pub id: NodeId,
+}
+
+impl Handle {
+    pub fn move_to(&self, place: Place) {
+        if let Self::Stored(known) = self {
+            known.replace(place);
+        }
+    }
+}
+
+impl Drop for Handle {
+    fn drop(&mut self) {
+        if let Self::Stored(place) = self {
+            let place = place.get_mut();
+            place.store.release(place.id);
+        }
+    }
+}
+
+impl From<Rc<Handle>> for NodePtr {
+    fn from(handle: Rc<Handle>) -> Self {
+        Self(handle)
+    }
+}
 
 impl NodePtr {
-    pub(crate) fn new(node: Node) -> Self {
-        Self(Rc::new(RefCell::new(node)))
+    /// `None` for `Attr` nodes.
+    pub(super) fn place(&self) -> Option<Place> {
+        match &*self.0 {
+            Handle::Stored(place) => Some(place.borrow().clone()),
+            Handle::Attr(_) => None,
+        }
     }
 
-    pub(super) fn borrow(&self) -> Ref<'_, Node> {
-        self.0.borrow()
+    pub(super) fn attr_node(&self) -> Option<&RefCell<AttrNode>> {
+        match &*self.0 {
+            Handle::Stored(_) => None,
+            Handle::Attr(attr) => Some(attr),
+        }
     }
 
-    pub(super) fn borrow_mut(&self) -> RefMut<'_, Node> {
-        self.0.borrow_mut()
+    /// `None` for `Attr` nodes. The page can't be changed while `read` runs.
+    pub(super) fn read<R>(&self, read: impl FnOnce(&blitz_dom::Node) -> R) -> Option<R> {
+        let Handle::Stored(place) = &*self.0 else {
+            return None;
+        };
+        let place = place.borrow();
+        let document = place.store.document.borrow();
+        document.get_node(place.id).map(read)
     }
 
-    /// Tells nodes apart for as long as they are alive.
+    /// `None` for `Attr` nodes. The page can't be read while `write` runs.
+    pub(super) fn write<R>(&self, write: impl FnOnce(&mut blitz_dom::Node) -> R) -> Option<R> {
+        let Handle::Stored(place) = &*self.0 else {
+            return None;
+        };
+        let place = place.borrow();
+        let mut document = place.store.document.borrow_mut();
+        document.get_node_mut(place.id).map(write)
+    }
+
+    /// Tells nodes apart for as long as something holds them.
     pub(crate) fn address(&self) -> usize {
         Rc::as_ptr(&self.0) as usize
     }
 
-    /// The same for selector matching.
+    /// Tells the nodes of a page apart for selector matching, also when
+    /// nothing holds them in between.
     pub(crate) fn opaque(&self) -> selectors::OpaqueElement {
-        selectors::OpaqueElement::new(&*self.0)
+        let id = self.place().map_or(0, |place| place.id.as_u64());
+        let id = NonNull::new((id as usize).wrapping_add(1) as *mut ());
+        selectors::OpaqueElement::from_ptr(id.unwrap_or(NonNull::dangling()))
     }
 
+    #[cfg(test)]
     pub(crate) fn downgrade(&self) -> WeakNode {
         WeakNode(Rc::downgrade(&self.0))
     }
@@ -42,30 +111,20 @@ impl NodePtr {
     /// Whether both have the same content:
     /// <https://dom.spec.whatwg.org/#concept-node-equals>.
     pub(crate) fn is_equal_node(&self, other: &Self) -> bool {
-        let equal = |left: &[Self], right: &[Self]| {
-            let mut pairs = left.iter().zip(right);
-            left.len() == right.len() && pairs.all(|(left, right)| left.is_equal_node(right))
-        };
-        match (&*self.borrow(), &*other.borrow()) {
-            (Node::Element(left), Node::Element(right)) => {
-                left.name == right.name
-                    && left.attributes == right.attributes
-                    && equal(&left.children, &right.children)
-            }
-            (Node::Text(left), Node::Text(right)) | (Node::Comment(left), Node::Comment(right)) => {
-                left.content == right.content
-            }
-            (Node::Doctype(left), Node::Doctype(right)) => left.data == right.data,
-            (Node::Attr(left), Node::Attr(right)) => left.attribute() == right.attribute(),
-            (
-                Node::Document { children: left, .. },
-                Node::Document {
-                    children: right, ..
-                },
-            ) => equal(left, right),
-            (Node::Fragment(left), Node::Fragment(right)) => equal(&left.children, &right.children),
-            _ => false,
+        if self.kind() != other.kind()
+            || self.name() != other.name()
+            || self.attr() != other.attr()
+            || self.doctype() != other.doctype()
+            || self.read_data(str::to_string) != other.read_data(str::to_string)
+        {
+            return false;
         }
+        let attributes = |node: &Self| node.read_attributes(|it| Attributes::from(it));
+        let (left, right) = (self.children(), other.children());
+        let mut pairs = left.iter().zip(&right);
+        attributes(self) == attributes(other)
+            && left.len() == right.len()
+            && pairs.all(|(left, right)| left.is_equal_node(right))
     }
 }
 
@@ -77,54 +136,24 @@ impl PartialEq for NodePtr {
 
 impl Eq for NodePtr {}
 
-/// A link to a node that does not keep it alive, such as the one to its parent.
-#[derive(Debug, Clone, Default)]
-pub struct WeakNode(Weak<RefCell<Node>>);
+impl fmt::Debug for NodePtr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}", self.kind())?;
+        match self.read_name(|name| name.local.clone()) {
+            Some(name) => write!(f, " <{name}>"),
+            None => Ok(()),
+        }
+    }
+}
 
+/// Finds out whether something still holds a node.
+#[cfg(test)]
+pub(crate) struct WeakNode(std::rc::Weak<Handle>);
+
+#[cfg(test)]
 impl WeakNode {
     pub(crate) fn upgrade(&self) -> Option<NodePtr> {
         self.0.upgrade().map(NodePtr)
-    }
-}
-
-/// Set `child`'s parent back-pointer to `parent` (no-op for documents and attributes).
-pub(super) fn set_parent(child: &NodePtr, parent: &NodePtr) {
-    super::version::tree_changed();
-    match &mut *child.borrow_mut() {
-        Node::Element(el) => el.parent = parent.downgrade(),
-        Node::Fragment(fragment) => fragment.owner = parent.downgrade(),
-        Node::Text(text) | Node::Comment(text) => text.parent = parent.downgrade(),
-        Node::Doctype(doctype) => doctype.parent = parent.downgrade(),
-        _ => {}
-    }
-}
-
-/// Clear `child`'s parent back-pointer (e.g. when detaching it from the tree).
-pub(super) fn clear_parent(child: &NodePtr) {
-    super::version::tree_changed();
-    match &mut *child.borrow_mut() {
-        Node::Element(el) => el.parent = WeakNode::default(),
-        Node::Fragment(fragment) => fragment.owner = WeakNode::default(),
-        Node::Text(text) | Node::Comment(text) => text.parent = WeakNode::default(),
-        Node::Doctype(doctype) => doctype.parent = WeakNode::default(),
-        _ => {}
-    }
-}
-
-/// Read `node`'s stored parent, if it has a live parent pointer.
-pub(super) fn parent_ptr(node: &NodePtr) -> Option<NodePtr> {
-    match &*node.borrow() {
-        Node::Element(el) => el.parent.upgrade(),
-        Node::Fragment(fragment) => fragment.owner.upgrade(),
-        Node::Text(text) | Node::Comment(text) => text.parent.upgrade(),
-        Node::Doctype(doctype) => doctype.parent.upgrade(),
-        _ => None,
-    }
-}
-
-fn link_children(node: &NodePtr) {
-    for child in node.children() {
-        set_parent(&child, node);
     }
 }
 
@@ -135,100 +164,91 @@ pub enum DocumentMode {
     LimitedQuirks,
 }
 
-/// Enum representing different types of DOM nodes.
-#[derive(Debug, Clone)]
-pub enum Node {
-    /// Document root node containing top-level children.
-    Document {
-        children: Vec<NodePtr>,
-        mode: DocumentMode,
-    },
-    /// A document fragment. Shadow roots and the contents of templates are
-    /// fragments too.
-    Fragment(FragmentNode),
-    /// Element node with name, attributes, and children.
-    Element(ElementNode),
-    /// Text node containing raw string content and a parent pointer.
-    Text(TextNode),
-    /// Comment node (`<!-- … -->`). Shares `TextNode`'s shape (character data
-    /// plus a parent pointer) but is a distinct node type: `nodeType` 8, never
-    /// rendered, excluded from `textContent` aggregation. Frameworks (Polymer's
-    /// dom-if/dom-repeat among them) use comments as insertion markers and
-    /// check `nodeType === 8`, so faking these as text nodes corrupts both
-    /// their marker logic and sibling indices recorded at template-parse time.
-    Comment(TextNode),
-    /// A `<!DOCTYPE>`, which only a document can have.
-    Doctype(DoctypeNode),
-    /// Never in a tree: an element's attributes are not its children.
-    Attr(AttrNode),
+/// Makes nodes for a page.
+impl NodePtr {
+    fn create(&self, data: NodeData) -> NodePtr {
+        let place = self.place();
+        place.map_or_else(Store::loose, |it| it.store).create(data)
+    }
+
+    /// A document that is not shown.
+    pub(crate) fn new_document(&self, mode: DocumentMode) -> NodePtr {
+        let document = self.create(NodeData::Document(Box::default()));
+        edit::set_document_mode(&document, mode);
+        document
+    }
+
+    pub(crate) fn new_fragment(&self) -> NodePtr {
+        self.create(NodeData::Fragment)
+    }
+
+    pub(crate) fn new_element(&self, name: QualName, attributes: Attributes) -> NodePtr {
+        self.create(Node::element_data(name, attributes))
+    }
+
+    pub(crate) fn new_html_element(
+        &self,
+        local_name: impl Into<LocalName>,
+        attributes: impl Into<Attributes>,
+    ) -> NodePtr {
+        let name = QualName::new(None, ns!(html), local_name.into());
+        self.new_element(name, attributes.into())
+    }
+
+    pub(crate) fn new_text(&self, data: impl Into<String>) -> NodePtr {
+        self.create(NodeData::Text(TextNodeData::new(data.into())))
+    }
+
+    pub(crate) fn new_comment(&self, data: impl Into<String>) -> NodePtr {
+        self.create(NodeData::Comment {
+            contents: data.into(),
+        })
+    }
+
+    pub(crate) fn new_doctype(&self, data: DoctypeData) -> NodePtr {
+        self.create(NodeData::Doctype(Box::new(data)))
+    }
 }
 
-/// A document fragment, a shadow root or the contents of a template.
-#[derive(Debug, Clone, Default)]
-pub struct FragmentNode {
-    pub children: Vec<NodePtr>,
-    /// The host of a shadow root, or the template whose contents these are.
-    pub owner: WeakNode,
-    /// The constructed stylesheets of a shadow root (`adoptedStyleSheets`).
-    pub adopted_sheets: Vec<u64>,
-}
-
-#[derive(Debug, Clone)]
-pub struct DoctypeNode {
-    pub data: DoctypeData,
-    /// Back-pointer to the document.
-    pub parent: WeakNode,
-}
-
-/// HTML text node.
-#[derive(Debug, Clone)]
-pub struct TextNode {
-    pub content: String,
-    /// Back-pointer to the parent node.
-    pub parent: WeakNode,
-}
-
-/// Element node, of HTML or any other namespace.
-#[derive(Debug, Clone)]
-pub struct ElementNode {
-    /// Its namespace, prefix and local name, as Blitz keeps them.
-    pub name: QualName,
-    pub attributes: Attributes,
-    /// Child node pointers.
-    pub children: Vec<NodePtr>,
-    /// Parsed `<template>` contents, stored separately from light DOM children.
-    pub template_contents: Option<NodePtr>,
-    /// Open shadow root, stored separately from light DOM children.
-    pub shadow_root: Option<NodePtr>,
-    /// Whether this element is "defined" for the `:defined` selector: false
-    /// only for a custom element still in the `undefined` or `failed` state.
-    /// Written through by the custom-element registry on every state change.
-    pub custom_element_defined: bool,
-    /// Back-pointer to the parent node, maintained by the mutation primitives so
-    /// connectivity/ancestor queries are O(depth) instead of full-tree scans.
-    pub parent: WeakNode,
-}
+/// Makes pages, and what is in none. [`NodePtr::new_element`] and the like make
+/// the nodes of a page.
+pub enum Node {}
 
 impl Node {
+    fn element_data(name: QualName, attributes: Attributes) -> NodeData {
+        NodeData::Element(Box::new(ElementData::new(name, attributes.into_vec())))
+    }
+
+    fn with_children(node: NodePtr, children: Vec<NodePtr>) -> NodePtr {
+        edit::adopt_children(&node, children);
+        node
+    }
+
     /// Create a document node wrapping top-level child nodes.
     #[allow(dead_code)]
     pub fn document(children: Vec<NodePtr>) -> NodePtr {
         Self::document_with_mode(children, DocumentMode::NoQuirks)
     }
 
+    /// The document of a new page.
     pub fn document_with_mode(children: Vec<NodePtr>, mode: DocumentMode) -> NodePtr {
-        let node = NodePtr::new(Self::Document { children, mode });
-        link_children(&node);
-        node
+        let document = Store::new().root();
+        edit::set_document_mode(&document, mode);
+        Self::with_children(document, children)
     }
 
+    /// An `Attr` node for an attribute that no element has.
+    pub(crate) fn attr(attribute: Attribute) -> NodePtr {
+        let attr = RefCell::new(AttrNode::new(attribute));
+        NodePtr(Rc::new(Handle::Attr(attr)))
+    }
+}
+
+/// Makes nodes without a page, which move to one when they are put into it.
+#[cfg(test)]
+impl Node {
     pub fn document_fragment(children: Vec<NodePtr>) -> NodePtr {
-        let node = NodePtr::new(Self::Fragment(FragmentNode {
-            children,
-            ..FragmentNode::default()
-        }));
-        link_children(&node);
-        node
+        Self::with_children(Store::loose().create(NodeData::Fragment), children)
     }
 
     /// Create an HTML element with a local name, attributes, and children.
@@ -247,18 +267,8 @@ impl Node {
         attributes: impl Into<Attributes>,
         children: Vec<NodePtr>,
     ) -> NodePtr {
-        let node = NodePtr::new(Self::Element(ElementNode {
-            name,
-            attributes: attributes.into(),
-            children,
-            template_contents: None,
-            shadow_root: None,
-            custom_element_defined: false,
-            parent: WeakNode::default(),
-        }));
-        // Link any children supplied at construction time to this new node.
-        link_children(&node);
-        node
+        let data = Self::element_data(name, attributes.into());
+        Self::with_children(Store::loose().create(data), children)
     }
 
     /// Create an HTML element with a local name and children.
@@ -268,29 +278,13 @@ impl Node {
 
     /// Create a text node containing a string.
     pub fn text(value: impl Into<String>) -> NodePtr {
-        NodePtr::new(Self::Text(TextNode {
-            content: value.into(),
-            parent: WeakNode::default(),
-        }))
-    }
-
-    pub(crate) fn doctype(data: DoctypeData) -> NodePtr {
-        NodePtr::new(Self::Doctype(DoctypeNode {
-            data,
-            parent: WeakNode::default(),
-        }))
-    }
-
-    /// An `Attr` node for an attribute that no element has.
-    pub(crate) fn attr(attribute: Attribute) -> NodePtr {
-        NodePtr::new(Self::Attr(AttrNode::new(attribute)))
+        Store::loose().create(NodeData::Text(TextNodeData::new(value.into())))
     }
 
     /// Create a comment node containing a string.
     pub fn comment(value: impl Into<String>) -> NodePtr {
-        NodePtr::new(Self::Comment(TextNode {
-            content: value.into(),
-            parent: WeakNode::default(),
-        }))
+        Store::loose().create(NodeData::Comment {
+            contents: value.into(),
+        })
     }
 }

@@ -1,6 +1,5 @@
 use super::tree_helpers::insert;
 use super::{Dom, Scope};
-use crate::dom::Node;
 use crate::dom::NodePtr;
 use crate::js_v8::bindings::{ChildNodeMembers, Error, Fallible, NodeOrString};
 use crate::js_v8::node_create::{parent_of, sibling_of};
@@ -14,19 +13,20 @@ use std::rc::Rc;
 /// become text nodes; several nodes are gathered into a new fragment.
 pub(super) fn nodes_into_a_node(
     registry: &Rc<NodeRegistry>,
+    parent: &NodePtr,
     nodes: Vec<NodeOrString>,
 ) -> Fallible<Option<NodePtr>> {
     let mut nodes: Vec<NodePtr> = nodes
         .into_iter()
         .map(|item| match item {
             NodeOrString::Node(node) => node,
-            NodeOrString::String(text) => Node::text(text),
+            NodeOrString::String(text) => parent.new_text(text),
         })
         .collect();
     if nodes.len() <= 1 {
         return Ok(nodes.pop());
     }
-    let fragment = Node::document_fragment(Vec::new());
+    let fragment = parent.new_fragment();
     for node in &nodes {
         if let Some(message) = mutation::hierarchy_error(&fragment, node) {
             return Err(Error::Dom {
@@ -80,7 +80,7 @@ impl ChildNodeMembers for Dom {
             return Ok(());
         };
         let previous = viable_sibling(this, -1, &given_nodes(&nodes));
-        let Some(node) = nodes_into_a_node(registry, nodes)? else {
+        let Some(node) = nodes_into_a_node(registry, this, nodes)? else {
             return Ok(());
         };
         let reference = match previous {
@@ -107,7 +107,7 @@ impl ChildNodeMembers for Dom {
             return Ok(());
         };
         let next = viable_sibling(this, 1, &given_nodes(&nodes));
-        let Some(node) = nodes_into_a_node(registry, nodes)? else {
+        let Some(node) = nodes_into_a_node(registry, this, nodes)? else {
             return Ok(());
         };
         insert(scope, registry, &parent, &node, |parent, node| {
@@ -130,7 +130,7 @@ impl ChildNodeMembers for Dom {
             return Ok(());
         };
         let next = viable_sibling(this, 1, &given_nodes(&nodes));
-        let node = nodes_into_a_node(registry, nodes)?;
+        let node = nodes_into_a_node(registry, this, nodes)?;
         let still_child = parent_of(this).is_some_and(|p| p == parent);
         match node {
             Some(node) if still_child => insert(scope, registry, &parent, &node, |parent, node| {

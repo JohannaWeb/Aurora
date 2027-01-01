@@ -197,11 +197,9 @@ fn selection(registry: &NodeRegistry, id: u32) -> Option<u64> {
 
 /// The first `<source>` among the children from index `from` on.
 pub(super) fn next_source(media: &NodePtr, from: usize) -> Option<(NodePtr, usize)> {
-    media.read_children(|children| {
-        let mut rest = children.iter().enumerate().skip(from);
-        let (index, source) = rest.find(|(_, child)| child.is_tag("source"))?;
-        Some((source.clone(), index))
-    })
+    let mut rest =
+        (from..media.child_count()).filter_map(|index| Some((media.child(index)?, index)));
+    rest.find(|(child, _)| child.is_tag("source"))
 }
 
 fn try_source(

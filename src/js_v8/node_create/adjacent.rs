@@ -1,4 +1,4 @@
-use crate::dom::{Node, NodePtr};
+use crate::dom::{Attributes, NodePtr};
 use crate::js_v8::custom_elements::CeReactionsGuard;
 use crate::js_v8::tree::mutation;
 
@@ -107,7 +107,7 @@ pub(super) fn insert_adjacent_html(
         return;
     };
     if context.is_tag("html") {
-        context = Node::element("body", Vec::new());
+        context = context.new_html_element("body", Attributes::default());
     }
     let nodes = parsed_html_nodes(&context, &html);
     insert_nodes_at_position(scope, &node_data, &position, nodes);
@@ -124,7 +124,12 @@ pub(super) fn insert_adjacent_text(
         return;
     };
     let _reactions = CeReactionsGuard::new(scope, &node_data.registry);
-    insert_nodes_at_position(scope, &node_data, &position, vec![Node::text(text)]);
+    insert_nodes_at_position(
+        scope,
+        &node_data,
+        &position,
+        vec![node_data.node.new_text(text)],
+    );
 }
 
 pub(super) fn insert_adjacent_element(

@@ -10,12 +10,13 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::Deref;
+use std::ops::{Deref, DerefMut};
 
 pub use blitz_dom::Attribute;
+use blitz_dom::node::Attributes as BlitzAttributes;
 use markup5ever::{LocalName, Namespace, Prefix, QualName, ns};
 
-use super::node::{Node, NodePtr, WeakNode};
+use super::NodePtr;
 use super::version::attributes_changed;
 
 thread_local! {
@@ -127,11 +128,11 @@ impl AttributeList for [Attribute] {
 
 /// An `Attr` node: an attribute that script holds on its own, whether or not
 /// an element has it. <https://dom.spec.whatwg.org/#interface-attr>
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AttrNode {
     /// Its value is out of date while an element has the attribute.
     attribute: Attribute,
-    element: WeakNode,
+    element: Option<NodePtr>,
 }
 
 impl AttrNode {
@@ -139,32 +140,30 @@ impl AttrNode {
     pub fn new(attribute: Attribute) -> Self {
         Self {
             attribute,
-            element: WeakNode::default(),
+            element: None,
         }
     }
 
     pub fn element(&self) -> Option<NodePtr> {
-        self.element.upgrade()
+        self.element.clone()
     }
 
     pub fn attach(&mut self, element: &NodePtr) {
-        self.element = element.downgrade();
+        self.element = Some(element.clone());
     }
 
     /// Its element lost it, when it had `value`.
     pub fn detach(&mut self, value: String) {
         self.attribute.value = value;
-        self.element = WeakNode::default();
+        self.element = None;
     }
 
     /// The attribute with its current value, which the element keeps.
     pub fn attribute(&self) -> Attribute {
         let (namespace, name) = (self.attribute.namespace(), self.attribute.local_name());
-        let current = self.element().and_then(|element| match &*element.borrow() {
-            Node::Element(el) => Some(el.attributes.find_ns(namespace, name)?.value.clone()),
-            _ => None,
-        });
-        match current {
+        let value = |list: &[Attribute]| Some(list.find_ns(namespace, name)?.value.clone());
+        let element = self.element.as_ref();
+        match element.and_then(|it| it.read_attributes(value)?) {
             Some(value) => Attribute {
                 name: self.attribute.name.clone(),
                 value,
@@ -181,23 +180,46 @@ impl AttrNode {
 pub struct Attributes(Vec<Attribute>);
 
 impl Attributes {
-    /// Changes the value of the attribute with the same namespace and local
-    /// name, or appends `attribute`; returns the value it had.
+    /// See [`set`].
     pub fn set(&mut self, attribute: Attribute) -> Option<String> {
-        let (namespace, local_name) = (attribute.namespace(), attribute.local_name());
-        note_name(namespace, local_name, &attribute.value);
-        if let Some(known) = self.0.iter_mut().find(|it| it.is(namespace, local_name)) {
+        if let Some(known) = find_mut(&mut self.0, &attribute) {
             return Some(std::mem::replace(&mut known.value, attribute.value));
         }
         self.0.push(attribute);
         None
     }
 
-    pub fn remove(&mut self, namespace: Option<&str>, local_name: &str) -> Option<Attribute> {
-        let index = self.0.iter().position(|it| it.is(namespace, local_name))?;
-        attributes_changed();
-        Some(self.0.remove(index))
+    pub(super) fn into_vec(self) -> Vec<Attribute> {
+        self.0
     }
+}
+
+/// The attribute with the same namespace and local name, which is about to get
+/// the value of `attribute`.
+fn find_mut<'a>(list: &'a mut [Attribute], attribute: &Attribute) -> Option<&'a mut Attribute> {
+    let (namespace, local_name) = (attribute.namespace(), attribute.local_name());
+    note_name(namespace, local_name, &attribute.value);
+    list.iter_mut().find(|it| it.is(namespace, local_name))
+}
+
+/// Changes the value of the attribute with the same namespace and local name,
+/// or appends `attribute`; returns the value it had.
+pub(super) fn set(list: &mut BlitzAttributes, attribute: Attribute) -> Option<String> {
+    if let Some(known) = find_mut(list, &attribute) {
+        return Some(std::mem::replace(&mut known.value, attribute.value));
+    }
+    list.push(attribute);
+    None
+}
+
+pub(super) fn remove(
+    list: &mut BlitzAttributes,
+    namespace: Option<&str>,
+    local_name: &str,
+) -> Option<Attribute> {
+    let index = list.iter().position(|it| it.is(namespace, local_name))?;
+    attributes_changed();
+    Some(DerefMut::deref_mut(list).remove(index))
 }
 
 impl Deref for Attributes {
@@ -245,7 +267,8 @@ impl From<BTreeMap<String, String>> for Attributes {
 
 #[cfg(test)]
 mod tests {
-    use super::{Attribute, AttributeExt, AttributeList, Attributes, attribute};
+    use super::{Attribute, AttributeExt, AttributeList, Attributes, BlitzAttributes};
+    use super::{attribute, remove, set};
 
     fn list(entries: &[(&str, &str)]) -> Attributes {
         entries
@@ -254,26 +277,32 @@ mod tests {
             .collect()
     }
 
+    fn of_element(entries: &[(&str, &str)]) -> BlitzAttributes {
+        BlitzAttributes::new(list(entries).into_vec())
+    }
+
     fn plain(name: &str, value: &str) -> Attribute {
         attribute(None, None, name, value.into())
     }
 
     #[test]
     fn attributes_keep_their_order() {
-        let mut attributes = list(&[("title", "t"), ("class", "c"), ("id", "i")]);
-        assert_eq!(attributes.set(plain("class", "d")), Some("c".into()));
-        assert_eq!(attributes.remove(None, "title"), Some(plain("title", "t")));
-        assert_eq!(attributes.set(plain("title", "u")), None);
+        let mut attributes = of_element(&[("title", "t"), ("class", "c"), ("id", "i")]);
+        assert_eq!(set(&mut attributes, plain("class", "d")), Some("c".into()));
+        let removed = remove(&mut attributes, None, "title");
+        assert_eq!(removed, Some(plain("title", "t")));
+        assert_eq!(set(&mut attributes, plain("title", "u")), None);
         let names: Vec<_> = attributes.iter().map(|it| it.local_name()).collect();
         assert_eq!(names, ["class", "id", "title"]);
     }
 
     #[test]
     fn attributes_differ_by_namespace() {
-        let mut attributes = list(&[("x", "none")]);
+        let mut attributes = of_element(&[("x", "none")]);
         let namespaced = |prefix, value: &str| attribute(Some("n"), prefix, "x", value.into());
-        assert_eq!(attributes.set(namespaced(Some("p"), "a")), None);
-        assert_eq!(attributes.set(namespaced(None, "b")), Some("a".into()));
+        assert_eq!(set(&mut attributes, namespaced(Some("p"), "a")), None);
+        let known = set(&mut attributes, namespaced(None, "b"));
+        assert_eq!(known, Some("a".into()));
         assert_eq!(attributes.value_of("x"), Some(&"none".to_string()));
         assert_eq!(attributes.value_of("p:x"), None);
         let found = attributes.find("p:x").expect("keeps its first prefix");
@@ -281,8 +310,8 @@ mod tests {
             (found.prefix(), found.local_name(), &*found.value),
             (Some("p"), "x", "b")
         );
-        assert!(attributes.remove(Some("n"), "x").is_some());
-        assert_eq!(attributes, list(&[("x", "none")]));
+        assert!(remove(&mut attributes, Some("n"), "x").is_some());
+        assert_eq!(Attributes::from(&attributes[..]), list(&[("x", "none")]));
     }
 
     #[test]

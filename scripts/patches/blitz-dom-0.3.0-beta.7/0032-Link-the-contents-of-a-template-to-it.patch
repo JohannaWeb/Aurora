@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JohannaWeb <joaocordeiroalmeida@gmail.com>
+Date: Thu, 31 Dec 2026 16:22:24 +0000
+Subject: [PATCH] Link the contents of a template to it
+
+The contents of a template had no parent, so nothing could tell which template
+they belong to. Aurora keeps its DOM in a Blitz document and has to know: the
+template must not be freed while script holds a node of its contents.
+
+The fragment's `parent` is the template now, as a shadow root's is its host. It is
+no child of the template, and selectors don't get from one to the other.
+`is_defined()` reads the state that `set_custom_element_defined` sets.
+
+Tested by src/dom/tests_store.rs in Aurora. Drop it when Blitz links them itself.
+
+diff --git a/src/document.rs b/src/document.rs
+index c775dca..577821a 100644
+--- a/src/document.rs
++++ b/src/document.rs
+@@ -1401,6 +1401,10 @@ impl BaseDocument {
+
+         // Create new node
+         let new_node_id = self.create_node(data);
++        let contents = self.nodes[new_node_id].element_data();
++        if let Some(contents) = contents.and_then(|data| data.template_contents) {
++            self.nodes[contents].parent = Some(new_node_id);
++        }
+
+         // Recursively clone children
+         let new_children: ThinVec<NodeId> = children
+diff --git a/src/mutator.rs b/src/mutator.rs
+index 593ba9d..75a54e5 100644
+--- a/src/mutator.rs
++++ b/src/mutator.rs
+@@ -199,6 +199,7 @@ impl DocumentMutator<'_> {
+             return contents_id;
+         }
+         let contents_id = self.create_fragment();
++        self.doc.nodes[contents_id].parent = Some(template_id);
+         if let Some(element) = self
+             .doc
+             .get_node_mut(template_id)
+diff --git a/src/node/element.rs b/src/node/element.rs
+index 2c5f024..0f53722 100644
+--- a/src/node/element.rs
++++ b/src/node/element.rs
+@@ -591,6 +591,11 @@ impl ElementData {
+         }
+     }
+
++    /// Whether this matches `:defined`.
++    pub fn is_defined(&self) -> bool {
++        self.element_state.contains(ElementState::DEFINED)
++    }
++
+     /// Whether only a script can define this element, which it hasn't yet when the
+     /// element is created: <https://html.spec.whatwg.org/#valid-custom-element-name>.
+     pub fn has_custom_element_name(&self) -> bool {
+diff --git a/src/node/node.rs b/src/node/node.rs
+index b04641f..06b44e7 100644
+--- a/src/node/node.rs
++++ b/src/node/node.rs
+@@ -1008,8 +1008,8 @@ pub enum NodeData {
+     /// A `DOCTYPE`, which only a document can have.
+     Doctype(Box<DoctypeData>),
+
+-    /// A `DocumentFragment`, like the contents of a `<template>`. It is never in a
+-    /// document, so nothing in it is styled or laid out.
++    /// A `DocumentFragment`, like the contents of a `<template>`, whose `parent` is
++    /// the template. It is never in a document, so nothing in it is styled or laid out.
+     Fragment,
+     // /// A Processing instruction.
+     // ProcessingInstruction { target: String, contents: String },
+diff --git a/src/stylo/dom.rs b/src/stylo/dom.rs
+index bf3221f..22491b8 100644
+--- a/src/stylo/dom.rs
++++ b/src/stylo/dom.rs
+@@ -115,8 +115,9 @@ impl<'a> TNode for BlitzNode<'a> {
+     type ConcreteShadowRoot = BlitzNode<'a>;
+
+     fn parent_node(&self) -> Option<Self> {
+-        // A shadow root knows its host as its parent, but isn't its child
+-        if self.0.is_shadow_root() {
++        // A shadow root knows its host as its parent, but isn't its child. Neither are
++        // the contents of a template.
++        if self.0.is_shadow_root() || matches!(self.0.data, NodeData::Fragment) {
+             return None;
+         }
+         self.0.parent_node().map(BlitzNode)

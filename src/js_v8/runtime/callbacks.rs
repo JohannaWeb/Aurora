@@ -1,5 +1,3 @@
-use crate::dom::Node;
-
 use super::super::node_create::create_js_node;
 use super::super::registry::NodeRegistry;
 use super::{ctx_registry, ctx_registry_and_document, v8_str};
@@ -178,7 +176,7 @@ fn construct_image(
     let Some((registry, document)) = ctx_registry_and_document(scope) else {
         return;
     };
-    let node = Node::element_with_attributes("img", attributes, vec![]);
+    let node = document.new_html_element("img", attributes);
     let js_node = create_js_node(scope, node, &registry, &document);
     retval.set(js_node.into());
 }
@@ -209,7 +207,7 @@ fn construct_audio(
     let Some((registry, document)) = ctx_registry_and_document(scope) else {
         return;
     };
-    let node = Node::element_with_attributes("audio", attributes, vec![]);
+    let node = document.new_html_element("audio", attributes);
     let js_node = create_js_node(scope, node, &registry, &document);
     // `new Audio(url)` starts selecting before it returns.
     super::super::media_element::run_pending(scope, &registry);

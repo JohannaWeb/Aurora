@@ -134,7 +134,7 @@ fn place_in_tree(node: &NodePtr) -> Vec<usize> {
     let mut place = Vec::new();
     let mut node = node.clone();
     while let Some(parent) = node.parent() {
-        place.extend(parent.read_children(|it| it.iter().position(|it| *it == node)));
+        place.extend(node.index());
         node = parent;
     }
     place.reverse();
