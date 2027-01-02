@@ -17,7 +17,7 @@ and sound:
 scripts/vendor_patches.py apply   # once, see "Build and run"
 cargo run --release -- "https://www.youtube.com/watch?v=9Y8OA70vmeY"
 ```
-
+<img width="2048" height="1124" alt="image" src="https://github.com/user-attachments/assets/693bfd53-0315-4491-ae8e-7bd4bf93f1c8" />
 <img width="2133" height="1199" alt="image" src="https://github.com/user-attachments/assets/0e0eb8f1-aef0-4e13-8570-df571a50e354" />
 
 Aurora is experimental and made by one person. It isn't ready to be your everyday
